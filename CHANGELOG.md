@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.113.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos capture-teardown detector** (`src/tests/interaction_fuzz/chaos.rs`) — added a progress-marker-backed pointer capture release/teardown detector using the existing capture-owner oracle, with replayable chaos failure packets that record leaked capture owner class, failed U3 requirement, primitive trace, and progress marker history. Gates: check_health 0 errors; interaction_fuzz::chaos 14/14; interaction_fuzz 87/87.
+
 ## [0.112.0-alpha] — 2026-06-18
 
 ### Added

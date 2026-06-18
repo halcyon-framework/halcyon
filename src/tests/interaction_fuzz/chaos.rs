@@ -7,19 +7,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::event::{KeyCode, Modifiers, PointerButton};
 use crate::core::interaction_fuzz::{
-    CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM, INTERACTION_REPLAY_SCHEMA_VERSION,
-    InteractionChaosCorpusEntry, InteractionChaosFailureDetector, InteractionChaosFailureFields,
-    InteractionChaosHaltReason, InteractionChaosHardFailureClass,
-    InteractionChaosPointerPressurePattern, InteractionChaosPrimitiveFamily,
-    InteractionChaosReport, InteractionChaosStreamPolicy, InteractionChaosSurface,
-    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
-    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionFailureLayer,
-    InteractionFailurePacket, InteractionFailureSeverity, InteractionFuzzMode,
-    InteractionFuzzProfile, InteractionInjectionPath, InteractionPrimitiveStreamRange,
+    CaptureOwnerSnapshot, CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM,
+    INTERACTION_REPLAY_SCHEMA_VERSION, InteractionChaosCorpusEntry,
+    InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
+    InteractionChaosHardFailureClass, InteractionChaosPointerPressurePattern,
+    InteractionChaosPrimitiveFamily, InteractionChaosReport, InteractionChaosStreamPolicy,
+    InteractionChaosSurface, InteractionConstitutionBoundaryCheckStatus,
+    InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
+    InteractionDriverError, InteractionFailureLayer, InteractionFailurePacket,
+    InteractionFailureSeverity, InteractionFuzzMode, InteractionFuzzProfile,
+    InteractionInjectionPath, InteractionOracleEvaluation, InteractionPrimitiveStreamRange,
     InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
     InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
     InteractionVisualDiagnosticsPolicy, ReplayInteractionCommand, ReplayMode,
-    ReplayPrimitiveTraceStep,
+    ReplayPrimitiveTraceStep, evaluate_capture_owner_validity,
 };
 
 pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
@@ -28,6 +29,7 @@ pub const CHAOS_STREAM_GENERATOR_ID: &str = "CHAOS-346-PRIMITIVE-ALL";
 pub const ORACLE_346_CHAOS_NONFINITE_SINK_ID: &str = "ORACLE-346-CHAOS-NONFINITE-FINAL-SINK";
 pub const ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID: &str = "ORACLE-346-CHAOS-TIMEOUT-NO-PROGRESS";
 pub const ORACLE_346_CHAOS_PANIC_UNWIND_ID: &str = "ORACLE-346-CHAOS-PANIC-CRASH-UNWIND";
+pub const ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID: &str = "ORACLE-346-CHAOS-CAPTURE-RELEASE-TEARDOWN";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -37,7 +39,6 @@ const CHAOS_RNG_ALGORITHM: &str = "halcyon-chaos-lcg";
 const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
 const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &[
-    "capture_teardown_detector",
     "router_contradiction_detector",
     "authority_violation_detector",
     "replay_nondeterminism_detector",
@@ -106,6 +107,13 @@ struct TimeoutNoProgressDetection {
     failed_value: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct CaptureTeardownDetection {
+    command_index: usize,
+    capture_owner_class: String,
+    evaluation: InteractionOracleEvaluation,
+}
+
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
     let surface = ci_chaos_surface();
     let profile = ci_chaos_profile(&surface);
@@ -170,6 +178,20 @@ fn run_chaos_smoke_profile_with_commands(
         ) {
             return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
                 build_chaos_timeout_no_progress_failure_packet(
+                    &profile,
+                    &surface,
+                    &commands,
+                    &generated_primitive_commands,
+                    &driver,
+                    &progress_marker_history,
+                    detection,
+                ),
+            )));
+        }
+
+        if let Some(detection) = detect_capture_teardown_failure(&progress_marker_history) {
+            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                build_chaos_capture_teardown_failure_packet(
                     &profile,
                     &surface,
                     &commands,
@@ -648,6 +670,139 @@ fn build_chaos_panic_failure_packet(
     }
 }
 
+fn build_chaos_capture_teardown_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    progress_marker_history: &[InteractionProgressMarker],
+    detection: CaptureTeardownDetection,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let mut observed_fields = detection.evaluation.derived_values.clone();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "capture_survived_release_or_teardown".to_string(),
+    );
+    observed_fields.insert(
+        "capture_owner_class".to_string(),
+        detection.capture_owner_class.clone(),
+    );
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        detection.command_index.to_string(),
+    );
+    observed_fields.insert(
+        "executed_primitive_count_before_detection".to_string(),
+        driver.primitive_trace().len().to_string(),
+    );
+    if let Some(requirement) = detection.evaluation.failed_requirement.clone() {
+        observed_fields.insert("failed_requirement".to_string(), requirement);
+    }
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-capture-release-teardown".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!("{}-capture-{}", profile.profile_id, detection.command_index),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID.to_string(),
+        invariant_name: "Capture Release or Teardown Boundary".to_string(),
+        severity: InteractionFailureSeverity::P1,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_capture_teardown_failure_packet_records_progress_marker_leak"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(detection.command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(detection.command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: Some(InteractionTargetSnapshot {
+            target_id: detection.evaluation.failed_subject.clone(),
+            target_kind: "capture_owner".to_string(),
+            target_class: Some(detection.capture_owner_class.clone()),
+        }),
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "capture-released-or-cleaned-up".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::EventRouting,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "capture_teardown_detector".to_string(),
+            ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID.to_string(),
+            detection.evaluation.oracle_id,
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index: detection.command_index,
+            failure_detector: InteractionChaosFailureDetector::CaptureSurvivedReleaseOrTeardown,
+            hard_failure_class: InteractionChaosHardFailureClass::PointerCaptureLeak,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
 fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&'static str>() {
         (*message).to_string()
@@ -860,6 +1015,29 @@ fn no_progress_budget_exhausted(
     window
         .first()
         .is_some_and(|first| window.iter().all(|marker| marker == first))
+}
+
+fn detect_capture_teardown_failure(
+    progress_marker_history: &[InteractionProgressMarker],
+) -> Option<CaptureTeardownDetection> {
+    progress_marker_history.iter().find_map(|marker| {
+        let owner_id = marker.capture_owner_class.strip_prefix("leaked:")?;
+        let evaluation = evaluate_capture_owner_validity(CaptureOwnerSnapshot::new(
+            true,
+            Some(owner_id.to_string()),
+            true,
+            true,
+            true,
+            true,
+            false,
+            "interaction_chaos_progress_marker",
+        ));
+        (!evaluation.passed()).then(|| CaptureTeardownDetection {
+            command_index: marker.command_index,
+            capture_owner_class: marker.capture_owner_class.clone(),
+            evaluation,
+        })
+    })
 }
 
 fn chaos_progress_marker(
@@ -1431,6 +1609,7 @@ fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
         ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string(),
         ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID.to_string(),
         ORACLE_346_CHAOS_PANIC_UNWIND_ID.to_string(),
+        ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID.to_string(),
     ]
 }
 
@@ -1652,6 +1831,9 @@ mod tests {
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_PANIC_UNWIND_ID}"
         )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID}"
+        )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
         assert_eq!(
@@ -1871,6 +2053,97 @@ mod tests {
 
         assert_eq!(panic_payload_label(static_payload.as_ref()), "static panic");
         assert_eq!(panic_payload_label(string_payload.as_ref()), "owned panic");
+    }
+
+    #[test]
+    fn chaos_capture_teardown_detector_uses_progress_marker_history() {
+        let markers = vec![InteractionProgressMarker {
+            command_index: 3,
+            frame_index: 8,
+            layout_epoch: 2,
+            scene_epoch: 4,
+            dirty_state_hash: "stable".to_string(),
+            deferred_mutation_count: 0,
+            capture_owner_class: "leaked:header-separator-1".to_string(),
+            focus_owner_class: "none".to_string(),
+            routed_target_class: "header_separator".to_string(),
+        }];
+
+        let detection = detect_capture_teardown_failure(&markers)
+            .expect("leaked capture marker must be detected");
+
+        assert_eq!(detection.command_index, 3);
+        assert_eq!(
+            detection.capture_owner_class.as_str(),
+            "leaked:header-separator-1"
+        );
+        assert!(!detection.evaluation.passed());
+        assert_eq!(
+            detection.evaluation.failed_requirement.as_deref(),
+            Some("capture_owner_received_release_or_cancel")
+        );
+    }
+
+    #[test]
+    fn chaos_capture_teardown_failure_packet_records_progress_marker_leak() {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let generated_primitive_commands = replay_commands(&commands);
+        let driver = InteractionDriver::new();
+        let progress_markers = vec![InteractionProgressMarker {
+            command_index: 2,
+            frame_index: 6,
+            layout_epoch: 1,
+            scene_epoch: 3,
+            dirty_state_hash: "stable".to_string(),
+            deferred_mutation_count: 0,
+            capture_owner_class: "leaked:header-separator-1".to_string(),
+            focus_owner_class: "none".to_string(),
+            routed_target_class: "header_separator".to_string(),
+        }];
+        let detection = detect_capture_teardown_failure(&progress_markers)
+            .expect("leaked capture marker must be detected");
+
+        let packet = build_chaos_capture_teardown_failure_packet(
+            &profile,
+            &surface,
+            &commands,
+            &generated_primitive_commands,
+            &driver,
+            &progress_markers,
+            detection,
+        );
+
+        assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID);
+        assert_eq!(
+            packet.layer_classification,
+            InteractionFailureLayer::EventRouting
+        );
+        assert_eq!(packet.failing_primitive_step_index, Some(2));
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("failed_requirement")
+                .map(String::as_str),
+            Some("capture_owner_received_release_or_cancel")
+        );
+        assert_eq!(packet.progress_marker_history, progress_markers);
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::CaptureSurvivedReleaseOrTeardown
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::PointerCaptureLeak
+        );
+        assert_eq!(fields.failing_command_index, 2);
     }
 
     #[test]
