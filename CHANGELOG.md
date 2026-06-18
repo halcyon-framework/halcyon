@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.102.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos failure packets** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`) — added chaos-origin failure packet fields for surface state, stream policy, RNG identity, primitive stream range, detector/class, timeout budget, replay determinism status, snapshots, and unsupported domains, plus replay JSON support for non-finite rejected primitive command fields. Gates: `check_health` 0 errors; `interaction_fuzz` 66/66.
+
 ## [0.101.0-alpha] — 2026-06-18
 
 ### Added

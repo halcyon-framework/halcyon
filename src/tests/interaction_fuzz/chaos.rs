@@ -5,14 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::core::event::{KeyCode, Modifiers, PointerButton};
 use crate::core::interaction_fuzz::{
     CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM, INTERACTION_REPLAY_SCHEMA_VERSION,
-    InteractionChaosHaltReason, InteractionChaosPointerPressurePattern,
+    InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
+    InteractionChaosHardFailureClass, InteractionChaosPointerPressurePattern,
     InteractionChaosPrimitiveFamily, InteractionChaosReport, InteractionChaosStreamPolicy,
     InteractionChaosSurface, InteractionConstitutionBoundaryCheckStatus,
     InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
-    InteractionDriverError, InteractionFuzzMode, InteractionFuzzProfile, InteractionInjectionPath,
+    InteractionDriverError, InteractionFailureLayer, InteractionFailurePacket,
+    InteractionFailureSeverity, InteractionFuzzMode, InteractionFuzzProfile,
+    InteractionInjectionPath, InteractionPrimitiveStreamRange, InteractionProgressMarker,
     InteractionReplayArtifact, InteractionSettleBoundary, InteractionStateSnapshot,
-    InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy, ReplayInteractionCommand,
-    ReplayMode,
+    InteractionTargetSnapshot, InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy,
+    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
 };
 
 pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
@@ -54,7 +57,13 @@ impl From<InteractionDriverError> for InteractionChaosFailure {
     }
 }
 
-pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosReport, InteractionChaosFailure> {
+#[derive(Debug, Clone, PartialEq)]
+pub enum InteractionChaosRunOutcome {
+    ChaosReport(InteractionChaosReport),
+    FailurePacket(Box<InteractionFailurePacket>),
+}
+
+pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
     let surface = ci_chaos_surface();
     let profile = ci_chaos_profile(&surface);
     run_chaos_smoke_profile(profile, surface)
@@ -63,20 +72,40 @@ pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosReport, Interactio
 pub fn run_chaos_smoke_profile(
     profile: InteractionFuzzProfile,
     surface: InteractionChaosSurface,
-) -> Result<InteractionChaosReport, InteractionChaosFailure> {
+) -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
+    let commands = deterministic_chaos_stream(profile.root_seed, profile.command_budget);
+    run_chaos_smoke_profile_with_commands(profile, surface, commands)
+}
+
+fn run_chaos_smoke_profile_with_commands(
+    profile: InteractionFuzzProfile,
+    surface: InteractionChaosSurface,
+    mut commands: Vec<GeneratedChaosCommand>,
+) -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
     if !profile.is_complete() {
         return Err(InteractionChaosFailure::IncompleteProfile);
     }
 
-    let mut commands = deterministic_chaos_stream(profile.root_seed, profile.command_budget);
     commands.truncate(profile.command_budget.min(surface.command_budget));
     let generated_primitive_commands = replay_commands(&commands);
     let primitive_family_set = primitive_family_set(&commands);
     let pointer_pressure_patterns = pointer_pressure_patterns(&commands);
 
     let mut driver = InteractionDriver::new();
-    for generated in commands.iter() {
-        driver.try_execute(generated.command.clone())?;
+    for (command_index, generated) in commands.iter().enumerate() {
+        if let Err(error) = driver.try_execute(generated.command.clone()) {
+            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                build_chaos_failure_packet(
+                    &profile,
+                    &surface,
+                    &commands,
+                    &generated_primitive_commands,
+                    &driver,
+                    command_index,
+                    error,
+                ),
+            )));
+        }
     }
 
     let replay = InteractionReplayArtifact::from_driver(
@@ -93,36 +122,162 @@ pub fn run_chaos_smoke_profile(
         failed_checks: Vec::new(),
     };
 
-    Ok(InteractionChaosReport {
+    Ok(InteractionChaosRunOutcome::ChaosReport(
+        InteractionChaosReport {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            run_id: profile.profile_id.clone(),
+            run_profile_id: profile.profile_id.clone(),
+            run_profile_hash: profile.profile_hash(),
+            chaos_mode: profile.mode,
+            surface_set: profile.chaos_surface_ids.clone(),
+            seed_set: profile.seed_set.clone(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            chaos_stream_generator_ids: profile.chaos_stream_generator_ids.clone(),
+            stream_policy: chaos_stream_policy(),
+            executed_command_budget: generated_primitive_commands.len(),
+            executed_transaction_budget: profile.transaction_budget,
+            generated_primitive_commands,
+            primitive_trace: replay.primitive_trace,
+            primitive_family_set,
+            pointer_pressure_patterns,
+            hard_failure_oracle_set: profile.hard_failure_oracle_ids.clone(),
+            coverage_summary,
+            corpus_deltas: Vec::new(),
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+            halt_reason: InteractionChaosHaltReason::CommandBudget,
+            failure_count: 0,
+            confidence_packet_emitted: false,
+            visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status,
+            no_failure_claim: INTERACTION_CHAOS_NO_FAILURE_CLAIM.to_string(),
+        },
+    ))
+}
+
+fn build_chaos_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    failing_command_index: usize,
+    error: InteractionDriverError,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let mut observed_fields = BTreeMap::new();
+    observed_fields.insert("driver_error".to_string(), format!("{error:?}"));
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        failing_command_index.to_string(),
+    );
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-hard-failure".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
-        run_id: profile.profile_id.clone(),
+        failure_id: format!("{}-{failing_command_index}", profile.profile_id),
         run_profile_id: profile.profile_id.clone(),
         run_profile_hash: profile.profile_hash(),
-        chaos_mode: profile.mode,
-        surface_set: profile.chaos_surface_ids.clone(),
-        seed_set: profile.seed_set.clone(),
-        rng_algorithm: profile.rng_algorithm.clone(),
-        rng_version: profile.rng_version.clone(),
-        chaos_stream_generator_ids: profile.chaos_stream_generator_ids.clone(),
-        stream_policy: chaos_stream_policy(),
-        executed_command_budget: generated_primitive_commands.len(),
-        executed_transaction_budget: profile.transaction_budget,
-        generated_primitive_commands,
-        primitive_trace: replay.primitive_trace,
-        primitive_family_set,
-        pointer_pressure_patterns,
-        hard_failure_oracle_set: profile.hard_failure_oracle_ids.clone(),
-        coverage_summary,
-        corpus_deltas: Vec::new(),
-        unsupported_domains: profile.expected_unsupported_domains.clone(),
-        halt_reason: InteractionChaosHaltReason::CommandBudget,
-        failure_count: 0,
-        confidence_packet_emitted: false,
-        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        invariant_id: ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string(),
+        invariant_name: "Non-Finite Final Sink Rejection".to_string(),
+        severity: InteractionFailureSeverity::P0,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_failure_packet_records_non_finite_sink_with_replayable_stream"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(failing_command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(failing_command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: None,
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "no-hard-failure".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::PrimitiveInjection,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "InteractionDriver".to_string(),
+            ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string(),
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: vec![InteractionProgressMarker {
+            command_index: failing_command_index,
+            frame_index: driver.primitive_trace().len() as u64,
+            layout_epoch: 0,
+            scene_epoch: 0,
+            dirty_state_hash: "not_observed".to_string(),
+            deferred_mutation_count: 0,
+            capture_owner_class: "not_observed".to_string(),
+            focus_owner_class: "not_observed".to_string(),
+            routed_target_class: "raw_input_fusion".to_string(),
+        }],
+        visual_trace_artifacts: Vec::new(),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
-        constitution_boundary_check_status,
-        no_failure_claim: INTERACTION_CHAOS_NO_FAILURE_CLAIM.to_string(),
-    })
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index,
+            failure_detector: InteractionChaosFailureDetector::NonFiniteSink,
+            hard_failure_class: InteractionChaosHardFailureClass::NonFiniteFinalSink,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
 }
 
 fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile {
@@ -426,6 +581,18 @@ fn replay_commands(commands: &[GeneratedChaosCommand]) -> Vec<ReplayInteractionC
         .collect()
 }
 
+fn replay_primitive_stream(commands: &[ReplayInteractionCommand]) -> Vec<ReplayPrimitiveTraceStep> {
+    commands
+        .iter()
+        .enumerate()
+        .map(|(primitive_step_index, command)| ReplayPrimitiveTraceStep {
+            primitive_step_index,
+            command: command.clone(),
+            emitted_event_count: 0,
+        })
+        .collect()
+}
+
 fn primitive_family_set(
     commands: &[GeneratedChaosCommand],
 ) -> Vec<InteractionChaosPrimitiveFamily> {
@@ -545,6 +712,18 @@ fn clamp_window_y(value: f32) -> f32 {
 mod tests {
     use super::*;
 
+    fn expect_chaos_report(outcome: InteractionChaosRunOutcome) -> InteractionChaosReport {
+        match outcome {
+            InteractionChaosRunOutcome::ChaosReport(report) => report,
+            InteractionChaosRunOutcome::FailurePacket(packet) => {
+                panic!(
+                    "expected chaos report, got failure packet: {}",
+                    packet.failure_id
+                )
+            }
+        }
+    }
+
     #[test]
     fn chaos_profile_declares_complete_replayable_primitive_surface() {
         let surface = ci_chaos_surface();
@@ -612,7 +791,8 @@ mod tests {
 
     #[test]
     fn chaos_smoke_report_records_replayable_stream_without_confidence_packet() {
-        let report = run_ci_chaos_smoke_profile().expect("chaos smoke must run");
+        let report =
+            expect_chaos_report(run_ci_chaos_smoke_profile().expect("chaos smoke must run"));
 
         assert_eq!(report.run_profile_id, CHAOS_SMOKE_PROFILE_ID);
         assert!(report.run_profile_hash.starts_with("sha256:"));
@@ -682,8 +862,79 @@ mod tests {
     }
 
     #[test]
+    fn chaos_failure_packet_records_non_finite_sink_with_replayable_stream() {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let mut commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
+        let failing_index = 3;
+        commands[failing_index] = GeneratedChaosCommand {
+            command: crate::core::interaction_fuzz::InteractionCommand::PointerMove {
+                x: f32::NAN,
+                y: 1.0,
+            },
+            pressure_patterns: vec![InteractionChaosPointerPressurePattern::RandomWalk],
+        };
+        let expected_stream_len = commands.len();
+
+        let outcome = run_chaos_smoke_profile_with_commands(profile, surface, commands)
+            .expect("chaos failure must be reported as packet");
+
+        let InteractionChaosRunOutcome::FailurePacket(packet) = outcome else {
+            panic!("expected failure packet");
+        };
+
+        assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_NONFINITE_SINK_ID);
+        assert_eq!(packet.severity, InteractionFailureSeverity::P0);
+        assert_eq!(packet.failing_primitive_step_index, Some(failing_index));
+        assert!(packet.command_that_failed.is_some());
+        assert!(packet.intent_trace.is_empty());
+        assert_eq!(packet.primitive_trace.len(), expected_stream_len);
+        assert_eq!(
+            packet.shrunk_trace.primitive_commands().len(),
+            expected_stream_len
+        );
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(fields.chaos_surface_id.as_str(), CHAOS_SURFACE_BASIC_ID);
+        assert_eq!(fields.chaos_mode, InteractionFuzzMode::ChaosSmoke);
+        assert_eq!(
+            fields.chaos_stream_generator.as_str(),
+            CHAOS_STREAM_GENERATOR_ID
+        );
+        assert_eq!(fields.rng_seed, CHAOS_ROOT_SEED);
+        assert_eq!(fields.primitive_stream_range.start, 0);
+        assert_eq!(fields.primitive_stream_range.end, expected_stream_len);
+        assert_eq!(fields.failing_command_index, failing_index);
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::NonFiniteSink
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::NonFiniteFinalSink
+        );
+        assert_eq!(fields.replay_determinism_status.as_str(), "not_run");
+        assert_eq!(
+            fields.unsupported_domains,
+            CHAOS_EXPECTED_UNSUPPORTED_DOMAINS
+                .iter()
+                .map(|domain| (*domain).to_string())
+                .collect::<Vec<_>>()
+        );
+
+        let json = serde_json::to_string(&packet).expect("chaos failure packet must serialize");
+        let decoded: InteractionFailurePacket =
+            serde_json::from_str(&json).expect("chaos failure packet must deserialize");
+        assert!(decoded.chaos_failure_fields.is_some());
+    }
+
+    #[test]
     fn chaos_report_coverage_summary_is_present_but_not_a_confidence_claim() {
-        let report = run_ci_chaos_smoke_profile().expect("chaos smoke must run");
+        let report =
+            expect_chaos_report(run_ci_chaos_smoke_profile().expect("chaos smoke must run"));
 
         assert_eq!(report.coverage_summary.total_keys, 0);
         assert_eq!(

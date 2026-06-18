@@ -15,6 +15,93 @@ use crate::core::event::{
 use crate::core::input_fusion::InputFusion;
 use crate::core::math::Point;
 
+mod replay_f32 {
+    use std::fmt;
+
+    use serde::de::{Error, Unexpected, Visitor};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S>(value: &f32, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if value.is_finite() {
+            serializer.serialize_f32(*value)
+        } else if value.is_nan() {
+            serializer.serialize_str("NaN")
+        } else if value.is_sign_positive() {
+            serializer.serialize_str("Infinity")
+        } else {
+            serializer.serialize_str("-Infinity")
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<f32, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(ReplayF32Visitor)
+    }
+
+    struct ReplayF32Visitor;
+
+    impl Visitor<'_> for ReplayF32Visitor {
+        type Value = f32;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a finite f32 number or NaN/Infinity string token")
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            let narrowed = value as f32;
+            if value.is_finite() && narrowed.is_finite() {
+                Ok(narrowed)
+            } else {
+                Err(E::invalid_value(Unexpected::Float(value), &self))
+            }
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            let narrowed = value as f32;
+            if narrowed.is_finite() {
+                Ok(narrowed)
+            } else {
+                Err(E::invalid_value(Unexpected::Signed(value), &self))
+            }
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            let narrowed = value as f32;
+            if narrowed.is_finite() {
+                Ok(narrowed)
+            } else {
+                Err(E::invalid_value(Unexpected::Unsigned(value), &self))
+            }
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+        where
+            E: Error,
+        {
+            match value {
+                "NaN" => Ok(f32::NAN),
+                "Infinity" | "+Infinity" => Ok(f32::INFINITY),
+                "-Infinity" => Ok(f32::NEG_INFINITY),
+                _ => Err(E::invalid_value(Unexpected::Str(value), &self)),
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct InteractionDriverConfig {
     pub window_id: WindowId,
@@ -706,29 +793,43 @@ impl From<ReplayKeyCode> for KeyCode {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReplayInteractionCommand {
     PointerMove {
+        #[serde(with = "replay_f32")]
         x: f32,
+        #[serde(with = "replay_f32")]
         y: f32,
     },
     PointerDown {
+        #[serde(with = "replay_f32")]
         x: f32,
+        #[serde(with = "replay_f32")]
         y: f32,
         button: ReplayPointerButton,
     },
     PointerUp {
+        #[serde(with = "replay_f32")]
         x: f32,
+        #[serde(with = "replay_f32")]
         y: f32,
         button: ReplayPointerButton,
     },
     WheelPixels {
+        #[serde(with = "replay_f32")]
         x: f32,
+        #[serde(with = "replay_f32")]
         y: f32,
+        #[serde(with = "replay_f32")]
         delta_x: f32,
+        #[serde(with = "replay_f32")]
         delta_y: f32,
     },
     WheelLines {
+        #[serde(with = "replay_f32")]
         x: f32,
+        #[serde(with = "replay_f32")]
         y: f32,
+        #[serde(with = "replay_f32")]
         delta_x: f32,
+        #[serde(with = "replay_f32")]
         delta_y: f32,
     },
     KeyDown {
@@ -749,10 +850,13 @@ pub enum ReplayInteractionCommand {
     },
     Reconcile,
     SetWindowSize {
+        #[serde(with = "replay_f32")]
         width: f32,
+        #[serde(with = "replay_f32")]
         height: f32,
     },
     SetScaleFactor {
+        #[serde(with = "replay_f32")]
         scale_factor: f32,
     },
 }
@@ -1465,6 +1569,34 @@ pub enum InteractionChaosHaltReason {
     CorpusSaturation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionChaosFailureDetector {
+    PanicCrashOrUnwind,
+    TimeoutOrNoProgress,
+    NonFiniteSink,
+    CaptureSurvivedReleaseOrTeardown,
+    DirtyLayoutAtSettleBoundary,
+    EventRouterContradiction,
+    AuthorityViolation,
+    ReplayNondeterminism,
+    UnsupportedCommandOrDomainSkip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionChaosHardFailureClass {
+    PanicCrashOrUnwind,
+    TimeoutHangOrNoProgress,
+    NonFiniteFinalSink,
+    PointerCaptureLeak,
+    DirtyLayoutAtSettleBoundary,
+    EventRouterContradiction,
+    AuthorityViolation,
+    ReplayNondeterminism,
+    UnsupportedDomainSkip,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionChaosStreamPolicy {
     pub direct_injection_submode: Option<String>,
@@ -1537,6 +1669,33 @@ pub struct InteractionChaosReport {
     pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub no_failure_claim: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionPrimitiveStreamRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosFailureFields {
+    pub chaos_surface_id: String,
+    pub chaos_surface_state_id: String,
+    pub chaos_mode: InteractionFuzzMode,
+    pub chaos_stream_generator: String,
+    pub chaos_stream_policy: InteractionChaosStreamPolicy,
+    pub rng_algorithm: String,
+    pub rng_version: String,
+    pub rng_seed: u64,
+    pub primitive_stream_range: InteractionPrimitiveStreamRange,
+    pub failing_command_index: usize,
+    pub failure_detector: InteractionChaosFailureDetector,
+    pub hard_failure_class: InteractionChaosHardFailureClass,
+    pub timeout_budget: InteractionTimeoutPolicy,
+    pub replay_determinism_status: String,
+    pub initial_state_snapshot: InteractionStateSnapshot,
+    pub final_state_snapshot: InteractionStateSnapshot,
+    pub unsupported_domains: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2109,6 +2268,7 @@ pub struct InteractionFailurePacket {
     pub visual_trace_artifacts: Vec<InteractionVisualTraceArtifact>,
     pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
+    pub chaos_failure_fields: Option<InteractionChaosFailureFields>,
     pub related_specs: Vec<String>,
     pub promotion_target: Option<String>,
 }
@@ -4598,6 +4758,7 @@ mod tests {
             }],
             constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
             constitution_boundary_check_status: test_constitution_boundary_check_status(),
+            chaos_failure_fields: None,
             related_specs: vec!["SPEC-HAL-346".to_string()],
             promotion_target: Some("src/tests/interaction_fuzz".to_string()),
         };
@@ -4616,6 +4777,7 @@ mod tests {
         assert_eq!(decoded.progress_marker_history.len(), 1);
         assert_eq!(decoded.visual_trace_artifacts.len(), 1);
         assert!(decoded.constitution_boundary_check_status.passed);
+        assert!(decoded.chaos_failure_fields.is_none());
         assert_eq!(
             decoded.shrunk_trace.primitive_commands().len(),
             decoded.primitive_trace.len()
