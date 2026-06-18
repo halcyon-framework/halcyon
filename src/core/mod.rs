@@ -20,6 +20,7 @@ pub mod icon_palette;
 pub mod icons;
 pub mod input_fusion;
 pub mod input_projection;
+pub mod interaction_fuzz;
 pub mod layout;
 pub mod layout_transition;
 pub mod lifecycle;

@@ -46,6 +46,7 @@ pub mod cell_painter;
 mod column_config_overlay;
 mod core;
 mod footer;
+pub mod interaction_fixture;
 mod list_view;
 mod row_host;
 
@@ -55,5 +56,12 @@ pub use cell_host::{CellHost, CellKey, CellWidgetState};
 pub use cell_painter::{CellPainter, DefaultCellPainter};
 pub use core::{ListViewCore, ResizeState, RowId};
 pub use footer::ListViewFooter;
+pub use interaction_fixture::{
+    LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH, LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH,
+    LIST_VIEW_RESIZE_COL_INDEX_WIDTH, LIST_VIEW_RESIZE_COL_NAME_WIDTH,
+    LIST_VIEW_RESIZE_COL_STATUS_WIDTH, LIST_VIEW_RESIZE_FOOTER_HEIGHT, LIST_VIEW_RESIZE_ROW_COUNT,
+    LIST_VIEW_RESIZE_WINDOW_HEIGHT, LIST_VIEW_RESIZE_WINDOW_WIDTH, ListViewResizeFixture,
+    ListViewResizeFixtureColumns, ListViewResizeFixtureSource,
+};
 pub use list_view::ListView;
 pub use row_host::{DirtyFlags, DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};

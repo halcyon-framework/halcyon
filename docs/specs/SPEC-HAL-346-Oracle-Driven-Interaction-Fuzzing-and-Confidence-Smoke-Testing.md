@@ -39,6 +39,12 @@ transactions, drives them through Halcyon's real internal input path,
 observes semantic state through explicit probes, and verifies declared
 invariants after every transaction.
 
+Generated interactions MUST model the path to an intended action, not
+only the final coordinate or final widget command. Incidental hover,
+focus, hit-test, scroll, overlay, and layout transitions that occur
+while moving toward an intended action are part of the interaction under
+test.
+
 Its purpose is twofold:
 
 1. Find interaction bugs that example tests and manual testing miss.
@@ -72,6 +78,11 @@ Manual testing finds these problems inconsistently. A developer may
 notice a defect once, fail to record a reproduction, and lose it for
 days. Example tests prove named cases, but they do not explore the
 interaction state space.
+
+Many failures occur before the intended action, while the pointer or
+keyboard focus is merely traveling through the interface. Crossing a
+separator, hover zone, overlay boundary, stale rect, scrollbar, row, or
+focusable child is therefore not noise. It is required signal.
 
 This SPEC creates a deterministic system that can:
 
@@ -157,6 +168,16 @@ All assertions must be named, declared, and tied to a contract,
 invariant, or metamorphic property.
 
 An implicit "looks wrong" judgment is not an oracle.
+
+### CP-346-9: Incidental Interaction Is Real Input
+
+The fuzzer MUST NOT collapse a user-like interaction into only its final
+coordinate, final focus target, or final semantic command.
+
+Intermediate movement, hover, focus traversal, scroll, capture,
+hit-test, layout, and overlay transitions are runtime behavior and MUST
+be routed, probed, oracle-checked, and recorded unless the trace
+explicitly declares a primitive replay or injection-boundary test mode.
 
 ---
 
@@ -333,7 +354,25 @@ The fuzzer MUST NOT:
 
 The command model MUST be explicit and replayable.
 
-Required command families:
+The command model has two layers:
+
+1. intent commands
+2. primitive commands
+
+Intent commands describe user-level navigation and action. Primitive
+commands describe the exact injected input stream.
+
+Generators MUST emit intent commands by default. The runner MUST
+expand intent commands into primitive commands before injection. Replay
+artifacts MUST record both layers when an intent command was used.
+
+Primitive-only traces are valid for exact replay, shrinker output, and
+tests that explicitly target the injection boundary. Primitive-only
+generation MUST NOT be the default for user-like interaction fuzzing.
+
+### 10.1 Primitive Commands
+
+Required primitive command families:
 
 ```text
 PointerMove { x, y, device, modifiers }
@@ -352,6 +391,108 @@ SetScaleFactor { scale_factor }
 Coordinates are logical window coordinates unless explicitly marked
 otherwise.
 
+### 10.2 Intent Commands
+
+Required intent command families:
+
+```text
+MovePointerTo { target, path_policy, settle_policy }
+MovePointerBy { dx, dy, path_policy, settle_policy }
+HoverTarget { target, path_policy, hover_frames }
+ClickTarget { target, button, path_policy }
+DoubleClickTarget { target, button, path_policy }
+DragTarget { from, to, button, path_policy, drag_policy }
+DragBy { from, dx, dy, button, path_policy, drag_policy }
+WheelAtTarget { target, delta_x, delta_y, source, path_policy }
+FocusNext { count }
+FocusPrevious { count }
+FocusTarget { target, navigation_policy }
+ArrowNavigate { direction, count, modifiers }
+PageNavigate { direction, count, modifiers }
+HomeEndNavigate { edge, modifiers }
+ActivateFocused
+TypeTextIntent { text, text_policy }
+KeyChord { keys, modifiers }
+```
+
+Intent targets MUST be semantic targets or probe-derived targets, not
+unversioned raw coordinates.
+
+Examples:
+
+```text
+ColumnSeparator { widget_id, left_column_id, right_column_id }
+RowCell { widget_id, row_id, column_id }
+ScrollbarThumb { widget_id, axis }
+OverlayDismissRegion { overlay_id }
+FocusableWidget { widget_id }
+Point { x, y, coordinate_space }
+```
+
+If an intent target resolves to coordinates, the resolved coordinate,
+source probe, probe epoch, and target identity MUST be recorded in the
+trace.
+
+### 10.3 Pointer Path Policies
+
+Pointer movement MUST use an explicit path policy.
+
+Required pointer path policies:
+
+```text
+Instant
+Linear { steps }
+Jittered { steps, amplitude, seed }
+EdgeAware { approach, steps }
+OvershootCorrect { overshoot, correction_steps }
+HoverPause { steps, hover_frames }
+```
+
+`Instant` is allowed for exact replay, shrinker minimization, and tests
+that explicitly target direct coordinate placement. It MUST NOT be the
+default policy for generated user-like interaction.
+
+All non-instant path policies MUST expand into one or more
+`PointerMove` primitive commands and declared frame or reconcile
+boundaries.
+
+### 10.4 Keyboard Navigation Policies
+
+Keyboard navigation MUST be modeled as traversal, not only as final
+focus placement.
+
+Required keyboard navigation policies:
+
+```text
+TabOrder
+ReverseTabOrder
+ArrowGrid
+ArrowTree
+PageStep
+HomeEnd
+Activation
+TextEntry
+```
+
+Keyboard intent expansion MUST record every `KeyDown`, `KeyUp`,
+`TextInput`, frame boundary, focus transition, and authority mode
+observed during traversal.
+
+### 10.5 Intent Expansion Recording
+
+Every expanded intent command MUST record:
+
+```text
+intent_index
+intent_command
+resolved_targets
+path_policy
+primitive_command_range
+probe_epoch_before
+probe_epoch_after
+coverage_keys_added
+```
+
 All commands MUST carry deterministic time. Time may be represented as:
 
 * absolute monotonic test ticks
@@ -359,6 +500,11 @@ All commands MUST carry deterministic time. Time may be represented as:
 * implicit step index with deterministic conversion
 
 Wall-clock time is forbidden in replay artifacts.
+
+No generated primitive command may be hidden from the trace. If the
+runner moves a pointer, presses a key, emits text, waits a frame,
+scrolls, reconciles, or changes window state, that primitive command
+MUST appear in the replay artifact.
 
 ---
 
@@ -376,6 +522,13 @@ Examples:
 * drag update plus reconcile
 * wheel input plus scroll update
 * key input plus layout reveal
+* one expanded movement path step plus hover reconciliation
+* one keyboard traversal step plus focus reconciliation
+
+Intent expansion MUST NOT hide intermediate transactions. Each pointer
+movement step, keyboard traversal step, hover pause, scroll step, and
+frame boundary is a transaction unless the trace explicitly declares an
+atomic primitive group and records why grouping is valid.
 
 After each transaction, the runner MUST:
 
@@ -439,11 +592,16 @@ The runtime probe set MUST include:
 RuntimeProbe:
   frame_number
   layout_epoch
+  intent_index
+  primitive_step_index
+  active_intent_command
+  active_path_policy
   pending_layout_dirty_count
   focused_widget
   keyboard_authority_mode
   pointer_capture_owner
   hover_target
+  incidental_target
   active_overlay_stack
   active_modal_root
   scene_node_count
@@ -463,6 +621,7 @@ GeometryProbe:
 InputProbe:
   active_pointer_buttons
   pointer_position
+  pointer_path_progress
   drag_state
   pending_coalesced_pointer_move
   pending_coalesced_scroll
@@ -644,6 +803,22 @@ driver must record the path used.
 
 If the path differs from the default path, the confidence packet must
 state that reduced path.
+
+### ORACLE-346-U11: Incidental Navigation Integrity
+
+While an intent command is moving toward its target, every intermediate
+hover target, hit-test target, focus target, overlay boundary, scroll
+target, and capture owner must satisfy the same universal validity
+oracles as the final target.
+
+An incidental target may change runtime state only through the normal
+input path. The runner MUST NOT suppress hover, enter, leave, focus,
+capture, scroll, layout, or overlay side effects merely because they are
+not the intended final action.
+
+If a failure occurs during incidental navigation, the failure packet
+MUST identify the active intent command, primitive command index,
+path policy, incidental target, and intended final target.
 
 ---
 
@@ -852,22 +1027,41 @@ state must not reference destroyed overlay widgets.
 Generators must produce structurally valid transactions for a declared
 domain.
 
+Generators MUST produce intent traces by default. The runner expands
+those intent traces into primitive traces before injection.
+
 Generator classes:
 
 ```text
 PointerGenerator
+PointerPathGenerator
 WheelGenerator
 KeyboardGenerator
+KeyboardNavigationGenerator
 TextGenerator
 ResizeGenerator
 ScrollGenerator
 SelectionGenerator
 FocusGenerator
 OverlayGenerator
+IncidentalInteractionGenerator
 FixtureMutationGenerator
 ```
 
 Generators MUST be coverage-aware.
+
+Pointer path generators MUST vary route shape, approach side, velocity
+class, hover pause, overshoot, and correction behavior while preserving
+deterministic replay.
+
+Keyboard navigation generators MUST vary traversal policy, modifier
+state, authority mode, focus scope, and activation timing while
+preserving deterministic replay.
+
+Incidental interaction generators MUST deliberately route through
+non-final targets such as separators, cells, overlay edges, scrollbars,
+clipped regions, empty space, stale-prone geometry, and focusable
+children before performing or abandoning the intended action.
 
 Generators MUST respect widget affordances:
 
@@ -908,7 +1102,11 @@ focused_widget_class
 capture_owner_class
 keyboard_authority_mode
 hover_target_class
+incidental_target_class
+intent_command_class
 input_command_class
+pointer_path_policy
+keyboard_navigation_policy
 event_phase_path
 dirty_state_transition
 layout_epoch_transition
@@ -1052,8 +1250,17 @@ failure_packet:
   replay_command
   injection_path
   settle_boundary
+  failing_intent_index
   failing_transaction_index
+  failing_primitive_step_index
+  active_intent_command
   command_that_failed
+  intended_target
+  resolved_target
+  incidental_target
+  path_policy
+  intent_trace
+  primitive_trace
   shrunk_trace
   unshrunk_trace_reference
   pre_state
@@ -1078,10 +1285,15 @@ The shrinker must reduce a failing trace while preserving the failure.
 
 Shrink dimensions:
 
+* remove intent commands
 * remove transactions
 * remove commands inside transaction groups
+* reduce intent command parameters
+* reduce pointer path policy complexity
+* reduce pointer path step count
 * reduce pointer deltas
 * reduce scroll deltas
+* reduce keyboard navigation count
 * reduce key modifier combinations
 * reduce fixture size
 * reduce row count
@@ -1092,6 +1304,10 @@ Shrink dimensions:
 The shrinker MUST NOT produce an invalid trace.
 
 The shrinker MUST NOT bypass the original injection path.
+
+The shrinker MUST NOT replace a user-like path with `Instant` unless
+the minimized artifact records the layer reduction and preserves a
+primitive trace that reproduces the same failure.
 
 The shrinker MUST record if the minimized failure differs in layer
 classification from the original failure.
@@ -1105,8 +1321,12 @@ re-randomize.
 
 Replay must support:
 
+* exact intent replay
+* exact primitive replay
 * exact trace replay
 * shrunk trace replay
+* primitive-only replay of an expanded intent trace
+* intent expansion diff against stored primitive trace
 * replay with oracle-only mode
 * replay with probe dump
 * replay with frame snapshots, if rendering is available
@@ -1250,6 +1470,30 @@ Scrolls horizontally or vertically, then runs separator resize.
 
 Exercises focus movement and row navigation without pointer interaction.
 
+### GEN-346-PTH1: Incidental Pointer Path To Resize
+
+Moves the pointer from outside the ListView to a target separator using
+non-instant path policies before resize.
+
+The path MUST cross at least one non-final hit-test class where possible,
+such as a row cell, header cell, empty body area, scrollbar zone, or
+adjacent separator.
+
+### GEN-346-PTH2: Overshoot Then Correct To Separator
+
+Moves past the intended separator, pauses or frames once, then corrects
+back to the separator before drag.
+
+### GEN-346-PTH3: Hover Pause Before Action
+
+Moves to a hover-sensitive target, waits declared frames, then continues
+to the final intended target.
+
+### GEN-346-KBD1: Traversal Before Activation
+
+Moves focus through one or more intermediate targets before activating
+or typing into the final target.
+
 ---
 
 ## 33. Report Classification
@@ -1257,6 +1501,9 @@ Exercises focus movement and row navigation without pointer interaction.
 Failures must be classified into one primary layer:
 
 ```text
+intent_expansion
+navigation_path
+incidental_interaction
 input_fusion
 event_routing
 capture
@@ -1574,17 +1821,28 @@ Shrinking must preserve the failing oracle.
 Failure packets must contain or reference exact fixture state sufficient
 for replay.
 
-### INV-346-8: No Silent Out-of-Scope
+### INV-346-8: Intent Expansion Recording
+
+Every generated intent command must record its expanded primitive
+command range.
+
+### INV-346-9: Incidental Effects Are Observable
+
+Intermediate hover, focus, hit-test, scroll, capture, overlay, and
+layout effects caused while moving toward an intended action must be
+observable through probes and checked by declared oracles.
+
+### INV-346-10: No Silent Out-of-Scope
 
 Disabled generators, skipped oracles, and unsupported domains must be
 listed in the confidence packet.
 
-### INV-346-9: Promotion Path
+### INV-346-11: Promotion Path
 
 Every confirmed runtime bug found by fuzzing must be promotable to a
 normal regression test.
 
-### INV-346-10: Authority Respect
+### INV-346-12: Authority Respect
 
 The fuzzer may observe deep state but may not write around the runtime
 authority model.
@@ -1600,24 +1858,33 @@ This SPEC is complete when:
    and reconcile commands.
 3. The default driver path enters through `RawInputEvent` and
    `InputFusion`.
-4. A deterministic fixture registry exists.
-5. ListView fixture LV1 exists.
-6. ListView fixture LV2 exists with horizontal scroll.
-7. ListView resize generator RSZ1 exists.
-8. ListView resize generator RSZ2 exists.
-9. Universal finite sink geometry oracle exists.
-10. Capture owner validity oracle exists.
-11. Layout settled oracle exists.
-12. ListView column probe exposes resolved widths and separator
+4. Intent commands exist above primitive commands.
+5. Intent commands expand into recorded primitive command ranges.
+6. Non-instant pointer path policies exist and replay deterministically.
+7. Keyboard navigation intents exist and replay deterministically.
+8. Incidental navigation effects are probed and oracle-checked.
+9. A deterministic fixture registry exists.
+10. ListView fixture LV1 exists.
+11. ListView fixture LV2 exists with horizontal scroll.
+12. ListView resize generator RSZ1 exists.
+13. ListView resize generator RSZ2 exists.
+14. Pointer path generator PTH1 exists.
+15. Keyboard traversal generator KBD1 exists.
+16. Universal finite sink geometry oracle exists.
+17. Capture owner validity oracle exists.
+18. Layout settled oracle exists.
+19. Incidental navigation integrity oracle exists.
+20. ListView column probe exposes resolved widths and separator
     positions.
-13. Resize direction monotonicity oracle exists.
-14. Scroll-aware separator hit-test oracle exists.
-15. First-drag/subsequent-drag consistency oracle exists.
-16. Failure packet schema exists.
-17. Confidence packet schema exists.
-18. Shrunk trace replay exists.
-19. CI smoke profile exists.
-20. A passing CI smoke run emits a bounded confidence packet.
+21. Resize direction monotonicity oracle exists.
+22. Scroll-aware separator hit-test oracle exists.
+23. First-drag/subsequent-drag consistency oracle exists.
+24. Failure packet schema records intent trace and primitive trace.
+25. Confidence packet schema records exercised path policies and
+    incidental target classes.
+26. Shrunk trace replay exists.
+27. CI smoke profile exists.
+28. A passing CI smoke run emits a bounded confidence packet.
 
 ---
 
@@ -1634,38 +1901,56 @@ This SPEC is complete when:
 * Add deterministic command driver.
 * Drive through `RawInputEvent` and `InputFusion`.
 * Support pointer lifecycle and frame/reconcile boundaries.
+* Record primitive command traces.
 
-### Phase 346.3: Probe Registry
+### Phase 346.3: Intent Expansion
+
+* Add intent command model.
+* Expand pointer, keyboard, wheel, click, drag, and text intents into
+  primitive command ranges.
+* Add deterministic pointer path policies.
+* Add deterministic keyboard navigation policies.
+* Record intent-to-primitive expansion metadata.
+
+### Phase 346.4: Probe Registry
 
 * Add runtime probes.
 * Add ListView probe.
+* Add active intent, primitive step, path policy, and incidental target
+  probes.
 * Add TreeView probe only after ListView probe is stable.
 
-### Phase 346.4: Oracle Registry
+### Phase 346.5: Oracle Registry
 
 * Add universal oracles.
 * Add ListView resize oracles.
 * Add scroll and virtualization oracles.
+* Add incidental navigation integrity oracle.
 
-### Phase 346.5: Generator Registry
+### Phase 346.6: Generator Registry
 
 * Add resize generators.
 * Add scroll + resize generator.
 * Add keyboard/focus smoke generator.
+* Add pointer path generators.
+* Add keyboard navigation generators.
+* Add incidental interaction generators.
 
-### Phase 346.6: Shrink and Replay
+### Phase 346.7: Shrink and Replay
 
 * Add trace shrinker.
 * Add replay artifact.
 * Add failure packet output.
+* Support exact intent replay and exact primitive replay.
+* Preserve primitive replay when shrinker reduces intent/path layers.
 
-### Phase 346.7: CI Smoke
+### Phase 346.8: CI Smoke
 
 * Add bounded CI smoke profile.
 * Emit confidence packet on pass.
 * Fail on invariant violation.
 
-### Phase 346.8: Regression Promotion
+### Phase 346.9: Regression Promotion
 
 * Add workflow to convert minimized failures into normal tests.
 * Enforce SPEC-HAL-129 no-stub policy.
@@ -1735,4 +2020,3 @@ artifacts exist.
 Finding bugs is insufficient.
 
 Passing smoke with a bounded confidence packet is required.
-

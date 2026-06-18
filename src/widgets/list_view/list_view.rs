@@ -447,6 +447,20 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow().row_count()
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_column_width(&self, column_id: ColumnId) -> Option<f32> {
+        self.get_column_width(column_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_column_preferred_width(&self, column_id: ColumnId) -> Option<f32> {
+        self.core
+            .borrow()
+            .column_model()
+            .get(column_id)
+            .map(|column| column.preferred_width)
+    }
+
     // =========================================================================
     // Keyboard Handling
     // =========================================================================
