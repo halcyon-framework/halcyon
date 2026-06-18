@@ -179,6 +179,38 @@ hit-test, layout, and overlay transitions are runtime behavior and MUST
 be routed, probed, oracle-checked, and recorded unless the trace
 explicitly declares a primitive replay or injection-boundary test mode.
 
+### CP-346-10: Constitution First
+
+The fuzzer is verification infrastructure, not an alternate runtime.
+
+It MUST preserve SPEC-HAL-002 authority boundaries. No generator,
+probe, oracle, shrinker, or reporter may take ownership of widget,
+layout, render, timing, identity, scroll, focus, or capture authority.
+
+The fuzzer may request behavior only through declared input
+transactions or authorized fixture setup. It may observe through probes.
+It may not repair, recompute, normalize, or backfill runtime state.
+
+### CP-346-11: No Fixture Shortcut After Start
+
+Authorized fixture setup ends before the first interaction transaction.
+After the first transaction begins, the fixture may change only through
+the same runtime paths available to the interaction being tested.
+
+Resetting a fixture is a new run, not a transaction inside the current
+trace.
+
+### CP-346-12: Target Resolution Is Observation, Not Mutation
+
+Resolving an intent target may read declared probes and current runtime
+geometry. It MUST NOT force layout, mutate caches, rebuild widgets,
+scroll containers, or synthesize missing geometry.
+
+If a target cannot be resolved from an already-settled runtime state,
+the intent expansion must fail with a skipped-generator reason or a
+fixture/setup failure. It must not self-heal the runtime to obtain a
+coordinate.
+
 ---
 
 ## 5. Non-Goals
@@ -344,9 +376,41 @@ The fuzzer MUST NOT:
 * call widget event handlers directly
 * mutate widget fields directly
 * mutate column widths directly when testing resize
+* downcast widgets for write access after fixture setup
+* use probe code to repair or normalize runtime state
+* force layout, hit-test rebuild, or geometry recomputation from target
+  resolution
 * bypass `InputFusion` in default interaction mode
 * bypass `EventRouter`
 * synthesize "already committed" widget semantic events as input
+
+### 9.4 Constitutional Boundary
+
+The permitted ownership model is:
+
+```text
+Generator owns intent selection.
+Intent expander owns primitive command emission.
+InputFusion owns raw-to-fused input semantics.
+EventRouter owns routing, capture, hover, focus, and event phases.
+Widgets/substrates own their interaction state.
+Layout owns resolved geometry.
+Probes own read-only snapshots.
+Oracles own pass/fail judgment.
+Reporter owns artifacts.
+```
+
+No layer may write across this boundary to make a test pass or to make a
+target resolvable.
+
+The runner may advance normal runtime phases, but it must do so through
+the same frame/reconcile machinery used by the application. It must not
+call private layout or widget mutation helpers as a substitute for an
+input transaction.
+
+Any test mode that intentionally narrows the boundary, such as
+router-only mode, must label the omitted layers in the report and must
+not produce a full interaction-confidence claim.
 
 ---
 
@@ -621,11 +685,27 @@ Probe rules:
 * no layout resolution
 * no self-healing
 * no recomputation of authoritative geometry
+* no cache priming
+* no fallback coordinate synthesis
 * no hidden tolerance rules
 
 Probe data must be serializable.
 
 Probe data must be suitable for failure packets.
+
+Every probe snapshot MUST record its authority provenance:
+
+```text
+source_layer
+source_owner
+layout_epoch
+frame_number
+settle_boundary
+snapshot_reason
+```
+
+Probe consumers MUST treat missing probe fields as unavailable data, not
+permission to recompute or infer authoritative state from another layer.
 
 ---
 
@@ -758,6 +838,18 @@ TreeViewProbe:
 
 Universal oracles run after every transaction unless explicitly
 disabled by fixture scope.
+
+Oracles are read-only judges. They MUST NOT:
+
+* mutate runtime state
+* request layout or scene rebuilds
+* normalize captured values before checking
+* invent missing probe data
+* reinterpret ownership boundaries to make a trace pass
+
+An oracle may compute derived comparison values only from its declared
+inputs, the active contract, and recorded trace metadata. Derived values
+must be serialized into failure packets when they affect pass/fail.
 
 ### ORACLE-346-U1: Finite Sink Geometry
 
@@ -1852,6 +1944,19 @@ Core fuzzing and smoke testing must be in-process and local.
 
 The subsystem must not claim global correctness.
 
+### FORBID-346-11: Authority Laundering
+
+The fuzzer must not move behavior across ownership boundaries to make a
+trace pass. A generator, probe, oracle, shrinker, or reporter may not
+perform work owned by `InputFusion`, `EventRouter`, widgets, layout,
+rendering, scroll, focus, capture, or identity systems.
+
+### FORBID-346-12: Post-Setup Harness Mutation
+
+After the first transaction begins, fixture data and widget state must
+not be mutated through harness handles. Any required mutation must be
+represented as an input transaction or as a new fixture run.
+
 ---
 
 ## 46. Invariants
@@ -1926,6 +2031,13 @@ normal regression test.
 The fuzzer may observe deep state but may not write around the runtime
 authority model.
 
+### INV-346-15: Constitution Boundary Preservation
+
+Every generated transaction, probe snapshot, oracle evaluation, shrink
+step, replay, and report must preserve SPEC-HAL-002 ownership and phase
+boundaries. Any boundary narrowing must be declared as a reduced test
+mode and cannot produce a full confidence claim.
+
 ---
 
 ## 47. Acceptance Criteria
@@ -1968,7 +2080,9 @@ This SPEC is complete when:
     incidental target classes.
 28. Shrunk trace replay exists.
 29. CI smoke profile exists.
-30. A passing CI smoke run emits a bounded confidence packet.
+30. Constitution boundary checks exist for generator, probe, oracle,
+    shrinker, replay, and reporter responsibilities.
+31. A passing CI smoke run emits a bounded confidence packet.
 
 ---
 
@@ -1978,6 +2092,8 @@ This SPEC is complete when:
 
 * Add this SPEC.
 * Identify first fixture and oracle set.
+* Define Constitution boundary responsibilities for generators, probes,
+  oracles, shrinker, replay, and reporter.
 * No runtime changes required.
 
 ### Phase 346.2: In-Process Driver
@@ -2008,11 +2124,13 @@ This SPEC is complete when:
   probes.
 * Add path exposure probes for coalesced samples, routed samples,
   threshold crossings, crossed targets, and capture transitions.
+* Add authority provenance to every probe snapshot.
 * Add TreeView probe only after ListView probe is stable.
 
 ### Phase 346.5: Oracle Registry
 
 * Add universal oracles.
+* Add oracle read-only enforcement and serialized derived-value records.
 * Add ListView resize oracles.
 * Add scroll and virtualization oracles.
 * Add incidental navigation integrity oracle.
@@ -2030,6 +2148,7 @@ This SPEC is complete when:
 ### Phase 346.7: Shrink and Replay
 
 * Add trace shrinker.
+* Preserve injection boundary and authority mode during shrink.
 * Add replay artifact.
 * Add failure packet output.
 * Support exact intent replay and exact primitive replay.
