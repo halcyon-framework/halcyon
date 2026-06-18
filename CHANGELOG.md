@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.133.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 negative validation completeness gate** (`src/tests/interaction_fuzz/runner.rs`) — runner negative-validation gating now rejects truncated reports that omit any required validation class, preventing an all-passing partial report from authorizing a run. Gates: `grip:check_health` 0 errors; focused missing negative-validation class gate test 1/1.
+
 ## [0.132.0-alpha] — 2026-06-18
 
 ### Added

@@ -703,6 +703,20 @@ fn ensure_negative_validation_gate(
         });
     }
 
+    for required_class in required_negative_validation_classes() {
+        if !report
+            .cases
+            .iter()
+            .any(|case| case.validation_class == *required_class)
+        {
+            return Err(InteractionRunnerError::NegativeValidationFailed {
+                validator_id: "negative_validation_report".to_string(),
+                validation_class: "missing_required_negative_validation_class".to_string(),
+                observed_failure_class: (*required_class).to_string(),
+            });
+        }
+    }
+
     if !report.passed {
         return Err(InteractionRunnerError::NegativeValidationFailed {
             validator_id: "negative_validation_report".to_string(),
@@ -1453,6 +1467,31 @@ mod tests {
         assert!(matches!(
             rejected,
             Err(InteractionRunnerError::NegativeValidationProfileMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn runner_run_rejects_missing_negative_validation_class() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let mut report =
+            InteractionFuzzRunner::validate_negative(&profile).expect("validation must run");
+        let missing_class = report.cases.remove(0).validation_class;
+
+        let rejected = InteractionFuzzRunner::run_with_negative_validation_report(
+            profile,
+            Some(surface),
+            &report,
+        );
+
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::NegativeValidationFailed {
+                validator_id,
+                validation_class,
+                observed_failure_class,
+            }) if validator_id == "negative_validation_report"
+                && validation_class == "missing_required_negative_validation_class"
+                && observed_failure_class == missing_class
         ));
     }
 
