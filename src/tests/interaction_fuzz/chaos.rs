@@ -214,11 +214,13 @@ fn run_chaos_smoke_profile_with_commands(
 
     commands.truncate(profile.command_budget.min(surface.command_budget));
     let generated_primitive_commands = replay_commands(&commands);
-    let primitive_family_set = primitive_family_set(&commands);
-    let pointer_pressure_patterns = pointer_pressure_patterns(&commands);
 
     let mut driver = InteractionDriver::new();
     let mut progress_marker_history = Vec::new();
+    let mut executed_command_count = 0;
+    let mut halt_reason = InteractionChaosHaltReason::CommandBudget;
+    let mut seen_pressure_keys = BTreeSet::new();
+    let mut no_new_coverage_count = 0;
     for (command_index, generated) in commands.iter().enumerate() {
         progress_marker_history.push(chaos_progress_marker(command_index, &driver));
         if let Some(detection) =
@@ -346,7 +348,30 @@ fn run_chaos_smoke_profile_with_commands(
                 )));
             }
         }
+
+        executed_command_count = command_index + 1;
+        let new_pressure_key_count =
+            record_chaos_command_pressure_keys(&mut seen_pressure_keys, generated);
+        if chaos_pressure_frontier_saturated(&seen_pressure_keys) {
+            if new_pressure_key_count == 0 {
+                no_new_coverage_count += 1;
+            } else {
+                no_new_coverage_count = 0;
+            }
+
+            if no_new_coverage_count >= profile.coverage_window {
+                halt_reason = InteractionChaosHaltReason::NoNewCoverageWindow;
+                break;
+            }
+        } else {
+            no_new_coverage_count = 0;
+        }
     }
+
+    let executed_commands = &commands[..executed_command_count];
+    let executed_generated_primitive_commands = replay_commands(executed_commands);
+    let primitive_family_set = primitive_family_set(executed_commands);
+    let pointer_pressure_patterns = pointer_pressure_patterns(executed_commands);
 
     let replay = InteractionReplayArtifact::from_driver(
         ReplayMode::ExactPrimitive,
@@ -360,8 +385,8 @@ fn run_chaos_smoke_profile_with_commands(
             build_chaos_replay_nondeterminism_failure_packet(
                 &profile,
                 &surface,
-                &commands,
-                &generated_primitive_commands,
+                executed_commands,
+                &executed_generated_primitive_commands,
                 &progress_marker_history,
                 &replay,
                 detection,
@@ -395,9 +420,9 @@ fn run_chaos_smoke_profile_with_commands(
             rng_version: profile.rng_version.clone(),
             chaos_stream_generator_ids: profile.chaos_stream_generator_ids.clone(),
             stream_policy: chaos_stream_policy(),
-            executed_command_budget: generated_primitive_commands.len(),
+            executed_command_budget: executed_generated_primitive_commands.len(),
             executed_transaction_budget: profile.transaction_budget,
-            generated_primitive_commands,
+            generated_primitive_commands: executed_generated_primitive_commands,
             primitive_trace: replay.primitive_trace,
             primitive_family_set,
             pointer_pressure_patterns,
@@ -405,7 +430,7 @@ fn run_chaos_smoke_profile_with_commands(
             coverage_summary,
             corpus_deltas,
             unsupported_domains: profile.expected_unsupported_domains.clone(),
-            halt_reason: InteractionChaosHaltReason::CommandBudget,
+            halt_reason,
             failure_count: 0,
             confidence_packet_emitted: false,
             visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
@@ -2259,6 +2284,55 @@ fn chaos_pressure_coverage_keys(
     keys.into_iter().collect()
 }
 
+fn record_chaos_command_pressure_keys(
+    seen_pressure_keys: &mut BTreeSet<String>,
+    generated: &GeneratedChaosCommand,
+) -> usize {
+    chaos_command_pressure_keys(generated)
+        .into_iter()
+        .filter(|key| seen_pressure_keys.insert(key.clone()))
+        .count()
+}
+
+fn chaos_command_pressure_keys(generated: &GeneratedChaosCommand) -> Vec<String> {
+    let mut keys = vec![format!(
+        "chaos.primitive_family.{}",
+        chaos_primitive_family_key(InteractionChaosPrimitiveFamily::from_command(
+            &generated.command,
+        ))
+    )];
+    keys.extend(generated.pressure_patterns.iter().map(|pattern| {
+        format!(
+            "chaos.pointer_pressure.{}",
+            chaos_pointer_pressure_key(*pattern)
+        )
+    }));
+    keys
+}
+
+fn chaos_pressure_frontier_saturated(seen_pressure_keys: &BTreeSet<String>) -> bool {
+    required_chaos_pressure_keys()
+        .iter()
+        .all(|key| seen_pressure_keys.contains(key))
+}
+
+fn required_chaos_pressure_keys() -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for family in all_required_primitive_families() {
+        keys.insert(format!(
+            "chaos.primitive_family.{}",
+            chaos_primitive_family_key(family)
+        ));
+    }
+    for pattern in all_required_pointer_patterns() {
+        keys.insert(format!(
+            "chaos.pointer_pressure.{}",
+            chaos_pointer_pressure_key(pattern)
+        ));
+    }
+    keys
+}
+
 fn chaos_primitive_family_key(family: InteractionChaosPrimitiveFamily) -> &'static str {
     match family {
         InteractionChaosPrimitiveFamily::PointerMove => "pointer_move",
@@ -2981,6 +3055,45 @@ mod tests {
         assert_eq!(
             decoded.generated_primitive_commands,
             report.generated_primitive_commands
+        );
+    }
+
+    #[test]
+    fn chaos_no_new_coverage_window_halts_after_pressure_frontier_saturates() {
+        let mut surface = ci_chaos_surface();
+        let mut profile = ci_chaos_profile(&surface);
+        profile.coverage_window = 2;
+        let mut commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
+        push_command(
+            &mut commands,
+            crate::core::interaction_fuzz::InteractionCommand::Reconcile,
+            [],
+        );
+        push_command(
+            &mut commands,
+            crate::core::interaction_fuzz::InteractionCommand::Reconcile,
+            [],
+        );
+        profile.command_budget = commands.len();
+        surface.command_budget = commands.len();
+
+        let report = expect_chaos_report(
+            run_chaos_smoke_profile_with_commands(profile, surface, commands)
+                .expect("chaos no-new-coverage run must complete"),
+        );
+
+        assert_eq!(
+            report.halt_reason,
+            InteractionChaosHaltReason::NoNewCoverageWindow
+        );
+        assert_eq!(report.executed_command_budget, report.primitive_trace.len());
+        assert_eq!(
+            report.primitive_family_set,
+            all_required_primitive_families()
+        );
+        assert_eq!(
+            report.pointer_pressure_patterns,
+            all_required_pointer_patterns()
         );
     }
 

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.120.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos no-new-coverage halt** (`src/tests/interaction_fuzz/chaos.rs`) — added deterministic chaos pressure-frontier tracking and `NoNewCoverageWindow` halting after required primitive-family and pointer-pressure coverage is saturated. Gates: `check_health` 0 errors; `interaction_fuzz::chaos` 26/26; `interaction_fuzz` 99/99.
+
 ## [0.119.0-alpha] — 2026-06-18
 
 ### Added
