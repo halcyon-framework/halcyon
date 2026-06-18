@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.87.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 generator registry** (`src/tests/interaction_fuzz/generators.rs`, `src/tests/interaction_fuzz/mod.rs`) — added deterministic internal generator definitions for RSZ1, RSZ2, and PTH1 with fixture-scoped scenario generation, non-instant user-like pointer paths, seed records, intended/incidental target metadata, and driver coverage proof tests. Gates: `check_health` 0 errors; `interaction_fuzz` 28/28.
+
 ## [0.86.0-alpha] — 2026-06-18
 
 ### Fixed
