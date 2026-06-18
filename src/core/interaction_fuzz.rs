@@ -1403,6 +1403,142 @@ impl InteractionConstitutionBoundaryCheckStatus {
     }
 }
 
+pub const INTERACTION_CHAOS_NO_FAILURE_CLAIM: &str =
+    "No hard failures found across the declared chaos budget for this run.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionChaosPrimitiveFamily {
+    PointerMove,
+    PointerButton,
+    WheelPixels,
+    WheelLines,
+    Keyboard,
+    TextInput,
+    Frame,
+    Reconcile,
+    WindowSize,
+    ScaleFactor,
+}
+
+impl InteractionChaosPrimitiveFamily {
+    pub fn from_command(command: &InteractionCommand) -> Self {
+        match command {
+            InteractionCommand::PointerMove { .. } => Self::PointerMove,
+            InteractionCommand::PointerDown { .. } | InteractionCommand::PointerUp { .. } => {
+                Self::PointerButton
+            }
+            InteractionCommand::WheelPixels { .. } => Self::WheelPixels,
+            InteractionCommand::WheelLines { .. } => Self::WheelLines,
+            InteractionCommand::KeyDown { .. } | InteractionCommand::KeyUp { .. } => Self::Keyboard,
+            InteractionCommand::TextInput { .. } => Self::TextInput,
+            InteractionCommand::Frame { .. } => Self::Frame,
+            InteractionCommand::Reconcile => Self::Reconcile,
+            InteractionCommand::SetWindowSize { .. } => Self::WindowSize,
+            InteractionCommand::SetScaleFactor { .. } => Self::ScaleFactor,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionChaosPointerPressurePattern {
+    RandomWalk,
+    VelocityBurst,
+    AccelerationBurst,
+    Jitter,
+    EdgeCornerBias,
+    DragThresholdCrossing,
+    LongDrag,
+    HoverPause,
+    PressDragRelease,
+    WheelBurstUnderPointer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionChaosHaltReason {
+    HardFailure,
+    CommandBudget,
+    TransactionBudget,
+    NoNewCoverageWindow,
+    CorpusSaturation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionChaosStreamPolicy {
+    pub direct_injection_submode: Option<String>,
+    pub preserve_intermediate_pointer_samples: bool,
+    pub record_frame_and_reconcile_boundaries: bool,
+}
+
+impl InteractionChaosStreamPolicy {
+    pub fn endpoint_teleportation_allowed(&self) -> bool {
+        self.direct_injection_submode.is_some()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosSurface {
+    pub id: String,
+    pub description: String,
+    pub root_surface_kind: String,
+    pub construction_entrypoint: String,
+    pub build_identity: String,
+    pub window_size: (f32, f32),
+    pub scale_factor: f32,
+    pub theme: String,
+    pub clock_seed: u64,
+    pub initial_focus: Option<String>,
+    pub initial_scroll: Option<(f32, f32)>,
+    pub initial_selection: Option<String>,
+    pub initial_state_snapshot: InteractionStateSnapshot,
+    pub allowed_primitive_families: Vec<InteractionChaosPrimitiveFamily>,
+    pub enabled_hard_failure_oracles: Vec<String>,
+    pub disabled_domains: Vec<String>,
+    pub expected_unsupported_domains: Vec<String>,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub command_budget: usize,
+    pub transaction_budget: usize,
+    pub coverage_window: usize,
+    pub timeout_policy: InteractionTimeoutPolicy,
+    pub corpus_policy: String,
+    pub visual_diagnostics_policy: InteractionVisualDiagnosticsPolicy,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosReport {
+    pub schema_version: u32,
+    pub run_id: String,
+    pub run_profile_id: String,
+    pub run_profile_hash: InteractionFuzzProfileHash,
+    pub chaos_mode: InteractionFuzzMode,
+    pub surface_set: Vec<String>,
+    pub seed_set: Vec<u64>,
+    pub rng_algorithm: String,
+    pub rng_version: String,
+    pub chaos_stream_generator_ids: Vec<String>,
+    pub stream_policy: InteractionChaosStreamPolicy,
+    pub executed_command_budget: usize,
+    pub executed_transaction_budget: usize,
+    pub generated_primitive_commands: Vec<ReplayInteractionCommand>,
+    pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
+    pub primitive_family_set: Vec<InteractionChaosPrimitiveFamily>,
+    pub pointer_pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
+    pub hard_failure_oracle_set: Vec<String>,
+    pub coverage_summary: InteractionCoverageSummary,
+    pub corpus_deltas: Vec<String>,
+    pub unsupported_domains: Vec<String>,
+    pub halt_reason: InteractionChaosHaltReason,
+    pub failure_count: usize,
+    pub confidence_packet_emitted: bool,
+    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
+    pub no_failure_claim: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InteractionFailureSeverity {

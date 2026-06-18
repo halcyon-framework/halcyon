@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.101.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos smoke runner** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`, `src/tests/interaction_fuzz/mod.rs`) — added chaos surface/report schemas, primitive family and pointer pressure classifications, deterministic seeded primitive stream generation, pre-injection command recording, explicit unsupported detector domain reporting, and proof that chaos pass reports do not emit confidence packets. Gates: `check_health` 0 errors; `interaction_fuzz` 65/65.
+
 ## [0.100.0-alpha] — 2026-06-18
 
 ### Added
