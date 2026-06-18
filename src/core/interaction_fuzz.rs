@@ -1,5 +1,6 @@
 //! SPEC-HAL-346 in-process interaction command driver.
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::core::event::{
@@ -107,10 +108,125 @@ impl InteractionCommand {
 }
 
 #[derive(Debug, Clone)]
+pub enum InteractionIntentCommand {
+    MovePointerTo {
+        target: Point,
+        path_policy: PointerPathPolicy,
+    },
+    DragPointerTo {
+        from: Point,
+        to: Point,
+        button: PointerButton,
+        path_policy: PointerPathPolicy,
+    },
+}
+
+impl InteractionIntentCommand {
+    pub fn move_pointer_to(x: f32, y: f32, path_policy: PointerPathPolicy) -> Self {
+        Self::MovePointerTo {
+            target: Point::new(x, y),
+            path_policy,
+        }
+    }
+
+    pub fn drag_pointer_to(
+        from_x: f32,
+        from_y: f32,
+        to_x: f32,
+        to_y: f32,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
+        Self::DragPointerTo {
+            from: Point::new(from_x, from_y),
+            to: Point::new(to_x, to_y),
+            button: PointerButton::Primary,
+            path_policy,
+        }
+    }
+
+    fn path_policy(&self) -> &PointerPathPolicy {
+        match self {
+            Self::MovePointerTo { path_policy, .. } | Self::DragPointerTo { path_policy, .. } => {
+                path_policy
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PointerPathPolicy {
+    Instant,
+    Linear {
+        steps: u32,
+    },
+    Jittered {
+        steps: u32,
+        amplitude: f32,
+        seed: u64,
+    },
+    EdgeAware {
+        approach: PointerApproach,
+        steps: u32,
+    },
+    OvershootCorrect {
+        overshoot: f32,
+        correction_steps: u32,
+    },
+    HoverPause {
+        steps: u32,
+        hover_frames: u32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerApproach {
+    HorizontalFirst,
+    VerticalFirst,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerFramePolicy {
+    SameFrameCoalesced,
+    FrameSeparated,
+    ThresholdCrossing,
+    HoverSettled { frames: u32 },
+    ReconcileSeparated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerPathSegment {
+    Approach,
+    Move,
+    PreDownHover,
+    Press,
+    PreThresholdDrag,
+    ThresholdCrossing,
+    PostThresholdDrag,
+    Release,
+}
+
+#[derive(Debug, Clone)]
 pub struct PrimitiveTraceStep {
     pub primitive_step_index: usize,
     pub command: InteractionCommand,
     pub fused_events: Vec<FusedInputEvent>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IntentExpansionStep {
+    pub primitive_offset: usize,
+    pub command: InteractionCommand,
+    pub segment: PointerPathSegment,
+    pub frame_policy: PointerFramePolicy,
+}
+
+#[derive(Debug, Clone)]
+pub struct IntentTraceStep {
+    pub intent_index: usize,
+    pub intent_command: InteractionIntentCommand,
+    pub path_policy: PointerPathPolicy,
+    pub primitive_command_range: Range<usize>,
+    pub expansion_steps: Vec<IntentExpansionStep>,
 }
 
 #[derive(Debug)]
@@ -121,6 +237,8 @@ pub struct InteractionDriver {
     tick: u64,
     pointer_pos: Point,
     fused_events: Vec<FusedInputEvent>,
+    next_intent_index: usize,
+    intent_trace: Vec<IntentTraceStep>,
     next_primitive_step_index: usize,
     primitive_trace: Vec<PrimitiveTraceStep>,
 }
@@ -138,6 +256,8 @@ impl InteractionDriver {
             tick: 0,
             pointer_pos: Point::zero(),
             fused_events: Vec::new(),
+            next_intent_index: 0,
+            intent_trace: Vec::new(),
             next_primitive_step_index: 0,
             primitive_trace: Vec::new(),
         }
@@ -158,6 +278,34 @@ impl InteractionDriver {
         self.fused_events[start..].to_vec()
     }
 
+    pub fn execute_intent(
+        &mut self,
+        intent_command: InteractionIntentCommand,
+    ) -> Vec<FusedInputEvent> {
+        let fused_start = self.fused_events.len();
+        let intent_index = self.next_intent_index;
+        self.next_intent_index += 1;
+
+        let primitive_start = self.next_primitive_step_index;
+        let path_policy = intent_command.path_policy().clone();
+        let expansion_steps = self.expand_intent(&intent_command);
+
+        for step in expansion_steps.iter() {
+            self.execute_traced(step.command.clone());
+        }
+
+        let primitive_end = self.next_primitive_step_index;
+        self.intent_trace.push(IntentTraceStep {
+            intent_index,
+            intent_command,
+            path_policy,
+            primitive_command_range: primitive_start..primitive_end,
+            expansion_steps,
+        });
+
+        self.fused_events[fused_start..].to_vec()
+    }
+
     pub fn drain_fused(&mut self) -> Vec<FusedInputEvent> {
         std::mem::take(&mut self.fused_events)
     }
@@ -168,6 +316,14 @@ impl InteractionDriver {
 
     pub fn fused_events(&self) -> &[FusedInputEvent] {
         &self.fused_events
+    }
+
+    pub fn intent_trace(&self) -> &[IntentTraceStep] {
+        &self.intent_trace
+    }
+
+    pub fn drain_intent_trace(&mut self) -> Vec<IntentTraceStep> {
+        std::mem::take(&mut self.intent_trace)
     }
 
     pub fn primitive_trace(&self) -> &[PrimitiveTraceStep] {
@@ -317,6 +473,104 @@ impl InteractionDriver {
         }
     }
 
+    fn expand_intent(&self, intent_command: &InteractionIntentCommand) -> Vec<IntentExpansionStep> {
+        match intent_command {
+            InteractionIntentCommand::MovePointerTo {
+                target,
+                path_policy,
+            } => {
+                let mut steps = Vec::new();
+                self.expand_pointer_path(
+                    self.pointer_pos,
+                    *target,
+                    path_policy,
+                    PointerPathSegment::Move,
+                    &mut steps,
+                );
+                steps
+            }
+            InteractionIntentCommand::DragPointerTo {
+                from,
+                to,
+                button,
+                path_policy,
+            } => {
+                let mut steps = Vec::new();
+                self.expand_pointer_path(
+                    self.pointer_pos,
+                    *from,
+                    path_policy,
+                    PointerPathSegment::Approach,
+                    &mut steps,
+                );
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::PointerDown {
+                        x: from.x,
+                        y: from.y,
+                        button: *button,
+                    },
+                    PointerPathSegment::Press,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::Press,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                self.expand_drag_path(*from, *to, path_policy, &mut steps);
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::PointerUp {
+                        x: to.x,
+                        y: to.y,
+                        button: *button,
+                    },
+                    PointerPathSegment::Release,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                steps
+            }
+        }
+    }
+
+    fn expand_drag_path(
+        &self,
+        from: Point,
+        to: Point,
+        path_policy: &PointerPathPolicy,
+        out: &mut Vec<IntentExpansionStep>,
+    ) {
+        let samples = pointer_path_samples(from, to, path_policy);
+        let mut threshold_crossed = false;
+        for (sample, mut frame_policy) in samples {
+            let distance = sample.distance(from);
+            let segment = if !threshold_crossed && distance >= FUSION_DRAG_DISTANCE_THRESHOLD {
+                threshold_crossed = true;
+                frame_policy = PointerFramePolicy::ThresholdCrossing;
+                PointerPathSegment::ThresholdCrossing
+            } else if threshold_crossed {
+                PointerPathSegment::PostThresholdDrag
+            } else {
+                PointerPathSegment::PreThresholdDrag
+            };
+            push_pointer_sample(out, sample, segment, frame_policy);
+        }
+    }
+
+    fn expand_pointer_path(
+        &self,
+        from: Point,
+        to: Point,
+        path_policy: &PointerPathPolicy,
+        segment: PointerPathSegment,
+        out: &mut Vec<IntentExpansionStep>,
+    ) {
+        for (sample, frame_policy) in pointer_path_samples(from, to, path_policy) {
+            push_pointer_sample(out, sample, segment, frame_policy);
+        }
+    }
+
     fn push_wheel(&mut self, x: f32, y: f32, delta: WheelDelta) {
         let position = Point::new(x, y);
         let time = self.next_time();
@@ -343,6 +597,224 @@ impl InteractionDriver {
     fn advance_tick(&mut self) {
         self.tick += 1;
     }
+}
+
+const FUSION_DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
+
+fn push_pointer_sample(
+    out: &mut Vec<IntentExpansionStep>,
+    sample: Point,
+    segment: PointerPathSegment,
+    frame_policy: PointerFramePolicy,
+) {
+    push_expansion_step(
+        out,
+        InteractionCommand::PointerMove {
+            x: sample.x,
+            y: sample.y,
+        },
+        segment,
+        frame_policy,
+    );
+    push_frame_policy_boundary(out, segment, frame_policy);
+}
+
+fn push_frame_policy_boundary(
+    out: &mut Vec<IntentExpansionStep>,
+    segment: PointerPathSegment,
+    frame_policy: PointerFramePolicy,
+) {
+    match frame_policy {
+        PointerFramePolicy::SameFrameCoalesced => {}
+        PointerFramePolicy::FrameSeparated | PointerFramePolicy::ThresholdCrossing => {
+            push_expansion_step(out, InteractionCommand::frame(), segment, frame_policy);
+        }
+        PointerFramePolicy::HoverSettled { frames } => {
+            if frames > 0 {
+                push_expansion_step(
+                    out,
+                    InteractionCommand::Frame { count: frames },
+                    segment,
+                    frame_policy,
+                );
+            }
+        }
+        PointerFramePolicy::ReconcileSeparated => {
+            push_expansion_step(out, InteractionCommand::Reconcile, segment, frame_policy);
+        }
+    }
+}
+
+fn push_expansion_step(
+    out: &mut Vec<IntentExpansionStep>,
+    command: InteractionCommand,
+    segment: PointerPathSegment,
+    frame_policy: PointerFramePolicy,
+) {
+    let primitive_offset = out.len();
+    out.push(IntentExpansionStep {
+        primitive_offset,
+        command,
+        segment,
+        frame_policy,
+    });
+}
+
+fn pointer_path_samples(
+    from: Point,
+    to: Point,
+    path_policy: &PointerPathPolicy,
+) -> Vec<(Point, PointerFramePolicy)> {
+    match path_policy {
+        PointerPathPolicy::Instant => {
+            vec![(to, PointerFramePolicy::SameFrameCoalesced)]
+        }
+        PointerPathPolicy::Linear { steps } => linear_samples(
+            from,
+            to,
+            (*steps).max(1),
+            PointerFramePolicy::FrameSeparated,
+        ),
+        PointerPathPolicy::Jittered {
+            steps,
+            amplitude,
+            seed,
+        } => jittered_samples(from, to, (*steps).max(1), *amplitude, *seed),
+        PointerPathPolicy::EdgeAware { approach, steps } => {
+            edge_aware_samples(from, to, *approach, (*steps).max(2))
+        }
+        PointerPathPolicy::OvershootCorrect {
+            overshoot,
+            correction_steps,
+        } => overshoot_samples(from, to, *overshoot, (*correction_steps).max(1)),
+        PointerPathPolicy::HoverPause {
+            steps,
+            hover_frames,
+        } => {
+            let mut samples = linear_samples(
+                from,
+                to,
+                (*steps).max(1),
+                PointerFramePolicy::FrameSeparated,
+            );
+            if let Some(last) = samples.last_mut() {
+                last.1 = PointerFramePolicy::HoverSettled {
+                    frames: *hover_frames,
+                };
+            }
+            samples
+        }
+    }
+}
+
+fn linear_samples(
+    from: Point,
+    to: Point,
+    steps: u32,
+    frame_policy: PointerFramePolicy,
+) -> Vec<(Point, PointerFramePolicy)> {
+    (1..=steps)
+        .map(|step| {
+            let t = step as f32 / steps as f32;
+            (interpolate_point(from, to, t), frame_policy)
+        })
+        .collect()
+}
+
+fn jittered_samples(
+    from: Point,
+    to: Point,
+    steps: u32,
+    amplitude: f32,
+    seed: u64,
+) -> Vec<(Point, PointerFramePolicy)> {
+    (1..=steps)
+        .map(|step| {
+            let t = step as f32 / steps as f32;
+            let mut point = interpolate_point(from, to, t);
+            if step != steps {
+                let jitter = deterministic_jitter(seed, step);
+                point.x += jitter.0 * amplitude;
+                point.y += jitter.1 * amplitude;
+            }
+            (point, PointerFramePolicy::FrameSeparated)
+        })
+        .collect()
+}
+
+fn edge_aware_samples(
+    from: Point,
+    to: Point,
+    approach: PointerApproach,
+    steps: u32,
+) -> Vec<(Point, PointerFramePolicy)> {
+    let corner = match approach {
+        PointerApproach::HorizontalFirst => Point::new(to.x, from.y),
+        PointerApproach::VerticalFirst => Point::new(from.x, to.y),
+    };
+    let first_steps = steps / 2;
+    let second_steps = steps - first_steps;
+    let mut samples = linear_samples(
+        from,
+        corner,
+        first_steps.max(1),
+        PointerFramePolicy::FrameSeparated,
+    );
+    samples.extend(linear_samples(
+        corner,
+        to,
+        second_steps.max(1),
+        PointerFramePolicy::FrameSeparated,
+    ));
+    samples
+}
+
+fn overshoot_samples(
+    from: Point,
+    to: Point,
+    overshoot: f32,
+    correction_steps: u32,
+) -> Vec<(Point, PointerFramePolicy)> {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length == 0.0 {
+        return vec![(to, PointerFramePolicy::FrameSeparated)];
+    }
+    let overshoot_target = Point::new(
+        to.x + dx / length * overshoot,
+        to.y + dy / length * overshoot,
+    );
+    let mut samples = linear_samples(
+        from,
+        overshoot_target,
+        correction_steps,
+        PointerFramePolicy::FrameSeparated,
+    );
+    samples.extend(linear_samples(
+        overshoot_target,
+        to,
+        correction_steps,
+        PointerFramePolicy::ReconcileSeparated,
+    ));
+    samples
+}
+
+fn interpolate_point(from: Point, to: Point, t: f32) -> Point {
+    Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+}
+
+fn deterministic_jitter(seed: u64, step: u32) -> (f32, f32) {
+    let mut state = seed ^ ((step as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94D0_49BB_1331_11EB);
+    state ^= state >> 31;
+
+    let x = (((state & 0xffff) as f32) / 32767.5) - 1.0;
+    let y = ((((state >> 16) & 0xffff) as f32) / 32767.5) - 1.0;
+    (x, y)
 }
 
 impl Default for InteractionDriver {
@@ -489,5 +961,80 @@ mod tests {
             trace[0].command,
             InteractionCommand::PointerUp { .. }
         ));
+    }
+
+    #[test]
+    fn linear_pointer_intent_records_frame_separated_expansion() {
+        let mut driver = InteractionDriver::new();
+
+        let events = driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 3 },
+        ));
+
+        assert_eq!(events.len(), 3);
+        assert_eq!(driver.primitive_trace().len(), 6);
+
+        let intent_trace = driver.intent_trace();
+        assert_eq!(intent_trace.len(), 1);
+        assert_eq!(intent_trace[0].intent_index, 0);
+        assert_eq!(intent_trace[0].primitive_command_range, 0..6);
+        assert_eq!(intent_trace[0].expansion_steps.len(), 6);
+
+        for pair in intent_trace[0].expansion_steps.chunks_exact(2) {
+            assert!(matches!(
+                pair[0].command,
+                InteractionCommand::PointerMove { .. }
+            ));
+            assert!(matches!(
+                pair[1].command,
+                InteractionCommand::Frame { count: 1 }
+            ));
+            assert_eq!(pair[0].segment, PointerPathSegment::Move);
+            assert_eq!(pair[0].frame_policy, PointerFramePolicy::FrameSeparated);
+        }
+
+        match &events[2] {
+            FusedInputEvent::PointerMove { pos, delta, .. } => {
+                assert_eq!((pos.x, pos.y), (30.0, 0.0));
+                assert_eq!(*delta, (10.0, 0.0));
+            }
+            other => panic!("expected PointerMove, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn drag_intent_records_threshold_crossing_segment() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
+            0.0,
+            0.0,
+            10.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 5 },
+        ));
+
+        let intent_trace = driver.intent_trace();
+        assert_eq!(intent_trace.len(), 1);
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| step.segment == PointerPathSegment::Press
+                    && matches!(step.command, InteractionCommand::PointerDown { .. }))
+        );
+        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
+            step.segment == PointerPathSegment::ThresholdCrossing
+                && step.frame_policy == PointerFramePolicy::ThresholdCrossing
+        }));
+        assert!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| step.segment == PointerPathSegment::Release
+                    && matches!(step.command, InteractionCommand::PointerUp { .. }))
+        );
     }
 }

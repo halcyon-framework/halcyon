@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.80.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 intent path expansion foundation** (`src/core/interaction_fuzz.rs`) — added intent commands above primitive commands, deterministic pointer path policies, frame/coalescing policy records, intent-to-primitive trace ranges, and threshold-crossing segment tagging for drag intents. Gates: `check_health` 0 errors; `interaction_fuzz` 11/11.
+
 ## [0.79.0-alpha] — 2026-06-18
 
 ### Added
