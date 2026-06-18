@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.139.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 probe snapshot provenance** (`src/tests/interaction_fuzz/list_view_resize.rs`) — ListView resize probe snapshots now record source layer, source owner, layout epoch, frame number, settle boundary, and snapshot reason, and probe snapshot data now serializes for failure-packet/report use. Gates: `grip:check_health` 0 errors; focused probe provenance test 1/1.
+
 ## [0.138.0-alpha] — 2026-06-18
 
 ### Added

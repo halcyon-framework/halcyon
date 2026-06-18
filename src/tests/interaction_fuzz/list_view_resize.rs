@@ -4,8 +4,11 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use serde::Serialize;
+
 use crate::core::interaction_fuzz::{
     InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus,
+    InteractionSettleBoundary,
 };
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::widgets::tabular_view::{
@@ -34,6 +37,9 @@ pub const ORACLE_346_R5_ID: &str = "ORACLE-346-R5";
 pub const ORACLE_346_R5_NAME: &str = "Scroll-Aware Separator Hit-Test";
 pub const ORACLE_346_R12_ID: &str = "ORACLE-346-R12";
 pub const ORACLE_346_R12_NAME: &str = "Repeated Drag Consistency";
+pub const LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER: &str = "widget_probe";
+pub const LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER: &str = "ListViewResizeProbe";
+pub const LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON: &str = "post_layout_probe";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListViewResizeFixtureColumns {
@@ -44,7 +50,7 @@ pub struct ListViewResizeFixtureColumns {
     pub category: ColumnId,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListViewResizeColumnProbe {
     pub column_id: ColumnId,
     pub label: &'static str,
@@ -53,7 +59,7 @@ pub struct ListViewResizeColumnProbe {
     pub scroll_domain: ColumnScrollDomain,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListViewResizeSeparatorProbe {
     pub left_column_id: ColumnId,
     pub right_column_id: ColumnId,
@@ -63,14 +69,20 @@ pub struct ListViewResizeSeparatorProbe {
     pub hit_half_width: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListViewResizeProbeSnapshot {
+    pub source_layer: String,
+    pub source_owner: String,
+    pub layout_epoch: u64,
+    pub frame_number: u64,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub snapshot_reason: String,
     pub horizontal_scroll: f32,
     pub columns: Vec<ListViewResizeColumnProbe>,
     pub separators: Vec<ListViewResizeSeparatorProbe>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListViewResizeTransactionProbe {
     pub transaction_index: usize,
     pub column_id: ColumnId,
@@ -83,7 +95,7 @@ pub struct ListViewResizeTransactionProbe {
     pub authority: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListViewResizeSeparatorHitTestProbe {
     pub separator_index: usize,
     pub left_column_id: ColumnId,
@@ -283,6 +295,12 @@ pub fn list_view_resize_probe_snapshot(
     }
 
     ListViewResizeProbeSnapshot {
+        source_layer: LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER.to_string(),
+        source_owner: LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER.to_string(),
+        layout_epoch: 1,
+        frame_number: 0,
+        settle_boundary: InteractionSettleBoundary::Reconcile,
+        snapshot_reason: LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON.to_string(),
         horizontal_scroll,
         columns,
         separators,
@@ -710,6 +728,18 @@ mod tests {
     fn resize_fixture_probe_exposes_widths_and_separator_positions() {
         let (snapshot, columns) = laid_out_resize_probe_snapshot(0.0);
 
+        assert_eq!(snapshot.source_layer, LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER);
+        assert_eq!(snapshot.source_owner, LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER);
+        assert_eq!(snapshot.layout_epoch, 1);
+        assert_eq!(snapshot.frame_number, 0);
+        assert_eq!(
+            snapshot.settle_boundary,
+            InteractionSettleBoundary::Reconcile
+        );
+        assert_eq!(
+            snapshot.snapshot_reason,
+            LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON
+        );
         assert_eq!(snapshot.horizontal_scroll, 0.0);
         assert_eq!(snapshot.columns.len(), 5);
         assert_eq!(snapshot.separators.len(), 4);
@@ -749,6 +779,17 @@ mod tests {
             LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH - 1.0
         );
         assert!(snapshot.separators[1].scroll_adjusted);
+
+        let json = serde_json::to_value(&snapshot).expect("probe snapshot must serialize");
+        assert_eq!(json["source_layer"], LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER);
+        assert_eq!(json["source_owner"], LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER);
+        assert_eq!(json["layout_epoch"], 1);
+        assert_eq!(json["frame_number"], 0);
+        assert_eq!(json["settle_boundary"], "reconcile");
+        assert_eq!(
+            json["snapshot_reason"],
+            LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON
+        );
     }
 
     #[test]
