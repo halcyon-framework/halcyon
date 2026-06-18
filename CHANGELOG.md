@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.109.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 contract smoke runner wiring** (`src/tests/interaction_fuzz/runner.rs`, `src/tests/interaction_fuzz/smoke.rs`) — exposed the canonical CI smoke fuzz profile and taught the runner `run(profile)` path to return a hash-checked confidence packet for contract smoke profiles, while preserving chaos reports for chaos modes. Gates: `check_health` 0 errors; `interaction_fuzz::runner` 13/13; `interaction_fuzz` 81/81.
+
 ## [0.108.0-alpha] — 2026-06-18
 
 ### Added

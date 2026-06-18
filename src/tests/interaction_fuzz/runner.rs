@@ -9,6 +9,7 @@ use super::constitution::{
     InteractionFuzzConstitutionCheck, InteractionFuzzForbiddenAction,
     InteractionFuzzResponsibility, InteractionFuzzRole, evaluate_constitution_boundary,
 };
+use super::smoke::{self, InteractionSmokeFailure};
 use crate::core::interaction_fuzz::{
     CaptureOwnerSnapshot, FiniteGeometrySink, FiniteSinkGeometrySample,
     INTERACTION_REPLAY_SCHEMA_VERSION, IncidentalNavigationSnapshot, InteractionChaosReport,
@@ -199,12 +200,19 @@ pub(crate) enum InteractionRunnerError {
         observed_failure_class: String,
     },
     Chaos(InteractionChaosFailure),
+    Smoke(InteractionSmokeFailure),
     Driver(InteractionDriverError),
 }
 
 impl From<InteractionChaosFailure> for InteractionRunnerError {
     fn from(value: InteractionChaosFailure) -> Self {
         Self::Chaos(value)
+    }
+}
+
+impl From<InteractionSmokeFailure> for InteractionRunnerError {
+    fn from(value: InteractionSmokeFailure) -> Self {
+        Self::Smoke(value)
     }
 }
 
@@ -248,6 +256,21 @@ impl InteractionFuzzRunner {
         }
         ensure_negative_validation_gate(&profile, negative_validation_report)?;
         match profile.mode {
+            InteractionFuzzMode::ContractSmoke => {
+                let report = smoke::run_ci_smoke_profile()?;
+                let profile_hash = profile.profile_hash();
+                if report.confidence_packet.run_profile_id != profile.profile_id
+                    || report.confidence_packet.run_profile_hash != profile_hash
+                {
+                    return Err(InteractionRunnerError::ProfileHashMismatch {
+                        profile_hash,
+                        artifact_profile_hash: report.confidence_packet.run_profile_hash,
+                    });
+                }
+                Ok(InteractionRunnerRunOutput::ConfidencePacket(Box::new(
+                    report.confidence_packet,
+                )))
+            }
             InteractionFuzzMode::ChaosSmoke | InteractionFuzzMode::ChaosDeep => {
                 let surface = chaos_surface.ok_or(InteractionRunnerError::MissingChaosSurface)?;
                 match chaos::run_chaos_smoke_profile(profile, surface)? {
@@ -1038,6 +1061,21 @@ mod tests {
         };
         assert_eq!(report.failure_count, 0);
         assert!(!report.confidence_packet_emitted);
+    }
+
+    #[test]
+    fn runner_run_executes_contract_smoke_profile_with_confidence_packet() {
+        let profile = smoke::ci_smoke_runner_profile().expect("profile must build");
+
+        let output = InteractionFuzzRunner::run(profile.clone(), None).expect("run must succeed");
+
+        let InteractionRunnerRunOutput::ConfidencePacket(packet) = output else {
+            panic!("expected confidence packet");
+        };
+        assert_eq!(packet.run_profile_id, profile.profile_id);
+        assert_eq!(packet.run_profile_hash, profile.profile_hash());
+        assert_eq!(packet.failure_count, 0);
+        assert!(packet.saturation_summary.frontier_saturated);
     }
 
     #[test]

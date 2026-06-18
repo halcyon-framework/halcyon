@@ -103,6 +103,26 @@ pub fn run_ci_smoke_profile() -> Result<InteractionSmokeReport, InteractionSmoke
     run_smoke_profile(CI_SMOKE_PROFILE)
 }
 
+pub(crate) fn ci_smoke_runner_profile() -> Result<InteractionFuzzProfile, InteractionSmokeFailure> {
+    let declared_scenarios = declared_scenarios(CI_SMOKE_PROFILE)?;
+    let declared_generator_ids = declared_generator_ids(&declared_scenarios)
+        .iter()
+        .map(|generator_id| (*generator_id).to_string())
+        .collect::<Vec<_>>();
+    let oracle_ids = constitution_smoke_evaluations()
+        .iter()
+        .map(|evaluation| evaluation.oracle_id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+
+    Ok(ci_smoke_interaction_fuzz_profile(
+        CI_SMOKE_PROFILE,
+        declared_generator_ids,
+        oracle_ids,
+    ))
+}
+
 pub fn run_smoke_profile(
     profile: InteractionSmokeProfile,
 ) -> Result<InteractionSmokeReport, InteractionSmokeFailure> {
