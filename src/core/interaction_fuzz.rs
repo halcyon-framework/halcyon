@@ -428,6 +428,8 @@ pub const ORACLE_346_U3_ID: &str = "ORACLE-346-U3";
 pub const ORACLE_346_U3_NAME: &str = "Capture Owner Validity";
 pub const ORACLE_346_U7_ID: &str = "ORACLE-346-U7";
 pub const ORACLE_346_U7_NAME: &str = "Layout Settled";
+pub const ORACLE_346_U11_ID: &str = "ORACLE-346-U11";
+pub const ORACLE_346_U11_NAME: &str = "Incidental Navigation Integrity";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReplayPoint {
@@ -1404,6 +1406,151 @@ pub fn evaluate_layout_settled(snapshot: LayoutSettledSnapshot) -> InteractionOr
             failed_value: None,
             derived_values,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IncidentalNavigationSnapshot {
+    pub active_intent_index: usize,
+    pub primitive_step_index: usize,
+    pub active_intent_command: Option<ReplayInteractionIntentCommand>,
+    pub intended_target: InteractionTargetSnapshot,
+    pub incidental_target: InteractionTargetSnapshot,
+    pub path_policy: Option<PointerPathPolicy>,
+    pub side_effects_suppressed: bool,
+    pub universal_oracle_evaluations: Vec<InteractionOracleEvaluation>,
+    pub authority: String,
+}
+
+pub fn evaluate_incidental_navigation_integrity(
+    snapshot: IncidentalNavigationSnapshot,
+) -> InteractionOracleEvaluation {
+    let failed_universal_oracle = snapshot
+        .universal_oracle_evaluations
+        .iter()
+        .find(|evaluation| !evaluation.passed());
+    let failed_requirement = if snapshot.side_effects_suppressed {
+        Some("incidental_side_effects_not_suppressed")
+    } else if failed_universal_oracle.is_some() {
+        Some("incidental_target_satisfies_universal_oracles")
+    } else {
+        None
+    };
+
+    let failed_oracle_id = failed_universal_oracle
+        .map(|evaluation| evaluation.oracle_id.clone())
+        .unwrap_or_default();
+    let failed_oracle_name = failed_universal_oracle
+        .map(|evaluation| evaluation.oracle_name.clone())
+        .unwrap_or_default();
+    let failed_value = if snapshot.side_effects_suppressed {
+        Some("side_effects_suppressed".to_string())
+    } else {
+        failed_universal_oracle.map(|evaluation| evaluation.oracle_id.clone())
+    };
+
+    let universal_oracle_failure_count = snapshot
+        .universal_oracle_evaluations
+        .iter()
+        .filter(|evaluation| !evaluation.passed())
+        .count();
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert(
+        "active_intent_index".to_string(),
+        snapshot.active_intent_index.to_string(),
+    );
+    derived_values.insert(
+        "primitive_step_index".to_string(),
+        snapshot.primitive_step_index.to_string(),
+    );
+    derived_values.insert(
+        "active_intent_command_class".to_string(),
+        snapshot
+            .active_intent_command
+            .as_ref()
+            .map(replay_intent_command_class_token)
+            .unwrap_or("none")
+            .to_string(),
+    );
+    derived_values.insert(
+        "intended_target".to_string(),
+        target_snapshot_label(&snapshot.intended_target),
+    );
+    derived_values.insert(
+        "incidental_target".to_string(),
+        target_snapshot_label(&snapshot.incidental_target),
+    );
+    derived_values.insert(
+        "path_policy".to_string(),
+        snapshot
+            .path_policy
+            .as_ref()
+            .map(|policy| format!("{:?}", policy))
+            .unwrap_or_else(|| "none".to_string()),
+    );
+    derived_values.insert(
+        "side_effects_suppressed".to_string(),
+        snapshot.side_effects_suppressed.to_string(),
+    );
+    derived_values.insert(
+        "universal_oracle_count".to_string(),
+        snapshot.universal_oracle_evaluations.len().to_string(),
+    );
+    derived_values.insert(
+        "universal_oracle_failure_count".to_string(),
+        universal_oracle_failure_count.to_string(),
+    );
+    derived_values.insert("failed_universal_oracle_id".to_string(), failed_oracle_id);
+    derived_values.insert(
+        "failed_universal_oracle_name".to_string(),
+        failed_oracle_name,
+    );
+    derived_values.insert("authority".to_string(), snapshot.authority.clone());
+
+    if let Some(requirement) = failed_requirement {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U11_ID.to_string(),
+            oracle_name: ORACLE_346_U11_NAME.to_string(),
+            status: InteractionOracleStatus::Failed,
+            failure_layer: Some(InteractionFailureLayer::IncidentalInteraction),
+            failed_subject: Some(target_snapshot_label(&snapshot.incidental_target)),
+            failed_requirement: Some(requirement.to_string()),
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: Some(snapshot.authority),
+            failed_value,
+            derived_values,
+        }
+    } else {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U11_ID.to_string(),
+            oracle_name: ORACLE_346_U11_NAME.to_string(),
+            status: InteractionOracleStatus::Passed,
+            failure_layer: None,
+            failed_subject: None,
+            failed_requirement: None,
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: None,
+            failed_value: None,
+            derived_values,
+        }
+    }
+}
+
+fn target_snapshot_label(target: &InteractionTargetSnapshot) -> String {
+    target
+        .target_id
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|| target.target_kind.clone())
+}
+
+fn replay_intent_command_class_token(command: &ReplayInteractionIntentCommand) -> &'static str {
+    match command {
+        ReplayInteractionIntentCommand::MovePointerTo { .. } => "move_pointer_to",
+        ReplayInteractionIntentCommand::DragPointerTo { .. } => "drag_pointer_to",
+        ReplayInteractionIntentCommand::KeyboardNavigation { .. } => "keyboard_navigation",
     }
 }
 
@@ -3336,6 +3483,158 @@ mod tests {
         assert_eq!(
             decoded.failed_requirement,
             Some("layout_clean_at_settle_boundary".to_string())
+        );
+    }
+
+    #[test]
+    fn incidental_navigation_integrity_oracle_passes_valid_incidental_target() {
+        let active_intent = InteractionIntentCommand::move_pointer_to(
+            100.0,
+            20.0,
+            PointerPathPolicy::Linear { steps: 4 },
+        );
+        let universal = evaluate_finite_sink_geometry([FiniteSinkGeometrySample::new(
+            FiniteGeometrySink::HitTestBounds,
+            "row.3.hit_bounds.left",
+            "hit_test",
+            16.0,
+        )]);
+
+        let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
+            active_intent_index: 2,
+            primitive_step_index: 7,
+            active_intent_command: Some(ReplayInteractionIntentCommand::from(&active_intent)),
+            intended_target: InteractionTargetSnapshot {
+                target_id: Some("header.separator.0".to_string()),
+                target_kind: "separator".to_string(),
+                target_class: Some("header_separator".to_string()),
+            },
+            incidental_target: InteractionTargetSnapshot {
+                target_id: Some("row.3.cell.name".to_string()),
+                target_kind: "cell".to_string(),
+                target_class: Some("body_cell".to_string()),
+            },
+            path_policy: Some(PointerPathPolicy::Linear { steps: 4 }),
+            side_effects_suppressed: false,
+            universal_oracle_evaluations: vec![universal],
+            authority: "interaction_runner".to_string(),
+        });
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_U11_ID);
+        assert_eq!(evaluation.oracle_name, ORACLE_346_U11_NAME);
+        assert_eq!(
+            evaluation.derived_values.get("active_intent_command_class"),
+            Some(&"move_pointer_to".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("incidental_target"),
+            Some(&"row.3.cell.name".to_string())
+        );
+        assert_eq!(
+            evaluation
+                .derived_values
+                .get("universal_oracle_failure_count"),
+            Some(&"0".to_string())
+        );
+    }
+
+    #[test]
+    fn incidental_navigation_integrity_oracle_reports_failed_universal_oracle() {
+        let failed_universal = evaluate_finite_sink_geometry([FiniteSinkGeometrySample::new(
+            FiniteGeometrySink::HitTestBounds,
+            "row.3.hit_bounds.left",
+            "hit_test",
+            f32::NAN,
+        )]);
+
+        let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
+            active_intent_index: 0,
+            primitive_step_index: 4,
+            active_intent_command: None,
+            intended_target: InteractionTargetSnapshot {
+                target_id: Some("header.separator.0".to_string()),
+                target_kind: "separator".to_string(),
+                target_class: Some("header_separator".to_string()),
+            },
+            incidental_target: InteractionTargetSnapshot {
+                target_id: Some("row.3.cell.name".to_string()),
+                target_kind: "cell".to_string(),
+                target_class: Some("body_cell".to_string()),
+            },
+            path_policy: Some(PointerPathPolicy::Jittered {
+                steps: 5,
+                amplitude: 1.0,
+                seed: 9,
+            }),
+            side_effects_suppressed: false,
+            universal_oracle_evaluations: vec![failed_universal],
+            authority: "interaction_runner".to_string(),
+        });
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
+        assert_eq!(
+            evaluation.failure_layer,
+            Some(InteractionFailureLayer::IncidentalInteraction)
+        );
+        assert_eq!(
+            evaluation.failed_subject,
+            Some("row.3.cell.name".to_string())
+        );
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("incidental_target_satisfies_universal_oracles".to_string())
+        );
+        assert_eq!(evaluation.failed_value, Some(ORACLE_346_U1_ID.to_string()));
+        assert_eq!(
+            evaluation.derived_values.get("failed_universal_oracle_id"),
+            Some(&ORACLE_346_U1_ID.to_string())
+        );
+
+        let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
+        let decoded: InteractionOracleEvaluation =
+            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        assert_eq!(decoded.failed_value, Some(ORACLE_346_U1_ID.to_string()));
+    }
+
+    #[test]
+    fn incidental_navigation_integrity_oracle_reports_suppressed_side_effects() {
+        let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
+            active_intent_index: 1,
+            primitive_step_index: 3,
+            active_intent_command: None,
+            intended_target: InteractionTargetSnapshot {
+                target_id: Some("header.separator.0".to_string()),
+                target_kind: "separator".to_string(),
+                target_class: Some("header_separator".to_string()),
+            },
+            incidental_target: InteractionTargetSnapshot {
+                target_id: Some("row.1.cell.name".to_string()),
+                target_kind: "cell".to_string(),
+                target_class: Some("body_cell".to_string()),
+            },
+            path_policy: Some(PointerPathPolicy::EdgeAware {
+                approach: PointerApproach::HorizontalFirst,
+                steps: 4,
+            }),
+            side_effects_suppressed: true,
+            universal_oracle_evaluations: Vec::new(),
+            authority: "interaction_runner".to_string(),
+        });
+
+        assert!(!evaluation.passed());
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("incidental_side_effects_not_suppressed".to_string())
+        );
+        assert_eq!(
+            evaluation.failed_value,
+            Some("side_effects_suppressed".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("side_effects_suppressed"),
+            Some(&"true".to_string())
         );
     }
 

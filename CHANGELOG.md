@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.93.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 incidental navigation integrity oracle** (`src/core/interaction_fuzz.rs`) — added named ORACLE-346-U11 evaluation over intended/incidental targets, active intent and primitive indices, path policy, side-effect suppression, and universal oracle results. Gates: `check_health` 0 errors; `interaction_fuzz` 40/40.
+
 ## [0.92.0-alpha] — 2026-06-18
 
 ### Added
