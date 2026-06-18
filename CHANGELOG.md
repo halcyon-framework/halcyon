@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.135.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 click and text intent expansion** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/generators.rs`) — added `ClickTarget` and `TextAtTarget` intent commands with deterministic pointer-path expansion, primitive press/release/text traces, coverage classes, strict replay serialization, and exact primitive replay. Gates: `grip:check_health` 0 errors; focused click intent replay test 1/1; focused text intent replay test 1/1; generator module tests 9/9.
+
 ## [0.134.0-alpha] — 2026-06-18
 
 ### Added

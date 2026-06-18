@@ -217,6 +217,11 @@ pub enum InteractionIntentCommand {
         target: Point,
         path_policy: PointerPathPolicy,
     },
+    ClickTarget {
+        target: Point,
+        button: PointerButton,
+        path_policy: PointerPathPolicy,
+    },
     DragPointerTo {
         from: Point,
         to: Point,
@@ -235,6 +240,12 @@ pub enum InteractionIntentCommand {
         activation: Option<KeyCode>,
         modifiers: Modifiers,
         navigation_policy: KeyboardNavigationPolicy,
+    },
+    TextAtTarget {
+        target: Point,
+        text: String,
+        modifiers: Modifiers,
+        path_policy: PointerPathPolicy,
     },
 }
 
@@ -256,6 +267,14 @@ impl InteractionIntentCommand {
         Self::DragPointerTo {
             from: Point::new(from_x, from_y),
             to: Point::new(to_x, to_y),
+            button: PointerButton::Primary,
+            path_policy,
+        }
+    }
+
+    pub fn click_target(x: f32, y: f32, path_policy: PointerPathPolicy) -> Self {
+        Self::ClickTarget {
+            target: Point::new(x, y),
             button: PointerButton::Primary,
             path_policy,
         }
@@ -292,11 +311,28 @@ impl InteractionIntentCommand {
         }
     }
 
+    pub fn text_at_target(
+        x: f32,
+        y: f32,
+        text: impl Into<String>,
+        modifiers: Modifiers,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
+        Self::TextAtTarget {
+            target: Point::new(x, y),
+            text: text.into(),
+            modifiers,
+            path_policy,
+        }
+    }
+
     fn pointer_path_policy(&self) -> Option<&PointerPathPolicy> {
         match self {
             Self::MovePointerTo { path_policy, .. }
+            | Self::ClickTarget { path_policy, .. }
             | Self::DragPointerTo { path_policy, .. }
-            | Self::WheelAtTarget { path_policy, .. } => Some(path_policy),
+            | Self::WheelAtTarget { path_policy, .. }
+            | Self::TextAtTarget { path_policy, .. } => Some(path_policy),
             Self::KeyboardNavigation { .. } => None,
         }
     }
@@ -304,9 +340,11 @@ impl InteractionIntentCommand {
     fn command_class(&self) -> IntentCommandClass {
         match self {
             Self::MovePointerTo { .. } => IntentCommandClass::MovePointerTo,
+            Self::ClickTarget { .. } => IntentCommandClass::ClickTarget,
             Self::DragPointerTo { .. } => IntentCommandClass::DragPointerTo,
             Self::WheelAtTarget { .. } => IntentCommandClass::WheelAtTarget,
             Self::KeyboardNavigation { .. } => IntentCommandClass::KeyboardNavigation,
+            Self::TextAtTarget { .. } => IntentCommandClass::TextAtTarget,
         }
     }
 }
@@ -384,15 +422,18 @@ pub enum PointerPathSegment {
     Wheel,
     KeyboardTraversal,
     KeyboardActivation,
+    TextInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentCommandClass {
     MovePointerTo,
+    ClickTarget,
     DragPointerTo,
     WheelAtTarget,
     KeyboardNavigation,
+    TextAtTarget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -600,7 +641,8 @@ impl InteractionCoverage {
                 | PointerPathSegment::PostThresholdDrag
                 | PointerPathSegment::Wheel
                 | PointerPathSegment::KeyboardTraversal
-                | PointerPathSegment::KeyboardActivation => {}
+                | PointerPathSegment::KeyboardActivation
+                | PointerPathSegment::TextInput => {}
             }
         }
     }
@@ -1042,6 +1084,11 @@ pub enum ReplayInteractionIntentCommand {
         target: ReplayPoint,
         path_policy: PointerPathPolicy,
     },
+    ClickTarget {
+        target: ReplayPoint,
+        button: ReplayPointerButton,
+        path_policy: PointerPathPolicy,
+    },
     DragPointerTo {
         from: ReplayPoint,
         to: ReplayPoint,
@@ -1063,6 +1110,12 @@ pub enum ReplayInteractionIntentCommand {
         modifiers: ReplayModifiers,
         navigation_policy: KeyboardNavigationPolicy,
     },
+    TextAtTarget {
+        target: ReplayPoint,
+        text: String,
+        modifiers: ReplayModifiers,
+        path_policy: PointerPathPolicy,
+    },
 }
 
 impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
@@ -1073,6 +1126,15 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 path_policy,
             } => Self::MovePointerTo {
                 target: (*target).into(),
+                path_policy: path_policy.clone(),
+            },
+            InteractionIntentCommand::ClickTarget {
+                target,
+                button,
+                path_policy,
+            } => Self::ClickTarget {
+                target: (*target).into(),
+                button: (*button).into(),
                 path_policy: path_policy.clone(),
             },
             InteractionIntentCommand::DragPointerTo {
@@ -1110,6 +1172,17 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 modifiers: (*modifiers).into(),
                 navigation_policy: *navigation_policy,
             },
+            InteractionIntentCommand::TextAtTarget {
+                target,
+                text,
+                modifiers,
+                path_policy,
+            } => Self::TextAtTarget {
+                target: (*target).into(),
+                text: text.clone(),
+                modifiers: (*modifiers).into(),
+                path_policy: path_policy.clone(),
+            },
         }
     }
 }
@@ -1122,6 +1195,15 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 path_policy,
             } => Self::MovePointerTo {
                 target: (*target).into(),
+                path_policy: path_policy.clone(),
+            },
+            ReplayInteractionIntentCommand::ClickTarget {
+                target,
+                button,
+                path_policy,
+            } => Self::ClickTarget {
+                target: (*target).into(),
+                button: (*button).into(),
                 path_policy: path_policy.clone(),
             },
             ReplayInteractionIntentCommand::DragPointerTo {
@@ -1158,6 +1240,17 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 activation: activation.map(KeyCode::from),
                 modifiers: (*modifiers).into(),
                 navigation_policy: *navigation_policy,
+            },
+            ReplayInteractionIntentCommand::TextAtTarget {
+                target,
+                text,
+                modifiers,
+                path_policy,
+            } => Self::TextAtTarget {
+                target: (*target).into(),
+                text: text.clone(),
+                modifiers: (*modifiers).into(),
+                path_policy: path_policy.clone(),
             },
         }
     }
@@ -2327,9 +2420,11 @@ fn target_snapshot_label(target: &InteractionTargetSnapshot) -> String {
 fn replay_intent_command_class_token(command: &ReplayInteractionIntentCommand) -> &'static str {
     match command {
         ReplayInteractionIntentCommand::MovePointerTo { .. } => "move_pointer_to",
+        ReplayInteractionIntentCommand::ClickTarget { .. } => "click_target",
         ReplayInteractionIntentCommand::DragPointerTo { .. } => "drag_pointer_to",
         ReplayInteractionIntentCommand::WheelAtTarget { .. } => "wheel_at_target",
         ReplayInteractionIntentCommand::KeyboardNavigation { .. } => "keyboard_navigation",
+        ReplayInteractionIntentCommand::TextAtTarget { .. } => "text_at_target",
     }
 }
 
@@ -3097,6 +3192,51 @@ impl InteractionDriver {
                 );
                 steps
             }
+            InteractionIntentCommand::ClickTarget {
+                target,
+                button,
+                path_policy,
+            } => {
+                let mut steps = Vec::new();
+                self.expand_pointer_path(
+                    self.pointer_pos,
+                    *target,
+                    path_policy,
+                    PointerPathSegment::Approach,
+                    &mut steps,
+                );
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::PointerDown {
+                        x: target.x,
+                        y: target.y,
+                        button: *button,
+                    },
+                    PointerPathSegment::Press,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::Press,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::PointerUp {
+                        x: target.x,
+                        y: target.y,
+                        button: *button,
+                    },
+                    PointerPathSegment::Release,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::Release,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                steps
+            }
             InteractionIntentCommand::DragPointerTo {
                 from,
                 to,
@@ -3204,6 +3344,66 @@ impl InteractionDriver {
                         PointerPathSegment::KeyboardActivation,
                     );
                 }
+                steps
+            }
+            InteractionIntentCommand::TextAtTarget {
+                target,
+                text,
+                modifiers,
+                path_policy,
+            } => {
+                let mut steps = Vec::new();
+                self.expand_pointer_path(
+                    self.pointer_pos,
+                    *target,
+                    path_policy,
+                    PointerPathSegment::Approach,
+                    &mut steps,
+                );
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::PointerDown {
+                        x: target.x,
+                        y: target.y,
+                        button: PointerButton::Primary,
+                    },
+                    PointerPathSegment::Press,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::Press,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::PointerUp {
+                        x: target.x,
+                        y: target.y,
+                        button: PointerButton::Primary,
+                    },
+                    PointerPathSegment::Release,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::Release,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_expansion_step(
+                    &mut steps,
+                    InteractionCommand::TextInput {
+                        text: text.clone(),
+                        modifiers: *modifiers,
+                    },
+                    PointerPathSegment::TextInput,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::TextInput,
+                    PointerFramePolicy::FrameSeparated,
+                );
                 steps
             }
         }
@@ -4052,6 +4252,154 @@ mod tests {
         assert!(matches!(
             replay_events.last().expect("replay must emit scroll"),
             FusedInputEvent::Scroll { .. }
+        ));
+    }
+
+    #[test]
+    fn click_target_intent_records_click_expansion_and_replays() {
+        let mut driver = InteractionDriver::new();
+
+        let events = driver.execute_intent(InteractionIntentCommand::click_target(
+            20.0,
+            10.0,
+            PointerPathPolicy::Linear { steps: 2 },
+        ));
+
+        assert_eq!(events.len(), 4);
+        assert_eq!(driver.primitive_trace().len(), 8);
+
+        let intent_trace = driver.intent_trace();
+        assert_eq!(intent_trace.len(), 1);
+        assert_eq!(intent_trace[0].primitive_command_range, 0..8);
+        assert_eq!(
+            intent_trace[0].intent_command.command_class(),
+            IntentCommandClass::ClickTarget
+        );
+        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
+            step.segment == PointerPathSegment::Press
+                && matches!(step.command, InteractionCommand::PointerDown { .. })
+        }));
+        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
+            step.segment == PointerPathSegment::Release
+                && matches!(step.command, InteractionCommand::PointerUp { .. })
+        }));
+
+        assert!(matches!(events[0], FusedInputEvent::PointerMove { .. }));
+        assert!(matches!(events[1], FusedInputEvent::PointerMove { .. }));
+        assert!(matches!(events[2], FusedInputEvent::PointerDown { .. }));
+        assert!(matches!(events[3], FusedInputEvent::PointerUp { .. }));
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
+            IntentCommandClass::ClickTarget
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(
+            PointerPathSegment::Approach
+        )));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
+            PointerCaptureTransitionClass::PointerDown
+        )));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
+            PointerCaptureTransitionClass::PointerUp
+        )));
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        let decoded: InteractionReplayArtifact = serde_json::from_str(
+            &serde_json::to_string(&artifact).expect("click artifact should serialize"),
+        )
+        .expect("click artifact should deserialize");
+        assert!(matches!(
+            decoded.intent_trace[0].intent_command,
+            ReplayInteractionIntentCommand::ClickTarget { .. }
+        ));
+
+        let mut replay_driver = InteractionDriver::new();
+        let replay_events = decoded
+            .replay_into(&mut replay_driver)
+            .expect("click artifact should replay through primitive injection");
+        assert_eq!(replay_events.len(), events.len());
+        assert!(matches!(
+            replay_events.last().expect("replay must emit pointer up"),
+            FusedInputEvent::PointerUp { .. }
+        ));
+    }
+
+    #[test]
+    fn text_at_target_intent_records_focus_click_text_expansion_and_replays() {
+        let mut driver = InteractionDriver::new();
+
+        let events = driver.execute_intent(InteractionIntentCommand::text_at_target(
+            32.0,
+            14.0,
+            "abc",
+            Modifiers::default(),
+            PointerPathPolicy::Linear { steps: 1 },
+        ));
+
+        assert_eq!(events.len(), 4);
+        assert_eq!(driver.primitive_trace().len(), 8);
+
+        let intent_trace = driver.intent_trace();
+        assert_eq!(intent_trace.len(), 1);
+        assert_eq!(intent_trace[0].primitive_command_range, 0..8);
+        assert_eq!(
+            intent_trace[0].intent_command.command_class(),
+            IntentCommandClass::TextAtTarget
+        );
+        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
+            step.segment == PointerPathSegment::TextInput
+                && matches!(step.command, InteractionCommand::TextInput { .. })
+        }));
+
+        assert!(matches!(events[0], FusedInputEvent::PointerMove { .. }));
+        assert!(matches!(events[1], FusedInputEvent::PointerDown { .. }));
+        assert!(matches!(events[2], FusedInputEvent::PointerUp { .. }));
+        match &events[3] {
+            FusedInputEvent::TextInput { text, .. } => assert_eq!(text, "abc"),
+            other => panic!("expected TextInput, got {other:?}"),
+        }
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
+            IntentCommandClass::TextAtTarget
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(
+            PointerPathSegment::TextInput
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
+            PointerFramePolicy::FrameSeparated
+        )));
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        let decoded: InteractionReplayArtifact = serde_json::from_str(
+            &serde_json::to_string(&artifact).expect("text artifact should serialize"),
+        )
+        .expect("text artifact should deserialize");
+        assert!(matches!(
+            decoded.intent_trace[0].intent_command,
+            ReplayInteractionIntentCommand::TextAtTarget { ref text, .. } if text == "abc"
+        ));
+
+        let mut replay_driver = InteractionDriver::new();
+        let replay_events = decoded
+            .replay_into(&mut replay_driver)
+            .expect("text artifact should replay through primitive injection");
+        assert_eq!(replay_events.len(), events.len());
+        assert!(matches!(
+            replay_events.last().expect("replay must emit text input"),
+            FusedInputEvent::TextInput { .. }
         ));
     }
 

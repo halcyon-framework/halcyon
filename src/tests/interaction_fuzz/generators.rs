@@ -151,8 +151,10 @@ impl GeneratedInteractionScenario {
     pub fn uses_instant_pointer_path(&self) -> bool {
         self.intent_commands.iter().any(|command| match command {
             InteractionIntentCommand::MovePointerTo { path_policy, .. }
+            | InteractionIntentCommand::ClickTarget { path_policy, .. }
             | InteractionIntentCommand::DragPointerTo { path_policy, .. }
-            | InteractionIntentCommand::WheelAtTarget { path_policy, .. } => {
+            | InteractionIntentCommand::WheelAtTarget { path_policy, .. }
+            | InteractionIntentCommand::TextAtTarget { path_policy, .. } => {
                 matches!(path_policy, PointerPathPolicy::Instant)
             }
             InteractionIntentCommand::KeyboardNavigation { .. } => false,
