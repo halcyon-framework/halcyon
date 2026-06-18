@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.119.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos settle-budget exhaustion detector** (`src/tests/interaction_fuzz/chaos.rs`) — added timeout/no-progress detection for dirty or deferred progress markers that exceed the declared settle iteration budget before reaching the settle boundary. Gates: check_health 0 errors; interaction_fuzz::chaos 25/25; interaction_fuzz 98/98.
+
 ## [0.118.0-alpha] — 2026-06-18
 
 ### Added

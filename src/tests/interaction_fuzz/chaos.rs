@@ -1840,6 +1840,16 @@ fn detect_timeout_or_no_progress(
         });
     }
 
+    if let Some(settle_attempt_count) = settle_budget_exhausted(policy, progress_marker_history) {
+        return Some(TimeoutNoProgressDetection {
+            command_index,
+            elapsed_run_ms,
+            elapsed_transaction_ms,
+            failed_requirement: "settle_iteration_budget",
+            failed_value: settle_attempt_count.to_string(),
+        });
+    }
+
     None
 }
 
@@ -1865,6 +1875,21 @@ fn no_progress_settle_exhausted(
         progress_marker_history,
         policy.no_progress_settle_budget as usize,
     )
+}
+
+fn settle_budget_exhausted(
+    policy: &InteractionTimeoutPolicy,
+    progress_marker_history: &[InteractionProgressMarker],
+) -> Option<usize> {
+    let settle_attempt_count = progress_marker_history
+        .iter()
+        .rev()
+        .take_while(|marker| {
+            marker.deferred_mutation_count > 0 || marker.dirty_state_hash.starts_with("dirty:")
+        })
+        .count();
+
+    (settle_attempt_count > policy.settle_iteration_budget as usize).then_some(settle_attempt_count)
 }
 
 fn no_progress_budget_exhausted(
@@ -3096,6 +3121,35 @@ mod tests {
             detection.failed_value,
             policy.no_progress_frame_budget.to_string()
         );
+    }
+
+    #[test]
+    fn chaos_settle_budget_exhaustion_detector_uses_dirty_progress_marker_window() {
+        let mut policy = chaos_timeout_policy(CHAOS_ROOT_SEED);
+        policy.per_transaction_timeout_ms = 100;
+        policy.run_timeout_ms = 100;
+        policy.settle_iteration_budget = 2;
+        policy.no_progress_frame_budget = 10;
+        policy.no_progress_settle_budget = 10;
+        let markers = (0..=2)
+            .map(|command_index| InteractionProgressMarker {
+                command_index,
+                frame_index: command_index as u64,
+                layout_epoch: command_index as u64,
+                scene_epoch: command_index as u64,
+                dirty_state_hash: format!("dirty:{command_index}"),
+                deferred_mutation_count: 1,
+                capture_owner_class: "none".to_string(),
+                focus_owner_class: "none".to_string(),
+                routed_target_class: "raw_input_fusion".to_string(),
+            })
+            .collect::<Vec<_>>();
+
+        let detection = detect_timeout_or_no_progress(&policy, 2, &markers)
+            .expect("settle budget exhaustion must be detected");
+
+        assert_eq!(detection.failed_requirement, "settle_iteration_budget");
+        assert_eq!(detection.failed_value, "3");
     }
 
     #[test]
