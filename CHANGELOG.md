@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.126.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 replay artifact authority validation** (`src/tests/interaction_fuzz/runner.rs`) — added shared replay artifact schema/profile validation across replay, visual trace, and visual confirmation runner operations so diagnostics cannot render from unsupported schemas or mismatched replay/profile artifacts. Gates: `check_health` 0 errors; focused replay/visual authority tests 3/3; broad `interaction_fuzz::runner` attempt hit the tool call timeout before returning.
+
 ## [0.125.0-alpha] — 2026-06-18
 
 ### Added

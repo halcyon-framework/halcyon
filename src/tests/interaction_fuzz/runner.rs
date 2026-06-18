@@ -214,6 +214,10 @@ pub(crate) enum InteractionRunnerError {
     UnsupportedReplaySchema {
         schema_version: u32,
     },
+    ReplayProfileIdMismatch {
+        profile_id: String,
+        artifact_profile_id: String,
+    },
     ProfileHashMismatch {
         profile_hash: InteractionFuzzProfileHash,
         artifact_profile_hash: InteractionFuzzProfileHash,
@@ -336,20 +340,10 @@ impl InteractionFuzzRunner {
         }
         let negative_validation_report = Self::validate_negative(profile)?;
         ensure_negative_validation_gate(profile, &negative_validation_report)?;
-        if !artifact.replay_artifact.is_supported_schema() {
-            return Err(InteractionRunnerError::UnsupportedReplaySchema {
-                schema_version: artifact.replay_artifact.schema_version,
-            });
-        }
-
         let profile_hash = profile.profile_hash();
         let diff_allowed = profile_diff_mode || profile.mode == InteractionFuzzMode::ProfileDiff;
-        if artifact.run_profile_hash != profile_hash && !diff_allowed {
-            return Err(InteractionRunnerError::ProfileHashMismatch {
-                profile_hash,
-                artifact_profile_hash: artifact.run_profile_hash.clone(),
-            });
-        }
+        ensure_replay_artifact_schema(artifact)?;
+        ensure_replay_artifact_profile(profile, artifact, profile_hash.clone(), diff_allowed)?;
 
         let mut driver = InteractionDriver::new();
         let events = artifact.replay_artifact.replay_into(&mut driver)?;
@@ -466,6 +460,9 @@ impl InteractionFuzzRunner {
         }
         let negative_validation_report = Self::validate_negative(profile)?;
         ensure_negative_validation_gate(profile, &negative_validation_report)?;
+        let profile_hash = profile.profile_hash();
+        ensure_replay_artifact_schema(artifact)?;
+        ensure_replay_artifact_profile(profile, artifact, profile_hash.clone(), false)?;
         let layout = Self::artifact_layout(profile);
         let command_timeline = artifact
             .replay_artifact
@@ -495,7 +492,7 @@ impl InteractionFuzzRunner {
         Ok(InteractionVisualTraceReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
             run_profile_id: profile.profile_id.clone(),
-            profile_hash: profile.profile_hash(),
+            profile_hash,
             replay_mode: artifact.replay_artifact.replay_mode,
             visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
             primitive_command_count: artifact.replay_artifact.primitive_trace.len(),
@@ -523,12 +520,8 @@ impl InteractionFuzzRunner {
         failure_packet: Option<&InteractionFailurePacket>,
     ) -> Result<InteractionVisualConfirmationReport, InteractionRunnerError> {
         let profile_hash = profile.profile_hash();
-        if artifact.run_profile_hash != profile_hash {
-            return Err(InteractionRunnerError::ProfileHashMismatch {
-                profile_hash,
-                artifact_profile_hash: artifact.run_profile_hash.clone(),
-            });
-        }
+        ensure_replay_artifact_schema(artifact)?;
+        ensure_replay_artifact_profile(profile, artifact, profile_hash.clone(), false)?;
         if let Some(packet) = failure_packet {
             if packet.run_profile_hash != profile_hash {
                 return Err(InteractionRunnerError::ProfileHashMismatch {
@@ -622,6 +615,45 @@ fn promotion_replay_signature(
     let error = result.err().map(|error| format!("{error:?}"));
 
     (trace, error)
+}
+
+fn ensure_replay_artifact_schema(
+    artifact: &InteractionRunnerReplayArtifact,
+) -> Result<(), InteractionRunnerError> {
+    if artifact.schema_version != INTERACTION_REPLAY_SCHEMA_VERSION {
+        return Err(InteractionRunnerError::UnsupportedReplaySchema {
+            schema_version: artifact.schema_version,
+        });
+    }
+    if !artifact.replay_artifact.is_supported_schema() {
+        return Err(InteractionRunnerError::UnsupportedReplaySchema {
+            schema_version: artifact.replay_artifact.schema_version,
+        });
+    }
+
+    Ok(())
+}
+
+fn ensure_replay_artifact_profile(
+    profile: &InteractionFuzzProfile,
+    artifact: &InteractionRunnerReplayArtifact,
+    profile_hash: InteractionFuzzProfileHash,
+    profile_diff_mode: bool,
+) -> Result<(), InteractionRunnerError> {
+    if artifact.run_profile_id != profile.profile_id && !profile_diff_mode {
+        return Err(InteractionRunnerError::ReplayProfileIdMismatch {
+            profile_id: profile.profile_id.clone(),
+            artifact_profile_id: artifact.run_profile_id.clone(),
+        });
+    }
+    if artifact.run_profile_hash != profile_hash && !profile_diff_mode {
+        return Err(InteractionRunnerError::ProfileHashMismatch {
+            profile_hash,
+            artifact_profile_hash: artifact.run_profile_hash.clone(),
+        });
+    }
+
+    Ok(())
 }
 
 fn ensure_negative_validation_gate(
@@ -1347,6 +1379,62 @@ mod tests {
     }
 
     #[test]
+    fn runner_replay_rejects_unsupported_replay_artifact_schema() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
+            .expect("run must succeed")
+        {
+            InteractionRunnerRunOutput::ChaosReport(report) => report,
+            _ => panic!("expected chaos report"),
+        };
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.schema_version = INTERACTION_REPLAY_SCHEMA_VERSION + 1;
+
+        let rejected = InteractionFuzzRunner::replay(&profile, &artifact, false);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::UnsupportedReplaySchema { schema_version })
+                if schema_version == INTERACTION_REPLAY_SCHEMA_VERSION + 1
+        ));
+
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.replay_artifact.schema_version = INTERACTION_REPLAY_SCHEMA_VERSION + 1;
+
+        let rejected = InteractionFuzzRunner::replay(&profile, &artifact, false);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::UnsupportedReplaySchema { schema_version })
+                if schema_version == INTERACTION_REPLAY_SCHEMA_VERSION + 1
+        ));
+    }
+
+    #[test]
+    fn runner_replay_rejects_profile_id_mismatch_unless_profile_diff() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
+            .expect("run must succeed")
+        {
+            InteractionRunnerRunOutput::ChaosReport(report) => report,
+            _ => panic!("expected chaos report"),
+        };
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.run_profile_id = "different-profile".to_string();
+
+        let rejected = InteractionFuzzRunner::replay(&profile, &artifact, false);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::ReplayProfileIdMismatch {
+                artifact_profile_id,
+                ..
+            }) if artifact_profile_id == "different-profile"
+        ));
+
+        let replay = InteractionFuzzRunner::replay(&profile, &artifact, true)
+            .expect("profile-diff replay must bypass profile id mismatch");
+        assert!(replay.profile_diff_mode);
+    }
+
+    #[test]
     fn runner_shrink_returns_failure_packet_with_shrunk_chaos_trace() {
         let (packet, _failing_index, _expected_stream_len) =
             chaos::synthetic_non_finite_chaos_failure_packet();
@@ -1556,6 +1644,35 @@ mod tests {
                 .iter()
                 .any(|entry| entry.ends_with(":pointer_move"))
         );
+    }
+
+    #[test]
+    fn runner_visual_trace_rejects_bad_replay_artifact_authority() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
+            .expect("run must succeed")
+        {
+            InteractionRunnerRunOutput::ChaosReport(report) => report,
+            _ => panic!("expected chaos report"),
+        };
+
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.run_profile_hash =
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string();
+        let rejected = InteractionFuzzRunner::render_visual_trace(&profile, &artifact);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::ProfileHashMismatch { .. })
+        ));
+
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.replay_artifact.schema_version = INTERACTION_REPLAY_SCHEMA_VERSION + 1;
+        let rejected = InteractionFuzzRunner::render_visual_trace(&profile, &artifact);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::UnsupportedReplaySchema { schema_version })
+                if schema_version == INTERACTION_REPLAY_SCHEMA_VERSION + 1
+        ));
     }
 
     #[test]
