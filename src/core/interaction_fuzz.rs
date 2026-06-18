@@ -280,6 +280,42 @@ pub enum CoverageKey {
     EndpointTeleportationMode(EndpointTeleportationMode),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrimitiveCommandClass {
+    PointerMove,
+    PointerDown,
+    PointerUp,
+    WheelPixels,
+    WheelLines,
+    KeyDown,
+    KeyUp,
+    TextInput,
+    Frame,
+    Reconcile,
+    SetWindowSize,
+    SetScaleFactor,
+}
+
+impl From<&InteractionCommand> for PrimitiveCommandClass {
+    fn from(value: &InteractionCommand) -> Self {
+        match value {
+            InteractionCommand::PointerMove { .. } => Self::PointerMove,
+            InteractionCommand::PointerDown { .. } => Self::PointerDown,
+            InteractionCommand::PointerUp { .. } => Self::PointerUp,
+            InteractionCommand::WheelPixels { .. } => Self::WheelPixels,
+            InteractionCommand::WheelLines { .. } => Self::WheelLines,
+            InteractionCommand::KeyDown { .. } => Self::KeyDown,
+            InteractionCommand::KeyUp { .. } => Self::KeyUp,
+            InteractionCommand::TextInput { .. } => Self::TextInput,
+            InteractionCommand::Frame { .. } => Self::Frame,
+            InteractionCommand::Reconcile => Self::Reconcile,
+            InteractionCommand::SetWindowSize { .. } => Self::SetWindowSize,
+            InteractionCommand::SetScaleFactor { .. } => Self::SetScaleFactor,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InteractionCoverage {
     keys: BTreeSet<CoverageKey>,
@@ -1070,6 +1106,145 @@ impl InteractionCoverageSummary {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrimitiveStepMetrics {
+    pub primitive_step_index: usize,
+    pub command_class: PrimitiveCommandClass,
+    pub emitted_event_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentStepMetrics {
+    pub intent_index: usize,
+    pub command_class: IntentCommandClass,
+    pub primitive_step_count: usize,
+    pub path_policy_class: Option<PointerPathPolicyClass>,
+    pub pointer_sample_count: usize,
+    pub frame_boundary_count: usize,
+    pub threshold_crossing_count: usize,
+    pub endpoint_teleportation: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionTraceMetrics {
+    pub primitive_step_count: usize,
+    pub intent_count: usize,
+    pub fused_event_count: usize,
+    pub max_emitted_events_per_primitive: usize,
+    pub coverage_key_count: usize,
+    pub pointer_sample_count: usize,
+    pub frame_boundary_count: usize,
+    pub threshold_crossing_count: usize,
+    pub endpoint_teleportation_intent_count: usize,
+    pub sampled_path_intent_count: usize,
+    pub primitive_steps: Vec<PrimitiveStepMetrics>,
+    pub intent_steps: Vec<IntentStepMetrics>,
+}
+
+impl InteractionTraceMetrics {
+    pub fn from_driver(driver: &InteractionDriver) -> Self {
+        let primitive_steps: Vec<PrimitiveStepMetrics> = driver
+            .primitive_trace()
+            .iter()
+            .map(|step| PrimitiveStepMetrics {
+                primitive_step_index: step.primitive_step_index,
+                command_class: PrimitiveCommandClass::from(&step.command),
+                emitted_event_count: step.fused_events.len(),
+            })
+            .collect();
+
+        let fused_event_count = primitive_steps
+            .iter()
+            .map(|step| step.emitted_event_count)
+            .sum();
+        let max_emitted_events_per_primitive = primitive_steps
+            .iter()
+            .map(|step| step.emitted_event_count)
+            .max()
+            .unwrap_or(0);
+
+        let intent_steps: Vec<IntentStepMetrics> = driver
+            .intent_trace()
+            .iter()
+            .map(IntentStepMetrics::from)
+            .collect();
+
+        let pointer_sample_count = intent_steps
+            .iter()
+            .map(|step| step.pointer_sample_count)
+            .sum();
+        let frame_boundary_count = intent_steps
+            .iter()
+            .map(|step| step.frame_boundary_count)
+            .sum();
+        let threshold_crossing_count = intent_steps
+            .iter()
+            .map(|step| step.threshold_crossing_count)
+            .sum();
+        let endpoint_teleportation_intent_count = intent_steps
+            .iter()
+            .filter(|step| step.endpoint_teleportation)
+            .count();
+        let sampled_path_intent_count = intent_steps
+            .iter()
+            .filter(|step| !step.endpoint_teleportation && step.path_policy_class.is_some())
+            .count();
+
+        Self {
+            primitive_step_count: primitive_steps.len(),
+            intent_count: intent_steps.len(),
+            fused_event_count,
+            max_emitted_events_per_primitive,
+            coverage_key_count: driver.coverage().total_keys(),
+            pointer_sample_count,
+            frame_boundary_count,
+            threshold_crossing_count,
+            endpoint_teleportation_intent_count,
+            sampled_path_intent_count,
+            primitive_steps,
+            intent_steps,
+        }
+    }
+}
+
+impl From<&IntentTraceStep> for IntentStepMetrics {
+    fn from(value: &IntentTraceStep) -> Self {
+        let pointer_sample_count = value
+            .expansion_steps
+            .iter()
+            .filter(|step| matches!(step.command, InteractionCommand::PointerMove { .. }))
+            .count();
+        let frame_boundary_count = value
+            .expansion_steps
+            .iter()
+            .filter(|step| {
+                matches!(
+                    step.command,
+                    InteractionCommand::Frame { .. } | InteractionCommand::Reconcile
+                )
+            })
+            .count();
+        let threshold_crossing_count = value
+            .expansion_steps
+            .iter()
+            .filter(|step| step.segment == PointerPathSegment::ThresholdCrossing)
+            .count();
+        let endpoint_teleportation =
+            pointer_sample_count <= 1 && matches!(value.path_policy, PointerPathPolicy::Instant);
+
+        Self {
+            intent_index: value.intent_index,
+            command_class: value.intent_command.command_class(),
+            primitive_step_count: value.primitive_command_range.len(),
+            path_policy_class: Some(PointerPathPolicyClass::from(&value.path_policy)),
+            pointer_sample_count,
+            frame_boundary_count,
+            threshold_crossing_count,
+            endpoint_teleportation,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionSaturationSummary {
     pub frontier_keys_seen: usize,
@@ -1310,6 +1485,10 @@ impl InteractionDriver {
 
     pub fn coverage(&self) -> &InteractionCoverage {
         &self.coverage
+    }
+
+    pub fn trace_metrics(&self) -> InteractionTraceMetrics {
+        InteractionTraceMetrics::from_driver(self)
     }
 
     pub fn primitive_trace(&self) -> &[PrimitiveTraceStep] {
@@ -2175,6 +2354,54 @@ mod tests {
             PointerPathSegment::ThresholdCrossing
         )));
         assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
+    }
+
+    #[test]
+    fn trace_metrics_record_sampled_pointer_intent_counts() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 3 },
+        ));
+
+        let metrics = driver.trace_metrics();
+        assert_eq!(metrics.primitive_step_count, 6);
+        assert_eq!(metrics.intent_count, 1);
+        assert_eq!(metrics.fused_event_count, 3);
+        assert_eq!(metrics.max_emitted_events_per_primitive, 1);
+        assert_eq!(metrics.pointer_sample_count, 3);
+        assert_eq!(metrics.frame_boundary_count, 3);
+        assert_eq!(metrics.threshold_crossing_count, 0);
+        assert_eq!(metrics.endpoint_teleportation_intent_count, 0);
+        assert_eq!(metrics.sampled_path_intent_count, 1);
+        assert_eq!(metrics.primitive_steps.len(), 6);
+        assert_eq!(metrics.intent_steps.len(), 1);
+        assert_eq!(
+            metrics.intent_steps[0].path_policy_class,
+            Some(PointerPathPolicyClass::Linear)
+        );
+    }
+
+    #[test]
+    fn trace_metrics_record_endpoint_teleportation_inputs() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Instant,
+        ));
+
+        let metrics = driver.trace_metrics();
+        assert_eq!(metrics.primitive_step_count, 1);
+        assert_eq!(metrics.fused_event_count, 0);
+        assert_eq!(metrics.pointer_sample_count, 1);
+        assert_eq!(metrics.frame_boundary_count, 0);
+        assert_eq!(metrics.endpoint_teleportation_intent_count, 1);
+        assert_eq!(metrics.sampled_path_intent_count, 0);
+        assert!(metrics.intent_steps[0].endpoint_teleportation);
     }
 
     #[test]

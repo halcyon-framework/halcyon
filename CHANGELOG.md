@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.84.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 trace metrics** (`src/core/interaction_fuzz.rs`) — added deterministic primitive and intent trace metrics for emitted event counts, command classes, path policy classes, pointer sample counts, frame boundaries, threshold crossings, endpoint teleportation, sampled path use, and coverage key totals. Gates: `check_health` 0 errors; `interaction_fuzz` 22/22.
+
 ## [0.83.0-alpha] — 2026-06-18
 
 ### Added
