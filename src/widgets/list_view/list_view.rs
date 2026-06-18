@@ -38,7 +38,7 @@ use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{
     ActivationIntent, ReorderIntent, ResizeIntent, TabularIntent,
 };
-use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::tabular_view::row::{RowId, RowProjection};
 
 use super::body::ListViewBody;
 use super::cell_painter::CellPainter;
@@ -69,6 +69,33 @@ use crate::widgets::tabular_view::view_config;
 /// so they don't scroll.
 /// Separator hit zone half-width (±3px from separator center).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ListViewColumnProbeEntry {
+    pub column_id: ColumnId,
+    pub display_index: usize,
+    pub visible: bool,
+    pub resizable: bool,
+    pub reorderable: bool,
+    pub scroll_domain: ColumnScrollDomain,
+    pub preferred_width: f32,
+    pub resolved_x_offset: Option<f32>,
+    pub resolved_width: Option<f32>,
+    pub min_width: f32,
+    pub max_width: Option<f32>,
+    pub separator_x_content: Option<f32>,
+    pub separator_x_viewport: Option<f32>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewRealizedCellProbeEntry {
+    pub row_id: RowId,
+    pub column_id: ColumnId,
+    pub rect: RectF,
+    pub content_state: ValueState<CellValue>,
+}
 
 /// Column drag-reorder state machine.
 /// States: Idle → Armed → Active → Idle
@@ -459,6 +486,78 @@ impl<S: DataSource> ListView<S> {
             .column_model()
             .get(column_id)
             .map(|column| column.preferred_width)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_column_probe_entries(&self) -> Vec<ListViewColumnProbeEntry> {
+        let core = self.core.borrow();
+        let columns: Vec<_> = core.column_model().columns().iter().cloned().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
+        let horizontal_scroll = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |link| link.get());
+
+        columns
+            .into_iter()
+            .enumerate()
+            .map(|(display_index, column)| {
+                let slot = slots
+                    .iter()
+                    .find(|slot| slot.column_id == column.id)
+                    .copied();
+                let separator_x_content = slot.map(|slot| slot.x + slot.width - 1.0);
+                let separator_x_viewport = slot.map(|slot| {
+                    if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                        slot.x + slot.width - horizontal_scroll - 1.0
+                    } else {
+                        slot.x + slot.width - 1.0
+                    }
+                });
+
+                ListViewColumnProbeEntry {
+                    column_id: column.id,
+                    display_index,
+                    visible: column.visible,
+                    resizable: column.resizable,
+                    reorderable: column.reorderable,
+                    scroll_domain: column.scroll_domain,
+                    preferred_width: column.preferred_width,
+                    resolved_x_offset: slot.map(|slot| slot.x),
+                    resolved_width: slot.map(|slot| slot.width),
+                    min_width: column.min_width,
+                    max_width: column.max_width.is_finite().then_some(column.max_width),
+                    separator_x_content,
+                    separator_x_viewport,
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_realized_row_projections(&self) -> Vec<RowProjection> {
+        self.core.borrow().visible_row_projections()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_realized_cell_probe_entries(&self) -> Vec<ListViewRealizedCellProbeEntry> {
+        let core = self.core.borrow();
+        let rows = core.visible_row_projections();
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
+        let mut entries = Vec::new();
+
+        for row in rows {
+            for slot in &slots {
+                entries.push(ListViewRealizedCellProbeEntry {
+                    row_id: row.row_id,
+                    column_id: slot.column_id,
+                    rect: RectF::new(slot.x, row.y_offset, slot.width, row.height),
+                    content_state: core.realized_cell_value_state(row.row_id.raw(), slot.column_id),
+                });
+            }
+        }
+
+        entries
     }
 
     // =========================================================================

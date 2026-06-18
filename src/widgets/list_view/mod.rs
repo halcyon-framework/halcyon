@@ -56,4 +56,6 @@ pub use cell_painter::{CellPainter, DefaultCellPainter};
 pub use core::{ListViewCore, ResizeState, RowId};
 pub use footer::ListViewFooter;
 pub use list_view::ListView;
+#[cfg(test)]
+pub(crate) use list_view::{ListViewColumnProbeEntry, ListViewRealizedCellProbeEntry};
 pub use row_host::{DirtyFlags, DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.140.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 ListView tabular probe coverage** (`src/tests/interaction_fuzz/list_view_resize.rs`, `src/widgets/list_view/list_view.rs`) — ListView resize probe snapshots now serialize column affordance/constraint metadata, realized row projections, and realized cell content states from read-only test probes. Gates: `grip:check_health` 0 errors; focused ListView probe shape test 1/1.
+
 ## [0.139.0-alpha] — 2026-06-18
 
 ### Added

@@ -10,6 +10,7 @@ use crate::core::interaction_fuzz::{
     InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus,
     InteractionSettleBoundary,
 };
+use crate::core::math::RectF;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::widgets::tabular_view::{
     CellCapabilities, CellValue, Column, ColumnId, ColumnScrollDomain, DataInvalidationEvent,
@@ -54,9 +55,18 @@ pub struct ListViewResizeFixtureColumns {
 pub struct ListViewResizeColumnProbe {
     pub column_id: ColumnId,
     pub label: &'static str,
-    pub resolved_width: f32,
-    pub preferred_width: f32,
+    pub display_index: usize,
+    pub visible: bool,
+    pub resizable: bool,
+    pub reorderable: bool,
     pub scroll_domain: ColumnScrollDomain,
+    pub preferred_width: f32,
+    pub resolved_x_offset: f32,
+    pub resolved_width: f32,
+    pub min_width: f32,
+    pub max_width: Option<f32>,
+    pub separator_x_viewport: Option<f32>,
+    pub separator_x_content: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +80,41 @@ pub struct ListViewResizeSeparatorProbe {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ListViewResizeRectProbe {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl From<RectF> for ListViewResizeRectProbe {
+    fn from(value: RectF) -> Self {
+        Self {
+            x: value.x,
+            y: value.y,
+            width: value.width,
+            height: value.height,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ListViewResizeCellProbe {
+    pub column_id: ColumnId,
+    pub rect: ListViewResizeRectProbe,
+    pub content_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ListViewResizeRealizedRowProbe {
+    pub row_id: u64,
+    pub data_index: usize,
+    pub visual_index: usize,
+    pub rect: ListViewResizeRectProbe,
+    pub cells: Vec<ListViewResizeCellProbe>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ListViewResizeProbeSnapshot {
     pub source_layer: String,
     pub source_owner: String,
@@ -80,6 +125,7 @@ pub struct ListViewResizeProbeSnapshot {
     pub horizontal_scroll: f32,
     pub columns: Vec<ListViewResizeColumnProbe>,
     pub separators: Vec<ListViewResizeSeparatorProbe>,
+    pub realized_rows: Vec<ListViewResizeRealizedRowProbe>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -269,6 +315,7 @@ pub fn list_view_resize_probe_snapshot(
     horizontal_scroll: f32,
 ) -> ListViewResizeProbeSnapshot {
     let columns = list_view_resize_probe_columns(list_view, columns);
+    let realized_rows = list_view_resize_realized_rows(list_view, &columns);
     let mut separators = Vec::new();
     let mut content_x = 0.0;
 
@@ -304,6 +351,7 @@ pub fn list_view_resize_probe_snapshot(
         horizontal_scroll,
         columns,
         separators,
+        realized_rows,
     }
 }
 
@@ -311,34 +359,106 @@ fn list_view_resize_probe_columns(
     list_view: &ListView<ListViewResizeFixtureSource>,
     columns: ListViewResizeFixtureColumns,
 ) -> Vec<ListViewResizeColumnProbe> {
-    let specs = [
-        (columns.index, "Index", ColumnScrollDomain::PinnedLeft),
-        (columns.name, "Name", ColumnScrollDomain::Scrollable),
-        (
-            columns.description,
-            "Description",
-            ColumnScrollDomain::Scrollable,
-        ),
-        (columns.status, "Status", ColumnScrollDomain::Scrollable),
-        (columns.category, "Category", ColumnScrollDomain::Scrollable),
-    ];
-
-    specs
+    list_view
+        .test_column_probe_entries()
         .into_iter()
-        .map(
-            |(column_id, label, scroll_domain)| ListViewResizeColumnProbe {
-                column_id,
-                label,
-                resolved_width: list_view
-                    .test_column_width(column_id)
-                    .expect("laid-out fixture column must expose resolved width"),
-                preferred_width: list_view
-                    .test_column_preferred_width(column_id)
-                    .expect("fixture column must expose preferred width"),
-                scroll_domain,
-            },
-        )
+        .map(|entry| ListViewResizeColumnProbe {
+            column_id: entry.column_id,
+            label: list_view_resize_column_label(columns, entry.column_id),
+            display_index: entry.display_index,
+            visible: entry.visible,
+            resizable: entry.resizable,
+            reorderable: entry.reorderable,
+            scroll_domain: entry.scroll_domain,
+            preferred_width: entry.preferred_width,
+            resolved_x_offset: entry
+                .resolved_x_offset
+                .expect("laid-out fixture column must expose resolved x offset"),
+            resolved_width: entry
+                .resolved_width
+                .expect("laid-out fixture column must expose resolved width"),
+            min_width: entry.min_width,
+            max_width: entry.max_width,
+            separator_x_viewport: entry.separator_x_viewport,
+            separator_x_content: entry.separator_x_content,
+        })
         .collect()
+}
+
+fn list_view_resize_realized_rows(
+    list_view: &ListView<ListViewResizeFixtureSource>,
+    columns: &[ListViewResizeColumnProbe],
+) -> Vec<ListViewResizeRealizedRowProbe> {
+    let total_width: f32 = columns
+        .iter()
+        .filter(|column| column.visible)
+        .map(|column| column.resolved_width)
+        .sum();
+    let rows = list_view.test_realized_row_projections();
+    let cells = list_view.test_realized_cell_probe_entries();
+
+    rows.into_iter()
+        .enumerate()
+        .map(|(visual_index, row)| {
+            let row_cells = cells
+                .iter()
+                .filter(|cell| cell.row_id == row.row_id)
+                .map(|cell| ListViewResizeCellProbe {
+                    column_id: cell.column_id,
+                    rect: ListViewResizeRectProbe::from(cell.rect),
+                    content_state: list_view_resize_content_state(&cell.content_state),
+                })
+                .collect();
+
+            ListViewResizeRealizedRowProbe {
+                row_id: row.row_id.raw(),
+                data_index: row.row_index,
+                visual_index,
+                rect: ListViewResizeRectProbe::from(row.bounds(total_width)),
+                cells: row_cells,
+            }
+        })
+        .collect()
+}
+
+fn list_view_resize_column_label(
+    columns: ListViewResizeFixtureColumns,
+    column_id: ColumnId,
+) -> &'static str {
+    if column_id == columns.index {
+        "Index"
+    } else if column_id == columns.name {
+        "Name"
+    } else if column_id == columns.description {
+        "Description"
+    } else if column_id == columns.status {
+        "Status"
+    } else if column_id == columns.category {
+        "Category"
+    } else {
+        "Unknown"
+    }
+}
+
+fn list_view_resize_content_state(value: &ValueState<CellValue>) -> String {
+    match value {
+        ValueState::Ready(CellValue::Null) => "ready:null".to_string(),
+        ValueState::Ready(CellValue::Bool(value)) => format!("ready:bool:{value}"),
+        ValueState::Ready(CellValue::Int(value)) => format!("ready:int:{value}"),
+        ValueState::Ready(CellValue::Float(value)) if value.is_finite() => {
+            format!("ready:float:{value}")
+        }
+        ValueState::Ready(CellValue::Float(_)) => "ready:float:non_finite".to_string(),
+        ValueState::Ready(CellValue::String(value)) => format!("ready:string:{value}"),
+        ValueState::Pending => "pending".to_string(),
+        ValueState::Denied { reason } => {
+            format!("denied:{}", reason.as_deref().unwrap_or("unspecified"))
+        }
+        ValueState::Error { error } => {
+            format!("error:{}", error.as_deref().unwrap_or("unspecified"))
+        }
+        ValueState::Missing => "missing".to_string(),
+    }
 }
 
 pub fn evaluate_resize_direction_monotonicity(
@@ -747,6 +867,13 @@ mod tests {
             snapshot.columns[0].resolved_width,
             LIST_VIEW_RESIZE_COL_INDEX_WIDTH
         );
+        assert_eq!(snapshot.columns[0].display_index, 0);
+        assert!(snapshot.columns[0].visible);
+        assert!(snapshot.columns[0].resizable);
+        assert!(snapshot.columns[0].reorderable);
+        assert_eq!(snapshot.columns[0].resolved_x_offset, 0.0);
+        assert_eq!(snapshot.columns[0].min_width, 0.0);
+        assert_eq!(snapshot.columns[0].max_width, None);
         assert_eq!(
             snapshot.columns[1].resolved_width,
             LIST_VIEW_RESIZE_COL_NAME_WIDTH
@@ -758,6 +885,14 @@ mod tests {
         assert_eq!(
             snapshot.columns[1].preferred_width,
             LIST_VIEW_RESIZE_COL_NAME_WIDTH
+        );
+        assert_eq!(
+            snapshot.columns[0].separator_x_content,
+            Some(LIST_VIEW_RESIZE_COL_INDEX_WIDTH - 1.0)
+        );
+        assert_eq!(
+            snapshot.columns[0].separator_x_viewport,
+            Some(LIST_VIEW_RESIZE_COL_INDEX_WIDTH - 1.0)
         );
         assert_eq!(snapshot.separators[0].left_column_id, columns.index);
         assert_eq!(snapshot.separators[0].right_column_id, columns.name);
@@ -779,6 +914,36 @@ mod tests {
             LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH - 1.0
         );
         assert!(snapshot.separators[1].scroll_adjusted);
+        assert!(!snapshot.realized_rows.is_empty());
+        assert_eq!(snapshot.realized_rows[0].row_id, 1);
+        assert_eq!(snapshot.realized_rows[0].data_index, 0);
+        assert_eq!(snapshot.realized_rows[0].visual_index, 0);
+        assert_eq!(snapshot.realized_rows[0].rect.x, 0.0);
+        assert_eq!(snapshot.realized_rows[0].rect.y, 0.0);
+        assert_eq!(
+            snapshot.realized_rows[0].rect.width,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH
+                + LIST_VIEW_RESIZE_COL_NAME_WIDTH
+                + LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH
+                + LIST_VIEW_RESIZE_COL_STATUS_WIDTH
+                + LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH
+        );
+        assert_eq!(snapshot.realized_rows[0].cells.len(), 5);
+        assert_eq!(snapshot.realized_rows[0].cells[0].column_id, columns.index);
+        assert_eq!(
+            snapshot.realized_rows[0].cells[0].content_state,
+            "ready:int:0"
+        );
+        assert_eq!(snapshot.realized_rows[0].cells[0].rect.x, 0.0);
+        assert_eq!(
+            snapshot.realized_rows[0].cells[0].rect.width,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH
+        );
+        assert_eq!(snapshot.realized_rows[0].cells[1].column_id, columns.name);
+        assert_eq!(
+            snapshot.realized_rows[0].cells[1].content_state,
+            "ready:string:Item 0"
+        );
 
         let json = serde_json::to_value(&snapshot).expect("probe snapshot must serialize");
         assert_eq!(json["source_layer"], LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER);
@@ -789,6 +954,13 @@ mod tests {
         assert_eq!(
             json["snapshot_reason"],
             LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON
+        );
+        assert_eq!(json["columns"][0]["display_index"], 0);
+        assert_eq!(json["columns"][0]["max_width"], serde_json::Value::Null);
+        assert_eq!(json["realized_rows"][0]["data_index"], 0);
+        assert_eq!(
+            json["realized_rows"][0]["cells"][0]["content_state"],
+            "ready:int:0"
         );
     }
 
