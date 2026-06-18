@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.99.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 path exposure coverage completion** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/generators.rs`, `src/tests/interaction_fuzz/smoke.rs`) — added pointer path sample-count, coalesced/routed move, crossed hover target, crossed separator, capture transition, and incidental route target coverage keys and confidence-packet summary fields. Gates: `check_health` 0 errors; `interaction_fuzz` 57/57.
+
 ## [0.98.0-alpha] — 2026-06-18
 
 ### Added

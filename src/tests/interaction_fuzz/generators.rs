@@ -12,7 +12,8 @@ use crate::core::event::{KeyCode, Modifiers};
 use crate::core::interaction_fuzz::{
     CoverageKey, EndpointTeleportationMode, IntentCommandClass, InteractionDriver,
     InteractionDriverResult, InteractionIntentCommand, KeyboardNavigationPolicy, PointerApproach,
-    PointerPathPolicy, PointerPathPolicyClass,
+    PointerCaptureTransitionClass, PointerMoveExposureClass, PointerPathPolicy,
+    PointerPathPolicyClass, PointerPathSampleCountClass,
 };
 use crate::core::math::Point;
 
@@ -107,7 +108,19 @@ impl GeneratedInteractionScenario {
         for command in self.intent_commands.iter().cloned() {
             driver.try_execute_intent(command)?;
         }
+        for key in self.path_exposure_coverage() {
+            driver.record_coverage_key(key);
+        }
         Ok(())
+    }
+
+    pub fn path_exposure_coverage(&self) -> Vec<CoverageKey> {
+        let mut keys = Vec::new();
+        push_target_exposure_coverage(&mut keys, self.intended_target, false);
+        for target in self.incidental_targets.iter().copied() {
+            push_target_exposure_coverage(&mut keys, target, true);
+        }
+        keys
     }
 
     pub fn uses_instant_pointer_path(&self) -> bool {
@@ -226,6 +239,16 @@ fn build_rsz1(
         expected_coverage: vec![
             CoverageKey::IntentCommandClass(IntentCommandClass::DragPointerTo),
             CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::Linear),
+            CoverageKey::PointerPathSampleCountClass(PointerPathSampleCountClass::MultiSample),
+            CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::FrameSeparated),
+            CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
+            CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
+            CoverageKey::CaptureTransitionClass(
+                PointerCaptureTransitionClass::DragThresholdCrossed,
+            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
+            CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
         ],
     })
@@ -268,6 +291,16 @@ fn build_rsz2(
         expected_coverage: vec![
             CoverageKey::IntentCommandClass(IntentCommandClass::DragPointerTo),
             CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::Jittered),
+            CoverageKey::PointerPathSampleCountClass(PointerPathSampleCountClass::MultiSample),
+            CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::FrameSeparated),
+            CoverageKey::CrossedHoverTargetClass("header_cell".to_string()),
+            CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
+            CoverageKey::CaptureTransitionClass(
+                PointerCaptureTransitionClass::DragThresholdCrossed,
+            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
+            CoverageKey::IncidentalRouteTargetClass("header_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
         ],
     })
@@ -334,6 +367,18 @@ fn build_pth1(
             CoverageKey::IntentCommandClass(IntentCommandClass::DragPointerTo),
             CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::EdgeAware),
             CoverageKey::PointerPathPolicyClass(PointerPathPolicyClass::Jittered),
+            CoverageKey::PointerPathSampleCountClass(PointerPathSampleCountClass::MultiSample),
+            CoverageKey::CoalescedMoveClass(PointerMoveExposureClass::FrameSeparated),
+            CoverageKey::CrossedHoverTargetClass("outside_list_view".to_string()),
+            CoverageKey::CrossedHoverTargetClass("row_cell".to_string()),
+            CoverageKey::CrossedSeparatorClass("header_separator".to_string()),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerDown),
+            CoverageKey::CaptureTransitionClass(
+                PointerCaptureTransitionClass::DragThresholdCrossed,
+            ),
+            CoverageKey::CaptureTransitionClass(PointerCaptureTransitionClass::PointerUp),
+            CoverageKey::IncidentalRouteTargetClass("outside_list_view".to_string()),
+            CoverageKey::IncidentalRouteTargetClass("row_cell".to_string()),
             CoverageKey::EndpointTeleportationMode(EndpointTeleportationMode::SampledPath),
         ],
     })
@@ -382,6 +427,7 @@ fn build_kbd1(
             CoverageKey::KeyboardNavigationPolicy(
                 KeyboardNavigationPolicy::TraversalBeforeActivation,
             ),
+            CoverageKey::IncidentalRouteTargetClass("keyboard_traversal_step".to_string()),
         ],
     })
 }
@@ -403,6 +449,40 @@ fn scrolled_name_separator_target(initial_horizontal_scroll: f32) -> GeneratedIn
             HEADER_SEPARATOR_Y,
         ),
     )
+}
+
+fn push_target_exposure_coverage(
+    keys: &mut Vec<CoverageKey>,
+    target: GeneratedInteractionTarget,
+    incidental: bool,
+) {
+    let target_class = generated_target_class_token(target.class);
+    if target.point.is_some() {
+        keys.push(CoverageKey::CrossedHoverTargetClass(
+            target_class.to_string(),
+        ));
+    }
+    if target.class == GeneratedTargetClass::Separator {
+        keys.push(CoverageKey::CrossedSeparatorClass(
+            "header_separator".to_string(),
+        ));
+    }
+    if incidental {
+        keys.push(CoverageKey::IncidentalRouteTargetClass(
+            target_class.to_string(),
+        ));
+    }
+}
+
+fn generated_target_class_token(class: GeneratedTargetClass) -> &'static str {
+    match class {
+        GeneratedTargetClass::OutsideListView => "outside_list_view",
+        GeneratedTargetClass::RowCell => "row_cell",
+        GeneratedTargetClass::HeaderCell => "header_cell",
+        GeneratedTargetClass::Separator => "separator",
+        GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
+        GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+    }
 }
 
 fn resize_delta(root_seed: u64, generator_seed: u64) -> f32 {

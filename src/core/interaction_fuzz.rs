@@ -303,15 +303,43 @@ pub enum EndpointTeleportationMode {
     SampledPath,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerPathSampleCountClass {
+    SingleSample,
+    MultiSample,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerMoveExposureClass {
+    SameFrameCoalesced,
+    FrameSeparated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerCaptureTransitionClass {
+    PointerDown,
+    DragThresholdCrossed,
+    PointerUp,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum CoverageKey {
     IntentCommandClass(IntentCommandClass),
     PointerPathPolicyClass(PointerPathPolicyClass),
     KeyboardNavigationPolicy(KeyboardNavigationPolicy),
+    PointerPathSampleCountClass(PointerPathSampleCountClass),
     PointerFramePolicy(PointerFramePolicy),
     PointerPathSegment(PointerPathSegment),
+    CoalescedMoveClass(PointerMoveExposureClass),
     ThresholdCrossing,
+    CrossedHoverTargetClass(String),
+    CrossedSeparatorClass(String),
+    CaptureTransitionClass(PointerCaptureTransitionClass),
+    IncidentalRouteTargetClass(String),
     EndpointTeleportationMode(EndpointTeleportationMode),
 }
 
@@ -387,6 +415,13 @@ impl InteractionCoverage {
             .iter()
             .filter(|step| matches!(step.command, InteractionCommand::PointerMove { .. }))
             .count();
+        self.keys.insert(CoverageKey::PointerPathSampleCountClass(
+            if movement_samples <= 1 {
+                PointerPathSampleCountClass::SingleSample
+            } else {
+                PointerPathSampleCountClass::MultiSample
+            },
+        ));
         let teleportation_mode =
             if movement_samples <= 1 && matches!(path_policy, PointerPathPolicy::Instant) {
                 EndpointTeleportationMode::EndpointTeleportation
@@ -399,12 +434,55 @@ impl InteractionCoverage {
         for step in trace.expansion_steps.iter() {
             self.keys
                 .insert(CoverageKey::PointerFramePolicy(step.frame_policy));
+            match step.frame_policy {
+                PointerFramePolicy::SameFrameCoalesced => {
+                    self.keys.insert(CoverageKey::CoalescedMoveClass(
+                        PointerMoveExposureClass::SameFrameCoalesced,
+                    ));
+                }
+                PointerFramePolicy::FrameSeparated
+                | PointerFramePolicy::ThresholdCrossing
+                | PointerFramePolicy::HoverSettled { .. }
+                | PointerFramePolicy::ReconcileSeparated => {
+                    self.keys.insert(CoverageKey::CoalescedMoveClass(
+                        PointerMoveExposureClass::FrameSeparated,
+                    ));
+                }
+            }
             self.keys
                 .insert(CoverageKey::PointerPathSegment(step.segment));
             if step.segment == PointerPathSegment::ThresholdCrossing {
                 self.keys.insert(CoverageKey::ThresholdCrossing);
             }
+            match step.segment {
+                PointerPathSegment::Press => {
+                    self.keys.insert(CoverageKey::CaptureTransitionClass(
+                        PointerCaptureTransitionClass::PointerDown,
+                    ));
+                }
+                PointerPathSegment::ThresholdCrossing => {
+                    self.keys.insert(CoverageKey::CaptureTransitionClass(
+                        PointerCaptureTransitionClass::DragThresholdCrossed,
+                    ));
+                }
+                PointerPathSegment::Release => {
+                    self.keys.insert(CoverageKey::CaptureTransitionClass(
+                        PointerCaptureTransitionClass::PointerUp,
+                    ));
+                }
+                PointerPathSegment::Approach
+                | PointerPathSegment::Move
+                | PointerPathSegment::PreDownHover
+                | PointerPathSegment::PreThresholdDrag
+                | PointerPathSegment::PostThresholdDrag
+                | PointerPathSegment::KeyboardTraversal
+                | PointerPathSegment::KeyboardActivation => {}
+            }
         }
+    }
+
+    pub fn record_key(&mut self, key: CoverageKey) {
+        self.keys.insert(key);
     }
 
     pub fn contains(&self, key: &CoverageKey) -> bool {
@@ -1657,8 +1735,14 @@ pub struct InteractionCoverageSummary {
     pub exercised_keys: Vec<CoverageKey>,
     pub path_policy_classes: Vec<PointerPathPolicyClass>,
     pub keyboard_navigation_policies: Vec<KeyboardNavigationPolicy>,
+    pub path_sample_count_classes: Vec<PointerPathSampleCountClass>,
     pub path_segments: Vec<PointerPathSegment>,
     pub frame_policies: Vec<PointerFramePolicy>,
+    pub coalesced_move_classes: Vec<PointerMoveExposureClass>,
+    pub crossed_hover_target_classes: Vec<String>,
+    pub crossed_separator_classes: Vec<String>,
+    pub capture_transition_classes: Vec<PointerCaptureTransitionClass>,
+    pub incidental_route_target_classes: Vec<String>,
     pub endpoint_teleportation_modes: Vec<EndpointTeleportationMode>,
     pub incidental_target_classes: Vec<String>,
 }
@@ -1674,8 +1758,14 @@ impl InteractionCoverageSummary {
 
         let mut path_policy_classes = BTreeSet::new();
         let mut keyboard_navigation_policies = BTreeSet::new();
+        let mut path_sample_count_classes = BTreeSet::new();
         let mut path_segments = BTreeSet::new();
         let mut frame_policies = BTreeSet::new();
+        let mut coalesced_move_classes = BTreeSet::new();
+        let mut crossed_hover_target_classes = BTreeSet::new();
+        let mut crossed_separator_classes = BTreeSet::new();
+        let mut capture_transition_classes = BTreeSet::new();
+        let mut incidental_route_target_classes = BTreeSet::new();
         let mut endpoint_teleportation_modes = BTreeSet::new();
 
         for key in exercised_keys.iter() {
@@ -1686,11 +1776,29 @@ impl InteractionCoverageSummary {
                 CoverageKey::KeyboardNavigationPolicy(value) => {
                     keyboard_navigation_policies.insert(*value);
                 }
+                CoverageKey::PointerPathSampleCountClass(value) => {
+                    path_sample_count_classes.insert(*value);
+                }
                 CoverageKey::PointerPathSegment(value) => {
                     path_segments.insert(*value);
                 }
                 CoverageKey::PointerFramePolicy(value) => {
                     frame_policies.insert(*value);
+                }
+                CoverageKey::CoalescedMoveClass(value) => {
+                    coalesced_move_classes.insert(*value);
+                }
+                CoverageKey::CrossedHoverTargetClass(value) => {
+                    crossed_hover_target_classes.insert(value.clone());
+                }
+                CoverageKey::CrossedSeparatorClass(value) => {
+                    crossed_separator_classes.insert(value.clone());
+                }
+                CoverageKey::CaptureTransitionClass(value) => {
+                    capture_transition_classes.insert(*value);
+                }
+                CoverageKey::IncidentalRouteTargetClass(value) => {
+                    incidental_route_target_classes.insert(value.clone());
                 }
                 CoverageKey::EndpointTeleportationMode(value) => {
                     endpoint_teleportation_modes.insert(*value);
@@ -1711,8 +1819,14 @@ impl InteractionCoverageSummary {
             exercised_keys,
             path_policy_classes: path_policy_classes.into_iter().collect(),
             keyboard_navigation_policies: keyboard_navigation_policies.into_iter().collect(),
+            path_sample_count_classes: path_sample_count_classes.into_iter().collect(),
             path_segments: path_segments.into_iter().collect(),
             frame_policies: frame_policies.into_iter().collect(),
+            coalesced_move_classes: coalesced_move_classes.into_iter().collect(),
+            crossed_hover_target_classes: crossed_hover_target_classes.into_iter().collect(),
+            crossed_separator_classes: crossed_separator_classes.into_iter().collect(),
+            capture_transition_classes: capture_transition_classes.into_iter().collect(),
+            incidental_route_target_classes: incidental_route_target_classes.into_iter().collect(),
             endpoint_teleportation_modes: endpoint_teleportation_modes.into_iter().collect(),
             incidental_target_classes,
         }
@@ -2109,6 +2223,10 @@ impl InteractionDriver {
 
     pub fn coverage(&self) -> &InteractionCoverage {
         &self.coverage
+    }
+
+    pub fn record_coverage_key(&mut self, key: CoverageKey) {
+        self.coverage.record_key(key);
     }
 
     pub fn trace_metrics(&self) -> InteractionTraceMetrics {
@@ -2985,8 +3103,14 @@ mod tests {
         assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
             PointerPathPolicyClass::Linear
         )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSampleCountClass(
+            PointerPathSampleCountClass::MultiSample
+        )));
         assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
             PointerFramePolicy::FrameSeparated
+        )));
+        assert!(coverage.contains(&CoverageKey::CoalescedMoveClass(
+            PointerMoveExposureClass::FrameSeparated
         )));
         assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::Move)));
         assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
@@ -3008,8 +3132,14 @@ mod tests {
         assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
             PointerPathPolicyClass::Instant
         )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSampleCountClass(
+            PointerPathSampleCountClass::SingleSample
+        )));
         assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
             PointerFramePolicy::SameFrameCoalesced
+        )));
+        assert!(coverage.contains(&CoverageKey::CoalescedMoveClass(
+            PointerMoveExposureClass::SameFrameCoalesced
         )));
         assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
             EndpointTeleportationMode::EndpointTeleportation
@@ -3036,6 +3166,15 @@ mod tests {
             PointerPathSegment::ThresholdCrossing
         )));
         assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
+            PointerCaptureTransitionClass::PointerDown
+        )));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
+            PointerCaptureTransitionClass::DragThresholdCrossed
+        )));
+        assert!(coverage.contains(&CoverageKey::CaptureTransitionClass(
+            PointerCaptureTransitionClass::PointerUp
+        )));
     }
 
     #[test]
@@ -3743,6 +3882,15 @@ mod tests {
             0.0,
             PointerPathPolicy::Linear { steps: 3 },
         ));
+        driver.record_coverage_key(CoverageKey::CrossedHoverTargetClass(
+            "body_cell".to_string(),
+        ));
+        driver.record_coverage_key(CoverageKey::CrossedSeparatorClass(
+            "header_separator".to_string(),
+        ));
+        driver.record_coverage_key(CoverageKey::IncidentalRouteTargetClass(
+            "body_cell".to_string(),
+        ));
 
         let coverage_summary = InteractionCoverageSummary::from_coverage(
             driver.coverage(),
@@ -3755,6 +3903,26 @@ mod tests {
         assert_eq!(
             coverage_summary.incidental_target_classes,
             vec!["body_cell".to_string(), "header_separator".to_string()]
+        );
+        assert_eq!(
+            coverage_summary.path_sample_count_classes,
+            vec![PointerPathSampleCountClass::MultiSample]
+        );
+        assert_eq!(
+            coverage_summary.coalesced_move_classes,
+            vec![PointerMoveExposureClass::FrameSeparated]
+        );
+        assert_eq!(
+            coverage_summary.crossed_hover_target_classes,
+            vec!["body_cell".to_string()]
+        );
+        assert_eq!(
+            coverage_summary.crossed_separator_classes,
+            vec!["header_separator".to_string()]
+        );
+        assert_eq!(
+            coverage_summary.incidental_route_target_classes,
+            vec!["body_cell".to_string()]
         );
 
         let packet = InteractionConfidencePacket::from_input(InteractionConfidencePacketInput {

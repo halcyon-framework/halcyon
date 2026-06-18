@@ -19,7 +19,8 @@ use crate::core::interaction_fuzz::{
     InteractionConfidencePacketInput, InteractionCoverageSummary, InteractionDriver,
     InteractionDriverError, InteractionElapsedTime, InteractionInjectionPath,
     InteractionOracleEvaluation, InteractionOracleStatus, InteractionSaturationSummary,
-    InteractionSettleBoundary, KeyboardNavigationPolicy, PointerPathPolicyClass,
+    InteractionSettleBoundary, KeyboardNavigationPolicy, PointerCaptureTransitionClass,
+    PointerMoveExposureClass, PointerPathPolicyClass, PointerPathSampleCountClass,
 };
 
 pub const CI_SMOKE_PROFILE_ID: &str = "interaction-fuzz-ci-smoke";
@@ -394,6 +395,50 @@ mod tests {
                 .coverage_summary
                 .path_policy_classes
                 .contains(&PointerPathPolicyClass::Jittered)
+        );
+        assert_eq!(
+            packet.coverage_summary.path_sample_count_classes,
+            vec![PointerPathSampleCountClass::MultiSample]
+        );
+        assert_eq!(
+            packet.coverage_summary.coalesced_move_classes,
+            vec![PointerMoveExposureClass::FrameSeparated]
+        );
+        assert!(
+            packet
+                .coverage_summary
+                .crossed_hover_target_classes
+                .contains(&"row_cell".to_string())
+        );
+        assert!(
+            packet
+                .coverage_summary
+                .crossed_separator_classes
+                .contains(&"header_separator".to_string())
+        );
+        assert!(
+            packet
+                .coverage_summary
+                .capture_transition_classes
+                .contains(&PointerCaptureTransitionClass::PointerDown)
+        );
+        assert!(
+            packet
+                .coverage_summary
+                .capture_transition_classes
+                .contains(&PointerCaptureTransitionClass::DragThresholdCrossed)
+        );
+        assert!(
+            packet
+                .coverage_summary
+                .capture_transition_classes
+                .contains(&PointerCaptureTransitionClass::PointerUp)
+        );
+        assert!(
+            packet
+                .coverage_summary
+                .incidental_route_target_classes
+                .contains(&"row_cell".to_string())
         );
         assert_eq!(
             packet.coverage_summary.keyboard_navigation_policies,
