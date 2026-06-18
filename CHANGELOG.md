@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.114.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos dirty-settle detector** (`src/tests/interaction_fuzz/chaos.rs`) — added a progress-marker-backed dirty-layout-at-settle-boundary detector using the existing layout-settled oracle, with replayable chaos failure packets that record dirty state, failed U7 requirement, primitive trace, and progress marker history. Gates: check_health 0 errors; interaction_fuzz::chaos 16/16; interaction_fuzz 89/89.
+
 ## [0.113.0-alpha] — 2026-06-18
 
 ### Added

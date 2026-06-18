@@ -19,8 +19,8 @@ use crate::core::interaction_fuzz::{
     InteractionInjectionPath, InteractionOracleEvaluation, InteractionPrimitiveStreamRange,
     InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
     InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
-    InteractionVisualDiagnosticsPolicy, ReplayInteractionCommand, ReplayMode,
-    ReplayPrimitiveTraceStep, evaluate_capture_owner_validity,
+    InteractionVisualDiagnosticsPolicy, LayoutSettledSnapshot, ReplayInteractionCommand,
+    ReplayMode, ReplayPrimitiveTraceStep, evaluate_capture_owner_validity, evaluate_layout_settled,
 };
 
 pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
@@ -30,6 +30,7 @@ pub const ORACLE_346_CHAOS_NONFINITE_SINK_ID: &str = "ORACLE-346-CHAOS-NONFINITE
 pub const ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID: &str = "ORACLE-346-CHAOS-TIMEOUT-NO-PROGRESS";
 pub const ORACLE_346_CHAOS_PANIC_UNWIND_ID: &str = "ORACLE-346-CHAOS-PANIC-CRASH-UNWIND";
 pub const ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID: &str = "ORACLE-346-CHAOS-CAPTURE-RELEASE-TEARDOWN";
+pub const ORACLE_346_CHAOS_DIRTY_SETTLE_ID: &str = "ORACLE-346-CHAOS-DIRTY-LAYOUT-SETTLE";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -114,6 +115,13 @@ struct CaptureTeardownDetection {
     evaluation: InteractionOracleEvaluation,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct DirtySettleDetection {
+    command_index: usize,
+    dirty_state_hash: String,
+    evaluation: InteractionOracleEvaluation,
+}
+
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
     let surface = ci_chaos_surface();
     let profile = ci_chaos_profile(&surface);
@@ -192,6 +200,22 @@ fn run_chaos_smoke_profile_with_commands(
         if let Some(detection) = detect_capture_teardown_failure(&progress_marker_history) {
             return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
                 build_chaos_capture_teardown_failure_packet(
+                    &profile,
+                    &surface,
+                    &commands,
+                    &generated_primitive_commands,
+                    &driver,
+                    &progress_marker_history,
+                    detection,
+                ),
+            )));
+        }
+
+        if let Some(detection) =
+            detect_dirty_settle_boundary_failure(profile.settle_boundary, &progress_marker_history)
+        {
+            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                build_chaos_dirty_settle_failure_packet(
                     &profile,
                     &surface,
                     &commands,
@@ -803,6 +827,142 @@ fn build_chaos_capture_teardown_failure_packet(
     }
 }
 
+fn build_chaos_dirty_settle_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    progress_marker_history: &[InteractionProgressMarker],
+    detection: DirtySettleDetection,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let mut observed_fields = detection.evaluation.derived_values.clone();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "dirty_layout_at_settle_boundary".to_string(),
+    );
+    observed_fields.insert(
+        "dirty_state_hash".to_string(),
+        detection.dirty_state_hash.clone(),
+    );
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        detection.command_index.to_string(),
+    );
+    observed_fields.insert(
+        "executed_primitive_count_before_detection".to_string(),
+        driver.primitive_trace().len().to_string(),
+    );
+    if let Some(requirement) = detection.evaluation.failed_requirement.clone() {
+        observed_fields.insert("failed_requirement".to_string(), requirement);
+    }
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-dirty-layout-settle".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!(
+            "{}-dirty-settle-{}",
+            profile.profile_id, detection.command_index
+        ),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_DIRTY_SETTLE_ID.to_string(),
+        invariant_name: "Dirty Layout at Settle Boundary".to_string(),
+        severity: InteractionFailureSeverity::P1,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_dirty_settle_failure_packet_records_deferred_mutation_marker"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(detection.command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(detection.command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: Some(InteractionTargetSnapshot {
+            target_id: detection.evaluation.failed_subject.clone(),
+            target_kind: "settle_boundary".to_string(),
+            target_class: Some(format!("{:?}", profile.settle_boundary)),
+        }),
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "layout-clean-at-settle-boundary".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::Layout,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "dirty_settle_detector".to_string(),
+            ORACLE_346_CHAOS_DIRTY_SETTLE_ID.to_string(),
+            detection.evaluation.oracle_id,
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index: detection.command_index,
+            failure_detector: InteractionChaosFailureDetector::DirtyLayoutAtSettleBoundary,
+            hard_failure_class: InteractionChaosHardFailureClass::DirtyLayoutAtSettleBoundary,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
 fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&'static str>() {
         (*message).to_string()
@@ -1035,6 +1195,29 @@ fn detect_capture_teardown_failure(
         (!evaluation.passed()).then(|| CaptureTeardownDetection {
             command_index: marker.command_index,
             capture_owner_class: marker.capture_owner_class.clone(),
+            evaluation,
+        })
+    })
+}
+
+fn detect_dirty_settle_boundary_failure(
+    settle_boundary: InteractionSettleBoundary,
+    progress_marker_history: &[InteractionProgressMarker],
+) -> Option<DirtySettleDetection> {
+    progress_marker_history.iter().find_map(|marker| {
+        if marker.deferred_mutation_count == 0 && !marker.dirty_state_hash.starts_with("dirty:") {
+            return None;
+        }
+        let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(
+            settle_boundary,
+            true,
+            vec![marker.dirty_state_hash.clone()],
+            false,
+            "interaction_chaos_progress_marker",
+        ));
+        (!evaluation.passed()).then(|| DirtySettleDetection {
+            command_index: marker.command_index,
+            dirty_state_hash: marker.dirty_state_hash.clone(),
             evaluation,
         })
     })
@@ -1610,6 +1793,7 @@ fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
         ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID.to_string(),
         ORACLE_346_CHAOS_PANIC_UNWIND_ID.to_string(),
         ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID.to_string(),
+        ORACLE_346_CHAOS_DIRTY_SETTLE_ID.to_string(),
     ]
 }
 
@@ -1833,6 +2017,9 @@ mod tests {
         )));
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID}"
+        )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_DIRTY_SETTLE_ID}"
         )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
@@ -2144,6 +2331,98 @@ mod tests {
             InteractionChaosHardFailureClass::PointerCaptureLeak
         );
         assert_eq!(fields.failing_command_index, 2);
+    }
+
+    #[test]
+    fn chaos_dirty_settle_detector_uses_deferred_mutation_marker() {
+        let markers = vec![InteractionProgressMarker {
+            command_index: 4,
+            frame_index: 9,
+            layout_epoch: 3,
+            scene_epoch: 5,
+            dirty_state_hash: "dirty:column_resize_pending".to_string(),
+            deferred_mutation_count: 1,
+            capture_owner_class: "none".to_string(),
+            focus_owner_class: "none".to_string(),
+            routed_target_class: "header_separator".to_string(),
+        }];
+
+        let detection =
+            detect_dirty_settle_boundary_failure(InteractionSettleBoundary::Reconcile, &markers)
+                .expect("dirty settle marker must be detected");
+
+        assert_eq!(detection.command_index, 4);
+        assert_eq!(
+            detection.dirty_state_hash.as_str(),
+            "dirty:column_resize_pending"
+        );
+        assert!(!detection.evaluation.passed());
+        assert_eq!(
+            detection.evaluation.failed_requirement.as_deref(),
+            Some("layout_clean_at_settle_boundary")
+        );
+    }
+
+    #[test]
+    fn chaos_dirty_settle_failure_packet_records_deferred_mutation_marker() {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let generated_primitive_commands = replay_commands(&commands);
+        let driver = InteractionDriver::new();
+        let progress_markers = vec![InteractionProgressMarker {
+            command_index: 3,
+            frame_index: 7,
+            layout_epoch: 2,
+            scene_epoch: 4,
+            dirty_state_hash: "dirty:column_resize_pending".to_string(),
+            deferred_mutation_count: 1,
+            capture_owner_class: "none".to_string(),
+            focus_owner_class: "none".to_string(),
+            routed_target_class: "header_separator".to_string(),
+        }];
+        let detection = detect_dirty_settle_boundary_failure(
+            InteractionSettleBoundary::Reconcile,
+            &progress_markers,
+        )
+        .expect("dirty settle marker must be detected");
+
+        let packet = build_chaos_dirty_settle_failure_packet(
+            &profile,
+            &surface,
+            &commands,
+            &generated_primitive_commands,
+            &driver,
+            &progress_markers,
+            detection,
+        );
+
+        assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_DIRTY_SETTLE_ID);
+        assert_eq!(packet.layer_classification, InteractionFailureLayer::Layout);
+        assert_eq!(packet.failing_primitive_step_index, Some(3));
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("failed_requirement")
+                .map(String::as_str),
+            Some("layout_clean_at_settle_boundary")
+        );
+        assert_eq!(packet.progress_marker_history, progress_markers);
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::DirtyLayoutAtSettleBoundary
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::DirtyLayoutAtSettleBoundary
+        );
+        assert_eq!(fields.failing_command_index, 3);
     }
 
     #[test]
