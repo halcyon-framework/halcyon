@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.138.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 probe-derived generator targets** (`src/tests/interaction_fuzz/generators.rs`) — default user-like generators now emit target-based intent commands with semantic target identity, coordinate space, source probe id, and deterministic probe epoch instead of relying on coordinate helper constructors. Replay serialization coverage now proves generated probe targets survive into artifact JSON. Gates: `grip:check_health` 0 errors; generator module tests 11/11; smoke module tests 3/3.
+
 ## [0.137.0-alpha] — 2026-06-18
 
 ### Added

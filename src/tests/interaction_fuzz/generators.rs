@@ -11,9 +11,10 @@ use super::registry::{
 use crate::core::event::{KeyCode, Modifiers};
 use crate::core::interaction_fuzz::{
     CoverageKey, EndpointTeleportationMode, IntentCommandClass, InteractionDriver,
-    InteractionDriverResult, InteractionIntentCommand, KeyboardNavigationPolicy, PointerApproach,
-    PointerCaptureTransitionClass, PointerMoveExposureClass, PointerPathPolicy,
-    PointerPathPolicyClass, PointerPathSampleCountClass, WheelDeltaMode,
+    InteractionDriverResult, InteractionIntentCommand, InteractionIntentTarget,
+    KeyboardNavigationPolicy, PointerApproach, PointerCaptureTransitionClass,
+    PointerMoveExposureClass, PointerPathPolicy, PointerPathPolicyClass,
+    PointerPathSampleCountClass, WheelDeltaMode,
 };
 use crate::core::math::Point;
 
@@ -89,6 +90,7 @@ pub enum GeneratedTargetClass {
     Separator,
     KeyboardTraversalStep,
     KeyboardActivationTarget,
+    ResizeDragEndpoint,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -112,6 +114,25 @@ impl GeneratedInteractionTarget {
     fn point(&self) -> Point {
         self.point
             .expect("spatial generated interaction target must have a point")
+    }
+
+    fn intent_target(
+        self,
+        fixture: InteractionFixtureDefinition,
+        generator_id: &'static str,
+        root_seed: u64,
+        generator_seed: u64,
+        role: &'static str,
+    ) -> InteractionIntentTarget {
+        generated_intent_target(
+            fixture,
+            generator_id,
+            root_seed,
+            generator_seed,
+            self.class,
+            self.point(),
+            role,
+        )
     }
 }
 
@@ -288,6 +309,21 @@ fn build_rsz1(
 
     let separator = first_separator_target();
     let drag_dx = resize_delta(root_seed, RSZ1_GENERATOR_SEED);
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_RSZ1_ID,
+        root_seed,
+        RSZ1_GENERATOR_SEED,
+        "drag_start",
+    );
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_RSZ1_ID,
+        root_seed,
+        RSZ1_GENERATOR_SEED,
+        Point::new(separator.point().x + drag_dx, separator.point().y),
+        "drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_RSZ1_ID,
         fixture_id: fixture.fixture_id,
@@ -299,11 +335,9 @@ fn build_rsz1(
             GeneratedTargetClass::HeaderCell,
             Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH / 2.0, HEADER_SEPARATOR_Y),
         )],
-        intent_commands: vec![InteractionIntentCommand::drag_pointer_to(
-            separator.point().x,
-            separator.point().y,
-            separator.point().x + drag_dx,
-            separator.point().y,
+        intent_commands: vec![InteractionIntentCommand::drag_pointer_to_targets(
+            drag_start,
+            drag_end,
             PointerPathPolicy::Linear { steps: 6 },
         )],
         expected_coverage: vec![
@@ -336,6 +370,21 @@ fn build_rsz2(
 
     let separator = scrolled_name_separator_target(fixture.initial_horizontal_scroll);
     let drag_dx = resize_delta(root_seed, RSZ2_GENERATOR_SEED);
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_RSZ2_ID,
+        root_seed,
+        RSZ2_GENERATOR_SEED,
+        "drag_start",
+    );
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_RSZ2_ID,
+        root_seed,
+        RSZ2_GENERATOR_SEED,
+        Point::new(separator.point().x + drag_dx, separator.point().y),
+        "drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_RSZ2_ID,
         fixture_id: fixture.fixture_id,
@@ -347,11 +396,9 @@ fn build_rsz2(
             GeneratedTargetClass::HeaderCell,
             Point::new(separator.point().x - 24.0, HEADER_SEPARATOR_Y),
         )],
-        intent_commands: vec![InteractionIntentCommand::drag_pointer_to(
-            separator.point().x,
-            separator.point().y,
-            separator.point().x + drag_dx,
-            separator.point().y,
+        intent_commands: vec![InteractionIntentCommand::drag_pointer_to_targets(
+            drag_start,
+            drag_end,
             PointerPathPolicy::Jittered {
                 steps: 7,
                 amplitude: 1.25,
@@ -387,6 +434,33 @@ fn build_rsz3(
     let separator = first_separator_target();
     let first_drag_dx = resize_delta(root_seed, RSZ3_GENERATOR_SEED);
     let subsequent_drag_dx = first_drag_dx * 0.5;
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_RSZ3_ID,
+        root_seed,
+        RSZ3_GENERATOR_SEED,
+        "first_drag_start",
+    );
+    let first_drag_end_point = Point::new(separator.point().x + first_drag_dx, separator.point().y);
+    let first_drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_RSZ3_ID,
+        root_seed,
+        RSZ3_GENERATOR_SEED,
+        first_drag_end_point,
+        "first_drag_end",
+    );
+    let subsequent_drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_RSZ3_ID,
+        root_seed,
+        RSZ3_GENERATOR_SEED,
+        Point::new(
+            separator.point().x + first_drag_dx + subsequent_drag_dx,
+            separator.point().y,
+        ),
+        "subsequent_drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_RSZ3_ID,
         fixture_id: fixture.fixture_id,
@@ -399,18 +473,14 @@ fn build_rsz3(
             Point::new(separator.point().x - 18.0, HEADER_SEPARATOR_Y),
         )],
         intent_commands: vec![
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x,
-                separator.point().y,
-                separator.point().x + first_drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_start,
+                first_drag_end.clone(),
                 PointerPathPolicy::Linear { steps: 6 },
             ),
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x + first_drag_dx,
-                separator.point().y,
-                separator.point().x + first_drag_dx + subsequent_drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                first_drag_end,
+                subsequent_drag_end,
                 PointerPathPolicy::Linear { steps: 5 },
             ),
         ],
@@ -442,6 +512,30 @@ fn build_rsz4(
 
     let separator = first_separator_target();
     let drag_dx = resize_delta(root_seed, RSZ4_GENERATOR_SEED);
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_RSZ4_ID,
+        root_seed,
+        RSZ4_GENERATOR_SEED,
+        "forward_drag_start",
+    );
+    let drag_end_point = Point::new(separator.point().x + drag_dx, separator.point().y);
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_RSZ4_ID,
+        root_seed,
+        RSZ4_GENERATOR_SEED,
+        drag_end_point,
+        "forward_drag_end",
+    );
+    let restore_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_RSZ4_ID,
+        root_seed,
+        RSZ4_GENERATOR_SEED,
+        separator.point(),
+        "restore_drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_RSZ4_ID,
         fixture_id: fixture.fixture_id,
@@ -454,18 +548,14 @@ fn build_rsz4(
             Point::new(separator.point().x - 20.0, HEADER_SEPARATOR_Y),
         )],
         intent_commands: vec![
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x,
-                separator.point().y,
-                separator.point().x + drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_start,
+                drag_end.clone(),
                 PointerPathPolicy::Linear { steps: 6 },
             ),
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x + drag_dx,
-                separator.point().y,
-                separator.point().x,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_end,
+                restore_end,
                 PointerPathPolicy::Linear { steps: 6 },
             ),
         ],
@@ -501,6 +591,28 @@ fn build_scr1(
     );
     let separator = first_separator_target();
     let drag_dx = resize_delta(root_seed, SCR1_GENERATOR_SEED);
+    let wheel_target = row_cell.intent_target(
+        fixture,
+        GEN_346_SCR1_ID,
+        root_seed,
+        SCR1_GENERATOR_SEED,
+        "wheel_target",
+    );
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_SCR1_ID,
+        root_seed,
+        SCR1_GENERATOR_SEED,
+        "drag_start",
+    );
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_SCR1_ID,
+        root_seed,
+        SCR1_GENERATOR_SEED,
+        Point::new(separator.point().x + drag_dx, separator.point().y),
+        "drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_SCR1_ID,
         fixture_id: fixture.fixture_id,
@@ -510,9 +622,8 @@ fn build_scr1(
         intended_target: separator,
         incidental_targets: vec![row_cell],
         intent_commands: vec![
-            InteractionIntentCommand::wheel_at_target(
-                row_cell.point().x,
-                row_cell.point().y,
+            InteractionIntentCommand::wheel_at_interaction_target(
+                wheel_target,
                 0.0,
                 -64.0,
                 WheelDeltaMode::Pixels,
@@ -521,11 +632,9 @@ fn build_scr1(
                     steps: 4,
                 },
             ),
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x,
-                separator.point().y,
-                separator.point().x + drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_start,
+                drag_end,
                 PointerPathPolicy::Linear { steps: 6 },
             ),
         ],
@@ -600,6 +709,35 @@ fn build_pth1(
     );
     let separator = first_separator_target();
     let drag_dx = resize_delta(root_seed, PTH1_GENERATOR_SEED);
+    let outside_target = outside.intent_target(
+        fixture,
+        GEN_346_PTH1_ID,
+        root_seed,
+        PTH1_GENERATOR_SEED,
+        "outside_move",
+    );
+    let row_cell_target = row_cell.intent_target(
+        fixture,
+        GEN_346_PTH1_ID,
+        root_seed,
+        PTH1_GENERATOR_SEED,
+        "row_cell_move",
+    );
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_PTH1_ID,
+        root_seed,
+        PTH1_GENERATOR_SEED,
+        "drag_start",
+    );
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_PTH1_ID,
+        root_seed,
+        PTH1_GENERATOR_SEED,
+        Point::new(separator.point().x + drag_dx, separator.point().y),
+        "drag_end",
+    );
 
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_PTH1_ID,
@@ -610,28 +748,24 @@ fn build_pth1(
         intended_target: separator,
         incidental_targets: vec![outside, row_cell],
         intent_commands: vec![
-            InteractionIntentCommand::move_pointer_to(
-                outside.point().x,
-                outside.point().y,
+            InteractionIntentCommand::move_pointer_to_target(
+                outside_target,
                 PointerPathPolicy::EdgeAware {
                     approach: PointerApproach::HorizontalFirst,
                     steps: 4,
                 },
             ),
-            InteractionIntentCommand::move_pointer_to(
-                row_cell.point().x,
-                row_cell.point().y,
+            InteractionIntentCommand::move_pointer_to_target(
+                row_cell_target,
                 PointerPathPolicy::Jittered {
                     steps: 5,
                     amplitude: 1.5,
                     seed: root_seed ^ PTH1_GENERATOR_SEED,
                 },
             ),
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x,
-                separator.point().y,
-                separator.point().x + drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_start,
+                drag_end,
                 PointerPathPolicy::EdgeAware {
                     approach: PointerApproach::VerticalFirst,
                     steps: 6,
@@ -674,6 +808,28 @@ fn build_pth2(
     );
     let separator = first_separator_target();
     let drag_dx = resize_delta(root_seed, PTH2_GENERATOR_SEED);
+    let row_cell_target = row_cell.intent_target(
+        fixture,
+        GEN_346_PTH2_ID,
+        root_seed,
+        PTH2_GENERATOR_SEED,
+        "row_cell_move",
+    );
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_PTH2_ID,
+        root_seed,
+        PTH2_GENERATOR_SEED,
+        "drag_start",
+    );
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_PTH2_ID,
+        root_seed,
+        PTH2_GENERATOR_SEED,
+        Point::new(separator.point().x + drag_dx, separator.point().y),
+        "drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_PTH2_ID,
         fixture_id: fixture.fixture_id,
@@ -683,19 +839,16 @@ fn build_pth2(
         intended_target: separator,
         incidental_targets: vec![row_cell],
         intent_commands: vec![
-            InteractionIntentCommand::move_pointer_to(
-                row_cell.point().x,
-                row_cell.point().y,
+            InteractionIntentCommand::move_pointer_to_target(
+                row_cell_target,
                 PointerPathPolicy::OvershootCorrect {
                     overshoot: 14.0,
                     correction_steps: 3,
                 },
             ),
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x,
-                separator.point().y,
-                separator.point().x + drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_start,
+                drag_end,
                 PointerPathPolicy::OvershootCorrect {
                     overshoot: 12.0,
                     correction_steps: 4,
@@ -731,6 +884,28 @@ fn build_pth3(
 
     let separator = first_separator_target();
     let drag_dx = resize_delta(root_seed, PTH3_GENERATOR_SEED);
+    let hover_target = separator.intent_target(
+        fixture,
+        GEN_346_PTH3_ID,
+        root_seed,
+        PTH3_GENERATOR_SEED,
+        "hover_target",
+    );
+    let drag_start = separator.intent_target(
+        fixture,
+        GEN_346_PTH3_ID,
+        root_seed,
+        PTH3_GENERATOR_SEED,
+        "drag_start",
+    );
+    let drag_end = resize_drag_endpoint(
+        fixture,
+        GEN_346_PTH3_ID,
+        root_seed,
+        PTH3_GENERATOR_SEED,
+        Point::new(separator.point().x + drag_dx, separator.point().y),
+        "drag_end",
+    );
     Some(GeneratedInteractionScenario {
         generator_id: GEN_346_PTH3_ID,
         fixture_id: fixture.fixture_id,
@@ -743,19 +918,16 @@ fn build_pth3(
             Point::new(separator.point().x - 16.0, HEADER_SEPARATOR_Y),
         )],
         intent_commands: vec![
-            InteractionIntentCommand::move_pointer_to(
-                separator.point().x,
-                separator.point().y,
+            InteractionIntentCommand::move_pointer_to_target(
+                hover_target,
                 PointerPathPolicy::HoverPause {
                     steps: 5,
                     hover_frames: 3,
                 },
             ),
-            InteractionIntentCommand::drag_pointer_to(
-                separator.point().x,
-                separator.point().y,
-                separator.point().x + drag_dx,
-                separator.point().y,
+            InteractionIntentCommand::drag_pointer_to_targets(
+                drag_start,
+                drag_end,
                 PointerPathPolicy::HoverPause {
                     steps: 5,
                     hover_frames: 2,
@@ -848,6 +1020,107 @@ fn scrolled_name_separator_target(initial_horizontal_scroll: f32) -> GeneratedIn
     )
 }
 
+fn resize_drag_endpoint(
+    fixture: InteractionFixtureDefinition,
+    generator_id: &'static str,
+    root_seed: u64,
+    generator_seed: u64,
+    point: Point,
+    role: &'static str,
+) -> InteractionIntentTarget {
+    generated_intent_target(
+        fixture,
+        generator_id,
+        root_seed,
+        generator_seed,
+        GeneratedTargetClass::ResizeDragEndpoint,
+        point,
+        role,
+    )
+}
+
+fn generated_intent_target(
+    fixture: InteractionFixtureDefinition,
+    generator_id: &'static str,
+    root_seed: u64,
+    generator_seed: u64,
+    class: GeneratedTargetClass,
+    point: Point,
+    role: &'static str,
+) -> InteractionIntentTarget {
+    InteractionIntentTarget::resolved_point(
+        generated_target_id(fixture, generator_id, root_seed, class, role),
+        generated_target_kind(class),
+        Some(generated_intent_target_class_token(class).to_string()),
+        "logical_window",
+        point,
+        generated_source_probe_id(fixture.kind),
+        root_seed ^ generator_seed,
+    )
+}
+
+fn generated_source_probe_id(kind: InteractionFixtureKind) -> &'static str {
+    match kind {
+        InteractionFixtureKind::ListViewResize => "list_view_resize_probe",
+    }
+}
+
+fn generated_target_id(
+    fixture: InteractionFixtureDefinition,
+    generator_id: &'static str,
+    root_seed: u64,
+    class: GeneratedTargetClass,
+    role: &'static str,
+) -> String {
+    match class {
+        GeneratedTargetClass::Separator if fixture.initial_horizontal_scroll > 0.0 => {
+            format!("{}.column_separator.name_description", fixture.fixture_id)
+        }
+        GeneratedTargetClass::Separator => {
+            format!("{}.column_separator.index_name", fixture.fixture_id)
+        }
+        GeneratedTargetClass::HeaderCell => format!("{}.header_cell.index", fixture.fixture_id),
+        GeneratedTargetClass::RowCell => format!("{}.body_cell.name.sample", fixture.fixture_id),
+        GeneratedTargetClass::OutsideListView => {
+            format!("{}.outside_list_view.left_probe", fixture.fixture_id)
+        }
+        GeneratedTargetClass::ResizeDragEndpoint => format!(
+            "{}.resize_drag_endpoint.{}.{}.seed_{:016x}",
+            fixture.fixture_id, generator_id, role, root_seed
+        ),
+        GeneratedTargetClass::KeyboardTraversalStep => {
+            format!("{}.keyboard_traversal_step", fixture.fixture_id)
+        }
+        GeneratedTargetClass::KeyboardActivationTarget => {
+            format!("{}.keyboard_activation_target", fixture.fixture_id)
+        }
+    }
+}
+
+fn generated_target_kind(class: GeneratedTargetClass) -> &'static str {
+    match class {
+        GeneratedTargetClass::OutsideListView => "outside_list_view",
+        GeneratedTargetClass::RowCell => "body_cell",
+        GeneratedTargetClass::HeaderCell => "header_cell",
+        GeneratedTargetClass::Separator => "column_separator",
+        GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
+        GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+        GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
+    }
+}
+
+fn generated_intent_target_class_token(class: GeneratedTargetClass) -> &'static str {
+    match class {
+        GeneratedTargetClass::OutsideListView => "outside_list_view",
+        GeneratedTargetClass::RowCell => "body_cell",
+        GeneratedTargetClass::HeaderCell => "header_cell",
+        GeneratedTargetClass::Separator => "header_separator",
+        GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
+        GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+        GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
+    }
+}
+
 fn push_target_exposure_coverage(
     keys: &mut Vec<CoverageKey>,
     target: GeneratedInteractionTarget,
@@ -879,6 +1152,7 @@ fn generated_target_class_token(class: GeneratedTargetClass) -> &'static str {
         GeneratedTargetClass::Separator => "separator",
         GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
         GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+        GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
     }
 }
 
@@ -1266,5 +1540,81 @@ mod tests {
                 .chain(lv2_scenarios.iter())
                 .all(|scenario| !scenario.uses_instant_pointer_path())
         );
+    }
+
+    #[test]
+    fn generated_spatial_intents_use_probe_derived_targets() {
+        let lv1 = find_interaction_fixture(LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
+            .expect("lv1 fixture must be registered");
+        let scenarios = generate_scenarios_for_fixture(lv1, 19);
+
+        for scenario in scenarios {
+            for command in scenario.intent_commands.iter() {
+                for target in spatial_intent_targets(command) {
+                    assert_eq!(target.source_probe_id, "list_view_resize_probe");
+                    assert_ne!(
+                        target.source_probe_id,
+                        "interaction_driver.synthetic_point_target"
+                    );
+                    assert_eq!(target.coordinate_space, "logical_window");
+                    assert!(target.target_id.starts_with(scenario.fixture_id));
+                    assert_ne!(target.probe_epoch, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generated_probe_targets_survive_replay_artifact_serialisation() {
+        let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID)
+            .expect("lv2 fixture must be registered");
+        let rsz2 = find_interaction_generator(GEN_346_RSZ2_ID)
+            .expect("rsz2 generator must be registered")
+            .build(lv2, 7)
+            .expect("rsz2 must build against lv2");
+
+        let InteractionIntentCommand::DragPointerTo { from, to, .. } = &rsz2.intent_commands[0]
+        else {
+            panic!("rsz2 must emit a drag intent");
+        };
+        assert_eq!(from.target_id, "lv2.column_separator.name_description");
+        assert_eq!(from.target_kind, "column_separator");
+        assert_eq!(from.target_class, Some("header_separator".to_string()));
+        assert_eq!(to.target_kind, "resize_drag_endpoint");
+        assert_eq!(to.target_class, Some("resize_drag_endpoint".to_string()));
+        assert_eq!(from.source_probe_id, "list_view_resize_probe");
+        assert_eq!(to.source_probe_id, "list_view_resize_probe");
+
+        let mut driver = InteractionDriver::new();
+        rsz2.execute(&mut driver)
+            .expect("rsz2 must execute through the interaction driver");
+        let artifact = crate::core::interaction_fuzz::InteractionReplayArtifact::from_driver(
+            crate::core::interaction_fuzz::ReplayMode::ExactIntent,
+            rsz2.fixture_id,
+            rsz2.root_seed,
+            None,
+            &driver,
+        );
+        let value = serde_json::to_value(&artifact).expect("artifact should convert to JSON value");
+        let from_target = &value["intent_trace"][0]["intent_command"]["from"];
+        assert_eq!(
+            from_target["target_id"],
+            "lv2.column_separator.name_description"
+        );
+        assert_eq!(from_target["source_probe_id"], "list_view_resize_probe");
+        assert!(from_target.get("x").is_none());
+        assert_eq!(from_target["resolved_point"]["x"], from.resolved_point.x);
+        assert_eq!(from_target["resolved_point"]["y"], from.resolved_point.y);
+    }
+
+    fn spatial_intent_targets(command: &InteractionIntentCommand) -> Vec<&InteractionIntentTarget> {
+        match command {
+            InteractionIntentCommand::MovePointerTo { target, .. }
+            | InteractionIntentCommand::ClickTarget { target, .. }
+            | InteractionIntentCommand::WheelAtTarget { target, .. }
+            | InteractionIntentCommand::TextAtTarget { target, .. } => vec![target],
+            InteractionIntentCommand::DragPointerTo { from, to, .. } => vec![from, to],
+            InteractionIntentCommand::KeyboardNavigation { .. } => Vec::new(),
+        }
     }
 }

@@ -443,6 +443,7 @@ fn target_class_token(class: GeneratedTargetClass) -> &'static str {
         GeneratedTargetClass::Separator => "separator",
         GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
         GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+        GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
     }
 }
 
