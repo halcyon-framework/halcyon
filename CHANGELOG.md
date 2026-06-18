@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.137.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 semantic intent target storage** (`src/core/interaction_fuzz.rs`) — intent commands now store versioned/probe-derived `InteractionIntentTarget` metadata instead of raw points, replay intent commands serialize target identity/probe fields with resolved coordinates, and coordinate helper constructors preserve compatibility by producing synthetic point targets. Gates: `grip:check_health` 0 errors; focused probe-derived target replay test 1/1; focused target metadata regressions 2/2; generator module tests 9/9.
+
+### Fixed
+- **Headless visual diagnostics schema assertion** (`src/core/interaction_fuzz.rs`) — failure-packet schema coverage now verifies the required `unavailable`, `reason`, and `profile_policy` fields for headless runs instead of requiring capture availability.
+
 ## [0.136.0-alpha] — 2026-06-18
 
 ### Added

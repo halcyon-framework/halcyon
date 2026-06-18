@@ -211,25 +211,98 @@ pub enum InteractionDriverError {
 
 pub type InteractionDriverResult<T> = Result<T, InteractionDriverError>;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct InteractionIntentTarget {
+    pub target_id: String,
+    pub target_kind: String,
+    pub target_class: Option<String>,
+    pub coordinate_space: String,
+    pub resolved_point: Point,
+    pub source_probe_id: String,
+    pub probe_epoch: u64,
+}
+
+impl InteractionIntentTarget {
+    pub fn resolved_point(
+        target_id: impl Into<String>,
+        target_kind: impl Into<String>,
+        target_class: Option<String>,
+        coordinate_space: impl Into<String>,
+        resolved_point: Point,
+        source_probe_id: impl Into<String>,
+        probe_epoch: u64,
+    ) -> Self {
+        Self {
+            target_id: target_id.into(),
+            target_kind: target_kind.into(),
+            target_class,
+            coordinate_space: coordinate_space.into(),
+            resolved_point,
+            source_probe_id: source_probe_id.into(),
+            probe_epoch,
+        }
+    }
+
+    pub fn synthetic_point(
+        target_kind: &'static str,
+        target_class: &'static str,
+        point: Point,
+    ) -> Self {
+        Self::resolved_point(
+            point_intent_target_id(target_kind, point),
+            target_kind,
+            Some(target_class.to_string()),
+            "logical_window",
+            point,
+            "interaction_driver.synthetic_point_target",
+            0,
+        )
+    }
+
+    pub fn from_trace(trace: &InteractionIntentTargetTrace) -> Self {
+        Self::resolved_point(
+            trace.target_id.clone(),
+            trace.target_kind.clone(),
+            trace.target_class.clone(),
+            trace.coordinate_space.clone(),
+            trace.resolved_point.into(),
+            trace.source_probe_id.clone(),
+            trace.probe_epoch,
+        )
+    }
+
+    pub fn trace(&self) -> InteractionIntentTargetTrace {
+        InteractionIntentTargetTrace {
+            target_id: self.target_id.clone(),
+            target_kind: self.target_kind.clone(),
+            target_class: self.target_class.clone(),
+            coordinate_space: self.coordinate_space.clone(),
+            resolved_point: self.resolved_point.into(),
+            source_probe_id: self.source_probe_id.clone(),
+            probe_epoch: self.probe_epoch,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum InteractionIntentCommand {
     MovePointerTo {
-        target: Point,
+        target: InteractionIntentTarget,
         path_policy: PointerPathPolicy,
     },
     ClickTarget {
-        target: Point,
+        target: InteractionIntentTarget,
         button: PointerButton,
         path_policy: PointerPathPolicy,
     },
     DragPointerTo {
-        from: Point,
-        to: Point,
+        from: InteractionIntentTarget,
+        to: InteractionIntentTarget,
         button: PointerButton,
         path_policy: PointerPathPolicy,
     },
     WheelAtTarget {
-        target: Point,
+        target: InteractionIntentTarget,
         delta_x: f32,
         delta_y: f32,
         delta_mode: WheelDeltaMode,
@@ -242,7 +315,7 @@ pub enum InteractionIntentCommand {
         navigation_policy: KeyboardNavigationPolicy,
     },
     TextAtTarget {
-        target: Point,
+        target: InteractionIntentTarget,
         text: String,
         modifiers: Modifiers,
         path_policy: PointerPathPolicy,
@@ -251,8 +324,22 @@ pub enum InteractionIntentCommand {
 
 impl InteractionIntentCommand {
     pub fn move_pointer_to(x: f32, y: f32, path_policy: PointerPathPolicy) -> Self {
+        Self::move_pointer_to_target(
+            InteractionIntentTarget::synthetic_point(
+                "move_target",
+                "pointer_target",
+                Point::new(x, y),
+            ),
+            path_policy,
+        )
+    }
+
+    pub fn move_pointer_to_target(
+        target: InteractionIntentTarget,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
         Self::MovePointerTo {
-            target: Point::new(x, y),
+            target,
             path_policy,
         }
     }
@@ -264,17 +351,51 @@ impl InteractionIntentCommand {
         to_y: f32,
         path_policy: PointerPathPolicy,
     ) -> Self {
+        Self::drag_pointer_to_targets(
+            InteractionIntentTarget::synthetic_point(
+                "drag_from",
+                "drag_start_target",
+                Point::new(from_x, from_y),
+            ),
+            InteractionIntentTarget::synthetic_point(
+                "drag_to",
+                "drag_end_target",
+                Point::new(to_x, to_y),
+            ),
+            path_policy,
+        )
+    }
+
+    pub fn drag_pointer_to_targets(
+        from: InteractionIntentTarget,
+        to: InteractionIntentTarget,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
         Self::DragPointerTo {
-            from: Point::new(from_x, from_y),
-            to: Point::new(to_x, to_y),
+            from,
+            to,
             button: PointerButton::Primary,
             path_policy,
         }
     }
 
     pub fn click_target(x: f32, y: f32, path_policy: PointerPathPolicy) -> Self {
+        Self::click_interaction_target(
+            InteractionIntentTarget::synthetic_point(
+                "click_target",
+                "click_target",
+                Point::new(x, y),
+            ),
+            path_policy,
+        )
+    }
+
+    pub fn click_interaction_target(
+        target: InteractionIntentTarget,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
         Self::ClickTarget {
-            target: Point::new(x, y),
+            target,
             button: PointerButton::Primary,
             path_policy,
         }
@@ -288,8 +409,28 @@ impl InteractionIntentCommand {
         delta_mode: WheelDeltaMode,
         path_policy: PointerPathPolicy,
     ) -> Self {
+        Self::wheel_at_interaction_target(
+            InteractionIntentTarget::synthetic_point(
+                "wheel_target",
+                "wheel_target",
+                Point::new(x, y),
+            ),
+            delta_x,
+            delta_y,
+            delta_mode,
+            path_policy,
+        )
+    }
+
+    pub fn wheel_at_interaction_target(
+        target: InteractionIntentTarget,
+        delta_x: f32,
+        delta_y: f32,
+        delta_mode: WheelDeltaMode,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
         Self::WheelAtTarget {
-            target: Point::new(x, y),
+            target,
             delta_x,
             delta_y,
             delta_mode,
@@ -318,8 +459,26 @@ impl InteractionIntentCommand {
         modifiers: Modifiers,
         path_policy: PointerPathPolicy,
     ) -> Self {
+        Self::text_at_interaction_target(
+            InteractionIntentTarget::synthetic_point(
+                "text_target",
+                "text_target",
+                Point::new(x, y),
+            ),
+            text,
+            modifiers,
+            path_policy,
+        )
+    }
+
+    pub fn text_at_interaction_target(
+        target: InteractionIntentTarget,
+        text: impl Into<String>,
+        modifiers: Modifiers,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
         Self::TextAtTarget {
-            target: Point::new(x, y),
+            target,
             text: text.into(),
             modifiers,
             path_policy,
@@ -1093,22 +1252,22 @@ impl From<&ReplayInteractionCommand> for InteractionCommand {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplayInteractionIntentCommand {
     MovePointerTo {
-        target: ReplayPoint,
+        target: InteractionIntentTargetTrace,
         path_policy: PointerPathPolicy,
     },
     ClickTarget {
-        target: ReplayPoint,
+        target: InteractionIntentTargetTrace,
         button: ReplayPointerButton,
         path_policy: PointerPathPolicy,
     },
     DragPointerTo {
-        from: ReplayPoint,
-        to: ReplayPoint,
+        from: InteractionIntentTargetTrace,
+        to: InteractionIntentTargetTrace,
         button: ReplayPointerButton,
         path_policy: PointerPathPolicy,
     },
     WheelAtTarget {
-        target: ReplayPoint,
+        target: InteractionIntentTargetTrace,
         #[serde(with = "replay_f32")]
         delta_x: f32,
         #[serde(with = "replay_f32")]
@@ -1123,7 +1282,7 @@ pub enum ReplayInteractionIntentCommand {
         navigation_policy: KeyboardNavigationPolicy,
     },
     TextAtTarget {
-        target: ReplayPoint,
+        target: InteractionIntentTargetTrace,
         text: String,
         modifiers: ReplayModifiers,
         path_policy: PointerPathPolicy,
@@ -1137,7 +1296,7 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 target,
                 path_policy,
             } => Self::MovePointerTo {
-                target: (*target).into(),
+                target: target.trace(),
                 path_policy: path_policy.clone(),
             },
             InteractionIntentCommand::ClickTarget {
@@ -1145,7 +1304,7 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 button,
                 path_policy,
             } => Self::ClickTarget {
-                target: (*target).into(),
+                target: target.trace(),
                 button: (*button).into(),
                 path_policy: path_policy.clone(),
             },
@@ -1155,8 +1314,8 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 button,
                 path_policy,
             } => Self::DragPointerTo {
-                from: (*from).into(),
-                to: (*to).into(),
+                from: from.trace(),
+                to: to.trace(),
                 button: (*button).into(),
                 path_policy: path_policy.clone(),
             },
@@ -1167,7 +1326,7 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 delta_mode,
                 path_policy,
             } => Self::WheelAtTarget {
-                target: (*target).into(),
+                target: target.trace(),
                 delta_x: *delta_x,
                 delta_y: *delta_y,
                 delta_mode: *delta_mode,
@@ -1190,7 +1349,7 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 modifiers,
                 path_policy,
             } => Self::TextAtTarget {
-                target: (*target).into(),
+                target: target.trace(),
                 text: text.clone(),
                 modifiers: (*modifiers).into(),
                 path_policy: path_policy.clone(),
@@ -1206,7 +1365,7 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 target,
                 path_policy,
             } => Self::MovePointerTo {
-                target: (*target).into(),
+                target: InteractionIntentTarget::from_trace(target),
                 path_policy: path_policy.clone(),
             },
             ReplayInteractionIntentCommand::ClickTarget {
@@ -1214,7 +1373,7 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 button,
                 path_policy,
             } => Self::ClickTarget {
-                target: (*target).into(),
+                target: InteractionIntentTarget::from_trace(target),
                 button: (*button).into(),
                 path_policy: path_policy.clone(),
             },
@@ -1224,8 +1383,8 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 button,
                 path_policy,
             } => Self::DragPointerTo {
-                from: (*from).into(),
-                to: (*to).into(),
+                from: InteractionIntentTarget::from_trace(from),
+                to: InteractionIntentTarget::from_trace(to),
                 button: (*button).into(),
                 path_policy: path_policy.clone(),
             },
@@ -1236,7 +1395,7 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 delta_mode,
                 path_policy,
             } => Self::WheelAtTarget {
-                target: (*target).into(),
+                target: InteractionIntentTarget::from_trace(target),
                 delta_x: *delta_x,
                 delta_y: *delta_y,
                 delta_mode: *delta_mode,
@@ -1259,7 +1418,7 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 modifiers,
                 path_policy,
             } => Self::TextAtTarget {
-                target: (*target).into(),
+                target: InteractionIntentTarget::from_trace(target),
                 text: text.clone(),
                 modifiers: (*modifiers).into(),
                 path_policy: path_policy.clone(),
@@ -2444,47 +2603,14 @@ fn replay_intent_command_class_token(command: &ReplayInteractionIntentCommand) -
 
 fn intent_target_trace(command: &InteractionIntentCommand) -> Vec<InteractionIntentTargetTrace> {
     match command {
-        InteractionIntentCommand::MovePointerTo { target, .. } => vec![point_intent_target_trace(
-            "move_target",
-            "pointer_target",
-            *target,
-        )],
-        InteractionIntentCommand::ClickTarget { target, .. } => vec![point_intent_target_trace(
-            "click_target",
-            "click_target",
-            *target,
-        )],
-        InteractionIntentCommand::DragPointerTo { from, to, .. } => vec![
-            point_intent_target_trace("drag_from", "drag_start_target", *from),
-            point_intent_target_trace("drag_to", "drag_end_target", *to),
-        ],
-        InteractionIntentCommand::WheelAtTarget { target, .. } => vec![point_intent_target_trace(
-            "wheel_target",
-            "wheel_target",
-            *target,
-        )],
+        InteractionIntentCommand::MovePointerTo { target, .. }
+        | InteractionIntentCommand::ClickTarget { target, .. }
+        | InteractionIntentCommand::WheelAtTarget { target, .. }
+        | InteractionIntentCommand::TextAtTarget { target, .. } => vec![target.trace()],
+        InteractionIntentCommand::DragPointerTo { from, to, .. } => {
+            vec![from.trace(), to.trace()]
+        }
         InteractionIntentCommand::KeyboardNavigation { .. } => Vec::new(),
-        InteractionIntentCommand::TextAtTarget { target, .. } => vec![point_intent_target_trace(
-            "text_target",
-            "text_target",
-            *target,
-        )],
-    }
-}
-
-fn point_intent_target_trace(
-    target_kind: &'static str,
-    target_class: &'static str,
-    point: Point,
-) -> InteractionIntentTargetTrace {
-    InteractionIntentTargetTrace {
-        target_id: point_intent_target_id(target_kind, point),
-        target_kind: target_kind.to_string(),
-        target_class: Some(target_class.to_string()),
-        coordinate_space: "logical_window".to_string(),
-        resolved_point: point.into(),
-        source_probe_id: "interaction_driver.synthetic_point_target".to_string(),
-        probe_epoch: 0,
     }
 }
 
@@ -3250,9 +3376,10 @@ impl InteractionDriver {
                 path_policy,
             } => {
                 let mut steps = Vec::new();
+                let target_point = target.resolved_point;
                 self.expand_pointer_path(
                     self.pointer_pos,
-                    *target,
+                    target_point,
                     path_policy,
                     PointerPathSegment::Move,
                     &mut steps,
@@ -3265,9 +3392,10 @@ impl InteractionDriver {
                 path_policy,
             } => {
                 let mut steps = Vec::new();
+                let target_point = target.resolved_point;
                 self.expand_pointer_path(
                     self.pointer_pos,
-                    *target,
+                    target_point,
                     path_policy,
                     PointerPathSegment::Approach,
                     &mut steps,
@@ -3275,8 +3403,8 @@ impl InteractionDriver {
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerDown {
-                        x: target.x,
-                        y: target.y,
+                        x: target_point.x,
+                        y: target_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Press,
@@ -3290,8 +3418,8 @@ impl InteractionDriver {
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerUp {
-                        x: target.x,
-                        y: target.y,
+                        x: target_point.x,
+                        y: target_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Release,
@@ -3311,9 +3439,11 @@ impl InteractionDriver {
                 path_policy,
             } => {
                 let mut steps = Vec::new();
+                let from_point = from.resolved_point;
+                let to_point = to.resolved_point;
                 self.expand_pointer_path(
                     self.pointer_pos,
-                    *from,
+                    from_point,
                     path_policy,
                     PointerPathSegment::Approach,
                     &mut steps,
@@ -3321,8 +3451,8 @@ impl InteractionDriver {
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerDown {
-                        x: from.x,
-                        y: from.y,
+                        x: from_point.x,
+                        y: from_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Press,
@@ -3333,12 +3463,12 @@ impl InteractionDriver {
                     PointerPathSegment::Press,
                     PointerFramePolicy::FrameSeparated,
                 );
-                self.expand_drag_path(*from, *to, path_policy, &mut steps);
+                self.expand_drag_path(from_point, to_point, path_policy, &mut steps);
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerUp {
-                        x: to.x,
-                        y: to.y,
+                        x: to_point.x,
+                        y: to_point.y,
                         button: *button,
                     },
                     PointerPathSegment::Release,
@@ -3354,23 +3484,24 @@ impl InteractionDriver {
                 path_policy,
             } => {
                 let mut steps = Vec::new();
+                let target_point = target.resolved_point;
                 self.expand_pointer_path(
                     self.pointer_pos,
-                    *target,
+                    target_point,
                     path_policy,
                     PointerPathSegment::Approach,
                     &mut steps,
                 );
                 let command = match delta_mode {
                     WheelDeltaMode::Pixels => InteractionCommand::WheelPixels {
-                        x: target.x,
-                        y: target.y,
+                        x: target_point.x,
+                        y: target_point.y,
                         delta_x: *delta_x,
                         delta_y: *delta_y,
                     },
                     WheelDeltaMode::Lines => InteractionCommand::WheelLines {
-                        x: target.x,
-                        y: target.y,
+                        x: target_point.x,
+                        y: target_point.y,
                         delta_x: *delta_x,
                         delta_y: *delta_y,
                     },
@@ -3420,9 +3551,10 @@ impl InteractionDriver {
                 path_policy,
             } => {
                 let mut steps = Vec::new();
+                let target_point = target.resolved_point;
                 self.expand_pointer_path(
                     self.pointer_pos,
-                    *target,
+                    target_point,
                     path_policy,
                     PointerPathSegment::Approach,
                     &mut steps,
@@ -3430,8 +3562,8 @@ impl InteractionDriver {
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerDown {
-                        x: target.x,
-                        y: target.y,
+                        x: target_point.x,
+                        y: target_point.y,
                         button: PointerButton::Primary,
                     },
                     PointerPathSegment::Press,
@@ -3445,8 +3577,8 @@ impl InteractionDriver {
                 push_expansion_step(
                     &mut steps,
                     InteractionCommand::PointerUp {
-                        x: target.x,
-                        y: target.y,
+                        x: target_point.x,
+                        y: target_point.y,
                         button: PointerButton::Primary,
                     },
                     PointerPathSegment::Release,
@@ -5280,6 +5412,78 @@ mod tests {
     }
 
     #[test]
+    fn replay_intent_command_records_probe_derived_target_metadata() {
+        let target = InteractionIntentTarget::resolved_point(
+            "lv1.column_separator.index_name",
+            "column_separator",
+            Some("header_separator".to_string()),
+            "logical_window",
+            Point::new(99.0, 12.0),
+            "list_view_resize_probe",
+            17,
+        );
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::click_interaction_target(
+            target.clone(),
+            PointerPathPolicy::Linear { steps: 2 },
+        ));
+
+        match &driver.intent_trace()[0].intent_command {
+            InteractionIntentCommand::ClickTarget { target, .. } => {
+                assert_eq!(target.target_id, "lv1.column_separator.index_name");
+                assert_eq!(target.source_probe_id, "list_view_resize_probe");
+                assert_eq!(target.probe_epoch, 17);
+            }
+            other => panic!("expected click target intent, got {other:?}"),
+        }
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        match &artifact.intent_trace[0].intent_command {
+            ReplayInteractionIntentCommand::ClickTarget { target, .. } => {
+                assert_eq!(target.target_id, "lv1.column_separator.index_name");
+                assert_eq!(target.target_kind, "column_separator");
+                assert_eq!(target.target_class, Some("header_separator".to_string()));
+                assert_eq!(target.coordinate_space, "logical_window");
+                assert_eq!(
+                    (target.resolved_point.x, target.resolved_point.y),
+                    (99.0, 12.0)
+                );
+                assert_eq!(target.source_probe_id, "list_view_resize_probe");
+                assert_eq!(target.probe_epoch, 17);
+            }
+            other => panic!("expected replay click target intent, got {other:?}"),
+        }
+
+        let replay_intent =
+            InteractionIntentCommand::from(&artifact.intent_trace[0].intent_command);
+        match replay_intent {
+            InteractionIntentCommand::ClickTarget { target, .. } => {
+                assert_eq!(target.target_id, "lv1.column_separator.index_name");
+                assert_eq!(target.source_probe_id, "list_view_resize_probe");
+                assert_eq!(target.probe_epoch, 17);
+            }
+            other => panic!("expected decoded click target intent, got {other:?}"),
+        }
+
+        let value = serde_json::to_value(&artifact).expect("artifact should convert to JSON value");
+        let command_target = &value["intent_trace"][0]["intent_command"]["target"];
+        assert_eq!(
+            command_target["target_id"],
+            "lv1.column_separator.index_name"
+        );
+        assert_eq!(command_target["source_probe_id"], "list_view_resize_probe");
+        assert!(command_target.get("x").is_none());
+        assert_eq!(command_target["resolved_point"]["x"], 99.0);
+        assert_eq!(command_target["resolved_point"]["y"], 12.0);
+    }
+
+    #[test]
     fn intent_trace_records_drag_endpoint_target_metadata() {
         let mut driver = InteractionDriver::new();
         driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
@@ -5567,7 +5771,12 @@ mod tests {
         assert_eq!(decoded.run_profile_id, "test-profile");
         assert!(decoded.run_profile_hash.starts_with("sha256:"));
         assert_eq!(decoded.progress_marker_history.len(), 1);
-        assert!(!decoded.visual_diagnostics_status.unavailable);
+        assert!(decoded.visual_diagnostics_status.unavailable);
+        assert_eq!(
+            decoded.visual_diagnostics_status.reason,
+            Some("headless".to_string())
+        );
+        assert_eq!(decoded.visual_diagnostics_status.profile_policy, "headless");
         assert_eq!(decoded.visual_trace_artifacts.len(), 1);
         assert!(decoded.constitution_boundary_check_status.passed);
         assert!(decoded.chaos_failure_fields.is_none());
