@@ -370,6 +370,13 @@ Primitive-only traces are valid for exact replay, shrinker output, and
 tests that explicitly target the injection boundary. Primitive-only
 generation MUST NOT be the default for user-like interaction fuzzing.
 
+Generated user-like interaction fuzzing MUST model sampled navigation
+through intermediate states. Resolving a target and injecting only the
+final endpoint is endpoint teleportation. Endpoint teleportation is
+invalid for generated user-like interaction even when the final state
+oracle passes. It is allowed only for exact primitive replay, shrinker
+minimization, or tests explicitly targeting direct coordinate injection.
+
 ### 10.1 Primitive Commands
 
 Required primitive command families:
@@ -455,6 +462,44 @@ default policy for generated user-like interaction.
 All non-instant path policies MUST expand into one or more
 `PointerMove` primitive commands and declared frame or reconcile
 boundaries.
+
+Every pointer path expansion MUST also declare a frame policy for each
+sample or sample group:
+
+```text
+SameFrameCoalesced
+FrameSeparated
+ThresholdCrossing
+HoverSettled { frames }
+ReconcileSeparated
+```
+
+The frame policy determines whether `InputFusion` may coalesce movement
+samples before routing or whether each sample must be routed through the
+widget tree as an observable transaction.
+
+Coalesced movement is valid only when the trace records the primitive
+sample group and declares that intermediate samples are fusion-visible
+but not router-visible. Routed movement is valid only when frame or
+reconcile boundaries make the sample observable to hit-testing, hover,
+capture, layout, and oracles.
+
+Pointer path expansion MUST explicitly identify threshold-crossing
+samples. For drag-like intents, the trace must distinguish:
+
+```text
+approach samples
+pre-down hover samples
+press sample
+pre-threshold drag samples
+threshold-crossing sample
+post-threshold drag samples
+release sample
+```
+
+No generator may rely on a final endpoint alone to stand in for these
+segments unless the run mode is primitive replay, shrinker
+minimization, or injection-boundary testing.
 
 ### 10.4 Keyboard Navigation Policies
 
@@ -1114,6 +1159,26 @@ scroll_position_class
 overlay_state_class
 virtualization_state_class
 ```
+
+Required pointer path exposure dimensions:
+
+```text
+path_sample_count_class
+path_segment_class
+path_frame_policy
+coalesced_move_class
+threshold_crossing_class
+crossed_hover_target_class
+crossed_separator_class
+capture_transition_class
+incidental_route_target_class
+endpoint_teleportation_mode
+```
+
+Pointer path exposure coverage records what the generated movement
+actually exposed to the runtime. A run that reaches the right endpoint
+without covering intermediate path exposure does not satisfy user-like
+interaction coverage.
 
 Required tabular coverage dimensions:
 
@@ -1832,17 +1897,31 @@ Intermediate hover, focus, hit-test, scroll, capture, overlay, and
 layout effects caused while moving toward an intended action must be
 observable through probes and checked by declared oracles.
 
-### INV-346-10: No Silent Out-of-Scope
+### INV-346-10: User-Like Sampled Path Law
+
+Generated interaction fuzzing must model pointer movement as a
+deterministic sampled path through intermediate states. Endpoint
+teleportation is forbidden except for exact primitive replay, shrinker
+minimization, or injection-boundary tests.
+
+### INV-346-11: Frame Policy Visibility
+
+Every generated pointer path must declare which movement samples are
+same-frame coalesced and which are frame-separated or
+reconcile-separated. Coverage and oracle records must distinguish
+fusion-visible samples from router-visible samples.
+
+### INV-346-12: No Silent Out-of-Scope
 
 Disabled generators, skipped oracles, and unsupported domains must be
 listed in the confidence packet.
 
-### INV-346-11: Promotion Path
+### INV-346-13: Promotion Path
 
 Every confirmed runtime bug found by fuzzing must be promotable to a
 normal regression test.
 
-### INV-346-12: Authority Respect
+### INV-346-14: Authority Respect
 
 The fuzzer may observe deep state but may not write around the runtime
 authority model.
@@ -1861,30 +1940,35 @@ This SPEC is complete when:
 4. Intent commands exist above primitive commands.
 5. Intent commands expand into recorded primitive command ranges.
 6. Non-instant pointer path policies exist and replay deterministically.
-7. Keyboard navigation intents exist and replay deterministically.
-8. Incidental navigation effects are probed and oracle-checked.
-9. A deterministic fixture registry exists.
-10. ListView fixture LV1 exists.
-11. ListView fixture LV2 exists with horizontal scroll.
-12. ListView resize generator RSZ1 exists.
-13. ListView resize generator RSZ2 exists.
-14. Pointer path generator PTH1 exists.
-15. Keyboard traversal generator KBD1 exists.
-16. Universal finite sink geometry oracle exists.
-17. Capture owner validity oracle exists.
-18. Layout settled oracle exists.
-19. Incidental navigation integrity oracle exists.
-20. ListView column probe exposes resolved widths and separator
+7. Pointer path expansion records frame policy for every sample or
+   sample group and distinguishes coalesced samples from routed samples.
+8. Pointer path coverage records sample counts, path segments, frame
+   policies, threshold crossings, crossed targets, capture transitions,
+   and endpoint teleportation mode.
+9. Keyboard navigation intents exist and replay deterministically.
+10. Incidental navigation effects are probed and oracle-checked.
+11. A deterministic fixture registry exists.
+12. ListView fixture LV1 exists.
+13. ListView fixture LV2 exists with horizontal scroll.
+14. ListView resize generator RSZ1 exists.
+15. ListView resize generator RSZ2 exists.
+16. Pointer path generator PTH1 exists.
+17. Keyboard traversal generator KBD1 exists.
+18. Universal finite sink geometry oracle exists.
+19. Capture owner validity oracle exists.
+20. Layout settled oracle exists.
+21. Incidental navigation integrity oracle exists.
+22. ListView column probe exposes resolved widths and separator
     positions.
-21. Resize direction monotonicity oracle exists.
-22. Scroll-aware separator hit-test oracle exists.
-23. First-drag/subsequent-drag consistency oracle exists.
-24. Failure packet schema records intent trace and primitive trace.
-25. Confidence packet schema records exercised path policies and
+23. Resize direction monotonicity oracle exists.
+24. Scroll-aware separator hit-test oracle exists.
+25. First-drag/subsequent-drag consistency oracle exists.
+26. Failure packet schema records intent trace and primitive trace.
+27. Confidence packet schema records exercised path policies and
     incidental target classes.
-26. Shrunk trace replay exists.
-27. CI smoke profile exists.
-28. A passing CI smoke run emits a bounded confidence packet.
+28. Shrunk trace replay exists.
+29. CI smoke profile exists.
+30. A passing CI smoke run emits a bounded confidence packet.
 
 ---
 
@@ -1909,6 +1993,10 @@ This SPEC is complete when:
 * Expand pointer, keyboard, wheel, click, drag, and text intents into
   primitive command ranges.
 * Add deterministic pointer path policies.
+* Add deterministic pointer frame policies for coalesced and routed
+  path samples.
+* Mark threshold-crossing, hover-settle, press, drag, and release
+  segments in expanded pointer paths.
 * Add deterministic keyboard navigation policies.
 * Record intent-to-primitive expansion metadata.
 
@@ -1918,6 +2006,8 @@ This SPEC is complete when:
 * Add ListView probe.
 * Add active intent, primitive step, path policy, and incidental target
   probes.
+* Add path exposure probes for coalesced samples, routed samples,
+  threshold crossings, crossed targets, and capture transitions.
 * Add TreeView probe only after ListView probe is stable.
 
 ### Phase 346.5: Oracle Registry
@@ -1933,6 +2023,7 @@ This SPEC is complete when:
 * Add scroll + resize generator.
 * Add keyboard/focus smoke generator.
 * Add pointer path generators.
+* Forbid endpoint teleportation in default user-like generators.
 * Add keyboard navigation generators.
 * Add incidental interaction generators.
 

@@ -2151,11 +2151,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // =========================================================================
                 match pe.kind {
                     // =================================================================
-                    // Move: Drag-reorder state machine, then resize state machine
+                    // Move/DragStart: Drag-reorder state machine, then resize state machine
                     // =================================================================
-                    PointerEventKind::Move => {
+                    PointerEventKind::Move | PointerEventKind::DragStart => {
                         // =============================================================
-                        // Column Drag-Reorder: Armed → Active threshold, Active update
+                        // Column Drag-Reorder: Armed → Active threshold, Active update.
                         //
                         // Checked before resize state machine. Drag and resize are
                         // mutually exclusive (drag arms only when resize is Idle).
@@ -2254,10 +2254,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 false
                             }
 
-                            // --- ARMED → DRAGGING: First move after arm ---
-                            // INV-RESIZE-TRANSITION: First PointerMove after arm MUST start
-                            // dragging, regardless of EventPhase. In header, Move may arrive
-                            // in Capture phase; gating on Target/Bubble would block transition.
+                            // --- ARMED → DRAGGING: DragStart after arm ---
+                            // INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via
+                            // DragStart, not raw PointerMove. Move remains accepted here for
+                            // direct primitive tests that bypass InputFusion.
+                            // INV-RESIZE-TRANSITION: First DragStart/Move after arm MUST start
+                            // dragging, regardless of EventPhase. In header, DragStart may
+                            // arrive in Capture phase; gating on Target/Bubble would block it.
                             ResizeState::Armed {
                                 column_id,
                                 start_x,
@@ -2293,6 +2296,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                             // --- IDLE: Separator hover detection ---
                             ResizeState::Idle => {
+                                if matches!(pe.kind, PointerEventKind::DragStart) {
+                                    return false;
+                                }
+
                                 if phase != EventPhase::Target && phase != EventPhase::Bubble {
                                     return false;
                                 }

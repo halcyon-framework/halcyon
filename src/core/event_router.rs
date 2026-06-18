@@ -4257,6 +4257,17 @@ impl EventRouter {
                             ));
                         }
                     }
+                } else if let Some(hit_result) = tree.hit_test(origin.x, origin.y) {
+                    let target_id = hit_result.widget_id;
+                    let event_path = self.build_event_path(tree, target_id);
+                    self.dispatch_pointer_event(
+                        tree,
+                        &event_path,
+                        pointer_event,
+                        text_engine_ptr,
+                        domain_state,
+                        None,
+                    );
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);

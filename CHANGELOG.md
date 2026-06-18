@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.79.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 interaction fuzzing trace and routed resize proof** (`src/core/interaction_fuzz.rs`, `src/core/event_router.rs`, `src/tests/interaction_fuzz/list_view_resize.rs`, `src/widgets/list_view/list_view.rs`) — added primitive command trace recording, moved the ListView resize fixture into the internal white-box interaction fuzz harness, routed uncaptured `DragStart` through hit-testing so real fused drag activation reaches ListView resize handling, and proved routed first-column resize through `EventRouter`. Gates: `check_health` 0 errors; `interaction_fuzz` 9/9; exact routed resize smoke 1/1; exact primitive trace smoke 1/1.
+
+### Changed
+- **SPEC-HAL-346 user-like path law** (`docs/specs/SPEC-HAL-346-Oracle-Driven-Interaction-Fuzzing-and-Confidence-Smoke-Testing.md`) — reinforced intent-level fuzzing so generated pointer interaction must use sampled near-realistic paths, declare coalesced versus routed frame policy, record threshold-crossing/path exposure coverage, and forbid endpoint teleportation outside primitive replay, shrinker minimization, or injection-boundary tests.
+
 ## [0.78.0-alpha] — 2026-06-15
 
 ### Changed

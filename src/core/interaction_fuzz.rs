@@ -106,6 +106,13 @@ impl InteractionCommand {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PrimitiveTraceStep {
+    pub primitive_step_index: usize,
+    pub command: InteractionCommand,
+    pub fused_events: Vec<FusedInputEvent>,
+}
+
 #[derive(Debug)]
 pub struct InteractionDriver {
     config: InteractionDriverConfig,
@@ -114,6 +121,8 @@ pub struct InteractionDriver {
     tick: u64,
     pointer_pos: Point,
     fused_events: Vec<FusedInputEvent>,
+    next_primitive_step_index: usize,
+    primitive_trace: Vec<PrimitiveTraceStep>,
 }
 
 impl InteractionDriver {
@@ -129,13 +138,13 @@ impl InteractionDriver {
             tick: 0,
             pointer_pos: Point::zero(),
             fused_events: Vec::new(),
+            next_primitive_step_index: 0,
+            primitive_trace: Vec::new(),
         }
     }
 
     pub fn execute(&mut self, command: InteractionCommand) -> Vec<FusedInputEvent> {
-        let start = self.fused_events.len();
-        self.apply(command);
-        self.fused_events[start..].to_vec()
+        self.execute_traced(command)
     }
 
     pub fn execute_all<I>(&mut self, commands: I) -> Vec<FusedInputEvent>
@@ -144,7 +153,7 @@ impl InteractionDriver {
     {
         let start = self.fused_events.len();
         for command in commands {
-            self.apply(command);
+            self.execute_traced(command);
         }
         self.fused_events[start..].to_vec()
     }
@@ -161,8 +170,32 @@ impl InteractionDriver {
         &self.fused_events
     }
 
+    pub fn primitive_trace(&self) -> &[PrimitiveTraceStep] {
+        &self.primitive_trace
+    }
+
+    pub fn drain_primitive_trace(&mut self) -> Vec<PrimitiveTraceStep> {
+        std::mem::take(&mut self.primitive_trace)
+    }
+
     pub fn pointer_position(&self) -> Point {
         self.pointer_pos
+    }
+
+    fn execute_traced(&mut self, command: InteractionCommand) -> Vec<FusedInputEvent> {
+        let fused_start = self.fused_events.len();
+        let primitive_step_index = self.next_primitive_step_index;
+        self.next_primitive_step_index += 1;
+
+        self.apply(command.clone());
+
+        let fused_events = self.fused_events[fused_start..].to_vec();
+        self.primitive_trace.push(PrimitiveTraceStep {
+            primitive_step_index,
+            command,
+            fused_events: fused_events.clone(),
+        });
+        fused_events
     }
 
     fn apply(&mut self, command: InteractionCommand) {
@@ -402,5 +435,59 @@ mod tests {
             }
             other => panic!("expected coalesced DragUpdate, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn primitive_trace_records_command_steps_and_emitted_events() {
+        let mut driver = InteractionDriver::new();
+
+        let immediate = driver.execute(InteractionCommand::pointer_move(10.0, 20.0));
+        assert!(immediate.is_empty());
+
+        let flushed = driver.execute(InteractionCommand::frame());
+        assert_eq!(flushed.len(), 1);
+
+        let trace = driver.primitive_trace();
+        assert_eq!(trace.len(), 2);
+        assert_eq!(trace[0].primitive_step_index, 0);
+        assert_eq!(trace[1].primitive_step_index, 1);
+
+        match &trace[0].command {
+            InteractionCommand::PointerMove { x, y } => {
+                assert_eq!((*x, *y), (10.0, 20.0));
+            }
+            other => panic!("expected PointerMove command, got {other:?}"),
+        }
+        assert!(trace[0].fused_events.is_empty());
+
+        assert!(matches!(
+            trace[1].command,
+            InteractionCommand::Frame { count: 1 }
+        ));
+        assert_eq!(trace[1].fused_events.len(), 1);
+        assert!(matches!(
+            trace[1].fused_events[0],
+            FusedInputEvent::PointerMove { .. }
+        ));
+    }
+
+    #[test]
+    fn primitive_trace_drain_does_not_reset_step_index() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute(InteractionCommand::pointer_down(5.0, 6.0));
+        let drained = driver.drain_primitive_trace();
+        assert_eq!(drained.len(), 1);
+        assert_eq!(drained[0].primitive_step_index, 0);
+        assert!(driver.primitive_trace().is_empty());
+
+        driver.execute(InteractionCommand::pointer_up(5.0, 6.0));
+        let trace = driver.primitive_trace();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0].primitive_step_index, 1);
+        assert!(matches!(
+            trace[0].command,
+            InteractionCommand::PointerUp { .. }
+        ));
     }
 }

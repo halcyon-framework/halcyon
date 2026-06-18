@@ -61,6 +61,7 @@ mod icon_scene_integration;
 mod icon_types;
 mod icon_validate;
 mod interaction_domain_isolation;
+mod interaction_fuzz;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
 mod mesh_cache;

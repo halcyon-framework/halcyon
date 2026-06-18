@@ -10,7 +10,7 @@ use crate::widgets::tabular_view::{
     DataSource, Extent, RowId, UniverseMode, ValueState,
 };
 
-use super::{ListView, ListViewBody, ListViewFooter};
+use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
 
 pub const LIST_VIEW_RESIZE_ROW_COUNT: usize = 1_000;
 pub const LIST_VIEW_RESIZE_WINDOW_WIDTH: f32 = 800.0;
@@ -199,17 +199,19 @@ mod tests {
     use super::*;
     use crate::core::app::layout_tree;
     use crate::core::event::{
-        Event, EventPhase, FusedInputEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
-        PointerEvent, PointerEventKind, PointerId, PointerType,
+        Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyboardAuthorityMode,
+        Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
     };
+    use crate::core::event_router::EventRouter;
     use crate::core::interaction_fuzz::{InteractionCommand, InteractionDriver};
     use crate::core::layout::Constraints;
     use crate::core::math::{Point, Size};
     use crate::core::rect_authority::LayoutAuthorityGuard;
     use crate::core::theme::Theme;
-    use crate::core::widget::{EventContext, Widget};
+    use crate::core::widget::EventContext;
     use crate::core::widget_tree::{NodeId, WidgetTree};
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::runtime::binding_registry::BindingRegistry;
     use crate::widgets::scroll_area::ScrollArea;
 
     #[test]
@@ -334,6 +336,94 @@ mod tests {
 
         assert_eq!(handled, vec![true, true, true]);
         assert!(!has_pointer_capture);
+        assert!(!hscroll_freeze.get());
+
+        let resized_width = list_view_preferred_column_width(&tree, root, columns.index);
+        assert_eq!(resized_width, initial_width + drag_dx);
+    }
+
+    #[test]
+    fn routed_interaction_driver_resizes_first_list_view_column() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let fixture = ListViewResizeFixture::new();
+        let columns = fixture.columns;
+        let hscroll_link = fixture.horizontal_scroll_link.clone();
+        let hscroll_freeze = fixture.horizontal_scroll_freeze.clone();
+        let mut tree = WidgetTree::new();
+        let theme = Theme::default();
+        let mut text_engine = FontManagerTextEngine::new();
+
+        let root = tree.create_root(Box::new(fixture.list_view), None, 0);
+        let scroll_area = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(hscroll_link)
+            .with_horizontal_freeze(hscroll_freeze.clone());
+        let scroll_area_id = tree.add_child(root, Box::new(scroll_area), None, 0);
+        let body_id = tree.add_child(scroll_area_id, Box::new(fixture.body), None, 0);
+        tree.node_mut(scroll_area_id)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body_id);
+        tree.add_child(root, Box::new(fixture.footer), None, 0);
+
+        layout_tree(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(
+                LIST_VIEW_RESIZE_WINDOW_WIDTH,
+                LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+            )),
+            &theme,
+            &mut text_engine,
+            None,
+        );
+
+        let initial_width = list_view_column_width(&tree, root, columns.index);
+        assert_eq!(initial_width, LIST_VIEW_RESIZE_COL_INDEX_WIDTH);
+
+        let separator_x = initial_width - 1.0;
+        let y = 12.0;
+        let drag_dx = 25.0;
+        let mut driver = InteractionDriver::new();
+        let fused = driver.execute_all([
+            InteractionCommand::pointer_down(separator_x, y),
+            InteractionCommand::pointer_move(separator_x + drag_dx, y),
+            InteractionCommand::pointer_up(separator_x + drag_dx, y),
+        ]);
+        assert!(
+            fused
+                .iter()
+                .any(|event| matches!(event, FusedInputEvent::DragStart { .. }))
+        );
+        assert!(
+            fused
+                .iter()
+                .any(|event| matches!(event, FusedInputEvent::DragUpdate { .. }))
+        );
+
+        let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+        let mut binding_registry = BindingRegistry::new();
+        for event in fused {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut text_engine,
+                None,
+                &mut domain_state,
+                &mut binding_registry,
+            );
+        }
+
+        assert!(
+            !domain_state
+                .pointer_capture_manager
+                .is_captured(PointerId::MOUSE)
+        );
         assert!(!hscroll_freeze.get());
 
         let resized_width = list_view_preferred_column_width(&tree, root, columns.index);
