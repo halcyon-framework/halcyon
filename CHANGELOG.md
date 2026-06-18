@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.98.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 CI smoke confidence packet** (`src/tests/interaction_fuzz/smoke.rs`) — added a bounded deterministic CI smoke profile over fixed ListView fixtures, fixed seeds, semantic coverage saturation, strict Constitution invariant checks, and a serialized bounded confidence packet artifact on pass. Gates: `check_health` 0 errors; `interaction_fuzz` 57/57.
+
 ## [0.97.0-alpha] — 2026-06-18
 
 ### Added
