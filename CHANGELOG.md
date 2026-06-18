@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.88.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 keyboard navigation intent** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/generators.rs`) — added deterministic keyboard navigation intent expansion with KeyDown/KeyUp/Reconcile primitive traces, keyboard navigation coverage keys, replay serialization, trace metrics, and non-pointer path policy handling. Gates: `check_health` 0 errors; `interaction_fuzz` 29/29.
+
 ## [0.87.0-alpha] — 2026-06-18
 
 ### Added

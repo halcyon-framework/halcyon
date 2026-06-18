@@ -134,6 +134,12 @@ pub enum InteractionIntentCommand {
         button: PointerButton,
         path_policy: PointerPathPolicy,
     },
+    KeyboardNavigation {
+        keys: Vec<KeyCode>,
+        activation: Option<KeyCode>,
+        modifiers: Modifiers,
+        navigation_policy: KeyboardNavigationPolicy,
+    },
 }
 
 impl InteractionIntentCommand {
@@ -159,11 +165,26 @@ impl InteractionIntentCommand {
         }
     }
 
-    fn path_policy(&self) -> &PointerPathPolicy {
+    pub fn keyboard_navigation(
+        keys: Vec<KeyCode>,
+        activation: Option<KeyCode>,
+        modifiers: Modifiers,
+        navigation_policy: KeyboardNavigationPolicy,
+    ) -> Self {
+        Self::KeyboardNavigation {
+            keys,
+            activation,
+            modifiers,
+            navigation_policy,
+        }
+    }
+
+    fn pointer_path_policy(&self) -> Option<&PointerPathPolicy> {
         match self {
             Self::MovePointerTo { path_policy, .. } | Self::DragPointerTo { path_policy, .. } => {
-                path_policy
+                Some(path_policy)
             }
+            Self::KeyboardNavigation { .. } => None,
         }
     }
 
@@ -171,6 +192,7 @@ impl InteractionIntentCommand {
         match self {
             Self::MovePointerTo { .. } => IntentCommandClass::MovePointerTo,
             Self::DragPointerTo { .. } => IntentCommandClass::DragPointerTo,
+            Self::KeyboardNavigation { .. } => IntentCommandClass::KeyboardNavigation,
         }
     }
 }
@@ -203,6 +225,15 @@ pub enum PointerPathPolicy {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum KeyboardNavigationPolicy {
+    TabTraversal,
+    ReverseTabTraversal,
+    ArrowTraversal,
+    TraversalBeforeActivation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PointerApproach {
     HorizontalFirst,
     VerticalFirst,
@@ -229,6 +260,8 @@ pub enum PointerPathSegment {
     ThresholdCrossing,
     PostThresholdDrag,
     Release,
+    KeyboardTraversal,
+    KeyboardActivation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -236,6 +269,7 @@ pub enum PointerPathSegment {
 pub enum IntentCommandClass {
     MovePointerTo,
     DragPointerTo,
+    KeyboardNavigation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -274,6 +308,7 @@ pub enum EndpointTeleportationMode {
 pub enum CoverageKey {
     IntentCommandClass(IntentCommandClass),
     PointerPathPolicyClass(PointerPathPolicyClass),
+    KeyboardNavigationPolicy(KeyboardNavigationPolicy),
     PointerFramePolicy(PointerFramePolicy),
     PointerPathSegment(PointerPathSegment),
     ThresholdCrossing,
@@ -330,8 +365,21 @@ impl InteractionCoverage {
         self.keys.insert(CoverageKey::IntentCommandClass(
             trace.intent_command.command_class(),
         ));
+
+        if let InteractionIntentCommand::KeyboardNavigation {
+            navigation_policy, ..
+        } = &trace.intent_command
+        {
+            self.keys
+                .insert(CoverageKey::KeyboardNavigationPolicy(*navigation_policy));
+            return;
+        }
+
+        let Some(path_policy) = trace.path_policy.as_ref() else {
+            return;
+        };
         self.keys.insert(CoverageKey::PointerPathPolicyClass(
-            PointerPathPolicyClass::from(&trace.path_policy),
+            PointerPathPolicyClass::from(path_policy),
         ));
 
         let movement_samples = trace
@@ -340,7 +388,7 @@ impl InteractionCoverage {
             .filter(|step| matches!(step.command, InteractionCommand::PointerMove { .. }))
             .count();
         let teleportation_mode =
-            if movement_samples <= 1 && matches!(trace.path_policy, PointerPathPolicy::Instant) {
+            if movement_samples <= 1 && matches!(path_policy, PointerPathPolicy::Instant) {
                 EndpointTeleportationMode::EndpointTeleportation
             } else {
                 EndpointTeleportationMode::SampledPath
@@ -772,6 +820,12 @@ pub enum ReplayInteractionIntentCommand {
         button: ReplayPointerButton,
         path_policy: PointerPathPolicy,
     },
+    KeyboardNavigation {
+        keys: Vec<ReplayKeyCode>,
+        activation: Option<ReplayKeyCode>,
+        modifiers: ReplayModifiers,
+        navigation_policy: KeyboardNavigationPolicy,
+    },
 }
 
 impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
@@ -794,6 +848,17 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 to: (*to).into(),
                 button: (*button).into(),
                 path_policy: path_policy.clone(),
+            },
+            InteractionIntentCommand::KeyboardNavigation {
+                keys,
+                activation,
+                modifiers,
+                navigation_policy,
+            } => Self::KeyboardNavigation {
+                keys: keys.iter().copied().map(ReplayKeyCode::from).collect(),
+                activation: activation.map(ReplayKeyCode::from),
+                modifiers: (*modifiers).into(),
+                navigation_policy: *navigation_policy,
             },
         }
     }
@@ -819,6 +884,17 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 to: (*to).into(),
                 button: (*button).into(),
                 path_policy: path_policy.clone(),
+            },
+            ReplayInteractionIntentCommand::KeyboardNavigation {
+                keys,
+                activation,
+                modifiers,
+                navigation_policy,
+            } => Self::KeyboardNavigation {
+                keys: keys.iter().copied().map(KeyCode::from).collect(),
+                activation: activation.map(KeyCode::from),
+                modifiers: (*modifiers).into(),
+                navigation_policy: *navigation_policy,
             },
         }
     }
@@ -864,7 +940,7 @@ impl From<&IntentExpansionStep> for ReplayIntentExpansionStep {
 pub struct ReplayIntentTraceStep {
     pub intent_index: usize,
     pub intent_command: ReplayInteractionIntentCommand,
-    pub path_policy: PointerPathPolicy,
+    pub path_policy: Option<PointerPathPolicy>,
     pub primitive_command_range_start: usize,
     pub primitive_command_range_end: usize,
     pub expansion_steps: Vec<ReplayIntentExpansionStep>,
@@ -1049,6 +1125,7 @@ pub struct InteractionCoverageSummary {
     pub total_keys: usize,
     pub exercised_keys: Vec<CoverageKey>,
     pub path_policy_classes: Vec<PointerPathPolicyClass>,
+    pub keyboard_navigation_policies: Vec<KeyboardNavigationPolicy>,
     pub path_segments: Vec<PointerPathSegment>,
     pub frame_policies: Vec<PointerFramePolicy>,
     pub endpoint_teleportation_modes: Vec<EndpointTeleportationMode>,
@@ -1065,6 +1142,7 @@ impl InteractionCoverageSummary {
         exercised_keys.sort();
 
         let mut path_policy_classes = BTreeSet::new();
+        let mut keyboard_navigation_policies = BTreeSet::new();
         let mut path_segments = BTreeSet::new();
         let mut frame_policies = BTreeSet::new();
         let mut endpoint_teleportation_modes = BTreeSet::new();
@@ -1073,6 +1151,9 @@ impl InteractionCoverageSummary {
             match key {
                 CoverageKey::PointerPathPolicyClass(value) => {
                     path_policy_classes.insert(*value);
+                }
+                CoverageKey::KeyboardNavigationPolicy(value) => {
+                    keyboard_navigation_policies.insert(*value);
                 }
                 CoverageKey::PointerPathSegment(value) => {
                     path_segments.insert(*value);
@@ -1098,6 +1179,7 @@ impl InteractionCoverageSummary {
             total_keys: exercised_keys.len(),
             exercised_keys,
             path_policy_classes: path_policy_classes.into_iter().collect(),
+            keyboard_navigation_policies: keyboard_navigation_policies.into_iter().collect(),
             path_segments: path_segments.into_iter().collect(),
             frame_policies: frame_policies.into_iter().collect(),
             endpoint_teleportation_modes: endpoint_teleportation_modes.into_iter().collect(),
@@ -1119,6 +1201,7 @@ pub struct IntentStepMetrics {
     pub command_class: IntentCommandClass,
     pub primitive_step_count: usize,
     pub path_policy_class: Option<PointerPathPolicyClass>,
+    pub keyboard_navigation_policy: Option<KeyboardNavigationPolicy>,
     pub pointer_sample_count: usize,
     pub frame_boundary_count: usize,
     pub threshold_crossing_count: usize,
@@ -1229,14 +1312,24 @@ impl From<&IntentTraceStep> for IntentStepMetrics {
             .iter()
             .filter(|step| step.segment == PointerPathSegment::ThresholdCrossing)
             .count();
-        let endpoint_teleportation =
-            pointer_sample_count <= 1 && matches!(value.path_policy, PointerPathPolicy::Instant);
+        let endpoint_teleportation = pointer_sample_count <= 1
+            && matches!(value.path_policy, Some(PointerPathPolicy::Instant));
+        let keyboard_navigation_policy = if let InteractionIntentCommand::KeyboardNavigation {
+            navigation_policy,
+            ..
+        } = &value.intent_command
+        {
+            Some(*navigation_policy)
+        } else {
+            None
+        };
 
         Self {
             intent_index: value.intent_index,
             command_class: value.intent_command.command_class(),
             primitive_step_count: value.primitive_command_range.len(),
-            path_policy_class: Some(PointerPathPolicyClass::from(&value.path_policy)),
+            path_policy_class: value.path_policy.as_ref().map(PointerPathPolicyClass::from),
+            keyboard_navigation_policy,
             pointer_sample_count,
             frame_boundary_count,
             threshold_crossing_count,
@@ -1341,7 +1434,7 @@ pub struct IntentExpansionStep {
 pub struct IntentTraceStep {
     pub intent_index: usize,
     pub intent_command: InteractionIntentCommand,
-    pub path_policy: PointerPathPolicy,
+    pub path_policy: Option<PointerPathPolicy>,
     pub primitive_command_range: Range<usize>,
     pub expansion_steps: Vec<IntentExpansionStep>,
 }
@@ -1436,7 +1529,7 @@ impl InteractionDriver {
         let intent_index = self.next_intent_index;
 
         let primitive_start = self.next_primitive_step_index;
-        let path_policy = intent_command.path_policy().clone();
+        let path_policy = intent_command.pointer_path_policy().cloned();
         let expansion_steps = self.expand_intent(&intent_command);
         validate_interaction_commands(
             expansion_steps.iter().map(|step| &step.command),
@@ -1696,6 +1789,31 @@ impl InteractionDriver {
                 );
                 steps
             }
+            InteractionIntentCommand::KeyboardNavigation {
+                keys,
+                activation,
+                modifiers,
+                ..
+            } => {
+                let mut steps = Vec::new();
+                for key_code in keys.iter().copied() {
+                    push_keyboard_key(
+                        &mut steps,
+                        key_code,
+                        *modifiers,
+                        PointerPathSegment::KeyboardTraversal,
+                    );
+                }
+                if let Some(key_code) = activation {
+                    push_keyboard_key(
+                        &mut steps,
+                        *key_code,
+                        *modifiers,
+                        PointerPathSegment::KeyboardActivation,
+                    );
+                }
+                steps
+            }
         }
     }
 
@@ -1865,6 +1983,39 @@ fn push_pointer_sample(
         frame_policy,
     );
     push_frame_policy_boundary(out, segment, frame_policy);
+}
+
+fn push_keyboard_key(
+    out: &mut Vec<IntentExpansionStep>,
+    key_code: KeyCode,
+    modifiers: Modifiers,
+    segment: PointerPathSegment,
+) {
+    push_expansion_step(
+        out,
+        InteractionCommand::KeyDown {
+            key_code,
+            modifiers,
+            repeat: false,
+        },
+        segment,
+        PointerFramePolicy::ReconcileSeparated,
+    );
+    push_expansion_step(
+        out,
+        InteractionCommand::KeyUp {
+            key_code,
+            modifiers,
+        },
+        segment,
+        PointerFramePolicy::ReconcileSeparated,
+    );
+    push_expansion_step(
+        out,
+        InteractionCommand::Reconcile,
+        segment,
+        PointerFramePolicy::ReconcileSeparated,
+    );
 }
 
 fn push_frame_policy_boundary(
@@ -2354,6 +2505,101 @@ mod tests {
             PointerPathSegment::ThresholdCrossing
         )));
         assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
+    }
+
+    #[test]
+    fn keyboard_navigation_intent_records_traversal_steps_and_coverage() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::keyboard_navigation(
+            vec![KeyCode::Tab, KeyCode::Down],
+            Some(KeyCode::Enter),
+            Modifiers::default(),
+            KeyboardNavigationPolicy::TraversalBeforeActivation,
+        ));
+
+        let trace = driver.intent_trace();
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0].path_policy, None);
+        assert_eq!(trace[0].expansion_steps.len(), 9);
+        assert_eq!(trace[0].primitive_command_range, 0..9);
+        assert_eq!(
+            trace[0]
+                .expansion_steps
+                .iter()
+                .filter(|step| matches!(step.command, InteractionCommand::KeyDown { .. }))
+                .count(),
+            3
+        );
+        assert_eq!(
+            trace[0]
+                .expansion_steps
+                .iter()
+                .filter(|step| matches!(step.command, InteractionCommand::KeyUp { .. }))
+                .count(),
+            3
+        );
+        assert_eq!(
+            trace[0]
+                .expansion_steps
+                .iter()
+                .filter(|step| matches!(step.command, InteractionCommand::Reconcile))
+                .count(),
+            3
+        );
+        assert!(
+            trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| step.segment == PointerPathSegment::KeyboardTraversal)
+        );
+        assert!(
+            trace[0]
+                .expansion_steps
+                .iter()
+                .any(|step| step.segment == PointerPathSegment::KeyboardActivation)
+        );
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
+            IntentCommandClass::KeyboardNavigation
+        )));
+        assert!(coverage.contains(&CoverageKey::KeyboardNavigationPolicy(
+            KeyboardNavigationPolicy::TraversalBeforeActivation
+        )));
+        assert!(!coverage.contains(&CoverageKey::EndpointTeleportationMode(
+            EndpointTeleportationMode::EndpointTeleportation
+        )));
+
+        let metrics = driver.trace_metrics();
+        assert_eq!(metrics.intent_count, 1);
+        assert_eq!(metrics.primitive_step_count, 9);
+        assert_eq!(metrics.pointer_sample_count, 0);
+        assert_eq!(metrics.endpoint_teleportation_intent_count, 0);
+        assert_eq!(metrics.sampled_path_intent_count, 0);
+        assert_eq!(metrics.intent_steps[0].path_policy_class, None);
+        assert_eq!(
+            metrics.intent_steps[0].keyboard_navigation_policy,
+            Some(KeyboardNavigationPolicy::TraversalBeforeActivation)
+        );
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        let decoded: InteractionReplayArtifact = serde_json::from_str(
+            &serde_json::to_string(&artifact).expect("artifact should serialize"),
+        )
+        .expect("artifact should deserialize");
+        assert_eq!(decoded.intent_trace.len(), 1);
+        assert_eq!(decoded.intent_trace[0].path_policy, None);
+        assert!(matches!(
+            decoded.intent_trace[0].intent_command,
+            ReplayInteractionIntentCommand::KeyboardNavigation { .. }
+        ));
     }
 
     #[test]

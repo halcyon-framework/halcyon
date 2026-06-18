@@ -89,6 +89,7 @@ impl GeneratedInteractionScenario {
             | InteractionIntentCommand::DragPointerTo { path_policy, .. } => {
                 matches!(path_policy, PointerPathPolicy::Instant)
             }
+            InteractionIntentCommand::KeyboardNavigation { .. } => false,
         })
     }
 }
