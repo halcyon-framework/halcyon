@@ -160,7 +160,11 @@ pub(crate) struct InteractionVisualTraceReport {
     pub visual_trace_artifact: String,
     pub pointer_path_artifact: String,
     pub command_timeline_artifact: String,
+    pub pointer_path_samples: Vec<String>,
     pub command_timeline: Vec<String>,
+    pub target_timeline: Vec<String>,
+    pub progress_markers: Vec<InteractionProgressMarker>,
+    pub failure_frame_context: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,6 +362,24 @@ impl InteractionFuzzRunner {
             .iter()
             .map(command_timeline_entry)
             .collect::<Vec<_>>();
+        let pointer_path_samples = artifact
+            .replay_artifact
+            .primitive_trace
+            .iter()
+            .filter_map(pointer_path_sample_entry)
+            .collect::<Vec<_>>();
+        let target_timeline = artifact
+            .replay_artifact
+            .primitive_trace
+            .iter()
+            .map(target_timeline_entry)
+            .collect::<Vec<_>>();
+        let progress_markers = artifact
+            .replay_artifact
+            .primitive_trace
+            .iter()
+            .map(progress_marker_entry)
+            .collect::<Vec<_>>();
 
         Ok(InteractionVisualTraceReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
@@ -375,7 +397,11 @@ impl InteractionFuzzRunner {
             visual_trace_artifact: layout.visual_trace,
             pointer_path_artifact: layout.pointer_path,
             command_timeline_artifact: layout.command_timeline,
+            pointer_path_samples,
             command_timeline,
+            target_timeline,
+            progress_markers,
+            failure_frame_context: failure_frame_context(artifact),
         })
     }
 }
@@ -821,6 +847,23 @@ fn command_timeline_entry(step: &ReplayPrimitiveTraceStep) -> String {
     )
 }
 
+fn pointer_path_sample_entry(step: &ReplayPrimitiveTraceStep) -> Option<String> {
+    match &step.command {
+        ReplayInteractionCommand::PointerMove { x, y } => {
+            Some(format!("{}:x={x:.3}:y={y:.3}", step.primitive_step_index))
+        }
+        _ => None,
+    }
+}
+
+fn target_timeline_entry(step: &ReplayPrimitiveTraceStep) -> String {
+    format!(
+        "{}:{}:target_class=unresolved_replay_boundary",
+        step.primitive_step_index,
+        replay_command_class(&step.command)
+    )
+}
+
 fn replay_command_class(command: &ReplayInteractionCommand) -> &'static str {
     match command {
         ReplayInteractionCommand::PointerMove { .. } => "pointer_move",
@@ -836,6 +879,33 @@ fn replay_command_class(command: &ReplayInteractionCommand) -> &'static str {
         ReplayInteractionCommand::SetWindowSize { .. } => "set_window_size",
         ReplayInteractionCommand::SetScaleFactor { .. } => "set_scale_factor",
     }
+}
+
+fn progress_marker_entry(step: &ReplayPrimitiveTraceStep) -> InteractionProgressMarker {
+    InteractionProgressMarker {
+        command_index: step.primitive_step_index,
+        frame_index: step.primitive_step_index as u64,
+        layout_epoch: step.primitive_step_index as u64,
+        scene_epoch: step.primitive_step_index as u64,
+        dirty_state_hash: format!(
+            "visual-trace:{}:{}",
+            step.primitive_step_index,
+            replay_command_class(&step.command)
+        ),
+        deferred_mutation_count: 0,
+        capture_owner_class: "trace_replay_observation".to_string(),
+        focus_owner_class: "trace_replay_observation".to_string(),
+        routed_target_class: "unresolved_replay_boundary".to_string(),
+    }
+}
+
+fn failure_frame_context(artifact: &InteractionRunnerReplayArtifact) -> String {
+    format!(
+        "no_failure_context:fixture={}:mode={:?}:primitive_steps={}",
+        artifact.replay_artifact.fixture_id,
+        artifact.replay_artifact.replay_mode,
+        artifact.replay_artifact.primitive_trace.len()
+    )
 }
 
 fn oracle_failure_observation(
@@ -1184,6 +1254,17 @@ mod tests {
             "target/interaction-fuzz/chaos-smoke/diagnostics/visual-trace.json"
         );
         assert_eq!(visual.command_timeline.len(), report.primitive_trace.len());
+        assert_eq!(visual.target_timeline.len(), report.primitive_trace.len());
+        assert_eq!(visual.progress_markers.len(), report.primitive_trace.len());
+        assert_eq!(
+            visual.pointer_path_samples.len(),
+            visual.pointer_sample_count
+        );
+        assert!(
+            visual
+                .failure_frame_context
+                .starts_with("no_failure_context:")
+        );
         assert!(
             visual
                 .command_timeline

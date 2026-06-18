@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.108.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 visual trace diagnostics** (`src/tests/interaction_fuzz/runner.rs`) — expanded runner visual trace reports with deterministic pointer path samples, target timeline entries, replay-derived progress markers, and explicit failure-frame context while preserving visual diagnostics as non-authoritative. Gates: `check_health` 0 errors; `interaction_fuzz::runner` 12/12; `interaction_fuzz` 80/80.
+
 ## [0.107.0-alpha] — 2026-06-18
 
 ### Added
