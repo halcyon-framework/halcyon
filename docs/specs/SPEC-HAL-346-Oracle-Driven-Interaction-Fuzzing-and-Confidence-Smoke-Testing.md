@@ -1,0 +1,1738 @@
+# SPEC-HAL-346: Oracle-Driven Interaction Fuzzing and Confidence Smoke Testing
+
+**Status:** Draft
+**Layer:** Verification / Interaction Runtime / Developer Tooling
+**Audience:** Engine, Widgets, Interaction, Layout, CI, Diagnostics
+**Owner:** Engine integrity
+
+**Depends on:**
+
+* SPEC-HAL-002 (Constitution and Architectural Invariants)
+* SPEC-HAL-009 (Event Routing and Hit-Testing)
+* SPEC-HAL-024 (Coordinate Model)
+* SPEC-HAL-033 (Input Fusion Layer)
+* SPEC-HAL-036 (Input Coalescing)
+* SPEC-HAL-079 (Unified Event Flow v3)
+* SPEC-HAL-086 (Scroll and Viewport System)
+* SPEC-HAL-128 (Pointer Capture and Gesture Arbitration)
+* SPEC-HAL-129 (No-Stub Test Policy)
+* SPEC-HAL-131 (Virtualization Projection and Scroll Contract)
+* SPEC-HAL-141 (Rect Mutation Authority)
+* SPEC-HAL-146 (Temporal Ownership of Geometry)
+* SPEC-HAL-148 (Stable Widget Identity)
+* SPEC-HAL-158 (Layout Authority and Invalidation Law)
+* SPEC-HAL-164 (TabularSubstrate Root Abstraction and Invariants)
+* SPEC-HAL-168 (Horizontal Geometry Resolution)
+* SPEC-HAL-169 (Column Resize Interaction Contract)
+* SPEC-HAL-317 (Agent Integration Architecture)
+* SPEC-HAL-317A (Semantic Agent Event Model)
+
+---
+
+## 1. Purpose
+
+This SPEC defines Halcyon's oracle-driven interaction fuzzing and
+confidence smoke-testing subsystem.
+
+The subsystem generates deterministic, structurally valid interaction
+transactions, drives them through Halcyon's real internal input path,
+observes semantic state through explicit probes, and verifies declared
+invariants after every transaction.
+
+Its purpose is twofold:
+
+1. Find interaction bugs that example tests and manual testing miss.
+2. Produce bounded confidence statements that important interaction
+   contracts continue to work.
+
+The second point is binding. This subsystem is not only a crash finder
+or failure reporter. It is a primary source of confidence that Halcyon
+still works across its interaction frontier.
+
+---
+
+## 2. Motivation
+
+Halcyon's failure-prone zones are interaction state machines under
+pressure:
+
+* pointer capture lifecycle
+* drag threshold activation
+* resize anchor direction
+* coordinate-space conversion under scroll
+* header/body/footer geometry synchronization
+* layout invalidation after mutation
+* virtualization identity stability
+* focus and keyboard authority transfer
+* overlay and modal input boundaries
+* stale geometry after first interaction
+* repeated interactions after state normalization
+
+Manual testing finds these problems inconsistently. A developer may
+notice a defect once, fail to record a reproduction, and lose it for
+days. Example tests prove named cases, but they do not explore the
+interaction state space.
+
+This SPEC creates a deterministic system that can:
+
+* exercise meaningful interaction sequences repeatedly
+* shrink failures to minimal replay artifacts
+* report exact violated contracts
+* promote reproductions into regression tests
+* state what has been exercised and what remains outside the tested
+  frontier
+
+---
+
+## 3. Core Claim
+
+The fuzzer MUST NOT claim global correctness.
+
+It MAY claim bounded confidence:
+
+> No invariant violations were found across the executed interaction
+> contract frontier, under the declared fixture set, generator set,
+> seed set, transaction budget, and semantic coverage frontier.
+
+This is the only valid positive claim.
+
+---
+
+## 4. Foundational Principles
+
+### CP-346-1: Real Internal Input, Not OS Automation
+
+The fuzzer MUST NOT move the platform cursor.
+
+The fuzzer MUST inject synthetic input at Halcyon's internal input
+boundary:
+
+```text
+RawInputEvent -> InputFusion -> FusedInputEvent -> EventRouter -> Widget
+```
+
+The path after injection MUST be the same path used by platform input.
+
+### CP-346-2: Read Deep, Write Shallow
+
+The fuzzer MAY inspect deep semantic state through explicit probes.
+
+The fuzzer MUST mutate UI state only through input transactions or
+authorized test harness setup.
+
+### CP-346-3: Oracle Before Generator
+
+No generator is valid until at least one oracle exists for the
+interaction domain it exercises.
+
+Random action generation without a contract oracle is forbidden.
+
+### CP-346-4: Contracts, Not Screenshots
+
+The primary oracle is semantic state, not pixels.
+
+Screenshots MAY be attached to failure packets, but they MUST NOT be
+the only proof of failure for an interaction contract.
+
+### CP-346-5: Shrink First, Report Second
+
+A failure MUST be minimized before being reported as actionable, unless
+the failure is non-shrinkable because startup, fixture construction, or
+the first transaction fails.
+
+### CP-346-6: Confidence Is Coverage-Bound
+
+The subsystem MUST report what it covered, not merely that it passed.
+
+A passing run without coverage metadata is not a confidence artifact.
+
+### CP-346-7: Deterministic Replay Is Mandatory
+
+Every failure must be replayable from a stored artifact without timing
+guesswork, network dependency, or live manual input.
+
+### CP-346-8: No Hidden Oracle
+
+All assertions must be named, declared, and tied to a contract,
+invariant, or metamorphic property.
+
+An implicit "looks wrong" judgment is not an oracle.
+
+---
+
+## 5. Non-Goals
+
+This SPEC does not define:
+
+* platform cursor automation
+* browser automation
+* visual snapshot testing as the primary oracle
+* probabilistic UI acceptance criteria
+* AI judgment of rendered UI correctness
+* production telemetry
+* public Agent API transport changes
+* a replacement for unit tests or regression tests
+
+The subsystem complements unit, integration, and regression tests. It
+does not replace them.
+
+---
+
+## 6. Terminology
+
+**Interaction transaction**  
+One complete externally supplied input unit plus the required engine
+settling phases:
+
+```text
+input command(s)
+-> input fusion
+-> event routing
+-> widget mutation
+-> deferred mutations
+-> rebuild/layout/reconcile
+-> paint/scene update as required
+-> invariant checks
+```
+
+**Command**  
+A deterministic input instruction emitted by the fuzzer driver, such as
+pointer move, pointer down, pointer up, wheel, key down, or text input.
+
+**Trace**  
+An ordered list of commands plus frame/reconcile boundaries.
+
+**Fixture**  
+A deterministic UI setup with declared widget tree, data, theme,
+dimensions, clock, scale factor, and optional initial state.
+
+**Probe**  
+A read-only semantic inspection surface for a widget, substrate, or
+engine layer.
+
+**Oracle**  
+A deterministic checker that compares pre-state, command, post-state,
+and contract metadata.
+
+**Invariant**  
+A state property that must hold after every relevant transaction.
+
+**Metamorphic property**  
+A property over related traces, such as "drag + inverse drag restores
+the original geometry within declared rounding rules."
+
+**Coverage key**  
+A semantic abstraction of state or transition used to measure frontier
+exploration.
+
+**Failure packet**  
+The minimized, replayable artifact describing one violated oracle.
+
+**Confidence packet**  
+The positive artifact emitted by a passing run, describing fixtures,
+contracts, coverage, seeds, budgets, and remaining boundaries.
+
+---
+
+## 7. Architectural Overview
+
+The subsystem consists of nine parts:
+
+1. Fixture registry
+2. Interaction command driver
+3. Transaction runner
+4. Semantic probe registry
+5. Oracle registry
+6. Generator registry
+7. Coverage tracker
+8. Shrinker
+9. Reporter
+
+Pipeline:
+
+```text
+Fixture
+  -> Generator
+  -> Command Trace
+  -> Interaction Driver
+  -> Halcyon Runtime
+  -> Semantic Probes
+  -> Oracles
+  -> Coverage Tracker
+  -> Failure Packet or Confidence Packet
+```
+
+---
+
+## 8. Relationship to Agent API
+
+SPEC-HAL-317 defines external agent observation and action.
+
+This subsystem reuses the design principle, not the transport.
+
+Agent API:
+
+* external controller
+* event channel
+* action channel
+* useful for human-facing tooling and remote automation
+
+Interaction fuzzer:
+
+* in-process
+* deterministic
+* no WebSocket dependency
+* no network timing
+* direct fixture and probe access
+* direct replay and shrink support
+
+The two systems MAY share command, snapshot, and report schemas later.
+The first implementation MUST be an in-process developer/testing
+subsystem.
+
+---
+
+## 9. Input Boundary
+
+### 9.1 Required Injection Layer
+
+The fuzzer MUST inject commands before `InputFusion` unless a test mode
+explicitly targets `EventRouter` with pre-built `FusedInputEvent`s.
+
+Default path:
+
+```text
+InteractionCommand
+  -> RawInputEvent
+  -> InputFusion
+  -> FusedInputEvent
+  -> EventRouter
+```
+
+### 9.2 Router-Only Mode
+
+Router-only mode is allowed only for tests whose stated target is
+routing, capture, or widget handling after fusion.
+
+Router-only mode MUST be labeled in the report.
+
+### 9.3 Forbidden Injection
+
+The fuzzer MUST NOT:
+
+* call widget event handlers directly
+* mutate widget fields directly
+* mutate column widths directly when testing resize
+* bypass `InputFusion` in default interaction mode
+* bypass `EventRouter`
+* synthesize "already committed" widget semantic events as input
+
+---
+
+## 10. Command Model
+
+The command model MUST be explicit and replayable.
+
+Required command families:
+
+```text
+PointerMove { x, y, device, modifiers }
+PointerDown { x, y, button, device, modifiers }
+PointerUp { x, y, button, device, modifiers }
+Wheel { x, y, delta_x, delta_y, source, modifiers }
+KeyDown { key, modifiers, repeat }
+KeyUp { key, modifiers }
+TextInput { text }
+Frame { count }
+Reconcile
+SetWindowSize { width, height }
+SetScaleFactor { scale_factor }
+```
+
+Coordinates are logical window coordinates unless explicitly marked
+otherwise.
+
+All commands MUST carry deterministic time. Time may be represented as:
+
+* absolute monotonic test ticks
+* relative monotonic deltas
+* implicit step index with deterministic conversion
+
+Wall-clock time is forbidden in replay artifacts.
+
+---
+
+## 11. Transaction Boundary
+
+The transaction is the atomic unit of oracle evaluation.
+
+A transaction may contain one command or a short command group where the
+engine treats them as one semantic input step.
+
+Examples:
+
+* `PointerMove` plus one frame
+* `PointerDown` plus event routing
+* drag update plus reconcile
+* wheel input plus scroll update
+* key input plus layout reveal
+
+After each transaction, the runner MUST:
+
+1. drain generated fused events
+2. run event routing
+3. run deferred mutation phase
+4. run rebuild/layout/reconcile to the configured settle boundary
+5. update animation/ticker only as declared by the fixture
+6. collect probes
+7. evaluate oracles
+8. record coverage
+
+---
+
+## 12. Settle Boundary
+
+A transaction must define when the runtime is stable enough to check.
+
+Valid settle boundaries:
+
+* `after_event_routing`
+* `after_deferred_mutations`
+* `after_layout`
+* `after_scene_build`
+* `after_n_frames(n)`
+* `after_no_pending_layout_dirty`
+
+The default for interaction contract fuzzing is `after_layout`.
+
+Animations are not allowed to hide layout invalidation errors. If an
+animation remains active, the settle boundary must still prove that the
+non-animated authoritative geometry is stable.
+
+---
+
+## 13. Probe Model
+
+A probe is a read-only semantic snapshot.
+
+Probe rules:
+
+* no mutation
+* no persistent references to widgets
+* no borrow extension beyond snapshot collection
+* no layout resolution
+* no self-healing
+* no recomputation of authoritative geometry
+* no hidden tolerance rules
+
+Probe data must be serializable.
+
+Probe data must be suitable for failure packets.
+
+---
+
+## 14. Required Universal Probes
+
+The runtime probe set MUST include:
+
+```text
+RuntimeProbe:
+  frame_number
+  layout_epoch
+  pending_layout_dirty_count
+  focused_widget
+  keyboard_authority_mode
+  pointer_capture_owner
+  hover_target
+  active_overlay_stack
+  active_modal_root
+  scene_node_count
+  panic_or_error_events
+```
+
+```text
+GeometryProbe:
+  realized_widget_rects
+  paint_rects
+  clip_rects
+  hit_test_bounds
+  viewport_rects
+```
+
+```text
+InputProbe:
+  active_pointer_buttons
+  pointer_position
+  drag_state
+  pending_coalesced_pointer_move
+  pending_coalesced_scroll
+```
+
+---
+
+## 15. Required Tabular/ListView Probes
+
+The first implementation target is ListView/TreeView tabular
+interaction.
+
+The ListView probe MUST expose:
+
+```text
+ListViewProbe:
+  widget_id
+  root_rect
+  header_rect
+  body_rect
+  footer_rect
+  horizontal_scroll_offset
+  vertical_scroll_offset
+  resize_state
+  active_resize_separator
+  hovered_separator
+  pointer_in_expansion_region
+  columns[]
+  realized_rows[]
+  selected_rows
+  focused_row
+```
+
+Each column entry MUST include:
+
+```text
+ColumnProbe:
+  column_id
+  display_index
+  visible
+  resizable
+  reorderable
+  scroll_domain
+  preferred_width
+  resolved_x_offset
+  resolved_width
+  min_width
+  max_width
+  separator_x_viewport
+  separator_x_content
+```
+
+Each realized row entry MUST include:
+
+```text
+RealizedRowProbe:
+  row_id
+  data_index
+  visual_index
+  rect
+  cells[]
+```
+
+Each cell entry MUST include:
+
+```text
+CellProbe:
+  column_id
+  rect
+  content_state
+```
+
+TreeView must expose the same tabular probe where it shares the
+tabular substrate, plus:
+
+```text
+TreeViewProbe:
+  expanded_node_ids
+  visible_projection
+  focused_node
+  selected_node_ids
+  disclosure_hit_zones
+  indentation_geometry
+```
+
+---
+
+## 16. Universal Oracles
+
+Universal oracles run after every transaction unless explicitly
+disabled by fixture scope.
+
+### ORACLE-346-U1: Finite Sink Geometry
+
+Resolved, rendered, hit-testable, realized, and submitted geometry must
+be finite.
+
+Allowed non-finite values are restricted to declarative constraint
+space or explicitly unbounded abstract model space.
+
+Non-finite values MUST NOT cross into:
+
+* final widget rects
+* paint rects
+* clip rects
+* hit-test bounds
+* pointer interaction zones
+* realized row/cell rects
+* text glyph quads
+* scene graph node bounds
+* GPU submission buffers
+* overlay anchor rects
+* scrollbar geometry
+* separator geometry
+
+### ORACLE-346-U2: Geometry Ownership Boundary
+
+No interaction transaction may mutate final layout geometry directly.
+
+Interaction code may request mutation through declared intent paths.
+Layout must remain the authority for resolved geometry.
+
+### ORACLE-346-U3: Capture Owner Validity
+
+If pointer capture exists, the owner widget must:
+
+* exist
+* be in the active interaction domain
+* be capture-eligible
+* receive the corresponding release or cancellation path
+
+### ORACLE-346-U4: Capture Cleanup
+
+Pointer capture MUST NOT survive pointer up, pointer cancel, or owning
+widget destruction.
+
+### ORACLE-346-U5: Focus Owner Validity
+
+If focus exists, the focused widget must:
+
+* exist
+* be in the active focus domain
+* be focusable or explicitly authorized by a focused composite
+
+### ORACLE-346-U6: Hit-Test Bounds Coherence
+
+The resolved hit-test target must be inside the effective hit-test
+bounds and effective clip policy for that target.
+
+### ORACLE-346-U7: Layout Settled
+
+At the declared settle boundary, layout dirty state must match the
+boundary contract.
+
+For `after_layout`, layout-affecting dirty flags must be resolved unless
+the fixture explicitly models continuous layout invalidation.
+
+### ORACLE-346-U8: No Stale Identity
+
+Any observed widget, row, column, or node identity must map to a live
+source in the current fixture.
+
+### ORACLE-346-U9: No Hidden Mutation From Read Probes
+
+Collecting probes must not change:
+
+* model versions
+* layout epochs
+* dirty flags
+* selection state
+* focus state
+* capture state
+* scroll offsets
+
+### ORACLE-346-U10: Event Path Integrity
+
+An input command must travel through the declared injection path. The
+driver must record the path used.
+
+If the path differs from the default path, the confidence packet must
+state that reduced path.
+
+---
+
+## 17. Tabular Resize Oracles
+
+The first binding domain oracle set is ListView/TreeView column resize.
+
+### ORACLE-346-R1: Separator Target Stability
+
+The column selected by separator hit-testing at arm time is the only
+column allowed to receive the resize commit for that drag transaction.
+
+### ORACLE-346-R2: Direction Monotonicity
+
+For a resizable column with no clamp reached:
+
+```text
+dx > 0 -> resolved_width_after > resolved_width_before
+dx < 0 -> resolved_width_after < resolved_width_before
+dx = 0 -> resolved_width_after = resolved_width_before
+```
+
+If clamped, the result must equal the declared clamp boundary.
+
+### ORACLE-346-R3: Width Formula
+
+For a drag update:
+
+```text
+proposed_width = initial_width + (current_global_x - start_global_x)
+```
+
+The committed model width must equal:
+
+```text
+clamp(proposed_width, max(min_width, MIN_COL_WIDTH), max_width)
+```
+
+### ORACLE-346-R4: No Opposite-Direction First Drag
+
+The first drag after fixture construction must obey the same direction
+semantics as all subsequent drags.
+
+This oracle specifically targets stale anchor, stale scroll, and
+coordinate-basis normalization bugs.
+
+### ORACLE-346-R5: Scroll-Aware Separator Hit-Test
+
+For scrollable columns, separator hit-testing must use content-local X:
+
+```text
+test_x = viewport_local_x + horizontal_scroll_offset
+```
+
+For pinned columns, separator hit-testing must use viewport-local X:
+
+```text
+test_x = viewport_local_x
+```
+
+### ORACLE-346-R6: Separator Visual/Hit Coherence
+
+The visual separator position and hit-test separator position must refer
+to the same column boundary under the same scroll domain.
+
+### ORACLE-346-R7: Header/Body/Footer Synchronization
+
+After resize and layout, header, body, and footer must consume the same
+resolved column geometry table.
+
+They must not compute independent widths.
+
+### ORACLE-346-R8: Unaffected Columns Stable
+
+Columns not governed by the active resize policy must retain their
+preferred and resolved widths unless a declared policy explicitly
+redistributes width.
+
+The default policy is no implicit redistribution.
+
+### ORACLE-346-R9: Active Resize State Cleanup
+
+After pointer up:
+
+* resize state is idle
+* active resize separator is none
+* pointer capture is released
+* horizontal scroll freeze is false
+* hover state is either recomputed or cleared by contract
+
+### ORACLE-346-R10: Cancel Restores Initial Width
+
+If Escape or explicit cancel occurs during resize, the controlled column
+must return to its width at arm time, subject only to deterministic
+rounding specified by the column model.
+
+### ORACLE-346-R11: Inverse Drag Restoration
+
+For a non-clamped column:
+
+```text
+drag +dx
+settle
+drag -dx
+settle
+```
+
+must restore the original resolved width within the declared rounding
+tolerance.
+
+Default tolerance is exact equality for logical widths unless the
+contract names a pixel-snap boundary.
+
+### ORACLE-346-R12: Repeated Drag Consistency
+
+For identical initial geometry and identical drag delta, repeated resize
+transactions must produce identical results.
+
+---
+
+## 18. Scroll Oracles
+
+### ORACLE-346-S1: Scroll Bounds
+
+Scroll offsets must remain within the declared scroll domain bounds.
+
+Overscroll attempts may be represented only through an explicit
+overscroll state. They must not mutate canonical scroll offset beyond
+allowed bounds.
+
+### ORACLE-346-S2: Scroll Is Transform Only
+
+Horizontal scroll must not mutate column widths or resolved x offsets.
+
+### ORACLE-346-S3: Header/Body/Footer Scroll Lockstep
+
+For tabular views, header, body, and footer must project the same
+horizontal scroll offset over the shared geometry table.
+
+### ORACLE-346-S4: Virtualization Projection Validity
+
+Realized rows after scroll must map to valid data indices and stable
+row identities.
+
+### ORACLE-346-S5: Scroll Then Resize Coherence
+
+After horizontal scroll, column separator hit-testing and resizing must
+still target the column represented by the visible separator.
+
+---
+
+## 19. Selection and Focus Oracles
+
+### ORACLE-346-F1: Selection Validity
+
+Selection may contain only live row, node, or item identities from the
+current projection domain.
+
+### ORACLE-346-F2: Focus/Selection Separation
+
+Changing focus must not implicitly corrupt selection.
+
+Changing selection must not implicitly move focus unless the widget
+contract declares coupled focus-selection behavior.
+
+### ORACLE-346-F3: Keyboard Authority Mode
+
+Keyboard events must be interpreted according to the active authority
+mode. Navigation mode and capture mode must not both consume the same
+event as authoritative.
+
+### ORACLE-346-F4: Focus Survival Under Virtualization
+
+If a focused item scrolls out of realization but remains semantically
+valid, focus state must remain valid by identity, not by stale realized
+cell instance.
+
+---
+
+## 20. Overlay and Modal Oracles
+
+### ORACLE-346-O1: Modal Boundary
+
+When a modal root owns interaction, underlying widgets must not receive
+pointer or keyboard transactions outside authorized escape/dismissal
+paths.
+
+### ORACLE-346-O2: Overlay Capture Supremacy
+
+Overlay capture must dominate underlying widget capture.
+
+### ORACLE-346-O3: Overlay Anchor Validity
+
+Overlay anchor rects must be finite and must map to a live widget or
+declared virtual anchor.
+
+### ORACLE-346-O4: Dismissal Cleanup
+
+After overlay dismissal, focus, capture, hover, and pending interaction
+state must not reference destroyed overlay widgets.
+
+---
+
+## 21. Generator Model
+
+Generators must produce structurally valid transactions for a declared
+domain.
+
+Generator classes:
+
+```text
+PointerGenerator
+WheelGenerator
+KeyboardGenerator
+TextGenerator
+ResizeGenerator
+ScrollGenerator
+SelectionGenerator
+FocusGenerator
+OverlayGenerator
+FixtureMutationGenerator
+```
+
+Generators MUST be coverage-aware.
+
+Generators MUST respect widget affordances:
+
+* do not type into non-text controls unless testing rejection
+* do not resize non-resizable columns unless testing rejection
+* do not drag invisible separators unless testing hit-test exclusion
+* do not interact outside active modal root unless testing modal boundary
+
+Invalid-action generation is allowed only when an oracle explicitly
+defines expected rejection behavior.
+
+---
+
+## 22. Seed Model
+
+Every run must record:
+
+* root seed
+* per-generator seeds
+* fixture seed
+* shrink seed, if separate
+* deterministic scheduler seed, if used
+
+The same artifact must replay the same trace.
+
+---
+
+## 23. Coverage Model
+
+Fixed transaction count is not a valid primary halt condition.
+
+Coverage keys are semantic, not line-based.
+
+Required universal coverage dimensions:
+
+```text
+focused_widget_class
+capture_owner_class
+keyboard_authority_mode
+hover_target_class
+input_command_class
+event_phase_path
+dirty_state_transition
+layout_epoch_transition
+scroll_position_class
+overlay_state_class
+virtualization_state_class
+```
+
+Required tabular coverage dimensions:
+
+```text
+column_scroll_domain
+separator_region
+resize_state_transition
+resize_delta_class
+clamp_boundary_class
+horizontal_scroll_class
+realized_row_range_class
+selection_state_class
+focus_row_state_class
+```
+
+Transition coverage key:
+
+```text
+(abstract_before_state, command_class, abstract_after_state)
+```
+
+The confidence packet must include:
+
+* total unique state keys
+* total unique transition keys
+* new keys discovered in final window
+* saturation window size
+* generator classes exercised
+* oracle classes exercised
+
+---
+
+## 24. Halting Model
+
+The fuzzer must support at least three modes.
+
+### 24.1 CI Smoke Mode
+
+CI smoke mode must terminate quickly.
+
+Primary halt:
+
+* semantic coverage saturation over a bounded window
+
+Secondary halt:
+
+* wall-clock or deterministic transaction budget
+
+The report must say which halt fired.
+
+### 24.2 Developer Deep Mode
+
+Developer deep mode runs until:
+
+* failure
+* manual stop
+* configured time budget
+* configured coverage saturation threshold
+
+Passing deep mode produces a confidence packet.
+
+### 24.3 Continuous Mode
+
+Continuous mode keeps a persistent corpus and reports only:
+
+* new coverage
+* new minimized failures
+* coverage regressions
+* oracle regressions
+
+Continuous mode has no global "complete" claim.
+
+---
+
+## 25. Confidence Packet
+
+A passing run MUST emit a confidence packet.
+
+Minimum fields:
+
+```text
+confidence_packet:
+  run_id
+  halcyon_version
+  git_revision
+  fixture_set
+  generator_set
+  oracle_set
+  seed_set
+  injection_path
+  settle_boundary
+  transaction_count
+  coverage_summary
+  saturation_summary
+  elapsed_time
+  failure_count
+  skipped_oracles
+  disabled_generators
+  out_of_scope_domains
+  positive_claim
+```
+
+The `positive_claim` must use bounded language:
+
+```text
+No invariant violations found across the declared fixture/generator/oracle
+frontier for this run.
+```
+
+Forbidden positive claims:
+
+* "ListView is correct"
+* "TreeView is bug-free"
+* "all interactions work"
+* "no bugs exist"
+
+---
+
+## 26. Failure Packet
+
+Every failure MUST produce one failure packet.
+
+Minimum fields:
+
+```text
+failure_packet:
+  failure_id
+  invariant_id
+  invariant_name
+  severity
+  fixture_id
+  root_seed
+  shrink_seed
+  replay_command
+  injection_path
+  settle_boundary
+  failing_transaction_index
+  command_that_failed
+  shrunk_trace
+  unshrunk_trace_reference
+  pre_state
+  post_state
+  expected_state
+  observed_state
+  layer_classification
+  ownership_chain
+  coverage_key
+  related_specs
+  promotion_target
+```
+
+The packet MUST be enough for a developer to replay the failure without
+manual reconstruction.
+
+---
+
+## 27. Shrinking
+
+The shrinker must reduce a failing trace while preserving the failure.
+
+Shrink dimensions:
+
+* remove transactions
+* remove commands inside transaction groups
+* reduce pointer deltas
+* reduce scroll deltas
+* reduce key modifier combinations
+* reduce fixture size
+* reduce row count
+* reduce column count
+* reduce overlay depth
+* reduce animation/frame count
+
+The shrinker MUST NOT produce an invalid trace.
+
+The shrinker MUST NOT bypass the original injection path.
+
+The shrinker MUST record if the minimized failure differs in layer
+classification from the original failure.
+
+---
+
+## 28. Replay
+
+A replay artifact must run without randomness unless explicitly asked to
+re-randomize.
+
+Replay must support:
+
+* exact trace replay
+* shrunk trace replay
+* replay with oracle-only mode
+* replay with probe dump
+* replay with frame snapshots, if rendering is available
+
+Replay must fail if:
+
+* fixture cannot be built
+* required probe is unavailable
+* required oracle is unavailable
+* versioned artifact schema is unsupported
+
+Replay must not silently skip missing requirements.
+
+---
+
+## 29. Promotion to Regression Tests
+
+A minimized failure that reveals a real bug must be promotable to a
+normal regression test.
+
+Promotion target rules:
+
+* black-box public behavior -> `tests/`
+* internal white-box invariant -> `src/tests/`
+
+No other test locations are allowed.
+
+The promoted test must:
+
+* include the minimized trace or equivalent deterministic harness call
+* assert the violated invariant
+* avoid sleeps and wall-clock timing
+* not depend on external services
+* not require manual window interaction
+
+Stub reproductions are forbidden by SPEC-HAL-129.
+
+---
+
+## 30. Fixture Model
+
+Fixtures must be deterministic.
+
+Fixture fields:
+
+```text
+Fixture:
+  id
+  description
+  root_widget_type
+  window_size
+  scale_factor
+  theme
+  data_set
+  initial_focus
+  initial_scroll
+  initial_selection
+  enabled_generators
+  enabled_oracles
+  settle_boundary
+```
+
+Fixture state may be generated from a seed, but the generated result
+must be serialized into failure packets.
+
+---
+
+## 31. First Fixture Set
+
+The first required fixture set is tabular interaction:
+
+### FIXTURE-346-LV1: ListView Basic Columns
+
+* 5 visible columns
+* fixed widths
+* more total width than viewport
+* vertical and horizontal scroll enabled
+* non-empty rows
+* header/body/footer present where supported
+
+### FIXTURE-346-LV2: ListView Scrolled Horizontally
+
+Same as LV1, but starts with horizontal scroll offset in the middle of
+the scrollable domain.
+
+### FIXTURE-346-LV3: ListView Boundary Separators
+
+Exercises:
+
+* first separator
+* last visible separator
+* pinned/scrollable boundary
+* scrollable/pinned-right boundary if supported
+
+### FIXTURE-346-LV4: ListView Clamp Boundaries
+
+Contains columns near min and max width.
+
+### FIXTURE-346-LV5: ListView Virtualized Body
+
+Enough rows to force virtualization.
+
+### FIXTURE-346-TV1: TreeView Basic Projection
+
+TreeView over hierarchical data with expandable nodes and shared
+tabular projection.
+
+---
+
+## 32. First Generator Set
+
+The first implementation MUST include:
+
+### GEN-346-RSZ1: Separator Resize Transaction
+
+1. move pointer to separator center
+2. pointer down
+3. pointer move past drag threshold
+4. pointer move by generated `dx`
+5. pointer up
+6. settle
+
+### GEN-346-RSZ2: Resize While Horizontally Scrolled
+
+Same as RSZ1, with non-zero horizontal scroll.
+
+### GEN-346-RSZ3: First Drag vs Subsequent Drag
+
+Performs two equivalent drags from equivalent starting geometry and
+checks direction consistency.
+
+### GEN-346-RSZ4: Inverse Drag
+
+Performs +dx and -dx restoration.
+
+### GEN-346-SCR1: Wheel Scroll Then Resize
+
+Scrolls horizontally or vertically, then runs separator resize.
+
+### GEN-346-FOC1: Focus/Keyboard Navigation Smoke
+
+Exercises focus movement and row navigation without pointer interaction.
+
+---
+
+## 33. Report Classification
+
+Failures must be classified into one primary layer:
+
+```text
+input_fusion
+event_routing
+capture
+hit_test
+coordinate_space
+layout_invalidation
+geometry_resolution
+scroll_projection
+virtualization_projection
+selection
+focus
+overlay
+render_projection
+probe_contract
+oracle_contract
+fixture_contract
+```
+
+The classifier may attach secondary layers, but the primary layer is
+required.
+
+---
+
+## 34. Severity
+
+Default severity:
+
+* P0: panic, crash, undefined replay, non-deterministic replay
+* P1: invariant violation that corrupts authority, capture, focus,
+  geometry, identity, or data projection
+* P2: wrong interaction result with bounded local effect
+* P3: report-only issue, missing coverage, weak probe, or skipped
+  oracle
+
+The resize opposite-direction bug class is P2 by default. It becomes P1
+if it corrupts geometry authority, identity, capture, or layout state.
+
+---
+
+## 35. Determinism Requirements
+
+The fuzzer must control:
+
+* random seeds
+* monotonic time
+* frame count
+* window size
+* scale factor
+* fixture data
+* generator order
+* command order
+* oracle order
+* shrink order
+
+The fuzzer must record:
+
+* all commands
+* all generated coordinates
+* all state snapshots needed by oracles
+* all fixture-derived values used by generators
+
+Nondeterministic failures are still failures, but they must be labeled
+`replay_nondeterministic` until reduced.
+
+---
+
+## 36. Tolerance Policy
+
+Tolerance is forbidden by default.
+
+An oracle may use tolerance only when the owning SPEC declares a
+rounding, snapping, or floating-point boundary.
+
+Tolerance must be named in the oracle:
+
+```text
+tolerance_source: pixel_snap | physical_pixel | text_metric | animation_sample
+tolerance_value: ...
+```
+
+Silent approximate equality is forbidden.
+
+---
+
+## 37. Infinite and Unbounded Spaces
+
+Halcyon may contain unbounded or infinite abstract domains.
+
+The fuzzer must distinguish:
+
+Allowed non-finite/unbounded domains:
+
+* constraints
+* abstract canvas/world space
+* virtual content model
+* lazy model ranges
+* scrollable domain before viewport projection, if declared
+
+Forbidden non-finite sinks:
+
+* final layout rect
+* paint rect
+* clip rect
+* hit-test rect
+* realized cell rect
+* separator geometry
+* pointer interaction zone
+* overlay anchor rect
+* scene graph bound
+* GPU submission geometry
+
+The oracle checks phase boundary crossings, not abstract model values.
+
+---
+
+## 38. Corpus Management
+
+The fuzzer maintains a corpus of traces that contributed new semantic
+coverage.
+
+Corpus entries must include:
+
+* fixture id
+* generator id
+* seed
+* shrunk trace if failure
+* coverage keys gained
+* oracle set used
+
+The corpus must not store traces that require external manual state.
+
+---
+
+## 39. CI Integration
+
+CI must run a bounded smoke profile.
+
+Minimum CI profile:
+
+* deterministic fixture set
+* fixed seed set
+* coverage saturation window
+* strict failure on invariant violation
+* confidence packet artifact
+
+CI must not run unbounded continuous mode.
+
+CI may run fewer generators than developer deep mode, but the confidence
+packet must state the reduced frontier.
+
+---
+
+## 40. Developer Workflow
+
+Expected workflow:
+
+1. Run smoke fuzzer.
+2. If failure appears, inspect failure packet.
+3. Replay shrunk trace.
+4. Fix root cause.
+5. Promote shrunk trace to regression test.
+6. Re-run smoke fuzzer.
+7. Preserve confidence packet as evidence.
+
+The workflow must not require reading 500-event logs.
+
+---
+
+## 41. Visual Diagnostics
+
+Visual output is optional but useful.
+
+Allowed visual attachments:
+
+* pre-state screenshot
+* post-state screenshot
+* overlay showing command path
+* highlighted target widgets
+* separator/rect overlays
+* frame sequence for minimized trace
+
+Visual diagnostics must reference the semantic failure. They are not the
+primary oracle.
+
+---
+
+## 42. Reporting Format
+
+Reports must support both human and machine consumers.
+
+Human report:
+
+* invariant name
+* short failure statement
+* replay command
+* shrunk trace summary
+* pre/post relevant state
+* primary layer classification
+
+Machine report:
+
+* complete serialized failure or confidence packet
+* schema version
+* all replay data
+* all oracle metadata
+
+---
+
+## 43. Schema Versioning
+
+All artifacts must carry:
+
+```text
+schema: halcyon.interaction_fuzz.v1
+```
+
+Schema changes must be additive unless explicitly versioned.
+
+Replay must reject unknown required fields.
+
+---
+
+## 44. Security and Isolation
+
+The fuzzer must not:
+
+* open network connections
+* use system cursor automation
+* require external services
+* write outside configured artifact directories
+* depend on user-specific display state
+
+Artifacts must be deterministic and local.
+
+---
+
+## 45. Forbidden Behaviors
+
+### FORBID-346-1: Random Clicking Without Oracle
+
+Generating arbitrary UI events without declared invariants is forbidden.
+
+### FORBID-346-2: Screenshot-Only Failure
+
+A screenshot alone is not a failure packet.
+
+### FORBID-346-3: Fixed Count as Completion Claim
+
+`500 iterations passed` is not a confidence claim.
+
+Transaction count may be a budget, not proof.
+
+### FORBID-346-4: Direct Widget Mutation
+
+The fuzzer must not mutate widget internals to simulate interaction.
+
+### FORBID-346-5: Unreplayable Failure
+
+A failure that cannot be replayed must be labeled incomplete until
+captured as a replayable artifact.
+
+### FORBID-346-6: Silent Oracle Skip
+
+Skipping an oracle without reporting it invalidates the confidence
+packet.
+
+### FORBID-346-7: Self-Healing Probe
+
+A probe must not resolve geometry, clear state, recompute layout, or
+repair stale data.
+
+### FORBID-346-8: Hidden Tolerance
+
+Approximate checks without a named tolerance source are forbidden.
+
+### FORBID-346-9: Network-Dependent Smoke Test
+
+Core fuzzing and smoke testing must be in-process and local.
+
+### FORBID-346-10: Positive Overclaim
+
+The subsystem must not claim global correctness.
+
+---
+
+## 46. Invariants
+
+### INV-346-1: Same Runtime Path
+
+Default generated interactions must enter the same internal input path
+as platform input after the selected injection boundary.
+
+### INV-346-2: Deterministic Replay
+
+Every failure must replay from its artifact.
+
+### INV-346-3: Probe Read-Only Law
+
+Probe collection must not mutate runtime state.
+
+### INV-346-4: Oracle Declaration Law
+
+Every assertion must reference a named oracle.
+
+### INV-346-5: Coverage-Bound Confidence
+
+A passing run must emit coverage metadata and a bounded positive claim.
+
+### INV-346-6: Shrink Preservation
+
+Shrinking must preserve the failing oracle.
+
+### INV-346-7: Fixture Serialization
+
+Failure packets must contain or reference exact fixture state sufficient
+for replay.
+
+### INV-346-8: No Silent Out-of-Scope
+
+Disabled generators, skipped oracles, and unsupported domains must be
+listed in the confidence packet.
+
+### INV-346-9: Promotion Path
+
+Every confirmed runtime bug found by fuzzing must be promotable to a
+normal regression test.
+
+### INV-346-10: Authority Respect
+
+The fuzzer may observe deep state but may not write around the runtime
+authority model.
+
+---
+
+## 47. Acceptance Criteria
+
+This SPEC is complete when:
+
+1. An in-process interaction driver exists.
+2. The driver can emit pointer move/down/up, wheel, key, text, frame,
+   and reconcile commands.
+3. The default driver path enters through `RawInputEvent` and
+   `InputFusion`.
+4. A deterministic fixture registry exists.
+5. ListView fixture LV1 exists.
+6. ListView fixture LV2 exists with horizontal scroll.
+7. ListView resize generator RSZ1 exists.
+8. ListView resize generator RSZ2 exists.
+9. Universal finite sink geometry oracle exists.
+10. Capture owner validity oracle exists.
+11. Layout settled oracle exists.
+12. ListView column probe exposes resolved widths and separator
+    positions.
+13. Resize direction monotonicity oracle exists.
+14. Scroll-aware separator hit-test oracle exists.
+15. First-drag/subsequent-drag consistency oracle exists.
+16. Failure packet schema exists.
+17. Confidence packet schema exists.
+18. Shrunk trace replay exists.
+19. CI smoke profile exists.
+20. A passing CI smoke run emits a bounded confidence packet.
+
+---
+
+## 48. Implementation Phases
+
+### Phase 346.1: Spec and Contracts
+
+* Add this SPEC.
+* Identify first fixture and oracle set.
+* No runtime changes required.
+
+### Phase 346.2: In-Process Driver
+
+* Add deterministic command driver.
+* Drive through `RawInputEvent` and `InputFusion`.
+* Support pointer lifecycle and frame/reconcile boundaries.
+
+### Phase 346.3: Probe Registry
+
+* Add runtime probes.
+* Add ListView probe.
+* Add TreeView probe only after ListView probe is stable.
+
+### Phase 346.4: Oracle Registry
+
+* Add universal oracles.
+* Add ListView resize oracles.
+* Add scroll and virtualization oracles.
+
+### Phase 346.5: Generator Registry
+
+* Add resize generators.
+* Add scroll + resize generator.
+* Add keyboard/focus smoke generator.
+
+### Phase 346.6: Shrink and Replay
+
+* Add trace shrinker.
+* Add replay artifact.
+* Add failure packet output.
+
+### Phase 346.7: CI Smoke
+
+* Add bounded CI smoke profile.
+* Emit confidence packet on pass.
+* Fail on invariant violation.
+
+### Phase 346.8: Regression Promotion
+
+* Add workflow to convert minimized failures into normal tests.
+* Enforce SPEC-HAL-129 no-stub policy.
+
+---
+
+## 49. First Target: ListView Column Resize
+
+The first implementation target is ListView column resize because it
+exercises multiple high-risk layers:
+
+* separator hit-testing
+* horizontal scroll projection
+* pointer capture
+* resize state machine
+* column model mutation
+* layout invalidation
+* horizontal geometry re-resolution
+* header/body/footer synchronization
+
+The primary defect class is:
+
+```text
+first resize after setup or scroll changes width in the opposite direction,
+while subsequent resizes behave correctly
+```
+
+This class must be covered by:
+
+* ORACLE-346-R2
+* ORACLE-346-R3
+* ORACLE-346-R4
+* ORACLE-346-R5
+* ORACLE-346-R12
+
+---
+
+## 50. Confidence Semantics
+
+The subsystem's passing output is meaningful only because:
+
+* the inputs use the real runtime path
+* the oracles are declared
+* the probes read authoritative state
+* the replay artifact is deterministic
+* the coverage frontier is recorded
+* skipped domains are named
+
+A pass means:
+
+```text
+The declared interaction contracts survived the generated transaction
+frontier for this fixture and seed set.
+```
+
+That is a strong smoke signal.
+
+It is not a proof that no bug exists outside the frontier.
+
+---
+
+## 51. Closure Rule
+
+This SPEC cannot be marked Implemented until both failure and confidence
+artifacts exist.
+
+Finding bugs is insufficient.
+
+Passing smoke with a bounded confidence packet is required.
+
