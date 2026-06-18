@@ -1,9 +1,12 @@
 //! SPEC-HAL-346 deterministic ListView resize fixture.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use crate::core::interaction_fuzz::{
+    InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus,
+};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::widgets::tabular_view::{
     CellCapabilities, CellValue, Column, ColumnId, ColumnScrollDomain, DataInvalidationEvent,
@@ -23,6 +26,14 @@ pub const LIST_VIEW_RESIZE_COL_STATUS_WIDTH: f32 = 150.0;
 pub const LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH: f32 = 200.0;
 pub const LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL: f32 = 115.0;
 pub const LIST_VIEW_RESIZE_SEPARATOR_HIT_HALF_WIDTH: f32 = 4.0;
+pub const ORACLE_346_R2_ID: &str = "ORACLE-346-R2";
+pub const ORACLE_346_R2_NAME: &str = "Direction Monotonicity";
+pub const ORACLE_346_R4_ID: &str = "ORACLE-346-R4";
+pub const ORACLE_346_R4_NAME: &str = "No Opposite-Direction First Drag";
+pub const ORACLE_346_R5_ID: &str = "ORACLE-346-R5";
+pub const ORACLE_346_R5_NAME: &str = "Scroll-Aware Separator Hit-Test";
+pub const ORACLE_346_R12_ID: &str = "ORACLE-346-R12";
+pub const ORACLE_346_R12_NAME: &str = "Repeated Drag Consistency";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListViewResizeFixtureColumns {
@@ -57,6 +68,30 @@ pub struct ListViewResizeProbeSnapshot {
     pub horizontal_scroll: f32,
     pub columns: Vec<ListViewResizeColumnProbe>,
     pub separators: Vec<ListViewResizeSeparatorProbe>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListViewResizeTransactionProbe {
+    pub transaction_index: usize,
+    pub column_id: ColumnId,
+    pub column_label: &'static str,
+    pub dx: f32,
+    pub width_before: f32,
+    pub width_after: f32,
+    pub clamp_reached: bool,
+    pub clamp_boundary: Option<f32>,
+    pub authority: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListViewResizeSeparatorHitTestProbe {
+    pub separator_index: usize,
+    pub left_column_id: ColumnId,
+    pub scroll_domain: ColumnScrollDomain,
+    pub viewport_local_x: f32,
+    pub horizontal_scroll_offset: f32,
+    pub observed_test_x: f32,
+    pub authority: &'static str,
 }
 
 #[derive(Debug)]
@@ -288,6 +323,318 @@ fn list_view_resize_probe_columns(
         .collect()
 }
 
+pub fn evaluate_resize_direction_monotonicity(
+    probe: ListViewResizeTransactionProbe,
+) -> InteractionOracleEvaluation {
+    let mut derived_values = resize_transaction_derived_values(&probe);
+    let failed_requirement = if probe.clamp_reached {
+        match probe.clamp_boundary {
+            Some(boundary) if f32_eq(probe.width_after, boundary) => None,
+            Some(_) => Some("clamped_resize_equals_boundary"),
+            None => Some("clamped_resize_declares_boundary"),
+        }
+    } else if probe.dx > 0.0 && probe.width_after > probe.width_before {
+        None
+    } else if probe.dx < 0.0 && probe.width_after < probe.width_before {
+        None
+    } else if f32_eq(probe.dx, 0.0) && f32_eq(probe.width_after, probe.width_before) {
+        None
+    } else if probe.dx > 0.0 {
+        Some("positive_dx_increases_width")
+    } else if probe.dx < 0.0 {
+        Some("negative_dx_decreases_width")
+    } else {
+        Some("zero_dx_preserves_width")
+    };
+
+    if let Some(requirement) = failed_requirement {
+        derived_values.insert(
+            "observed_width_delta".to_string(),
+            (probe.width_after - probe.width_before).to_string(),
+        );
+        resize_oracle_failed(
+            ORACLE_346_R2_ID,
+            ORACLE_346_R2_NAME,
+            InteractionFailureLayer::WidgetState,
+            Some(format!("column:{:?}", probe.column_id)),
+            requirement,
+            Some(probe.width_after.to_string()),
+            Some(probe.authority.to_string()),
+            derived_values,
+        )
+    } else {
+        resize_oracle_passed(ORACLE_346_R2_ID, ORACLE_346_R2_NAME, derived_values)
+    }
+}
+
+pub fn evaluate_scroll_aware_separator_hit_test(
+    probe: ListViewResizeSeparatorHitTestProbe,
+) -> InteractionOracleEvaluation {
+    let expected_test_x = match probe.scroll_domain {
+        ColumnScrollDomain::Scrollable => probe.viewport_local_x + probe.horizontal_scroll_offset,
+        ColumnScrollDomain::PinnedLeft | ColumnScrollDomain::PinnedRight => probe.viewport_local_x,
+    };
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert(
+        "separator_index".to_string(),
+        probe.separator_index.to_string(),
+    );
+    derived_values.insert(
+        "left_column_id".to_string(),
+        format!("{:?}", probe.left_column_id),
+    );
+    derived_values.insert(
+        "scroll_domain".to_string(),
+        format!("{:?}", probe.scroll_domain),
+    );
+    derived_values.insert(
+        "viewport_local_x".to_string(),
+        probe.viewport_local_x.to_string(),
+    );
+    derived_values.insert(
+        "horizontal_scroll_offset".to_string(),
+        probe.horizontal_scroll_offset.to_string(),
+    );
+    derived_values.insert("expected_test_x".to_string(), expected_test_x.to_string());
+    derived_values.insert(
+        "observed_test_x".to_string(),
+        probe.observed_test_x.to_string(),
+    );
+    derived_values.insert("authority".to_string(), probe.authority.to_string());
+
+    if f32_eq(probe.observed_test_x, expected_test_x) {
+        resize_oracle_passed(ORACLE_346_R5_ID, ORACLE_346_R5_NAME, derived_values)
+    } else {
+        resize_oracle_failed(
+            ORACLE_346_R5_ID,
+            ORACLE_346_R5_NAME,
+            InteractionFailureLayer::EventRouting,
+            Some(format!("separator:{}", probe.separator_index)),
+            "scroll_aware_separator_hit_test",
+            Some(probe.observed_test_x.to_string()),
+            Some(probe.authority.to_string()),
+            derived_values,
+        )
+    }
+}
+
+pub fn evaluate_no_opposite_direction_first_drag(
+    first: ListViewResizeTransactionProbe,
+    subsequent: ListViewResizeTransactionProbe,
+) -> InteractionOracleEvaluation {
+    let first_direction = resize_direction_class(&first);
+    let subsequent_direction = resize_direction_class(&subsequent);
+    let mut derived_values = first_subsequent_derived_values(&first, &subsequent);
+    derived_values.insert("first_direction".to_string(), first_direction.to_string());
+    derived_values.insert(
+        "subsequent_direction".to_string(),
+        subsequent_direction.to_string(),
+    );
+
+    let failed_requirement = if first_direction != subsequent_direction {
+        Some("first_drag_direction_matches_subsequent_drag")
+    } else if first_direction == "opposite" {
+        Some("first_drag_obeys_resize_direction")
+    } else {
+        None
+    };
+
+    if let Some(requirement) = failed_requirement {
+        resize_oracle_failed(
+            ORACLE_346_R4_ID,
+            ORACLE_346_R4_NAME,
+            InteractionFailureLayer::WidgetState,
+            Some(format!("column:{:?}", first.column_id)),
+            requirement,
+            Some((first.width_after - first.width_before).to_string()),
+            Some(first.authority.to_string()),
+            derived_values,
+        )
+    } else {
+        resize_oracle_passed(ORACLE_346_R4_ID, ORACLE_346_R4_NAME, derived_values)
+    }
+}
+
+pub fn evaluate_repeated_resize_consistency(
+    first: ListViewResizeTransactionProbe,
+    repeated: ListViewResizeTransactionProbe,
+) -> InteractionOracleEvaluation {
+    let mut derived_values = first_subsequent_derived_values(&first, &repeated);
+    let failed_requirement = if first.column_label != repeated.column_label {
+        Some("repeated_resize_same_logical_column")
+    } else if !f32_eq(first.width_before, repeated.width_before) {
+        Some("repeated_resize_identical_initial_width")
+    } else if !f32_eq(first.dx, repeated.dx) {
+        Some("repeated_resize_identical_dx")
+    } else if !f32_eq(first.width_after, repeated.width_after) {
+        Some("repeated_resize_identical_result")
+    } else {
+        None
+    };
+
+    if let Some(requirement) = failed_requirement {
+        derived_values.insert("first_result".to_string(), first.width_after.to_string());
+        derived_values.insert(
+            "repeated_result".to_string(),
+            repeated.width_after.to_string(),
+        );
+        resize_oracle_failed(
+            ORACLE_346_R12_ID,
+            ORACLE_346_R12_NAME,
+            InteractionFailureLayer::WidgetState,
+            Some(format!("column:{:?}", first.column_id)),
+            requirement,
+            Some(repeated.width_after.to_string()),
+            Some(repeated.authority.to_string()),
+            derived_values,
+        )
+    } else {
+        resize_oracle_passed(ORACLE_346_R12_ID, ORACLE_346_R12_NAME, derived_values)
+    }
+}
+
+fn resize_transaction_derived_values(
+    probe: &ListViewResizeTransactionProbe,
+) -> BTreeMap<String, String> {
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert(
+        "transaction_index".to_string(),
+        probe.transaction_index.to_string(),
+    );
+    derived_values.insert("column_id".to_string(), format!("{:?}", probe.column_id));
+    derived_values.insert("column_label".to_string(), probe.column_label.to_string());
+    derived_values.insert("dx".to_string(), probe.dx.to_string());
+    derived_values.insert("width_before".to_string(), probe.width_before.to_string());
+    derived_values.insert("width_after".to_string(), probe.width_after.to_string());
+    derived_values.insert(
+        "width_delta".to_string(),
+        (probe.width_after - probe.width_before).to_string(),
+    );
+    derived_values.insert("clamp_reached".to_string(), probe.clamp_reached.to_string());
+    derived_values.insert(
+        "clamp_boundary".to_string(),
+        probe
+            .clamp_boundary
+            .map(|boundary| boundary.to_string())
+            .unwrap_or_default(),
+    );
+    derived_values.insert("authority".to_string(), probe.authority.to_string());
+    derived_values
+}
+
+fn first_subsequent_derived_values(
+    first: &ListViewResizeTransactionProbe,
+    subsequent: &ListViewResizeTransactionProbe,
+) -> BTreeMap<String, String> {
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert(
+        "first_column_id".to_string(),
+        format!("{:?}", first.column_id),
+    );
+    derived_values.insert(
+        "first_column_label".to_string(),
+        first.column_label.to_string(),
+    );
+    derived_values.insert(
+        "subsequent_column_id".to_string(),
+        format!("{:?}", subsequent.column_id),
+    );
+    derived_values.insert(
+        "subsequent_column_label".to_string(),
+        subsequent.column_label.to_string(),
+    );
+    derived_values.insert("first_dx".to_string(), first.dx.to_string());
+    derived_values.insert("subsequent_dx".to_string(), subsequent.dx.to_string());
+    derived_values.insert(
+        "first_width_before".to_string(),
+        first.width_before.to_string(),
+    );
+    derived_values.insert(
+        "subsequent_width_before".to_string(),
+        subsequent.width_before.to_string(),
+    );
+    derived_values.insert(
+        "first_width_after".to_string(),
+        first.width_after.to_string(),
+    );
+    derived_values.insert(
+        "subsequent_width_after".to_string(),
+        subsequent.width_after.to_string(),
+    );
+    derived_values.insert("first_authority".to_string(), first.authority.to_string());
+    derived_values.insert(
+        "subsequent_authority".to_string(),
+        subsequent.authority.to_string(),
+    );
+    derived_values
+}
+
+fn resize_direction_class(probe: &ListViewResizeTransactionProbe) -> &'static str {
+    let width_delta = probe.width_after - probe.width_before;
+    if f32_eq(probe.dx, 0.0) {
+        if f32_eq(width_delta, 0.0) {
+            "same"
+        } else {
+            "opposite"
+        }
+    } else if (probe.dx > 0.0 && width_delta > 0.0) || (probe.dx < 0.0 && width_delta < 0.0) {
+        "matching"
+    } else if f32_eq(width_delta, 0.0) && probe.clamp_reached {
+        "clamped"
+    } else {
+        "opposite"
+    }
+}
+
+fn resize_oracle_passed(
+    oracle_id: &'static str,
+    oracle_name: &'static str,
+    derived_values: BTreeMap<String, String>,
+) -> InteractionOracleEvaluation {
+    InteractionOracleEvaluation {
+        oracle_id: oracle_id.to_string(),
+        oracle_name: oracle_name.to_string(),
+        status: InteractionOracleStatus::Passed,
+        failure_layer: None,
+        failed_subject: None,
+        failed_requirement: None,
+        failed_sink: None,
+        failed_field_path: None,
+        failed_authority: None,
+        failed_value: None,
+        derived_values,
+    }
+}
+
+fn resize_oracle_failed(
+    oracle_id: &'static str,
+    oracle_name: &'static str,
+    failure_layer: InteractionFailureLayer,
+    failed_subject: Option<String>,
+    failed_requirement: &'static str,
+    failed_value: Option<String>,
+    failed_authority: Option<String>,
+    derived_values: BTreeMap<String, String>,
+) -> InteractionOracleEvaluation {
+    InteractionOracleEvaluation {
+        oracle_id: oracle_id.to_string(),
+        oracle_name: oracle_name.to_string(),
+        status: InteractionOracleStatus::Failed,
+        failure_layer: Some(failure_layer),
+        failed_subject,
+        failed_requirement: Some(failed_requirement.to_string()),
+        failed_sink: None,
+        failed_field_path: None,
+        failed_authority,
+        failed_value,
+        derived_values,
+    }
+}
+
+fn f32_eq(left: f32, right: f32) -> bool {
+    (left - right).abs() <= f32::EPSILON
+}
+
 impl Default for ListViewResizeFixture {
     fn default() -> Self {
         Self::new()
@@ -297,7 +644,7 @@ impl Default for ListViewResizeFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::app::layout_tree;
+    use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
     use crate::core::event::{
         Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyboardAuthorityMode,
         Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
@@ -434,6 +781,244 @@ mod tests {
     }
 
     #[test]
+    fn resize_direction_monotonicity_oracle_passes_real_routed_resize() {
+        let mut harness = RoutedResizeHarness::new(0.0);
+        let transaction = harness.route_index_resize(0, 25.0);
+
+        let evaluation = evaluate_resize_direction_monotonicity(transaction);
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R2_ID);
+        assert_eq!(evaluation.oracle_name, ORACLE_346_R2_NAME);
+        assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
+        assert_eq!(
+            evaluation.derived_values.get("width_before"),
+            Some(&LIST_VIEW_RESIZE_COL_INDEX_WIDTH.to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("width_after"),
+            Some(&(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 25.0).to_string())
+        );
+    }
+
+    #[test]
+    fn resize_direction_monotonicity_oracle_reports_opposite_direction() {
+        let columns = ListViewResizeFixture::new().columns;
+        let evaluation = evaluate_resize_direction_monotonicity(ListViewResizeTransactionProbe {
+            transaction_index: 0,
+            column_id: columns.index,
+            column_label: "Index",
+            dx: 25.0,
+            width_before: 80.0,
+            width_after: 55.0,
+            clamp_reached: false,
+            clamp_boundary: None,
+            authority: "synthetic_probe",
+        });
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R2_ID);
+        assert_eq!(
+            evaluation.failure_layer,
+            Some(InteractionFailureLayer::WidgetState)
+        );
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("positive_dx_increases_width".to_string())
+        );
+        assert_eq!(evaluation.failed_value, Some("55".to_string()));
+    }
+
+    #[test]
+    fn scroll_aware_separator_hit_test_oracle_passes_pinned_and_scrollable_domains() {
+        let (snapshot, _) =
+            laid_out_resize_probe_snapshot(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
+        let pinned_separator = &snapshot.separators[0];
+        let scrollable_separator = &snapshot.separators[1];
+
+        let pinned_evaluation =
+            evaluate_scroll_aware_separator_hit_test(ListViewResizeSeparatorHitTestProbe {
+                separator_index: 0,
+                left_column_id: pinned_separator.left_column_id,
+                scroll_domain: snapshot.columns[0].scroll_domain,
+                viewport_local_x: pinned_separator.viewport_x,
+                horizontal_scroll_offset: snapshot.horizontal_scroll,
+                observed_test_x: pinned_separator.content_x,
+                authority: "list_view_hit_test",
+            });
+        let scrollable_evaluation =
+            evaluate_scroll_aware_separator_hit_test(ListViewResizeSeparatorHitTestProbe {
+                separator_index: 1,
+                left_column_id: scrollable_separator.left_column_id,
+                scroll_domain: snapshot.columns[1].scroll_domain,
+                viewport_local_x: scrollable_separator.viewport_x,
+                horizontal_scroll_offset: snapshot.horizontal_scroll,
+                observed_test_x: scrollable_separator.content_x,
+                authority: "list_view_hit_test",
+            });
+
+        assert!(pinned_evaluation.passed());
+        assert!(scrollable_evaluation.passed());
+        assert_eq!(pinned_evaluation.oracle_id, ORACLE_346_R5_ID);
+        assert_eq!(
+            scrollable_evaluation.derived_values.get("expected_test_x"),
+            Some(&scrollable_separator.content_x.to_string())
+        );
+    }
+
+    #[test]
+    fn scroll_aware_separator_hit_test_oracle_reports_viewport_x_used_for_scrollable_column() {
+        let (snapshot, _) =
+            laid_out_resize_probe_snapshot(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
+        let scrollable_separator = &snapshot.separators[1];
+
+        let evaluation =
+            evaluate_scroll_aware_separator_hit_test(ListViewResizeSeparatorHitTestProbe {
+                separator_index: 1,
+                left_column_id: scrollable_separator.left_column_id,
+                scroll_domain: snapshot.columns[1].scroll_domain,
+                viewport_local_x: scrollable_separator.viewport_x,
+                horizontal_scroll_offset: snapshot.horizontal_scroll,
+                observed_test_x: scrollable_separator.viewport_x,
+                authority: "synthetic_hit_test",
+            });
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R5_ID);
+        assert_eq!(
+            evaluation.failure_layer,
+            Some(InteractionFailureLayer::EventRouting)
+        );
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("scroll_aware_separator_hit_test".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("expected_test_x"),
+            Some(&scrollable_separator.content_x.to_string())
+        );
+    }
+
+    #[test]
+    fn first_subsequent_drag_consistency_oracle_passes_real_routed_resizes() {
+        let mut harness = RoutedResizeHarness::new(0.0);
+        let first = harness.route_index_resize(0, 25.0);
+        harness.layout();
+        let subsequent = harness.route_index_resize(1, 25.0);
+
+        let evaluation = evaluate_no_opposite_direction_first_drag(first, subsequent);
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R4_ID);
+        assert_eq!(
+            evaluation.derived_values.get("first_direction"),
+            Some(&"matching".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("subsequent_direction"),
+            Some(&"matching".to_string())
+        );
+    }
+
+    #[test]
+    fn first_subsequent_drag_consistency_oracle_reports_opposite_first_drag() {
+        let columns = ListViewResizeFixture::new().columns;
+        let first = ListViewResizeTransactionProbe {
+            transaction_index: 0,
+            column_id: columns.index,
+            column_label: "Index",
+            dx: 25.0,
+            width_before: 80.0,
+            width_after: 55.0,
+            clamp_reached: false,
+            clamp_boundary: None,
+            authority: "synthetic_first_drag",
+        };
+        let subsequent = ListViewResizeTransactionProbe {
+            transaction_index: 1,
+            column_id: columns.index,
+            column_label: "Index",
+            dx: 25.0,
+            width_before: 80.0,
+            width_after: 105.0,
+            clamp_reached: false,
+            clamp_boundary: None,
+            authority: "synthetic_subsequent_drag",
+        };
+
+        let evaluation = evaluate_no_opposite_direction_first_drag(first, subsequent);
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R4_ID);
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("first_drag_direction_matches_subsequent_drag".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("first_direction"),
+            Some(&"opposite".to_string())
+        );
+    }
+
+    #[test]
+    fn repeated_resize_consistency_oracle_passes_identical_routed_transactions() {
+        let mut first_harness = RoutedResizeHarness::new(0.0);
+        let mut repeated_harness = RoutedResizeHarness::new(0.0);
+        let first = first_harness.route_index_resize(0, 33.0);
+        let repeated = repeated_harness.route_index_resize(0, 33.0);
+
+        let evaluation = evaluate_repeated_resize_consistency(first, repeated);
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R12_ID);
+        assert_eq!(evaluation.oracle_name, ORACLE_346_R12_NAME);
+    }
+
+    #[test]
+    fn repeated_resize_consistency_oracle_reports_divergent_result() {
+        let columns = ListViewResizeFixture::new().columns;
+        let first = ListViewResizeTransactionProbe {
+            transaction_index: 0,
+            column_id: columns.index,
+            column_label: "Index",
+            dx: 25.0,
+            width_before: 80.0,
+            width_after: 105.0,
+            clamp_reached: false,
+            clamp_boundary: None,
+            authority: "synthetic_first_drag",
+        };
+        let repeated = ListViewResizeTransactionProbe {
+            transaction_index: 0,
+            column_id: columns.index,
+            column_label: "Index",
+            dx: 25.0,
+            width_before: 80.0,
+            width_after: 104.0,
+            clamp_reached: false,
+            clamp_boundary: None,
+            authority: "synthetic_repeated_drag",
+        };
+
+        let evaluation = evaluate_repeated_resize_consistency(first, repeated);
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_R12_ID);
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("repeated_resize_identical_result".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("first_result"),
+            Some(&"105".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("repeated_result"),
+            Some(&"104".to_string())
+        );
+    }
+
+    #[test]
     fn interaction_driver_resizes_first_list_view_column() {
         let _guard = LayoutAuthorityGuard::enter();
         let fixture = ListViewResizeFixture::new();
@@ -460,6 +1045,7 @@ mod tests {
             .wire_content(body_id);
         tree.add_child(root, Box::new(fixture.footer), None, 0);
 
+        test_begin_frame_layout_tracking();
         layout_tree(
             &mut tree,
             root,
@@ -543,6 +1129,7 @@ mod tests {
             .wire_content(body_id);
         tree.add_child(root, Box::new(fixture.footer), None, 0);
 
+        test_begin_frame_layout_tracking();
         layout_tree(
             &mut tree,
             root,
@@ -610,6 +1197,143 @@ mod tests {
         release_requested: bool,
     }
 
+    struct RoutedResizeHarness {
+        tree: WidgetTree,
+        root: NodeId,
+        columns: ListViewResizeFixtureColumns,
+        hscroll_freeze: Rc<Cell<bool>>,
+        theme: Theme,
+        text_engine: FontManagerTextEngine,
+        router: EventRouter,
+        domain_state: InteractionDomainState,
+        binding_registry: BindingRegistry,
+    }
+
+    impl RoutedResizeHarness {
+        fn new(initial_horizontal_scroll: f32) -> Self {
+            let _guard = LayoutAuthorityGuard::enter();
+            let fixture = ListViewResizeFixture::new();
+            let columns = fixture.columns;
+            let hscroll_link = fixture.horizontal_scroll_link.clone();
+            let hscroll_freeze = fixture.horizontal_scroll_freeze.clone();
+            hscroll_link.set(initial_horizontal_scroll);
+            let mut tree = WidgetTree::new();
+            let theme = Theme::default();
+            let mut text_engine = FontManagerTextEngine::new();
+
+            let root = tree.create_root(Box::new(fixture.list_view), None, 0);
+            let scroll_area = ScrollArea::new_unwired()
+                .enable_horizontal_scrollbar(true)
+                .with_horizontal_scroll_link(hscroll_link)
+                .with_horizontal_freeze(hscroll_freeze.clone());
+            let scroll_area_id = tree.add_child(root, Box::new(scroll_area), None, 0);
+            let body_id = tree.add_child(scroll_area_id, Box::new(fixture.body), None, 0);
+            tree.node_mut(scroll_area_id)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(body_id);
+            tree.add_child(root, Box::new(fixture.footer), None, 0);
+
+            test_begin_frame_layout_tracking();
+            layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(
+                    LIST_VIEW_RESIZE_WINDOW_WIDTH,
+                    LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+                )),
+                &theme,
+                &mut text_engine,
+                None,
+            );
+
+            Self {
+                tree,
+                root,
+                columns,
+                hscroll_freeze,
+                theme,
+                text_engine,
+                router: EventRouter::new(),
+                domain_state: InteractionDomainState::new(),
+                binding_registry: BindingRegistry::new(),
+            }
+        }
+
+        fn layout(&mut self) {
+            let _guard = LayoutAuthorityGuard::enter();
+            test_begin_frame_layout_tracking();
+            layout_tree(
+                &mut self.tree,
+                self.root,
+                Constraints::tight(Size::new(
+                    LIST_VIEW_RESIZE_WINDOW_WIDTH,
+                    LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+                )),
+                &self.theme,
+                &mut self.text_engine,
+                None,
+            );
+        }
+
+        fn route_index_resize(
+            &mut self,
+            transaction_index: usize,
+            dx: f32,
+        ) -> ListViewResizeTransactionProbe {
+            let width_before =
+                list_view_preferred_column_width(&self.tree, self.root, self.columns.index);
+            let separator_x =
+                list_view_column_width(&self.tree, self.root, self.columns.index) - 1.0;
+            let y = 12.0;
+            let mut driver = InteractionDriver::new();
+            let fused = driver.execute_all([
+                InteractionCommand::pointer_down(separator_x, y),
+                InteractionCommand::pointer_move(separator_x + dx, y),
+                InteractionCommand::pointer_up(separator_x + dx, y),
+            ]);
+
+            for event in fused {
+                self.router.route_input_event(
+                    &mut self.tree,
+                    event,
+                    Some(self.root),
+                    &mut self.text_engine,
+                    None,
+                    &mut self.domain_state,
+                    &mut self.binding_registry,
+                );
+            }
+
+            assert!(
+                !self
+                    .domain_state
+                    .pointer_capture_manager
+                    .is_captured(PointerId::MOUSE)
+            );
+            assert!(!self.hscroll_freeze.get());
+
+            ListViewResizeTransactionProbe {
+                transaction_index,
+                column_id: self.columns.index,
+                column_label: "Index",
+                dx,
+                width_before,
+                width_after: list_view_preferred_column_width(
+                    &self.tree,
+                    self.root,
+                    self.columns.index,
+                ),
+                clamp_reached: false,
+                clamp_boundary: None,
+                authority: "event_router",
+            }
+        }
+    }
+
     fn laid_out_resize_probe_snapshot(
         initial_horizontal_scroll: f32,
     ) -> (ListViewResizeProbeSnapshot, ListViewResizeFixtureColumns) {
@@ -639,6 +1363,7 @@ mod tests {
             .wire_content(body_id);
         tree.add_child(root, Box::new(fixture.footer), None, 0);
 
+        test_begin_frame_layout_tracking();
         layout_tree(
             &mut tree,
             root,

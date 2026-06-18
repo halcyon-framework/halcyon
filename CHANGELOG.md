@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.95.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 ListView resize oracles** (`src/tests/interaction_fuzz/list_view_resize.rs`, `src/core/app.rs`) — added internal R2 direction monotonicity, R4 first/subsequent drag direction, R5 scroll-aware separator hit-test, and R12 repeated resize consistency evaluators, with routed resize probe proof tests and a test-only frame layout tracking reset hook matching the runtime frame boundary. Gates: `check_health` 0 errors; `interaction_fuzz` 50/50.
+
 ## [0.94.0-alpha] — 2026-06-18
 
 ### Added

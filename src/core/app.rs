@@ -189,6 +189,11 @@ fn frame_begin_layout_tracking() {
     LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| c.set(0));
 }
 
+#[cfg(test)]
+pub(crate) fn test_begin_frame_layout_tracking() {
+    frame_begin_layout_tracking();
+}
+
 /// Called at start of layout_tree to count and assert single-call invariant
 fn layout_tree_call_enter() -> u32 {
     LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| {
