@@ -5,6 +5,7 @@ All notable changes to the Halcyon UI framework.
 ## [Unreleased]
 
 ### Added
+- **SPEC-HAL-346 blind-spot closure contract** (`docs/specs/SPEC-HAL-346-Oracle-Driven-Interaction-Fuzzing-and-Confidence-Smoke-Testing.md`) — specified interaction fuzz profiles, chaos pressure coverage, chaos surface schema, visual diagnostic artifact rules, timeout/no-progress detector mechanics, negative validation proof gates, and Constitution boundary audit requirements.
 - **SPEC-HAL-346 chaos/bombardment fuzzing contract** (`docs/specs/SPEC-HAL-346-Oracle-Driven-Interaction-Fuzzing-and-Confidence-Smoke-Testing.md`) — specified chaos surfaces, seeded primitive command streams, sampled pointer pressure, hard-failure oracles, replayable chaos failure packets, chaos shrink/corpus behavior, CI chaos smoke reporting, and the rule that chaos passes cannot emit full confidence claims.
 
 ## [0.99.0-alpha] — 2026-06-18

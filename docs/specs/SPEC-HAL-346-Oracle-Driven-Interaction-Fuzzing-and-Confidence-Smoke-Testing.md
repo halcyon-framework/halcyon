@@ -232,6 +232,28 @@ the intent expansion must fail with a skipped-generator reason or a
 fixture/setup failure. It must not self-heal the runtime to obtain a
 coordinate.
 
+### CP-346-13: Diagnostics Are Evidence, Not Authority
+
+Visual diagnostics, command timelines, overlays, and frame captures are
+derived evidence. They MUST be generated from recorded traces, runtime
+probes, scene output, or rendered frames already produced by Halcyon.
+
+Diagnostics MUST NOT become an oracle, mutate runtime state, move the OS
+cursor, call browser automation, infer semantic truth from pixels, or
+replace any required semantic or hard-failure oracle.
+
+### CP-346-14: Negative Proof Is Required
+
+Every oracle, hard-failure detector, replay validator, shrinker
+validator, reporter validator, and Constitution boundary check required
+by this SPEC MUST have a deterministic negative validation case proving
+that it fails closed.
+
+Negative validation MUST use declared test surfaces, synthetic oracle
+inputs, or invalid replay/report artifacts. It MUST NOT mutate live
+runtime state outside fixture setup, bypass the input boundary, or move
+authority from Halcyon runtime owners into the fuzzer.
+
 ---
 
 ## 5. Non-Goals
@@ -293,6 +315,23 @@ semantic intended target. It records pointer movement samples,
 pointer-button state, wheel bursts, key state, text input, window/scale
 changes, frame boundaries, reconcile boundaries, generated coordinates,
 and generator version.
+
+**Interaction fuzz profile**
+A complete run configuration declaring mode, fixtures or chaos surfaces,
+oracles, seeds, budgets, coverage window, timeout/no-progress rules,
+artifact directory, diagnostics policy, and Constitution boundary
+profile.
+
+**Visual trace**
+A deterministic diagnostic artifact derived from a recorded trace and
+runtime observations. It may show pointer path, command timeline,
+capture/focus/hit-test targets, dirty/settle markers, frame snapshots,
+and failure context. It is evidence for human inspection, not an oracle.
+
+**Negative validation surface**
+A deterministic test-only surface or synthetic artifact used to prove an
+oracle, detector, reporter, replay path, or Constitution boundary check
+fails closed when given a known-bad condition.
 
 **Probe**  
 A read-only semantic inspection surface for a widget, substrate, or
@@ -1331,6 +1370,38 @@ actually exposed to the runtime. A run that reaches the right endpoint
 without covering intermediate path exposure does not satisfy user-like
 interaction coverage.
 
+Required chaos pressure coverage dimensions:
+
+```text
+chaos_surface_class
+primitive_command_class
+primitive_burst_class
+pointer_button_state_class
+pointer_position_region_class
+pointer_velocity_class
+pointer_acceleration_class
+pointer_curvature_class
+pointer_jitter_class
+edge_corner_pressure_class
+drag_threshold_state_class
+drag_duration_class
+wheel_burst_class
+key_chord_class
+text_input_class
+window_resize_class
+scale_factor_transition_class
+frame_gap_class
+settle_attempt_class
+unsupported_domain_class
+hard_failure_detector_class
+```
+
+Chaos pressure coverage records which primitive pressure patterns and
+runtime boundary classes were exercised. It is valid for corpus
+selection, halting, and failure-discovery reporting. It is not valid as
+a semantic confidence frontier unless a declared contract/user-like
+profile also ran.
+
 Required tabular coverage dimensions:
 
 ```text
@@ -1490,6 +1561,57 @@ Chaos pass output is limited to:
 Chaos pass output MUST NOT be a confidence packet unless a separate
 bounded contract profile was also executed and reported.
 
+### 24.5 Timeout and No-Progress Detection
+
+Timeout and no-progress detection MUST be declared in the interaction
+fuzz profile. A run with implicit timeout defaults is invalid.
+
+Required profile fields:
+
+```text
+timeout_policy:
+  per_transaction_timeout_ms
+  run_timeout_ms
+  settle_iteration_budget
+  frame_progress_budget
+  no_progress_frame_budget
+  no_progress_settle_budget
+  monotonic_clock_seed
+```
+
+All values must be positive integers.
+
+The deterministic progress marker is:
+
+```text
+progress_marker:
+  command_index
+  frame_index
+  layout_epoch
+  scene_epoch
+  dirty_state_hash
+  deferred_mutation_count
+  capture_owner_class
+  focus_owner_class
+  routed_target_class
+```
+
+`timeout` fires when monotonic elapsed time exceeds either
+`per_transaction_timeout_ms` for the active transaction or
+`run_timeout_ms` for the active run.
+
+`no_progress` fires when pending work exists and the progress marker is
+unchanged for either `no_progress_frame_budget` consecutive frames or
+`no_progress_settle_budget` consecutive settle iterations.
+
+`settle_budget_exhausted` fires when settle attempts exceed
+`settle_iteration_budget` before the declared settle boundary is
+reached.
+
+Timeout and no-progress failures MUST record the active command,
+progress marker history, configured budget, observed count, and last
+runtime owner that made progress.
+
 ---
 
 ## 25. Confidence Packet
@@ -1504,6 +1626,8 @@ Minimum fields:
 ```text
 confidence_packet:
   run_id
+  run_profile_id
+  run_profile_hash
   halcyon_version
   git_revision
   fixture_set
@@ -1520,6 +1644,10 @@ confidence_packet:
   skipped_oracles
   disabled_generators
   out_of_scope_domains
+  timeout_policy
+  visual_diagnostics_status
+  constitution_boundary_profile
+  constitution_boundary_check_status
   positive_claim
 ```
 
@@ -1548,6 +1676,8 @@ Minimum fields:
 ```text
 failure_packet:
   failure_id
+  run_profile_id
+  run_profile_hash
   invariant_id
   invariant_name
   severity
@@ -1577,6 +1707,11 @@ failure_packet:
   layer_classification
   ownership_chain
   coverage_key
+  timeout_policy
+  progress_marker_history
+  visual_trace_artifacts
+  constitution_boundary_profile
+  constitution_boundary_check_status
   related_specs
   promotion_target
 ```
@@ -1681,6 +1816,96 @@ Replay must fail if:
 
 Replay must not silently skip missing requirements.
 
+### 28.1 Interaction Fuzz Profile and Runner Contract
+
+Every run MUST be created from an interaction fuzz profile. A run
+without a complete profile is invalid.
+
+Required profile schema:
+
+```text
+InteractionFuzzProfile:
+  schema_version
+  profile_id
+  mode
+  artifact_dir
+  injection_path
+  settle_boundary
+  fixture_ids
+  chaos_surface_ids
+  generator_ids
+  chaos_stream_generator_ids
+  oracle_ids
+  hard_failure_oracle_ids
+  root_seed
+  seed_set
+  rng_algorithm
+  rng_version
+  command_budget
+  transaction_budget
+  coverage_window
+  timeout_policy
+  visual_diagnostics_policy
+  constitution_boundary_profile
+  disabled_domains
+  expected_unsupported_domains
+```
+
+Valid `mode` values:
+
+```text
+contract_smoke
+contract_deep
+continuous
+chaos_smoke
+chaos_deep
+replay
+shrink
+negative_validation
+profile_diff
+```
+
+Runner operations required by this SPEC:
+
+```text
+run(profile) -> failure_packet | confidence_packet | chaos_report
+replay(artifact) -> replay_report
+shrink(failure_packet) -> failure_packet
+validate_negative(profile) -> negative_validation_report
+render_visual_trace(artifact) -> visual_trace_report
+```
+
+If a CLI is provided, it MUST be a thin wrapper over these operations
+and MUST NOT add alternate behavior, hidden defaults, or OS automation.
+
+Required artifact layout:
+
+```text
+artifact_dir/
+  run-profile.json
+  run-report.json
+  confidence-packet.json
+  chaos-report.json
+  failure-packet.json
+  replay-report.json
+  negative-validation-report.json
+  traces/intent-trace.json
+  traces/primitive-trace.json
+  traces/shrunk-trace.json
+  diagnostics/visual-trace.json
+  diagnostics/pointer-path.svg
+  diagnostics/command-timeline.json
+  diagnostics/frame-sequence/
+```
+
+Only artifacts produced by the executed mode are required. Missing
+mode-required artifacts invalidate the run.
+
+The profile hash MUST be recorded in every packet and report. Replay
+MUST reject an artifact whose stored profile hash does not match the
+profile used for replay unless the replay is explicitly run in
+`profile_diff` diagnostic mode.
+
 ---
 
 ## 29. Promotion to Regression Tests
@@ -1732,6 +1957,57 @@ Fixture:
 
 Fixture state may be generated from a seed, but the generated result
 must be serialized into failure packets.
+
+### 30.1 Chaos Surface Model
+
+Chaos surfaces must be deterministic.
+
+Chaos surface fields:
+
+```text
+ChaosSurface:
+  id
+  description
+  root_surface_kind
+  construction_entrypoint
+  build_identity
+  window_size
+  scale_factor
+  theme
+  clock_seed
+  initial_focus
+  initial_scroll
+  initial_selection
+  initial_state_snapshot
+  allowed_primitive_families
+  enabled_hard_failure_oracles
+  disabled_domains
+  expected_unsupported_domains
+  settle_boundary
+  command_budget
+  transaction_budget
+  coverage_window
+  timeout_policy
+  corpus_policy
+  visual_diagnostics_policy
+  constitution_boundary_profile
+```
+
+`construction_entrypoint` must name a deterministic in-process builder.
+It must not open network connections, inspect user display state, move
+the OS cursor, call browser automation, or rely on external services.
+
+`initial_state_snapshot` must be recorded before the first primitive
+command is injected.
+
+`disabled_domains` and `expected_unsupported_domains` must be reported
+in every chaos report. Any unsupported domain not listed before the run
+is a reportable failure.
+
+`constitution_boundary_profile` must declare the runtime owner for input
+fusion, event routing, capture, focus, layout, scene build, rendering,
+scroll, identity, probes, oracles, shrinking, replay, reporting, and
+visual diagnostics.
 
 ---
 
@@ -2030,9 +2306,22 @@ The workflow must not require reading 500-event logs.
 
 ## 41. Visual Diagnostics
 
-Visual output is optional but useful.
+Visual diagnostics are required for failure packets when the active run
+has scene or frame capture capability.
 
-Allowed visual attachments:
+Visual diagnostics are optional only when the run is headless or
+rendering is unavailable. A profile may disable visual capture only by
+declaring one of those two conditions. The packet or report MUST then
+record:
+
+```text
+visual_diagnostics_status:
+  unavailable
+  reason
+  profile_policy
+```
+
+Allowed visual artifacts:
 
 * pre-state screenshot
 * post-state screenshot
@@ -2040,9 +2329,53 @@ Allowed visual attachments:
 * highlighted target widgets
 * separator/rect overlays
 * frame sequence for minimized trace
+* pointer path SVG generated from primitive trace
+* command timeline generated from primitive trace
+* capture/focus/hit-test target timeline generated from probes
+* dirty/settle marker timeline generated from runtime progress markers
 
-Visual diagnostics must reference the semantic failure. They are not the
-primary oracle.
+Visual diagnostics MUST be derived from:
+
+* recorded intent trace
+* recorded primitive trace
+* probe snapshots
+* runtime progress markers
+* scene output produced by Halcyon
+* rendered frames produced by Halcyon
+
+Visual diagnostics MUST NOT be derived from:
+
+* OS cursor position
+* browser automation
+* external screenshot comparison
+* AI judgment of rendered output
+* inferred widget semantics from pixels
+
+Visual diagnostics must reference the semantic or hard-failure detector
+that fired. They are not the primary oracle.
+
+### 41.1 Visual Confirmation Profile
+
+The runner MUST support a visual confirmation profile for developer
+inspection.
+
+The visual confirmation profile MUST emit:
+
+```text
+visual_confirmation:
+  run_profile_id
+  profile_hash
+  replay_command
+  primitive_trace
+  command_timeline
+  pointer_path_overlay
+  target_timeline
+  frame_sequence_status
+  failure_or_no_failure_status
+```
+
+Visual confirmation MUST replay an existing artifact or execute a
+declared profile. It MUST NOT create a new unrecorded run.
 
 ---
 
@@ -2058,13 +2391,66 @@ Human report:
 * shrunk trace summary
 * pre/post relevant state
 * primary layer classification
+* visual diagnostics status
 
 Machine report:
 
 * complete serialized failure or confidence packet
+* complete serialized chaos report when chaos mode ran
+* complete serialized negative validation report when validation ran
 * schema version
 * all replay data
 * all oracle metadata
+* all profile and Constitution boundary metadata
+
+### 42.1 Negative Validation Report
+
+Every required oracle, hard-failure detector, replay validator, shrinker
+validator, reporter validator, and Constitution boundary check MUST have
+at least one negative validation case.
+
+Required negative validation classes:
+
+```text
+negative_validation_classes:
+  semantic_oracle_known_bad_state
+  finite_sink_non_finite_sample
+  capture_leak_sample
+  dirty_settle_violation_sample
+  router_contradiction_sample
+  timeout_sample
+  no_progress_sample
+  panic_escape_surface
+  replay_nondeterminism_artifact
+  unsupported_domain_artifact
+  missing_required_artifact
+  confidence_overclaim_artifact
+  visual_oracle_substitution_attempt
+  constitution_authority_bypass_attempt
+```
+
+Required report fields:
+
+```text
+negative_validation_report:
+  run_profile_id
+  profile_hash
+  validator_id
+  validation_class
+  expected_failure_class
+  observed_failure_class
+  detector_that_fired
+  artifact_used
+  authority_boundary_status
+  passed
+```
+
+If negative validation fails for an oracle, detector, validator, or
+boundary check, any run relying on that component is invalid.
+
+Negative validation artifacts MUST be deterministic and local. They MUST
+NOT require network access, live display state, OS cursor movement,
+browser automation, wall-clock sleeps, or manual input.
 
 ---
 
@@ -2088,9 +2474,13 @@ The fuzzer must not:
 
 * open network connections
 * use system cursor automation
+* use browser automation
 * require external services
 * write outside configured artifact directories
 * depend on user-specific display state
+* read live OS cursor position as semantic input
+* delegate focus, capture, routing, layout, modality, draw order, or
+  frame-loop semantics to the OS
 
 Artifacts must be deterministic and local.
 
@@ -2171,6 +2561,31 @@ deltas, and corpus deltas.
 Every random choice must be reproducible from recorded RNG algorithm,
 RNG version, seed, generator version, and deterministic input state, or
 it must be stored explicitly in the artifact.
+
+### FORBID-346-15: Visual Oracle Substitution
+
+Visual diagnostics must not replace semantic or hard-failure oracles.
+Screenshots, frame captures, path overlays, or visual traces may explain
+a failure, but they cannot define whether the run passed or failed.
+
+### FORBID-346-16: Hidden Profile Defaults
+
+The runner must not invent seeds, budgets, timeout thresholds, coverage
+windows, disabled domains, unsupported domains, artifact directories, or
+diagnostics policies outside the interaction fuzz profile.
+
+### FORBID-346-17: Live-State Fault Injection
+
+Negative validation must not mutate live runtime state after fixture or
+surface setup. Known-bad conditions must be represented by declared
+test-only surfaces, synthetic oracle inputs, invalid artifacts, or input
+transactions.
+
+### FORBID-346-18: Diagnostic Authority Bleed
+
+Visual traces, reports, replay tools, shrinkers, and validators must not
+drive focus, capture, routing, layout, rendering, scroll, identity, or
+widget mutation.
 
 ---
 
@@ -2269,6 +2684,40 @@ invalid.
 A passing chaos/bombardment run cannot emit a full confidence packet or
 global positive interaction claim.
 
+### INV-346-19: Profile Completeness
+
+Every run, replay, shrink, visual trace render, and negative validation
+must reference a complete interaction fuzz profile and matching profile
+hash.
+
+### INV-346-20: Negative Validation Gate
+
+An oracle, hard-failure detector, replay validator, shrinker validator,
+reporter validator, or Constitution boundary check cannot contribute to
+a passing report until its negative validation case passes.
+
+### INV-346-21: Visual Trace Non-Authority
+
+Visual diagnostics must be generated from recorded traces and runtime
+observations, and must not determine pass/fail status.
+
+### INV-346-22: Declarative Timeout Law
+
+Timeout, no-progress, and settle-budget failures must be derived from
+the declared timeout policy and recorded progress marker history.
+
+### INV-346-23: Chaos Coverage Is Pressure Only
+
+Chaos pressure coverage may drive corpus selection and chaos halting,
+but it cannot produce semantic confidence without a declared
+contract/user-like profile.
+
+### INV-346-24: Constitution Audit Gate
+
+Every run must record the Constitution boundary profile and boundary
+check status. A failed boundary check invalidates the run, even if no
+interaction oracle fires.
+
 ---
 
 ## 47. Acceptance Criteria
@@ -2329,6 +2778,28 @@ This SPEC is complete when:
 39. Chaos corpus entries record coverage gained, hard-failure class,
     stream generator identity, and shrunk primitive trace when present.
 40. Passing chaos mode cannot emit a full confidence packet.
+41. Interaction fuzz profile schema exists and every run records profile
+    hash.
+42. Runner operations exist for run, replay, shrink, negative
+    validation, and visual trace rendering.
+43. Timeout and no-progress detection use declared profile fields and
+    recorded progress marker history.
+44. Chaos pressure coverage dimensions exist and are reported separately
+    from semantic confidence coverage.
+45. Chaos surface schema exists with deterministic construction,
+    disabled-domain reporting, diagnostics policy, and Constitution
+    boundary profile.
+46. Visual diagnostics are emitted for failures when capture is
+    available, or explicit unavailability is recorded.
+47. Visual diagnostics are generated from traces, probes, progress
+    markers, scene output, or Halcyon-rendered frames only.
+48. Negative validation cases exist for semantic oracles,
+    hard-failure detectors, replay validators, shrinker validators,
+    reporter validators, and Constitution boundary checks.
+49. A failed negative validation case invalidates any run relying on the
+    failed oracle, detector, validator, or boundary check.
+50. Constitution boundary profile and boundary check status are recorded
+    in every packet and report.
 
 ---
 
@@ -2405,6 +2876,8 @@ This SPEC is complete when:
 * Add bounded CI smoke profile.
 * Emit confidence packet on pass.
 * Fail on invariant violation.
+* Record interaction fuzz profile hash.
+* Record timeout policy and Constitution boundary status.
 
 ### Phase 346.9: Regression Promotion
 
@@ -2416,6 +2889,7 @@ This SPEC is complete when:
 * Add chaos surface registry.
 * Add seeded primitive chaos stream generator.
 * Add continuous sampled pointer movement policies for chaos pressure.
+* Add chaos pressure coverage dimensions.
 * Add chaos hard-failure oracle set.
 * Add panic, timeout, no-progress, non-finite sink, capture leak,
   dirty-settle, router contradiction, authority violation, replay
@@ -2426,12 +2900,28 @@ This SPEC is complete when:
 
 ### Phase 346.11: Chaos Developer Runner
 
+* Add interaction fuzz profile schema.
 * Add bounded developer command/profile for chaos runs.
+* Add runner operations for run, replay, shrink, negative validation,
+  and visual trace rendering.
 * Add artifact directory layout.
 * Add replay command output.
 * Add chaos report output.
-* Add optional visual trace output for pointer paths, command timeline,
-  and failure frame context.
+* Add visual trace output for pointer paths, command timeline, target
+  timeline, progress markers, and failure frame context.
+* Add declared timeout and no-progress detection.
+* Add profile-hash enforcement for replay.
+
+### Phase 346.12: Negative Validation and Constitution Gate
+
+* Add deterministic negative validation cases for every required oracle,
+  hard-failure detector, replay validator, shrinker validator, reporter
+  validator, and Constitution boundary check.
+* Add visual-oracle-substitution negative validation.
+* Add authority-bypass negative validation.
+* Add Constitution boundary profile schema.
+* Add boundary check status to every packet and report.
+* Reject runs that rely on failed negative validation.
 
 ---
 
@@ -2501,9 +2991,10 @@ That is a failure-discovery signal, not an interaction-confidence claim.
 
 ## 51. Closure Rule
 
-This SPEC cannot be marked Implemented until both failure and confidence
-artifacts exist, and until chaos/bombardment failure-discovery artifacts
-exist for the explicitly declared chaos mode.
+This SPEC cannot be marked Implemented until failure artifacts,
+confidence artifacts, chaos/bombardment failure-discovery artifacts,
+negative validation artifacts, visual diagnostic artifacts, and
+Constitution boundary check artifacts exist for the declared modes.
 
 Finding bugs is insufficient.
 
@@ -2512,3 +3003,9 @@ contract/user-like fuzzing.
 
 Replayable chaos failure packets and bounded chaos reports are required
 for chaos/bombardment fuzzing.
+
+Passing negative validation is required before any oracle, detector,
+validator, or boundary check may support a passing report.
+
+Visual diagnostics are required as trace-derived evidence when capture
+is available, but they remain non-authoritative.
