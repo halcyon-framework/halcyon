@@ -31,6 +31,8 @@ pub const ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID: &str = "ORACLE-346-CHAOS-TIME
 pub const ORACLE_346_CHAOS_PANIC_UNWIND_ID: &str = "ORACLE-346-CHAOS-PANIC-CRASH-UNWIND";
 pub const ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID: &str = "ORACLE-346-CHAOS-CAPTURE-RELEASE-TEARDOWN";
 pub const ORACLE_346_CHAOS_DIRTY_SETTLE_ID: &str = "ORACLE-346-CHAOS-DIRTY-LAYOUT-SETTLE";
+pub const ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID: &str =
+    "ORACLE-346-CHAOS-EVENT-ROUTER-CONTRADICTION";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -40,7 +42,6 @@ const CHAOS_RNG_ALGORITHM: &str = "halcyon-chaos-lcg";
 const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
 const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &[
-    "router_contradiction_detector",
     "authority_violation_detector",
     "replay_nondeterminism_detector",
 ];
@@ -120,6 +121,14 @@ struct DirtySettleDetection {
     command_index: usize,
     dirty_state_hash: String,
     evaluation: InteractionOracleEvaluation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RouterContradictionDetection {
+    command_index: usize,
+    capture_owner_class: String,
+    routed_target_class: String,
+    failed_requirement: &'static str,
 }
 
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
@@ -216,6 +225,20 @@ fn run_chaos_smoke_profile_with_commands(
         {
             return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
                 build_chaos_dirty_settle_failure_packet(
+                    &profile,
+                    &surface,
+                    &commands,
+                    &generated_primitive_commands,
+                    &driver,
+                    &progress_marker_history,
+                    detection,
+                ),
+            )));
+        }
+
+        if let Some(detection) = detect_router_contradiction_failure(&progress_marker_history) {
+            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                build_chaos_router_contradiction_failure_packet(
                     &profile,
                     &surface,
                     &commands,
@@ -963,6 +986,147 @@ fn build_chaos_dirty_settle_failure_packet(
     }
 }
 
+fn build_chaos_router_contradiction_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    progress_marker_history: &[InteractionProgressMarker],
+    detection: RouterContradictionDetection,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let mut observed_fields = BTreeMap::new();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "event_router_contradiction".to_string(),
+    );
+    observed_fields.insert(
+        "failed_requirement".to_string(),
+        detection.failed_requirement.to_string(),
+    );
+    observed_fields.insert(
+        "capture_owner_class".to_string(),
+        detection.capture_owner_class.clone(),
+    );
+    observed_fields.insert(
+        "routed_target_class".to_string(),
+        detection.routed_target_class.clone(),
+    );
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        detection.command_index.to_string(),
+    );
+    observed_fields.insert(
+        "executed_primitive_count_before_detection".to_string(),
+        driver.primitive_trace().len().to_string(),
+    );
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-event-router-contradiction".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!("{}-router-{}", profile.profile_id, detection.command_index),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID.to_string(),
+        invariant_name: "Event Router Contradiction".to_string(),
+        severity: InteractionFailureSeverity::P1,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_router_contradiction_failure_packet_records_divergent_route"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(detection.command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(detection.command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: Some(InteractionTargetSnapshot {
+            target_id: Some(detection.routed_target_class.clone()),
+            target_kind: "routed_target".to_string(),
+            target_class: Some(detection.routed_target_class.clone()),
+        }),
+        incidental_target: Some(InteractionTargetSnapshot {
+            target_id: Some(detection.capture_owner_class.clone()),
+            target_kind: "capture_owner".to_string(),
+            target_class: Some(detection.capture_owner_class.clone()),
+        }),
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "captured-route-target-coherent".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::EventRouting,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "router_contradiction_detector".to_string(),
+            ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID.to_string(),
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index: detection.command_index,
+            failure_detector: InteractionChaosFailureDetector::EventRouterContradiction,
+            hard_failure_class: InteractionChaosHardFailureClass::EventRouterContradiction,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
 fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&'static str>() {
         (*message).to_string()
@@ -1219,6 +1383,21 @@ fn detect_dirty_settle_boundary_failure(
             command_index: marker.command_index,
             dirty_state_hash: marker.dirty_state_hash.clone(),
             evaluation,
+        })
+    })
+}
+
+fn detect_router_contradiction_failure(
+    progress_marker_history: &[InteractionProgressMarker],
+) -> Option<RouterContradictionDetection> {
+    progress_marker_history.iter().find_map(|marker| {
+        let captured_target = marker.capture_owner_class.strip_prefix("captured:")?;
+        let routed_target = marker.routed_target_class.as_str();
+        (captured_target != routed_target).then(|| RouterContradictionDetection {
+            command_index: marker.command_index,
+            capture_owner_class: marker.capture_owner_class.clone(),
+            routed_target_class: marker.routed_target_class.clone(),
+            failed_requirement: "captured_route_target_coherent",
         })
     })
 }
@@ -1794,6 +1973,7 @@ fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
         ORACLE_346_CHAOS_PANIC_UNWIND_ID.to_string(),
         ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID.to_string(),
         ORACLE_346_CHAOS_DIRTY_SETTLE_ID.to_string(),
+        ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID.to_string(),
     ]
 }
 
@@ -2020,6 +2200,9 @@ mod tests {
         )));
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_DIRTY_SETTLE_ID}"
+        )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID}"
         )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
@@ -2423,6 +2606,100 @@ mod tests {
             InteractionChaosHardFailureClass::DirtyLayoutAtSettleBoundary
         );
         assert_eq!(fields.failing_command_index, 3);
+    }
+
+    #[test]
+    fn chaos_router_contradiction_detector_uses_captured_route_marker() {
+        let markers = vec![InteractionProgressMarker {
+            command_index: 5,
+            frame_index: 10,
+            layout_epoch: 3,
+            scene_epoch: 5,
+            dirty_state_hash: "stable".to_string(),
+            deferred_mutation_count: 0,
+            capture_owner_class: "captured:header_separator".to_string(),
+            focus_owner_class: "none".to_string(),
+            routed_target_class: "body_row".to_string(),
+        }];
+
+        let detection = detect_router_contradiction_failure(&markers)
+            .expect("divergent captured route marker must be detected");
+
+        assert_eq!(detection.command_index, 5);
+        assert_eq!(
+            detection.capture_owner_class.as_str(),
+            "captured:header_separator"
+        );
+        assert_eq!(detection.routed_target_class.as_str(), "body_row");
+        assert_eq!(
+            detection.failed_requirement,
+            "captured_route_target_coherent"
+        );
+    }
+
+    #[test]
+    fn chaos_router_contradiction_failure_packet_records_divergent_route() {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let generated_primitive_commands = replay_commands(&commands);
+        let driver = InteractionDriver::new();
+        let progress_markers = vec![InteractionProgressMarker {
+            command_index: 2,
+            frame_index: 6,
+            layout_epoch: 1,
+            scene_epoch: 3,
+            dirty_state_hash: "stable".to_string(),
+            deferred_mutation_count: 0,
+            capture_owner_class: "captured:header_separator".to_string(),
+            focus_owner_class: "none".to_string(),
+            routed_target_class: "body_row".to_string(),
+        }];
+        let detection = detect_router_contradiction_failure(&progress_markers)
+            .expect("divergent captured route marker must be detected");
+
+        let packet = build_chaos_router_contradiction_failure_packet(
+            &profile,
+            &surface,
+            &commands,
+            &generated_primitive_commands,
+            &driver,
+            &progress_markers,
+            detection,
+        );
+
+        assert_eq!(
+            packet.invariant_id,
+            ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID
+        );
+        assert_eq!(
+            packet.layer_classification,
+            InteractionFailureLayer::EventRouting
+        );
+        assert_eq!(packet.failing_primitive_step_index, Some(2));
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("failed_requirement")
+                .map(String::as_str),
+            Some("captured_route_target_coherent")
+        );
+        assert_eq!(packet.progress_marker_history, progress_markers);
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::EventRouterContradiction
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::EventRouterContradiction
+        );
+        assert_eq!(fields.failing_command_index, 2);
     }
 
     #[test]

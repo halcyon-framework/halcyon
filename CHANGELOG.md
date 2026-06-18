@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.115.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos router-contradiction detector** (`src/tests/interaction_fuzz/chaos.rs`) — added a progress-marker-backed event router contradiction detector for captured target vs routed target divergence, with replayable chaos failure packets that record the contradictory route state, primitive trace, and progress marker history. Gates: check_health 0 errors; interaction_fuzz::chaos 18/18; interaction_fuzz 91/91.
+
 ## [0.114.0-alpha] — 2026-06-18
 
 ### Added
