@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.82.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 replay and packet schemas** (`src/core/interaction_fuzz.rs`) — added serializable replay artifacts, primitive replay command records, intent expansion replay records, failure packet schema, confidence packet schema, bounded positive claim text, and coverage summaries that retain path policy and incidental target classes. Gates: `check_health` 0 errors; `interaction_fuzz` 17/17.
+
 ## [0.81.0-alpha] — 2026-06-18
 
 ### Added

@@ -1,8 +1,10 @@
 //! SPEC-HAL-346 in-process interaction command driver.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use crate::core::event::{
     FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
@@ -161,7 +163,8 @@ impl InteractionIntentCommand {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PointerPathPolicy {
     Instant,
     Linear {
@@ -186,13 +189,15 @@ pub enum PointerPathPolicy {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PointerApproach {
     HorizontalFirst,
     VerticalFirst,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PointerFramePolicy {
     SameFrameCoalesced,
     FrameSeparated,
@@ -201,7 +206,8 @@ pub enum PointerFramePolicy {
     ReconcileSeparated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PointerPathSegment {
     Approach,
     Move,
@@ -213,13 +219,15 @@ pub enum PointerPathSegment {
     Release,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum IntentCommandClass {
     MovePointerTo,
     DragPointerTo,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PointerPathPolicyClass {
     Instant,
     Linear,
@@ -242,13 +250,15 @@ impl From<&PointerPathPolicy> for PointerPathPolicyClass {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EndpointTeleportationMode {
     EndpointTeleportation,
     SampledPath,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum CoverageKey {
     IntentCommandClass(IntentCommandClass),
     PointerPathPolicyClass(PointerPathPolicyClass),
@@ -258,7 +268,7 @@ pub enum CoverageKey {
     EndpointTeleportationMode(EndpointTeleportationMode),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InteractionCoverage {
     keys: BTreeSet<CoverageKey>,
 }
@@ -312,6 +322,817 @@ impl InteractionCoverage {
     pub fn keys(&self) -> impl Iterator<Item = &CoverageKey> {
         self.keys.iter()
     }
+}
+
+pub const INTERACTION_REPLAY_SCHEMA_VERSION: u32 = 1;
+pub const INTERACTION_CONFIDENCE_POSITIVE_CLAIM: &str = "No invariant violations found across the declared fixture/generator/oracle frontier for this run.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReplayPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl From<Point> for ReplayPoint {
+    fn from(value: Point) -> Self {
+        Self {
+            x: value.x,
+            y: value.y,
+        }
+    }
+}
+
+impl From<ReplayPoint> for Point {
+    fn from(value: ReplayPoint) -> Self {
+        Point::new(value.x, value.y)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayPointerButton {
+    Primary,
+    Secondary,
+    Auxiliary,
+}
+
+impl From<PointerButton> for ReplayPointerButton {
+    fn from(value: PointerButton) -> Self {
+        match value {
+            PointerButton::Primary => Self::Primary,
+            PointerButton::Secondary => Self::Secondary,
+            PointerButton::Auxiliary => Self::Auxiliary,
+        }
+    }
+}
+
+impl From<ReplayPointerButton> for PointerButton {
+    fn from(value: ReplayPointerButton) -> Self {
+        match value {
+            ReplayPointerButton::Primary => Self::Primary,
+            ReplayPointerButton::Secondary => Self::Secondary,
+            ReplayPointerButton::Auxiliary => Self::Auxiliary,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayModifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+impl From<Modifiers> for ReplayModifiers {
+    fn from(value: Modifiers) -> Self {
+        Self {
+            ctrl: value.ctrl,
+            alt: value.alt,
+            shift: value.shift,
+            meta: value.meta,
+        }
+    }
+}
+
+impl From<ReplayModifiers> for Modifiers {
+    fn from(value: ReplayModifiers) -> Self {
+        Self {
+            ctrl: value.ctrl,
+            alt: value.alt,
+            shift: value.shift,
+            meta: value.meta,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayKeyCode {
+    Character(char),
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Escape,
+    Space,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    Shift,
+    Control,
+    Alt,
+    Meta,
+}
+
+impl From<KeyCode> for ReplayKeyCode {
+    fn from(value: KeyCode) -> Self {
+        match value {
+            KeyCode::Character(value) => Self::Character(value),
+            KeyCode::Enter => Self::Enter,
+            KeyCode::Tab => Self::Tab,
+            KeyCode::Backspace => Self::Backspace,
+            KeyCode::Delete => Self::Delete,
+            KeyCode::Left => Self::Left,
+            KeyCode::Right => Self::Right,
+            KeyCode::Up => Self::Up,
+            KeyCode::Down => Self::Down,
+            KeyCode::Home => Self::Home,
+            KeyCode::End => Self::End,
+            KeyCode::PageUp => Self::PageUp,
+            KeyCode::PageDown => Self::PageDown,
+            KeyCode::Escape => Self::Escape,
+            KeyCode::Space => Self::Space,
+            KeyCode::F1 => Self::F1,
+            KeyCode::F2 => Self::F2,
+            KeyCode::F3 => Self::F3,
+            KeyCode::F4 => Self::F4,
+            KeyCode::F5 => Self::F5,
+            KeyCode::F6 => Self::F6,
+            KeyCode::F7 => Self::F7,
+            KeyCode::F8 => Self::F8,
+            KeyCode::F9 => Self::F9,
+            KeyCode::F10 => Self::F10,
+            KeyCode::F11 => Self::F11,
+            KeyCode::F12 => Self::F12,
+            KeyCode::Shift => Self::Shift,
+            KeyCode::Control => Self::Control,
+            KeyCode::Alt => Self::Alt,
+            KeyCode::Meta => Self::Meta,
+        }
+    }
+}
+
+impl From<ReplayKeyCode> for KeyCode {
+    fn from(value: ReplayKeyCode) -> Self {
+        match value {
+            ReplayKeyCode::Character(value) => Self::Character(value),
+            ReplayKeyCode::Enter => Self::Enter,
+            ReplayKeyCode::Tab => Self::Tab,
+            ReplayKeyCode::Backspace => Self::Backspace,
+            ReplayKeyCode::Delete => Self::Delete,
+            ReplayKeyCode::Left => Self::Left,
+            ReplayKeyCode::Right => Self::Right,
+            ReplayKeyCode::Up => Self::Up,
+            ReplayKeyCode::Down => Self::Down,
+            ReplayKeyCode::Home => Self::Home,
+            ReplayKeyCode::End => Self::End,
+            ReplayKeyCode::PageUp => Self::PageUp,
+            ReplayKeyCode::PageDown => Self::PageDown,
+            ReplayKeyCode::Escape => Self::Escape,
+            ReplayKeyCode::Space => Self::Space,
+            ReplayKeyCode::F1 => Self::F1,
+            ReplayKeyCode::F2 => Self::F2,
+            ReplayKeyCode::F3 => Self::F3,
+            ReplayKeyCode::F4 => Self::F4,
+            ReplayKeyCode::F5 => Self::F5,
+            ReplayKeyCode::F6 => Self::F6,
+            ReplayKeyCode::F7 => Self::F7,
+            ReplayKeyCode::F8 => Self::F8,
+            ReplayKeyCode::F9 => Self::F9,
+            ReplayKeyCode::F10 => Self::F10,
+            ReplayKeyCode::F11 => Self::F11,
+            ReplayKeyCode::F12 => Self::F12,
+            ReplayKeyCode::Shift => Self::Shift,
+            ReplayKeyCode::Control => Self::Control,
+            ReplayKeyCode::Alt => Self::Alt,
+            ReplayKeyCode::Meta => Self::Meta,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReplayInteractionCommand {
+    PointerMove {
+        x: f32,
+        y: f32,
+    },
+    PointerDown {
+        x: f32,
+        y: f32,
+        button: ReplayPointerButton,
+    },
+    PointerUp {
+        x: f32,
+        y: f32,
+        button: ReplayPointerButton,
+    },
+    WheelPixels {
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+    },
+    WheelLines {
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+    },
+    KeyDown {
+        key_code: ReplayKeyCode,
+        modifiers: ReplayModifiers,
+        repeat: bool,
+    },
+    KeyUp {
+        key_code: ReplayKeyCode,
+        modifiers: ReplayModifiers,
+    },
+    TextInput {
+        text: String,
+        modifiers: ReplayModifiers,
+    },
+    Frame {
+        count: u32,
+    },
+    Reconcile,
+    SetWindowSize {
+        width: f32,
+        height: f32,
+    },
+    SetScaleFactor {
+        scale_factor: f32,
+    },
+}
+
+impl From<&InteractionCommand> for ReplayInteractionCommand {
+    fn from(value: &InteractionCommand) -> Self {
+        match value {
+            InteractionCommand::PointerMove { x, y } => Self::PointerMove { x: *x, y: *y },
+            InteractionCommand::PointerDown { x, y, button } => Self::PointerDown {
+                x: *x,
+                y: *y,
+                button: (*button).into(),
+            },
+            InteractionCommand::PointerUp { x, y, button } => Self::PointerUp {
+                x: *x,
+                y: *y,
+                button: (*button).into(),
+            },
+            InteractionCommand::WheelPixels {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            } => Self::WheelPixels {
+                x: *x,
+                y: *y,
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+            },
+            InteractionCommand::WheelLines {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            } => Self::WheelLines {
+                x: *x,
+                y: *y,
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+            },
+            InteractionCommand::KeyDown {
+                key_code,
+                modifiers,
+                repeat,
+            } => Self::KeyDown {
+                key_code: (*key_code).into(),
+                modifiers: (*modifiers).into(),
+                repeat: *repeat,
+            },
+            InteractionCommand::KeyUp {
+                key_code,
+                modifiers,
+            } => Self::KeyUp {
+                key_code: (*key_code).into(),
+                modifiers: (*modifiers).into(),
+            },
+            InteractionCommand::TextInput { text, modifiers } => Self::TextInput {
+                text: text.clone(),
+                modifiers: (*modifiers).into(),
+            },
+            InteractionCommand::Frame { count } => Self::Frame { count: *count },
+            InteractionCommand::Reconcile => Self::Reconcile,
+            InteractionCommand::SetWindowSize { width, height } => Self::SetWindowSize {
+                width: *width,
+                height: *height,
+            },
+            InteractionCommand::SetScaleFactor { scale_factor } => Self::SetScaleFactor {
+                scale_factor: *scale_factor,
+            },
+        }
+    }
+}
+
+impl From<&ReplayInteractionCommand> for InteractionCommand {
+    fn from(value: &ReplayInteractionCommand) -> Self {
+        match value {
+            ReplayInteractionCommand::PointerMove { x, y } => Self::PointerMove { x: *x, y: *y },
+            ReplayInteractionCommand::PointerDown { x, y, button } => Self::PointerDown {
+                x: *x,
+                y: *y,
+                button: (*button).into(),
+            },
+            ReplayInteractionCommand::PointerUp { x, y, button } => Self::PointerUp {
+                x: *x,
+                y: *y,
+                button: (*button).into(),
+            },
+            ReplayInteractionCommand::WheelPixels {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            } => Self::WheelPixels {
+                x: *x,
+                y: *y,
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+            },
+            ReplayInteractionCommand::WheelLines {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            } => Self::WheelLines {
+                x: *x,
+                y: *y,
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+            },
+            ReplayInteractionCommand::KeyDown {
+                key_code,
+                modifiers,
+                repeat,
+            } => Self::KeyDown {
+                key_code: (*key_code).into(),
+                modifiers: (*modifiers).into(),
+                repeat: *repeat,
+            },
+            ReplayInteractionCommand::KeyUp {
+                key_code,
+                modifiers,
+            } => Self::KeyUp {
+                key_code: (*key_code).into(),
+                modifiers: (*modifiers).into(),
+            },
+            ReplayInteractionCommand::TextInput { text, modifiers } => Self::TextInput {
+                text: text.clone(),
+                modifiers: (*modifiers).into(),
+            },
+            ReplayInteractionCommand::Frame { count } => Self::Frame { count: *count },
+            ReplayInteractionCommand::Reconcile => Self::Reconcile,
+            ReplayInteractionCommand::SetWindowSize { width, height } => Self::SetWindowSize {
+                width: *width,
+                height: *height,
+            },
+            ReplayInteractionCommand::SetScaleFactor { scale_factor } => Self::SetScaleFactor {
+                scale_factor: *scale_factor,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReplayInteractionIntentCommand {
+    MovePointerTo {
+        target: ReplayPoint,
+        path_policy: PointerPathPolicy,
+    },
+    DragPointerTo {
+        from: ReplayPoint,
+        to: ReplayPoint,
+        button: ReplayPointerButton,
+        path_policy: PointerPathPolicy,
+    },
+}
+
+impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
+    fn from(value: &InteractionIntentCommand) -> Self {
+        match value {
+            InteractionIntentCommand::MovePointerTo {
+                target,
+                path_policy,
+            } => Self::MovePointerTo {
+                target: (*target).into(),
+                path_policy: path_policy.clone(),
+            },
+            InteractionIntentCommand::DragPointerTo {
+                from,
+                to,
+                button,
+                path_policy,
+            } => Self::DragPointerTo {
+                from: (*from).into(),
+                to: (*to).into(),
+                button: (*button).into(),
+                path_policy: path_policy.clone(),
+            },
+        }
+    }
+}
+
+impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
+    fn from(value: &ReplayInteractionIntentCommand) -> Self {
+        match value {
+            ReplayInteractionIntentCommand::MovePointerTo {
+                target,
+                path_policy,
+            } => Self::MovePointerTo {
+                target: (*target).into(),
+                path_policy: path_policy.clone(),
+            },
+            ReplayInteractionIntentCommand::DragPointerTo {
+                from,
+                to,
+                button,
+                path_policy,
+            } => Self::DragPointerTo {
+                from: (*from).into(),
+                to: (*to).into(),
+                button: (*button).into(),
+                path_policy: path_policy.clone(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayPrimitiveTraceStep {
+    pub primitive_step_index: usize,
+    pub command: ReplayInteractionCommand,
+    pub emitted_event_count: usize,
+}
+
+impl From<&PrimitiveTraceStep> for ReplayPrimitiveTraceStep {
+    fn from(value: &PrimitiveTraceStep) -> Self {
+        Self {
+            primitive_step_index: value.primitive_step_index,
+            command: ReplayInteractionCommand::from(&value.command),
+            emitted_event_count: value.fused_events.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayIntentExpansionStep {
+    pub primitive_offset: usize,
+    pub command: ReplayInteractionCommand,
+    pub segment: PointerPathSegment,
+    pub frame_policy: PointerFramePolicy,
+}
+
+impl From<&IntentExpansionStep> for ReplayIntentExpansionStep {
+    fn from(value: &IntentExpansionStep) -> Self {
+        Self {
+            primitive_offset: value.primitive_offset,
+            command: ReplayInteractionCommand::from(&value.command),
+            segment: value.segment,
+            frame_policy: value.frame_policy,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplayIntentTraceStep {
+    pub intent_index: usize,
+    pub intent_command: ReplayInteractionIntentCommand,
+    pub path_policy: PointerPathPolicy,
+    pub primitive_command_range_start: usize,
+    pub primitive_command_range_end: usize,
+    pub expansion_steps: Vec<ReplayIntentExpansionStep>,
+}
+
+impl From<&IntentTraceStep> for ReplayIntentTraceStep {
+    fn from(value: &IntentTraceStep) -> Self {
+        Self {
+            intent_index: value.intent_index,
+            intent_command: ReplayInteractionIntentCommand::from(&value.intent_command),
+            path_policy: value.path_policy.clone(),
+            primitive_command_range_start: value.primitive_command_range.start,
+            primitive_command_range_end: value.primitive_command_range.end,
+            expansion_steps: value
+                .expansion_steps
+                .iter()
+                .map(ReplayIntentExpansionStep::from)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayMode {
+    ExactIntent,
+    ExactPrimitive,
+    ExactTrace,
+    ShrunkTrace,
+    PrimitiveOnlyExpandedIntent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionReplayArtifact {
+    pub schema_version: u32,
+    pub replay_mode: ReplayMode,
+    pub fixture_id: String,
+    pub root_seed: u64,
+    pub shrink_seed: Option<u64>,
+    pub intent_trace: Vec<ReplayIntentTraceStep>,
+    pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
+    pub coverage_keys: Vec<CoverageKey>,
+}
+
+impl InteractionReplayArtifact {
+    pub fn from_driver(
+        replay_mode: ReplayMode,
+        fixture_id: impl Into<String>,
+        root_seed: u64,
+        shrink_seed: Option<u64>,
+        driver: &InteractionDriver,
+    ) -> Self {
+        Self {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode,
+            fixture_id: fixture_id.into(),
+            root_seed,
+            shrink_seed,
+            intent_trace: driver
+                .intent_trace()
+                .iter()
+                .map(ReplayIntentTraceStep::from)
+                .collect(),
+            primitive_trace: driver
+                .primitive_trace()
+                .iter()
+                .map(ReplayPrimitiveTraceStep::from)
+                .collect(),
+            coverage_keys: driver.coverage().keys().cloned().collect(),
+        }
+    }
+
+    pub fn primitive_commands(&self) -> Vec<InteractionCommand> {
+        self.primitive_trace
+            .iter()
+            .map(|step| InteractionCommand::from(&step.command))
+            .collect()
+    }
+
+    pub fn is_supported_schema(&self) -> bool {
+        self.schema_version == INTERACTION_REPLAY_SCHEMA_VERSION
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionInjectionPath {
+    RawInputFusion,
+    IntentExpansion,
+    PrimitiveReplay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionSettleBoundary {
+    Frame,
+    Reconcile,
+    Explicit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionFailureSeverity {
+    P0,
+    P1,
+    P2,
+    P3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionFailureLayer {
+    IntentExpansion,
+    NavigationPath,
+    IncidentalInteraction,
+    PrimitiveInjection,
+    InputFusion,
+    EventRouting,
+    WidgetState,
+    Layout,
+    Oracle,
+    Replay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionTargetSnapshot {
+    pub target_id: Option<String>,
+    pub target_kind: String,
+    pub target_class: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionStateSnapshot {
+    pub state_id: String,
+    pub fields: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionFailurePacket {
+    pub schema_version: u32,
+    pub failure_id: String,
+    pub invariant_id: String,
+    pub invariant_name: String,
+    pub severity: InteractionFailureSeverity,
+    pub fixture_id: String,
+    pub root_seed: u64,
+    pub shrink_seed: Option<u64>,
+    pub replay_command: String,
+    pub injection_path: InteractionInjectionPath,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub failing_intent_index: Option<usize>,
+    pub failing_transaction_index: Option<usize>,
+    pub failing_primitive_step_index: Option<usize>,
+    pub active_intent_command: Option<ReplayInteractionIntentCommand>,
+    pub command_that_failed: Option<ReplayInteractionCommand>,
+    pub intended_target: Option<InteractionTargetSnapshot>,
+    pub resolved_target: Option<InteractionTargetSnapshot>,
+    pub incidental_target: Option<InteractionTargetSnapshot>,
+    pub path_policy: Option<PointerPathPolicy>,
+    pub intent_trace: Vec<ReplayIntentTraceStep>,
+    pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
+    pub shrunk_trace: InteractionReplayArtifact,
+    pub unshrunk_trace_reference: Option<String>,
+    pub pre_state: InteractionStateSnapshot,
+    pub post_state: InteractionStateSnapshot,
+    pub expected_state: InteractionStateSnapshot,
+    pub observed_state: InteractionStateSnapshot,
+    pub layer_classification: InteractionFailureLayer,
+    pub ownership_chain: Vec<String>,
+    pub coverage_key: Option<CoverageKey>,
+    pub related_specs: Vec<String>,
+    pub promotion_target: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionElapsedTime {
+    pub milliseconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionCoverageSummary {
+    pub total_keys: usize,
+    pub exercised_keys: Vec<CoverageKey>,
+    pub path_policy_classes: Vec<PointerPathPolicyClass>,
+    pub path_segments: Vec<PointerPathSegment>,
+    pub frame_policies: Vec<PointerFramePolicy>,
+    pub endpoint_teleportation_modes: Vec<EndpointTeleportationMode>,
+    pub incidental_target_classes: Vec<String>,
+}
+
+impl InteractionCoverageSummary {
+    pub fn from_coverage<I, S>(coverage: &InteractionCoverage, incidental_target_classes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut exercised_keys: Vec<CoverageKey> = coverage.keys().cloned().collect();
+        exercised_keys.sort();
+
+        let mut path_policy_classes = BTreeSet::new();
+        let mut path_segments = BTreeSet::new();
+        let mut frame_policies = BTreeSet::new();
+        let mut endpoint_teleportation_modes = BTreeSet::new();
+
+        for key in exercised_keys.iter() {
+            match key {
+                CoverageKey::PointerPathPolicyClass(value) => {
+                    path_policy_classes.insert(*value);
+                }
+                CoverageKey::PointerPathSegment(value) => {
+                    path_segments.insert(*value);
+                }
+                CoverageKey::PointerFramePolicy(value) => {
+                    frame_policies.insert(*value);
+                }
+                CoverageKey::EndpointTeleportationMode(value) => {
+                    endpoint_teleportation_modes.insert(*value);
+                }
+                CoverageKey::IntentCommandClass(_) | CoverageKey::ThresholdCrossing => {}
+            }
+        }
+
+        let mut incidental_target_classes: Vec<String> = incidental_target_classes
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        incidental_target_classes.sort();
+        incidental_target_classes.dedup();
+
+        Self {
+            total_keys: exercised_keys.len(),
+            exercised_keys,
+            path_policy_classes: path_policy_classes.into_iter().collect(),
+            path_segments: path_segments.into_iter().collect(),
+            frame_policies: frame_policies.into_iter().collect(),
+            endpoint_teleportation_modes: endpoint_teleportation_modes.into_iter().collect(),
+            incidental_target_classes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionSaturationSummary {
+    pub frontier_keys_seen: usize,
+    pub frontier_keys_required: usize,
+    pub frontier_saturated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionConfidencePacket {
+    pub schema_version: u32,
+    pub run_id: String,
+    pub halcyon_version: String,
+    pub git_revision: String,
+    pub fixture_set: Vec<String>,
+    pub generator_set: Vec<String>,
+    pub oracle_set: Vec<String>,
+    pub seed_set: Vec<u64>,
+    pub injection_path: InteractionInjectionPath,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub transaction_count: usize,
+    pub coverage_summary: InteractionCoverageSummary,
+    pub saturation_summary: InteractionSaturationSummary,
+    pub elapsed_time: InteractionElapsedTime,
+    pub failure_count: usize,
+    pub skipped_oracles: Vec<String>,
+    pub disabled_generators: Vec<String>,
+    pub out_of_scope_domains: Vec<String>,
+    pub positive_claim: String,
+}
+
+impl InteractionConfidencePacket {
+    pub fn from_input(input: InteractionConfidencePacketInput) -> Self {
+        Self {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            run_id: input.run_id,
+            halcyon_version: input.halcyon_version,
+            git_revision: input.git_revision,
+            fixture_set: input.fixture_set,
+            generator_set: input.generator_set,
+            oracle_set: input.oracle_set,
+            seed_set: input.seed_set,
+            injection_path: input.injection_path,
+            settle_boundary: input.settle_boundary,
+            transaction_count: input.transaction_count,
+            coverage_summary: input.coverage_summary,
+            saturation_summary: input.saturation_summary,
+            elapsed_time: input.elapsed_time,
+            failure_count: input.failure_count,
+            skipped_oracles: input.skipped_oracles,
+            disabled_generators: input.disabled_generators,
+            out_of_scope_domains: input.out_of_scope_domains,
+            positive_claim: INTERACTION_CONFIDENCE_POSITIVE_CLAIM.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionConfidencePacketInput {
+    pub run_id: String,
+    pub halcyon_version: String,
+    pub git_revision: String,
+    pub fixture_set: Vec<String>,
+    pub generator_set: Vec<String>,
+    pub oracle_set: Vec<String>,
+    pub seed_set: Vec<u64>,
+    pub injection_path: InteractionInjectionPath,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub transaction_count: usize,
+    pub coverage_summary: InteractionCoverageSummary,
+    pub saturation_summary: InteractionSaturationSummary,
+    pub elapsed_time: InteractionElapsedTime,
+    pub failure_count: usize,
+    pub skipped_oracles: Vec<String>,
+    pub disabled_generators: Vec<String>,
+    pub out_of_scope_domains: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1223,5 +2044,206 @@ mod tests {
             PointerPathSegment::ThresholdCrossing
         )));
         assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
+    }
+
+    #[test]
+    fn replay_artifact_round_trips_and_replays_primitive_commands() {
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 3 },
+        ));
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        assert!(artifact.is_supported_schema());
+        assert_eq!(artifact.intent_trace.len(), 1);
+        assert_eq!(artifact.primitive_trace.len(), 6);
+
+        let json = serde_json::to_string(&artifact).expect("artifact should serialize");
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&json).expect("artifact should deserialize");
+
+        let mut replay_driver = InteractionDriver::new();
+        replay_driver.execute_all(decoded.primitive_commands());
+
+        let pointer = replay_driver.pointer_position();
+        assert_eq!((pointer.x, pointer.y), (30.0, 0.0));
+        assert_eq!(replay_driver.primitive_trace().len(), 6);
+    }
+
+    #[test]
+    fn confidence_packet_records_path_and_incidental_coverage() {
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 3 },
+        ));
+
+        let coverage_summary = InteractionCoverageSummary::from_coverage(
+            driver.coverage(),
+            ["header_separator", "header_separator", "body_cell"],
+        );
+        assert_eq!(
+            coverage_summary.path_policy_classes,
+            vec![PointerPathPolicyClass::Linear]
+        );
+        assert_eq!(
+            coverage_summary.incidental_target_classes,
+            vec!["body_cell".to_string(), "header_separator".to_string()]
+        );
+
+        let packet = InteractionConfidencePacket::from_input(InteractionConfidencePacketInput {
+            run_id: "run-1".to_string(),
+            halcyon_version: "0.82.0-alpha".to_string(),
+            git_revision: "test-revision".to_string(),
+            fixture_set: vec!["lv1".to_string()],
+            generator_set: vec!["pth1".to_string()],
+            oracle_set: vec!["oracle-346-u11".to_string()],
+            seed_set: vec![42],
+            injection_path: InteractionInjectionPath::IntentExpansion,
+            settle_boundary: InteractionSettleBoundary::Frame,
+            transaction_count: 1,
+            coverage_summary,
+            saturation_summary: InteractionSaturationSummary {
+                frontier_keys_seen: driver.coverage().total_keys(),
+                frontier_keys_required: driver.coverage().total_keys(),
+                frontier_saturated: true,
+            },
+            elapsed_time: InteractionElapsedTime { milliseconds: 12 },
+            failure_count: 0,
+            skipped_oracles: Vec::new(),
+            disabled_generators: Vec::new(),
+            out_of_scope_domains: Vec::new(),
+        });
+
+        let json = serde_json::to_string(&packet).expect("confidence packet should serialize");
+        let decoded: InteractionConfidencePacket =
+            serde_json::from_str(&json).expect("confidence packet should deserialize");
+
+        assert_eq!(decoded.failure_count, 0);
+        assert_eq!(
+            decoded.positive_claim,
+            INTERACTION_CONFIDENCE_POSITIVE_CLAIM
+        );
+        assert_eq!(
+            decoded.coverage_summary.path_policy_classes,
+            vec![PointerPathPolicyClass::Linear]
+        );
+        assert_eq!(
+            decoded.coverage_summary.incidental_target_classes,
+            vec!["body_cell".to_string(), "header_separator".to_string()]
+        );
+    }
+
+    #[test]
+    fn failure_packet_schema_records_replayable_intent_and_primitive_traces() {
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
+            0.0,
+            0.0,
+            10.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 5 },
+        ));
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            Some(7),
+            &driver,
+        );
+        let mut pre_fields = BTreeMap::new();
+        pre_fields.insert("width".to_string(), "100".to_string());
+        let mut post_fields = BTreeMap::new();
+        post_fields.insert("width".to_string(), "110".to_string());
+
+        let packet = InteractionFailurePacket {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            failure_id: "failure-1".to_string(),
+            invariant_id: "ORACLE-346-R4".to_string(),
+            invariant_name: "No Opposite-Direction First Drag".to_string(),
+            severity: InteractionFailureSeverity::P1,
+            fixture_id: "lv1".to_string(),
+            root_seed: 42,
+            shrink_seed: Some(7),
+            replay_command: "cargo test interaction_fuzz_replay -- failure-1".to_string(),
+            injection_path: InteractionInjectionPath::IntentExpansion,
+            settle_boundary: InteractionSettleBoundary::Frame,
+            failing_intent_index: Some(0),
+            failing_transaction_index: Some(0),
+            failing_primitive_step_index: Some(4),
+            active_intent_command: artifact
+                .intent_trace
+                .first()
+                .map(|trace| trace.intent_command.clone()),
+            command_that_failed: artifact
+                .primitive_trace
+                .get(4)
+                .map(|trace| trace.command.clone()),
+            intended_target: Some(InteractionTargetSnapshot {
+                target_id: Some("column-0-separator".to_string()),
+                target_kind: "separator".to_string(),
+                target_class: Some("header_separator".to_string()),
+            }),
+            resolved_target: Some(InteractionTargetSnapshot {
+                target_id: Some("column-0-separator".to_string()),
+                target_kind: "separator".to_string(),
+                target_class: Some("header_separator".to_string()),
+            }),
+            incidental_target: None,
+            path_policy: Some(PointerPathPolicy::Linear { steps: 5 }),
+            intent_trace: artifact.intent_trace.clone(),
+            primitive_trace: artifact.primitive_trace.clone(),
+            shrunk_trace: artifact.clone(),
+            unshrunk_trace_reference: Some("failure-1.unshrunk.json".to_string()),
+            pre_state: InteractionStateSnapshot {
+                state_id: "pre".to_string(),
+                fields: pre_fields,
+            },
+            post_state: InteractionStateSnapshot {
+                state_id: "post".to_string(),
+                fields: post_fields.clone(),
+            },
+            expected_state: InteractionStateSnapshot {
+                state_id: "expected".to_string(),
+                fields: post_fields.clone(),
+            },
+            observed_state: InteractionStateSnapshot {
+                state_id: "observed".to_string(),
+                fields: post_fields,
+            },
+            layer_classification: InteractionFailureLayer::WidgetState,
+            ownership_chain: vec![
+                "generator".to_string(),
+                "driver".to_string(),
+                "oracle".to_string(),
+            ],
+            coverage_key: Some(CoverageKey::ThresholdCrossing),
+            related_specs: vec!["SPEC-HAL-346".to_string()],
+            promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+        };
+
+        let json = serde_json::to_string(&packet).expect("failure packet should serialize");
+        let decoded: InteractionFailurePacket =
+            serde_json::from_str(&json).expect("failure packet should deserialize");
+
+        assert_eq!(decoded.intent_trace.len(), 1);
+        assert!(!decoded.primitive_trace.is_empty());
+        assert_eq!(decoded.failing_intent_index, Some(0));
+        assert_eq!(decoded.failing_primitive_step_index, Some(4));
+        assert_eq!(decoded.coverage_key, Some(CoverageKey::ThresholdCrossing));
+        assert_eq!(
+            decoded.shrunk_trace.primitive_commands().len(),
+            decoded.primitive_trace.len()
+        );
     }
 }
