@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.89.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 KBD1 generator** (`src/tests/interaction_fuzz/generators.rs`) — added a deterministic keyboard traversal-before-activation generator with seed-varied key paths, non-spatial keyboard target metadata, generator registry proof tests, and coverage checks for keyboard navigation intent execution. Gates: `check_health` 0 errors; `interaction_fuzz` 30/30.
+
 ## [0.88.0-alpha] — 2026-06-18
 
 ### Added
