@@ -168,6 +168,20 @@ pub(crate) struct InteractionVisualTraceReport {
     pub failure_frame_context: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct InteractionVisualConfirmationReport {
+    pub schema_version: u32,
+    pub run_profile_id: String,
+    pub profile_hash: InteractionFuzzProfileHash,
+    pub replay_command: String,
+    pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
+    pub command_timeline: Vec<String>,
+    pub pointer_path_overlay: Vec<String>,
+    pub target_timeline: Vec<String>,
+    pub frame_sequence_status: String,
+    pub failure_or_no_failure_status: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct InteractionRegressionPromotionReport {
     pub schema_version: u32,
@@ -499,6 +513,48 @@ impl InteractionFuzzRunner {
             target_timeline,
             progress_markers,
             failure_frame_context: failure_frame_context(artifact),
+        })
+    }
+
+    pub(crate) fn render_visual_confirmation(
+        profile: &InteractionFuzzProfile,
+        artifact: &InteractionRunnerReplayArtifact,
+        replay_command: impl Into<String>,
+        failure_packet: Option<&InteractionFailurePacket>,
+    ) -> Result<InteractionVisualConfirmationReport, InteractionRunnerError> {
+        let profile_hash = profile.profile_hash();
+        if artifact.run_profile_hash != profile_hash {
+            return Err(InteractionRunnerError::ProfileHashMismatch {
+                profile_hash,
+                artifact_profile_hash: artifact.run_profile_hash.clone(),
+            });
+        }
+        if let Some(packet) = failure_packet {
+            if packet.run_profile_hash != profile_hash {
+                return Err(InteractionRunnerError::ProfileHashMismatch {
+                    profile_hash,
+                    artifact_profile_hash: packet.run_profile_hash.clone(),
+                });
+            }
+        }
+
+        let visual_trace = Self::render_visual_trace(profile, artifact)?;
+        let frame_sequence_status =
+            visual_confirmation_frame_sequence_status(&visual_trace.visual_diagnostics_status);
+        let failure_or_no_failure_status =
+            visual_confirmation_failure_status(artifact, failure_packet);
+
+        Ok(InteractionVisualConfirmationReport {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            run_profile_id: profile.profile_id.clone(),
+            profile_hash,
+            replay_command: replay_command.into(),
+            primitive_trace: artifact.replay_artifact.primitive_trace.clone(),
+            command_timeline: visual_trace.command_timeline,
+            pointer_path_overlay: visual_trace.pointer_path_samples,
+            target_timeline: visual_trace.target_timeline,
+            frame_sequence_status,
+            failure_or_no_failure_status,
         })
     }
 }
@@ -1044,6 +1100,33 @@ fn failure_frame_context(artifact: &InteractionRunnerReplayArtifact) -> String {
     )
 }
 
+fn visual_confirmation_frame_sequence_status(
+    status: &InteractionVisualDiagnosticsStatus,
+) -> String {
+    if status.unavailable {
+        return format!(
+            "unavailable:{}",
+            status.reason.as_deref().unwrap_or("not_declared")
+        );
+    }
+
+    "available".to_string()
+}
+
+fn visual_confirmation_failure_status(
+    artifact: &InteractionRunnerReplayArtifact,
+    failure_packet: Option<&InteractionFailurePacket>,
+) -> String {
+    match failure_packet {
+        Some(packet) => format!("failure:{}:{}", packet.failure_id, packet.invariant_id),
+        None => format!(
+            "no_failure:mode={:?}:primitive_steps={}",
+            artifact.replay_artifact.replay_mode,
+            artifact.replay_artifact.primitive_trace.len()
+        ),
+    }
+}
+
 fn oracle_failure_observation(
     expected_failure_class: &str,
     detector_that_fired: &str,
@@ -1473,5 +1556,112 @@ mod tests {
                 .iter()
                 .any(|entry| entry.ends_with(":pointer_move"))
         );
+    }
+
+    #[test]
+    fn runner_visual_confirmation_report_replays_existing_artifact() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
+            .expect("run must succeed")
+        {
+            InteractionRunnerRunOutput::ChaosReport(report) => report,
+            _ => panic!("expected chaos report"),
+        };
+        let artifact = replay_artifact_from_report(&profile, &report);
+
+        let confirmation = InteractionFuzzRunner::render_visual_confirmation(
+            &profile,
+            &artifact,
+            "cargo test interaction_fuzz::runner -- runner_visual_confirmation_report_replays_existing_artifact",
+            None,
+        )
+        .expect("visual confirmation report must build");
+
+        assert_eq!(confirmation.run_profile_id, profile.profile_id);
+        assert_eq!(confirmation.profile_hash, profile.profile_hash());
+        assert_eq!(confirmation.primitive_trace, report.primitive_trace);
+        assert_eq!(
+            confirmation.command_timeline.len(),
+            report.primitive_trace.len()
+        );
+        assert!(
+            confirmation
+                .pointer_path_overlay
+                .iter()
+                .any(|entry| entry.contains(":x=") && entry.contains(":y="))
+        );
+        assert_eq!(
+            confirmation.target_timeline.len(),
+            report.primitive_trace.len()
+        );
+        assert_eq!(confirmation.frame_sequence_status, "unavailable:headless");
+        assert!(
+            confirmation
+                .failure_or_no_failure_status
+                .starts_with("no_failure:")
+        );
+    }
+
+    #[test]
+    fn runner_visual_confirmation_report_references_failure_packet() {
+        let (packet, _failing_index, _expected_stream_len) =
+            chaos::synthetic_non_finite_chaos_failure_packet();
+        let surface = chaos::ci_chaos_surface();
+        let profile = chaos::ci_chaos_profile(&surface);
+        let shrunk = InteractionFuzzRunner::shrink(&profile, &packet).expect("shrink must succeed");
+        let artifact = InteractionRunnerReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            run_profile_id: profile.profile_id.clone(),
+            run_profile_hash: profile.profile_hash(),
+            replay_artifact: shrunk.shrunk_trace.clone(),
+        };
+
+        let confirmation = InteractionFuzzRunner::render_visual_confirmation(
+            &profile,
+            &artifact,
+            shrunk.replay_command.clone(),
+            Some(&shrunk),
+        )
+        .expect("failure visual confirmation report must build");
+
+        assert_eq!(
+            confirmation.primitive_trace.len(),
+            shrunk.primitive_trace.len()
+        );
+        assert!(matches!(
+            confirmation.primitive_trace[0].command,
+            ReplayInteractionCommand::PointerMove { x, y } if x.is_nan() && y == 1.0
+        ));
+        assert_eq!(confirmation.replay_command, shrunk.replay_command);
+        assert_eq!(
+            confirmation.failure_or_no_failure_status,
+            format!("failure:{}:{}", shrunk.failure_id, shrunk.invariant_id)
+        );
+    }
+
+    #[test]
+    fn runner_visual_confirmation_rejects_profile_hash_mismatch() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
+            .expect("run must succeed")
+        {
+            InteractionRunnerRunOutput::ChaosReport(report) => report,
+            _ => panic!("expected chaos report"),
+        };
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.run_profile_hash =
+            "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".to_string();
+
+        let rejected = InteractionFuzzRunner::render_visual_confirmation(
+            &profile,
+            &artifact,
+            "cargo test interaction_fuzz::runner -- runner_visual_confirmation_rejects_profile_hash_mismatch",
+            None,
+        );
+
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::ProfileHashMismatch { .. })
+        ));
     }
 }

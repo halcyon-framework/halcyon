@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.123.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 visual confirmation profile** (`src/tests/interaction_fuzz/runner.rs`) — added a visual confirmation report derived only from an existing replay artifact, recording replay command, primitive trace, command timeline, pointer path overlay, target timeline, frame-sequence status, and failure/no-failure status with profile-hash enforcement. Gates: `check_health` 0 errors; `interaction_fuzz::runner` 18/18; `interaction_fuzz` 105/105.
+
 ## [0.122.0-alpha] — 2026-06-18
 
 ### Added
