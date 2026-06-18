@@ -106,6 +106,7 @@ pub(crate) enum InteractionRunnerRunOutput {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct InteractionRunnerReplayArtifact {
     pub schema_version: u32,
     pub schema: String,
@@ -1528,6 +1529,58 @@ mod tests {
             Err(InteractionRunnerError::UnsupportedReplaySchema { schema_version })
                 if schema_version == INTERACTION_REPLAY_SCHEMA_VERSION + 1
         ));
+    }
+
+    #[test]
+    fn runner_replay_artifact_deserialization_rejects_unknown_fields() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
+            .expect("run must succeed")
+        {
+            InteractionRunnerRunOutput::ChaosReport(report) => report,
+            _ => panic!("expected chaos report"),
+        };
+        let artifact = replay_artifact_from_report(&profile, &report);
+
+        let mut value = serde_json::to_value(&artifact).expect("artifact must serialize");
+        value
+            .as_object_mut()
+            .expect("runner artifact must be an object")
+            .insert(
+                "unknown_required_field".to_string(),
+                serde_json::Value::Bool(true),
+            );
+        let json = serde_json::to_string(&value).expect("mutated artifact must serialize");
+        let decoded: Result<InteractionRunnerReplayArtifact, _> = serde_json::from_str(&json);
+        assert!(decoded.is_err());
+
+        let mut value = serde_json::to_value(&artifact).expect("artifact must serialize");
+        value["replay_artifact"]
+            .as_object_mut()
+            .expect("nested replay artifact must be an object")
+            .insert(
+                "unknown_required_field".to_string(),
+                serde_json::Value::Bool(true),
+            );
+        let json = serde_json::to_string(&value).expect("mutated artifact must serialize");
+        let decoded: Result<InteractionRunnerReplayArtifact, _> = serde_json::from_str(&json);
+        assert!(decoded.is_err());
+
+        let mut value = serde_json::to_value(&artifact).expect("artifact must serialize");
+        value["replay_artifact"]["primitive_trace"]
+            .as_array_mut()
+            .expect("primitive trace must be an array")
+            .first_mut()
+            .expect("primitive trace must contain at least one step")
+            .as_object_mut()
+            .expect("primitive trace step must be an object")
+            .insert(
+                "unknown_required_field".to_string(),
+                serde_json::Value::Bool(true),
+            );
+        let json = serde_json::to_string(&value).expect("mutated artifact must serialize");
+        let decoded: Result<InteractionRunnerReplayArtifact, _> = serde_json::from_str(&json);
+        assert!(decoded.is_err());
     }
 
     #[test]

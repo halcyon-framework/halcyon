@@ -791,7 +791,7 @@ impl From<ReplayKeyCode> for KeyCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplayInteractionCommand {
     PointerMove {
         #[serde(with = "replay_f32")]
@@ -1001,7 +1001,7 @@ impl From<&ReplayInteractionCommand> for InteractionCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplayInteractionIntentCommand {
     MovePointerTo {
         target: ReplayPoint,
@@ -1094,6 +1094,7 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplayPrimitiveTraceStep {
     pub primitive_step_index: usize,
     pub command: ReplayInteractionCommand,
@@ -1111,6 +1112,7 @@ impl From<&PrimitiveTraceStep> for ReplayPrimitiveTraceStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplayIntentExpansionStep {
     pub primitive_offset: usize,
     pub command: ReplayInteractionCommand,
@@ -1130,6 +1132,7 @@ impl From<&IntentExpansionStep> for ReplayIntentExpansionStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplayIntentTraceStep {
     pub intent_index: usize,
     pub intent_command: ReplayInteractionIntentCommand,
@@ -1167,6 +1170,7 @@ pub enum ReplayMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InteractionReplayArtifact {
     pub schema_version: u32,
     pub schema: String,

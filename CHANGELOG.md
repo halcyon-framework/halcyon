@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.129.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 strict replay artifact decoding** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/runner.rs`) — replay artifact deserialization now rejects unknown fields in the runner replay envelope, nested replay artifact, replay command variants, and replay trace steps instead of accepting schema drift silently. Gates: `grip:check_health` 0 errors; focused strict replay decoding test 1/1.
+
 ## [0.128.0-alpha] — 2026-06-18
 
 ### Added
