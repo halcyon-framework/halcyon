@@ -1639,6 +1639,26 @@ pub struct InteractionChaosSurface {
     pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
 }
 
+/// Corpus entry emitted by chaos mode when a command stream contributes new pressure coverage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosCorpusEntry {
+    pub corpus_entry_id: String,
+    pub fixture_id: String,
+    pub chaos_surface_id: String,
+    pub generator_id: String,
+    pub chaos_stream_generator_id: String,
+    pub seed: u64,
+    pub rng_algorithm: String,
+    pub rng_version: String,
+    pub primitive_stream_range: InteractionPrimitiveStreamRange,
+    pub shrunk_trace: Option<InteractionReplayArtifact>,
+    pub shrunk_primitive_trace: Vec<ReplayPrimitiveTraceStep>,
+    pub hard_failure_class: Option<InteractionChaosHardFailureClass>,
+    pub coverage_keys_gained: Vec<String>,
+    pub oracle_set_used: Vec<String>,
+    pub hard_failure_oracle_set_used: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosReport {
     pub schema_version: u32,
@@ -1660,7 +1680,7 @@ pub struct InteractionChaosReport {
     pub pointer_pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
     pub hard_failure_oracle_set: Vec<String>,
     pub coverage_summary: InteractionCoverageSummary,
-    pub corpus_deltas: Vec<String>,
+    pub corpus_deltas: Vec<InteractionChaosCorpusEntry>,
     pub unsupported_domains: Vec<String>,
     pub halt_reason: InteractionChaosHaltReason,
     pub failure_count: usize,

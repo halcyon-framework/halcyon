@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.104.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos corpus entries** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`) — added typed chaos corpus deltas with fixture/surface identity, stream generator identity, RNG identity, primitive stream range, coverage keys gained, oracle sets, optional hard-failure class, and shrunk primitive trace capture for shrunk chaos failures. Gates: `check_health` 0 errors; `interaction_fuzz` 68/68.
+
 ## [0.103.0-alpha] — 2026-06-18
 
 ### Added

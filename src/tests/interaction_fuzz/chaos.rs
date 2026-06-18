@@ -7,17 +7,18 @@ use serde::{Deserialize, Serialize};
 use crate::core::event::{KeyCode, Modifiers, PointerButton};
 use crate::core::interaction_fuzz::{
     CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM, INTERACTION_REPLAY_SCHEMA_VERSION,
-    InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
-    InteractionChaosHardFailureClass, InteractionChaosPointerPressurePattern,
-    InteractionChaosPrimitiveFamily, InteractionChaosReport, InteractionChaosStreamPolicy,
-    InteractionChaosSurface, InteractionConstitutionBoundaryCheckStatus,
-    InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
-    InteractionDriverError, InteractionFailureLayer, InteractionFailurePacket,
-    InteractionFailureSeverity, InteractionFuzzMode, InteractionFuzzProfile,
-    InteractionInjectionPath, InteractionPrimitiveStreamRange, InteractionProgressMarker,
-    InteractionReplayArtifact, InteractionSettleBoundary, InteractionStateSnapshot,
-    InteractionTargetSnapshot, InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy,
-    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    InteractionChaosCorpusEntry, InteractionChaosFailureDetector, InteractionChaosFailureFields,
+    InteractionChaosHaltReason, InteractionChaosHardFailureClass,
+    InteractionChaosPointerPressurePattern, InteractionChaosPrimitiveFamily,
+    InteractionChaosReport, InteractionChaosStreamPolicy, InteractionChaosSurface,
+    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
+    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionFailureLayer,
+    InteractionFailurePacket, InteractionFailureSeverity, InteractionFuzzMode,
+    InteractionFuzzProfile, InteractionInjectionPath, InteractionPrimitiveStreamRange,
+    InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
+    InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
+    InteractionVisualDiagnosticsPolicy, ReplayInteractionCommand, ReplayMode,
+    ReplayPrimitiveTraceStep,
 };
 
 pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
@@ -149,6 +150,13 @@ fn run_chaos_smoke_profile_with_commands(
     );
     let coverage_summary =
         InteractionCoverageSummary::from_coverage(driver.coverage(), Vec::<String>::new());
+    let corpus_deltas = chaos_report_corpus_deltas(
+        &profile,
+        &surface,
+        &primitive_family_set,
+        &pointer_pressure_patterns,
+        &replay.primitive_trace,
+    );
     let constitution_boundary_check_status = InteractionConstitutionBoundaryCheckStatus {
         passed: true,
         failed_checks: Vec::new(),
@@ -175,7 +183,7 @@ fn run_chaos_smoke_profile_with_commands(
             pointer_pressure_patterns,
             hard_failure_oracle_set: profile.hard_failure_oracle_ids.clone(),
             coverage_summary,
-            corpus_deltas: Vec::new(),
+            corpus_deltas,
             unsupported_domains: profile.expected_unsupported_domains.clone(),
             halt_reason: InteractionChaosHaltReason::CommandBudget,
             failure_count: 0,
@@ -433,6 +441,174 @@ fn preserves_chaos_failure(
 ) -> bool {
     detected.detector == fields.failure_detector
         && detected.hard_failure_class == fields.hard_failure_class
+}
+
+fn chaos_report_corpus_deltas(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    primitive_family_set: &[InteractionChaosPrimitiveFamily],
+    pointer_pressure_patterns: &[InteractionChaosPointerPressurePattern],
+    primitive_trace: &[ReplayPrimitiveTraceStep],
+) -> Vec<InteractionChaosCorpusEntry> {
+    vec![InteractionChaosCorpusEntry {
+        corpus_entry_id: format!(
+            "{}:{}:{}",
+            profile.profile_id, surface.id, CHAOS_STREAM_GENERATOR_ID
+        ),
+        fixture_id: surface.id.clone(),
+        chaos_surface_id: surface.id.clone(),
+        generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
+        chaos_stream_generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
+        seed: profile.root_seed,
+        rng_algorithm: profile.rng_algorithm.clone(),
+        rng_version: profile.rng_version.clone(),
+        primitive_stream_range: InteractionPrimitiveStreamRange {
+            start: 0,
+            end: primitive_trace.len(),
+        },
+        shrunk_trace: None,
+        shrunk_primitive_trace: Vec::new(),
+        hard_failure_class: None,
+        coverage_keys_gained: chaos_pressure_coverage_keys(
+            primitive_family_set,
+            pointer_pressure_patterns,
+            &profile.hard_failure_oracle_ids,
+        ),
+        oracle_set_used: Vec::new(),
+        hard_failure_oracle_set_used: profile.hard_failure_oracle_ids.clone(),
+    }]
+}
+
+fn chaos_failure_corpus_entry(
+    packet: &InteractionFailurePacket,
+    shrink_report: &InteractionChaosShrinkReport,
+) -> Result<InteractionChaosCorpusEntry, InteractionChaosFailure> {
+    let fields = packet
+        .chaos_failure_fields
+        .as_ref()
+        .ok_or(InteractionChaosFailure::NotChaosFailurePacket)?;
+    let mut coverage_keys = BTreeSet::new();
+    coverage_keys.insert(format!(
+        "chaos.failure_detector.{}",
+        chaos_failure_detector_key(fields.failure_detector)
+    ));
+    coverage_keys.insert(format!(
+        "chaos.hard_failure_class.{}",
+        chaos_hard_failure_class_key(fields.hard_failure_class)
+    ));
+
+    Ok(InteractionChaosCorpusEntry {
+        corpus_entry_id: format!(
+            "{}:{}:{}",
+            packet.failure_id, fields.chaos_surface_id, fields.failing_command_index
+        ),
+        fixture_id: packet.fixture_id.clone(),
+        chaos_surface_id: fields.chaos_surface_id.clone(),
+        generator_id: fields.chaos_stream_generator.clone(),
+        chaos_stream_generator_id: fields.chaos_stream_generator.clone(),
+        seed: fields.rng_seed,
+        rng_algorithm: fields.rng_algorithm.clone(),
+        rng_version: fields.rng_version.clone(),
+        primitive_stream_range: fields.primitive_stream_range.clone(),
+        shrunk_trace: Some(shrink_report.shrunk_trace.clone()),
+        shrunk_primitive_trace: shrink_report.shrunk_trace.primitive_trace.clone(),
+        hard_failure_class: Some(fields.hard_failure_class),
+        coverage_keys_gained: coverage_keys.into_iter().collect(),
+        oracle_set_used: vec![packet.invariant_id.clone()],
+        hard_failure_oracle_set_used: vec![packet.invariant_id.clone()],
+    })
+}
+
+fn chaos_pressure_coverage_keys(
+    primitive_family_set: &[InteractionChaosPrimitiveFamily],
+    pointer_pressure_patterns: &[InteractionChaosPointerPressurePattern],
+    hard_failure_oracle_set: &[String],
+) -> Vec<String> {
+    let mut keys = BTreeSet::new();
+    for family in primitive_family_set {
+        keys.insert(format!(
+            "chaos.primitive_family.{}",
+            chaos_primitive_family_key(*family)
+        ));
+    }
+    for pattern in pointer_pressure_patterns {
+        keys.insert(format!(
+            "chaos.pointer_pressure.{}",
+            chaos_pointer_pressure_key(*pattern)
+        ));
+    }
+    for oracle in hard_failure_oracle_set {
+        keys.insert(format!("chaos.hard_failure_oracle.{oracle}"));
+    }
+    keys.into_iter().collect()
+}
+
+fn chaos_primitive_family_key(family: InteractionChaosPrimitiveFamily) -> &'static str {
+    match family {
+        InteractionChaosPrimitiveFamily::PointerMove => "pointer_move",
+        InteractionChaosPrimitiveFamily::PointerButton => "pointer_button",
+        InteractionChaosPrimitiveFamily::WheelPixels => "wheel_pixels",
+        InteractionChaosPrimitiveFamily::WheelLines => "wheel_lines",
+        InteractionChaosPrimitiveFamily::Keyboard => "keyboard",
+        InteractionChaosPrimitiveFamily::TextInput => "text_input",
+        InteractionChaosPrimitiveFamily::Frame => "frame",
+        InteractionChaosPrimitiveFamily::Reconcile => "reconcile",
+        InteractionChaosPrimitiveFamily::WindowSize => "window_size",
+        InteractionChaosPrimitiveFamily::ScaleFactor => "scale_factor",
+    }
+}
+
+fn chaos_pointer_pressure_key(pattern: InteractionChaosPointerPressurePattern) -> &'static str {
+    match pattern {
+        InteractionChaosPointerPressurePattern::RandomWalk => "random_walk",
+        InteractionChaosPointerPressurePattern::VelocityBurst => "velocity_burst",
+        InteractionChaosPointerPressurePattern::AccelerationBurst => "acceleration_burst",
+        InteractionChaosPointerPressurePattern::Jitter => "jitter",
+        InteractionChaosPointerPressurePattern::EdgeCornerBias => "edge_corner_bias",
+        InteractionChaosPointerPressurePattern::DragThresholdCrossing => "drag_threshold_crossing",
+        InteractionChaosPointerPressurePattern::LongDrag => "long_drag",
+        InteractionChaosPointerPressurePattern::HoverPause => "hover_pause",
+        InteractionChaosPointerPressurePattern::PressDragRelease => "press_drag_release",
+        InteractionChaosPointerPressurePattern::WheelBurstUnderPointer => {
+            "wheel_burst_under_pointer"
+        }
+    }
+}
+
+fn chaos_failure_detector_key(detector: InteractionChaosFailureDetector) -> &'static str {
+    match detector {
+        InteractionChaosFailureDetector::PanicCrashOrUnwind => "panic_crash_or_unwind",
+        InteractionChaosFailureDetector::TimeoutOrNoProgress => "timeout_or_no_progress",
+        InteractionChaosFailureDetector::NonFiniteSink => "non_finite_sink",
+        InteractionChaosFailureDetector::CaptureSurvivedReleaseOrTeardown => {
+            "capture_survived_release_or_teardown"
+        }
+        InteractionChaosFailureDetector::DirtyLayoutAtSettleBoundary => {
+            "dirty_layout_at_settle_boundary"
+        }
+        InteractionChaosFailureDetector::EventRouterContradiction => "event_router_contradiction",
+        InteractionChaosFailureDetector::AuthorityViolation => "authority_violation",
+        InteractionChaosFailureDetector::ReplayNondeterminism => "replay_nondeterminism",
+        InteractionChaosFailureDetector::UnsupportedCommandOrDomainSkip => {
+            "unsupported_command_or_domain_skip"
+        }
+    }
+}
+
+fn chaos_hard_failure_class_key(class: InteractionChaosHardFailureClass) -> &'static str {
+    match class {
+        InteractionChaosHardFailureClass::PanicCrashOrUnwind => "panic_crash_or_unwind",
+        InteractionChaosHardFailureClass::TimeoutHangOrNoProgress => "timeout_hang_or_no_progress",
+        InteractionChaosHardFailureClass::NonFiniteFinalSink => "non_finite_final_sink",
+        InteractionChaosHardFailureClass::PointerCaptureLeak => "pointer_capture_leak",
+        InteractionChaosHardFailureClass::DirtyLayoutAtSettleBoundary => {
+            "dirty_layout_at_settle_boundary"
+        }
+        InteractionChaosHardFailureClass::EventRouterContradiction => "event_router_contradiction",
+        InteractionChaosHardFailureClass::AuthorityViolation => "authority_violation",
+        InteractionChaosHardFailureClass::ReplayNondeterminism => "replay_nondeterminism",
+        InteractionChaosHardFailureClass::UnsupportedDomainSkip => "unsupported_domain_skip",
+    }
 }
 
 fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile {
@@ -999,6 +1175,41 @@ mod tests {
                 .map(|step| step.command.clone())
                 .collect::<Vec<_>>()
         );
+        assert_eq!(report.corpus_deltas.len(), 1);
+        let corpus_entry = &report.corpus_deltas[0];
+        assert_eq!(corpus_entry.fixture_id.as_str(), CHAOS_SURFACE_BASIC_ID);
+        assert_eq!(
+            corpus_entry.chaos_surface_id.as_str(),
+            CHAOS_SURFACE_BASIC_ID
+        );
+        assert_eq!(
+            corpus_entry.chaos_stream_generator_id.as_str(),
+            CHAOS_STREAM_GENERATOR_ID
+        );
+        assert_eq!(corpus_entry.seed, CHAOS_ROOT_SEED);
+        assert_eq!(corpus_entry.rng_algorithm.as_str(), CHAOS_RNG_ALGORITHM);
+        assert_eq!(corpus_entry.rng_version.as_str(), CHAOS_RNG_VERSION);
+        assert_eq!(corpus_entry.primitive_stream_range.start, 0);
+        assert_eq!(
+            corpus_entry.primitive_stream_range.end,
+            report.primitive_trace.len()
+        );
+        assert!(corpus_entry.shrunk_trace.is_none());
+        assert!(corpus_entry.shrunk_primitive_trace.is_empty());
+        assert_eq!(corpus_entry.hard_failure_class, None);
+        assert!(
+            corpus_entry
+                .coverage_keys_gained
+                .contains(&"chaos.primitive_family.pointer_move".to_string())
+        );
+        assert!(
+            corpus_entry
+                .coverage_keys_gained
+                .contains(&"chaos.pointer_pressure.random_walk".to_string())
+        );
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_NONFINITE_SINK_ID}"
+        )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
         assert_eq!(
@@ -1140,6 +1351,60 @@ mod tests {
             serde_json::from_str(&json).expect("shrink report must deserialize");
         assert_eq!(decoded.shrunk_primitive_count, 1);
         assert_eq!(decoded.hard_failure_class, report.hard_failure_class);
+    }
+
+    #[test]
+    fn chaos_failure_corpus_entry_records_shrunk_primitive_trace_when_present() {
+        let (packet, _failing_index, _expected_stream_len) = non_finite_chaos_failure_packet();
+        let shrink_report =
+            shrink_chaos_failure_packet(&packet).expect("chaos shrink must succeed");
+
+        let corpus_entry =
+            chaos_failure_corpus_entry(&packet, &shrink_report).expect("corpus entry required");
+
+        assert_eq!(corpus_entry.fixture_id, packet.fixture_id);
+        assert_eq!(
+            corpus_entry.chaos_surface_id.as_str(),
+            CHAOS_SURFACE_BASIC_ID
+        );
+        assert_eq!(
+            corpus_entry.chaos_stream_generator_id.as_str(),
+            CHAOS_STREAM_GENERATOR_ID
+        );
+        assert_eq!(corpus_entry.seed, CHAOS_ROOT_SEED);
+        assert_eq!(
+            corpus_entry.hard_failure_class,
+            Some(InteractionChaosHardFailureClass::NonFiniteFinalSink)
+        );
+        assert_eq!(corpus_entry.shrunk_primitive_trace.len(), 1);
+        assert_eq!(
+            corpus_entry.shrunk_primitive_trace[0].primitive_step_index,
+            shrink_report.shrunk_trace.primitive_trace[0].primitive_step_index
+        );
+        assert!(matches!(
+            corpus_entry.shrunk_primitive_trace[0].command,
+            ReplayInteractionCommand::PointerMove { x, y } if x.is_nan() && y == 1.0
+        ));
+        assert!(corpus_entry.shrunk_trace.is_some());
+        assert!(
+            corpus_entry
+                .coverage_keys_gained
+                .contains(&"chaos.failure_detector.non_finite_sink".to_string())
+        );
+        assert!(
+            corpus_entry
+                .coverage_keys_gained
+                .contains(&"chaos.hard_failure_class.non_finite_final_sink".to_string())
+        );
+
+        let json = serde_json::to_string(&corpus_entry).expect("chaos corpus entry must serialize");
+        let decoded: InteractionChaosCorpusEntry =
+            serde_json::from_str(&json).expect("chaos corpus entry must deserialize");
+        assert_eq!(decoded.shrunk_primitive_trace.len(), 1);
+        assert_eq!(
+            decoded.hard_failure_class,
+            Some(InteractionChaosHardFailureClass::NonFiniteFinalSink)
+        );
     }
 
     #[test]
