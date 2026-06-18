@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.96.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 shrunk trace replay** (`src/core/interaction_fuzz.rs`) — added a dedicated shrunk-trace replay artifact constructor and replay API that replays through primitive injection while preserving shrink seed metadata. Gates: `check_health` 0 errors; `interaction_fuzz` 51/51.
+
 ## [0.95.0-alpha] — 2026-06-18
 
 ### Added

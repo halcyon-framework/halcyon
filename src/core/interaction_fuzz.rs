@@ -1021,11 +1021,41 @@ impl InteractionReplayArtifact {
         }
     }
 
+    pub fn from_shrunk_driver(
+        fixture_id: impl Into<String>,
+        root_seed: u64,
+        shrink_seed: u64,
+        driver: &InteractionDriver,
+    ) -> Self {
+        Self::from_driver(
+            ReplayMode::ShrunkTrace,
+            fixture_id,
+            root_seed,
+            Some(shrink_seed),
+            driver,
+        )
+    }
+
     pub fn primitive_commands(&self) -> Vec<InteractionCommand> {
         self.primitive_trace
             .iter()
             .map(|step| InteractionCommand::from(&step.command))
             .collect()
+    }
+
+    pub fn replay_into(
+        &self,
+        driver: &mut InteractionDriver,
+    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+        driver.try_execute_all(self.primitive_commands())
+    }
+
+    pub fn replay_shrunk_trace_into(
+        &self,
+        driver: &mut InteractionDriver,
+    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+        debug_assert_eq!(self.replay_mode, ReplayMode::ShrunkTrace);
+        self.replay_into(driver)
     }
 
     pub fn is_supported_schema(&self) -> bool {
@@ -3149,6 +3179,41 @@ mod tests {
         assert_eq!(metrics.endpoint_teleportation_intent_count, 1);
         assert_eq!(metrics.sampled_path_intent_count, 0);
         assert!(metrics.intent_steps[0].endpoint_teleportation);
+    }
+
+    #[test]
+    fn shrunk_trace_replay_artifact_round_trips_and_replays() {
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
+            0.0,
+            0.0,
+            12.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 4 },
+        ));
+
+        let artifact = InteractionReplayArtifact::from_shrunk_driver("lv1", 42, 7, &driver);
+        assert_eq!(artifact.replay_mode, ReplayMode::ShrunkTrace);
+        assert_eq!(artifact.shrink_seed, Some(7));
+        assert!(artifact.is_supported_schema());
+
+        let json =
+            serde_json::to_string(&artifact).expect("shrunk trace artifact should serialize");
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&json).expect("shrunk trace artifact should deserialize");
+
+        let mut replay_driver = InteractionDriver::new();
+        let events = decoded
+            .replay_shrunk_trace_into(&mut replay_driver)
+            .expect("shrunk trace should replay through primitive injection");
+
+        assert!(!events.is_empty());
+        assert_eq!(
+            replay_driver.primitive_trace().len(),
+            decoded.primitive_trace.len()
+        );
+        let pointer = replay_driver.pointer_position();
+        assert_eq!((pointer.x, pointer.y), (12.0, 0.0));
     }
 
     #[test]
