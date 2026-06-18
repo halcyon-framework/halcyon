@@ -51,6 +51,8 @@ const CHAOS_RNG_ALGORITHM: &str = "halcyon-chaos-lcg";
 const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
 const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &[];
+const CHAOS_CORPUS_POLICY_MEMORY_ONLY_SMOKE: &str = "memory-only-smoke";
+const CHAOS_CORPUS_POLICY_PRESSURE_FRONTIER: &str = "memory-only-pressure-frontier";
 
 #[derive(Debug, Clone)]
 struct GeneratedChaosCommand {
@@ -353,6 +355,11 @@ fn run_chaos_smoke_profile_with_commands(
         let new_pressure_key_count =
             record_chaos_command_pressure_keys(&mut seen_pressure_keys, generated);
         if chaos_pressure_frontier_saturated(&seen_pressure_keys) {
+            if chaos_corpus_policy_saturates_on_pressure_frontier(&surface) {
+                halt_reason = InteractionChaosHaltReason::CorpusSaturation;
+                break;
+            }
+
             if new_pressure_key_count == 0 {
                 no_new_coverage_count += 1;
             } else {
@@ -2316,6 +2323,10 @@ fn chaos_pressure_frontier_saturated(seen_pressure_keys: &BTreeSet<String>) -> b
         .all(|key| seen_pressure_keys.contains(key))
 }
 
+fn chaos_corpus_policy_saturates_on_pressure_frontier(surface: &InteractionChaosSurface) -> bool {
+    surface.corpus_policy == CHAOS_CORPUS_POLICY_PRESSURE_FRONTIER
+}
+
 fn required_chaos_pressure_keys() -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for family in all_required_primitive_families() {
@@ -2488,7 +2499,7 @@ pub(crate) fn ci_chaos_surface() -> InteractionChaosSurface {
         transaction_budget: CHAOS_TRANSACTION_BUDGET,
         coverage_window: CHAOS_COVERAGE_WINDOW,
         timeout_policy: chaos_timeout_policy(CHAOS_ROOT_SEED),
-        corpus_policy: "memory-only-smoke".to_string(),
+        corpus_policy: CHAOS_CORPUS_POLICY_MEMORY_ONLY_SMOKE.to_string(),
         visual_diagnostics_policy: chaos_visual_diagnostics_policy(),
         constitution_boundary_profile: chaos_constitution_boundary_profile(),
     }
@@ -3095,6 +3106,34 @@ mod tests {
             report.pointer_pressure_patterns,
             all_required_pointer_patterns()
         );
+    }
+
+    #[test]
+    fn chaos_corpus_saturation_policy_halts_on_pressure_frontier() {
+        let mut surface = ci_chaos_surface();
+        surface.corpus_policy = CHAOS_CORPUS_POLICY_PRESSURE_FRONTIER.to_string();
+        let profile = ci_chaos_profile(&surface);
+
+        let report = expect_chaos_report(
+            run_chaos_smoke_profile(profile, surface).expect("chaos smoke must run"),
+        );
+
+        assert_eq!(
+            report.halt_reason,
+            InteractionChaosHaltReason::CorpusSaturation
+        );
+        assert!(report.executed_command_budget < CHAOS_COMMAND_BUDGET);
+        assert_eq!(report.executed_command_budget, report.primitive_trace.len());
+        assert_eq!(
+            report.primitive_family_set,
+            all_required_primitive_families()
+        );
+        assert_eq!(
+            report.pointer_pressure_patterns,
+            all_required_pointer_patterns()
+        );
+        assert!(!report.confidence_packet_emitted);
+        assert_eq!(report.no_failure_claim, INTERACTION_CHAOS_NO_FAILURE_CLAIM);
     }
 
     #[test]

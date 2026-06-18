@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.121.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos corpus saturation halt** (`src/tests/interaction_fuzz/chaos.rs`) — added an explicit memory-only pressure-frontier corpus policy that halts chaos mode with `CorpusSaturation` after required primitive-family and pointer-pressure coverage enters the run corpus. Gates: `check_health` 0 errors; `interaction_fuzz::chaos` 27/27; `interaction_fuzz` 100/100.
+
 ## [0.120.0-alpha] — 2026-06-18
 
 ### Added
