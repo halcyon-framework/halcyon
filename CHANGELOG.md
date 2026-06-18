@@ -4,7 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.100.0-alpha] — 2026-06-18
+
 ### Added
+- **SPEC-HAL-346 interaction fuzz profile schema** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/smoke.rs`) — added profile modes, deterministic SHA-256 profile hashes, explicit timeout policies, visual diagnostic status, Constitution boundary profile/check status, and profile-backed confidence/failure packet fields. Gates: `check_health` 0 errors; `interaction_fuzz` 60/60.
 - **SPEC-HAL-346 blind-spot closure contract** (`docs/specs/SPEC-HAL-346-Oracle-Driven-Interaction-Fuzzing-and-Confidence-Smoke-Testing.md`) — specified interaction fuzz profiles, chaos pressure coverage, chaos surface schema, visual diagnostic artifact rules, timeout/no-progress detector mechanics, negative validation proof gates, and Constitution boundary audit requirements.
 - **SPEC-HAL-346 chaos/bombardment fuzzing contract** (`docs/specs/SPEC-HAL-346-Oracle-Driven-Interaction-Fuzzing-and-Confidence-Smoke-Testing.md`) — specified chaos surfaces, seeded primitive command streams, sampled pointer pressure, hard-failure oracles, replayable chaos failure packets, chaos shrink/corpus behavior, CI chaos smoke reporting, and the rule that chaos passes cannot emit full confidence claims.
 

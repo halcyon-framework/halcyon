@@ -1,10 +1,12 @@
 //! SPEC-HAL-346 in-process interaction command driver.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::core::event::{
     FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
@@ -1157,6 +1159,250 @@ pub enum InteractionSettleBoundary {
     Explicit,
 }
 
+pub type InteractionFuzzProfileHash = String;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionFuzzMode {
+    ContractSmoke,
+    ContractDeep,
+    Continuous,
+    ChaosSmoke,
+    ChaosDeep,
+    Replay,
+    Shrink,
+    NegativeValidation,
+    ProfileDiff,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionFuzzProfile {
+    pub schema_version: u32,
+    pub profile_id: String,
+    pub mode: InteractionFuzzMode,
+    pub artifact_dir: String,
+    pub injection_path: InteractionInjectionPath,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub fixture_ids: Vec<String>,
+    pub chaos_surface_ids: Vec<String>,
+    pub generator_ids: Vec<String>,
+    pub chaos_stream_generator_ids: Vec<String>,
+    pub oracle_ids: Vec<String>,
+    pub hard_failure_oracle_ids: Vec<String>,
+    pub root_seed: u64,
+    pub seed_set: Vec<u64>,
+    pub rng_algorithm: String,
+    pub rng_version: String,
+    pub command_budget: usize,
+    pub transaction_budget: usize,
+    pub coverage_window: usize,
+    pub timeout_policy: InteractionTimeoutPolicy,
+    pub visual_diagnostics_policy: InteractionVisualDiagnosticsPolicy,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub disabled_domains: Vec<String>,
+    pub expected_unsupported_domains: Vec<String>,
+}
+
+impl InteractionFuzzProfile {
+    pub fn profile_hash(&self) -> InteractionFuzzProfileHash {
+        let encoded = serde_json::to_vec(self).expect("interaction fuzz profile must serialize");
+        let digest = Sha256::digest(encoded);
+        let mut out = String::with_capacity("sha256:".len() + 64);
+        out.push_str("sha256:");
+        for byte in digest {
+            write!(&mut out, "{byte:02x}").expect("writing hash to string must succeed");
+        }
+        out
+    }
+
+    pub fn is_complete(&self) -> bool {
+        !self.profile_id.trim().is_empty()
+            && !self.artifact_dir.trim().is_empty()
+            && !self.rng_algorithm.trim().is_empty()
+            && !self.rng_version.trim().is_empty()
+            && !self.seed_set.is_empty()
+            && self.command_budget > 0
+            && self.transaction_budget > 0
+            && self.coverage_window > 0
+            && self.timeout_policy.is_complete()
+            && self.visual_diagnostics_policy.is_complete()
+            && self.constitution_boundary_profile.is_complete()
+            && match self.mode {
+                InteractionFuzzMode::ContractSmoke
+                | InteractionFuzzMode::ContractDeep
+                | InteractionFuzzMode::Continuous => {
+                    !self.fixture_ids.is_empty()
+                        && !self.generator_ids.is_empty()
+                        && !self.oracle_ids.is_empty()
+                }
+                InteractionFuzzMode::ChaosSmoke | InteractionFuzzMode::ChaosDeep => {
+                    !self.chaos_surface_ids.is_empty()
+                        && !self.chaos_stream_generator_ids.is_empty()
+                        && !self.hard_failure_oracle_ids.is_empty()
+                }
+                InteractionFuzzMode::Replay
+                | InteractionFuzzMode::Shrink
+                | InteractionFuzzMode::NegativeValidation
+                | InteractionFuzzMode::ProfileDiff => true,
+            }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionTimeoutPolicy {
+    pub per_transaction_timeout_ms: u64,
+    pub run_timeout_ms: u64,
+    pub settle_iteration_budget: u32,
+    pub frame_progress_budget: u32,
+    pub no_progress_frame_budget: u32,
+    pub no_progress_settle_budget: u32,
+    pub monotonic_clock_seed: u64,
+}
+
+impl InteractionTimeoutPolicy {
+    pub fn is_complete(&self) -> bool {
+        self.per_transaction_timeout_ms > 0
+            && self.run_timeout_ms > 0
+            && self.settle_iteration_budget > 0
+            && self.frame_progress_budget > 0
+            && self.no_progress_frame_budget > 0
+            && self.no_progress_settle_budget > 0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionProgressMarker {
+    pub command_index: usize,
+    pub frame_index: u64,
+    pub layout_epoch: u64,
+    pub scene_epoch: u64,
+    pub dirty_state_hash: String,
+    pub deferred_mutation_count: usize,
+    pub capture_owner_class: String,
+    pub focus_owner_class: String,
+    pub routed_target_class: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionVisualDiagnosticsPolicy {
+    pub capture_enabled: bool,
+    pub headless: bool,
+    pub rendering_available: bool,
+}
+
+impl InteractionVisualDiagnosticsPolicy {
+    pub fn is_complete(&self) -> bool {
+        (self.capture_enabled && !self.headless && self.rendering_available)
+            || self.headless
+            || !self.rendering_available
+    }
+
+    pub fn status(&self) -> InteractionVisualDiagnosticsStatus {
+        if self.capture_enabled && !self.headless && self.rendering_available {
+            InteractionVisualDiagnosticsStatus {
+                unavailable: false,
+                reason: None,
+                profile_policy: "capture_enabled".to_string(),
+            }
+        } else if self.headless {
+            InteractionVisualDiagnosticsStatus {
+                unavailable: true,
+                reason: Some("headless".to_string()),
+                profile_policy: "headless".to_string(),
+            }
+        } else if !self.rendering_available {
+            InteractionVisualDiagnosticsStatus {
+                unavailable: true,
+                reason: Some("rendering_unavailable".to_string()),
+                profile_policy: "rendering_unavailable".to_string(),
+            }
+        } else {
+            InteractionVisualDiagnosticsStatus {
+                unavailable: true,
+                reason: Some("visual_capture_disabled_without_declared_exception".to_string()),
+                profile_policy: "invalid_capture_disabled".to_string(),
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionVisualDiagnosticsStatus {
+    pub unavailable: bool,
+    pub reason: Option<String>,
+    pub profile_policy: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionVisualTraceArtifact {
+    pub artifact_kind: String,
+    pub path: String,
+    pub detector_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionConstitutionBoundaryProfile {
+    pub input_fusion_owner: String,
+    pub event_routing_owner: String,
+    pub capture_owner: String,
+    pub focus_owner: String,
+    pub layout_owner: String,
+    pub scene_build_owner: String,
+    pub rendering_owner: String,
+    pub scroll_owner: String,
+    pub identity_owner: String,
+    pub probe_owner: String,
+    pub oracle_owner: String,
+    pub shrinking_owner: String,
+    pub replay_owner: String,
+    pub reporting_owner: String,
+    pub visual_diagnostics_owner: String,
+}
+
+impl InteractionConstitutionBoundaryProfile {
+    pub fn is_complete(&self) -> bool {
+        !self.input_fusion_owner.trim().is_empty()
+            && !self.event_routing_owner.trim().is_empty()
+            && !self.capture_owner.trim().is_empty()
+            && !self.focus_owner.trim().is_empty()
+            && !self.layout_owner.trim().is_empty()
+            && !self.scene_build_owner.trim().is_empty()
+            && !self.rendering_owner.trim().is_empty()
+            && !self.scroll_owner.trim().is_empty()
+            && !self.identity_owner.trim().is_empty()
+            && !self.probe_owner.trim().is_empty()
+            && !self.oracle_owner.trim().is_empty()
+            && !self.shrinking_owner.trim().is_empty()
+            && !self.replay_owner.trim().is_empty()
+            && !self.reporting_owner.trim().is_empty()
+            && !self.visual_diagnostics_owner.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionConstitutionBoundaryCheckStatus {
+    pub passed: bool,
+    pub failed_checks: Vec<String>,
+}
+
+impl InteractionConstitutionBoundaryCheckStatus {
+    pub fn from_oracle_evaluations<'a, I>(evaluations: I) -> Self
+    where
+        I: IntoIterator<Item = &'a InteractionOracleEvaluation>,
+    {
+        let failed_checks: Vec<String> = evaluations
+            .into_iter()
+            .filter(|evaluation| !evaluation.passed())
+            .map(|evaluation| evaluation.oracle_id.clone())
+            .collect();
+
+        Self {
+            passed: failed_checks.is_empty(),
+            failed_checks,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InteractionFailureSeverity {
@@ -1691,6 +1937,8 @@ pub struct InteractionStateSnapshot {
 pub struct InteractionFailurePacket {
     pub schema_version: u32,
     pub failure_id: String,
+    pub run_profile_id: String,
+    pub run_profile_hash: InteractionFuzzProfileHash,
     pub invariant_id: String,
     pub invariant_name: String,
     pub severity: InteractionFailureSeverity,
@@ -1720,6 +1968,11 @@ pub struct InteractionFailurePacket {
     pub layer_classification: InteractionFailureLayer,
     pub ownership_chain: Vec<String>,
     pub coverage_key: Option<CoverageKey>,
+    pub timeout_policy: InteractionTimeoutPolicy,
+    pub progress_marker_history: Vec<InteractionProgressMarker>,
+    pub visual_trace_artifacts: Vec<InteractionVisualTraceArtifact>,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub related_specs: Vec<String>,
     pub promotion_target: Option<String>,
 }
@@ -1994,6 +2247,8 @@ pub struct InteractionSaturationSummary {
 pub struct InteractionConfidencePacket {
     pub schema_version: u32,
     pub run_id: String,
+    pub run_profile_id: String,
+    pub run_profile_hash: InteractionFuzzProfileHash,
     pub halcyon_version: String,
     pub git_revision: String,
     pub fixture_set: Vec<String>,
@@ -2010,6 +2265,10 @@ pub struct InteractionConfidencePacket {
     pub skipped_oracles: Vec<String>,
     pub disabled_generators: Vec<String>,
     pub out_of_scope_domains: Vec<String>,
+    pub timeout_policy: InteractionTimeoutPolicy,
+    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub positive_claim: String,
 }
 
@@ -2018,6 +2277,8 @@ impl InteractionConfidencePacket {
         Self {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
             run_id: input.run_id,
+            run_profile_id: input.run_profile_id,
+            run_profile_hash: input.run_profile_hash,
             halcyon_version: input.halcyon_version,
             git_revision: input.git_revision,
             fixture_set: input.fixture_set,
@@ -2034,6 +2295,10 @@ impl InteractionConfidencePacket {
             skipped_oracles: input.skipped_oracles,
             disabled_generators: input.disabled_generators,
             out_of_scope_domains: input.out_of_scope_domains,
+            timeout_policy: input.timeout_policy,
+            visual_diagnostics_status: input.visual_diagnostics_status,
+            constitution_boundary_profile: input.constitution_boundary_profile,
+            constitution_boundary_check_status: input.constitution_boundary_check_status,
             positive_claim: INTERACTION_CONFIDENCE_POSITIVE_CLAIM.to_string(),
         }
     }
@@ -2042,6 +2307,8 @@ impl InteractionConfidencePacket {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionConfidencePacketInput {
     pub run_id: String,
+    pub run_profile_id: String,
+    pub run_profile_hash: InteractionFuzzProfileHash,
     pub halcyon_version: String,
     pub git_revision: String,
     pub fixture_set: Vec<String>,
@@ -2058,6 +2325,10 @@ pub struct InteractionConfidencePacketInput {
     pub skipped_oracles: Vec<String>,
     pub disabled_generators: Vec<String>,
     pub out_of_scope_domains: Vec<String>,
+    pub timeout_policy: InteractionTimeoutPolicy,
+    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -2874,6 +3145,106 @@ impl Default for InteractionDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_timeout_policy() -> InteractionTimeoutPolicy {
+        InteractionTimeoutPolicy {
+            per_transaction_timeout_ms: 250,
+            run_timeout_ms: 10_000,
+            settle_iteration_budget: 8,
+            frame_progress_budget: 8,
+            no_progress_frame_budget: 4,
+            no_progress_settle_budget: 4,
+            monotonic_clock_seed: 42,
+        }
+    }
+
+    fn test_visual_diagnostics_policy() -> InteractionVisualDiagnosticsPolicy {
+        InteractionVisualDiagnosticsPolicy {
+            capture_enabled: false,
+            headless: true,
+            rendering_available: false,
+        }
+    }
+
+    fn test_constitution_boundary_profile() -> InteractionConstitutionBoundaryProfile {
+        InteractionConstitutionBoundaryProfile {
+            input_fusion_owner: "InputFusion".to_string(),
+            event_routing_owner: "EventRouter".to_string(),
+            capture_owner: "PointerCapture".to_string(),
+            focus_owner: "FocusManager".to_string(),
+            layout_owner: "Layout".to_string(),
+            scene_build_owner: "SceneGraph".to_string(),
+            rendering_owner: "Renderer".to_string(),
+            scroll_owner: "Scroll".to_string(),
+            identity_owner: "WidgetIdentity".to_string(),
+            probe_owner: "interaction_probe".to_string(),
+            oracle_owner: "interaction_oracle".to_string(),
+            shrinking_owner: "interaction_shrinker".to_string(),
+            replay_owner: "interaction_replay".to_string(),
+            reporting_owner: "interaction_reporter".to_string(),
+            visual_diagnostics_owner: "interaction_visual_diagnostics".to_string(),
+        }
+    }
+
+    fn test_constitution_boundary_check_status() -> InteractionConstitutionBoundaryCheckStatus {
+        InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        }
+    }
+
+    fn test_profile() -> InteractionFuzzProfile {
+        InteractionFuzzProfile {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            profile_id: "test-profile".to_string(),
+            mode: InteractionFuzzMode::ContractSmoke,
+            artifact_dir: "target/interaction-fuzz/test-profile".to_string(),
+            injection_path: InteractionInjectionPath::IntentExpansion,
+            settle_boundary: InteractionSettleBoundary::Frame,
+            fixture_ids: vec!["lv1".to_string()],
+            chaos_surface_ids: Vec::new(),
+            generator_ids: vec!["pth1".to_string()],
+            chaos_stream_generator_ids: Vec::new(),
+            oracle_ids: vec!["oracle-346-u11".to_string()],
+            hard_failure_oracle_ids: vec!["oracle-346-u11".to_string()],
+            root_seed: 42,
+            seed_set: vec![42],
+            rng_algorithm: "halcyon-fixed-seed".to_string(),
+            rng_version: "1".to_string(),
+            command_budget: 64,
+            transaction_budget: 8,
+            coverage_window: 2,
+            timeout_policy: test_timeout_policy(),
+            visual_diagnostics_policy: test_visual_diagnostics_policy(),
+            constitution_boundary_profile: test_constitution_boundary_profile(),
+            disabled_domains: Vec::new(),
+            expected_unsupported_domains: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn interaction_fuzz_profile_hash_is_deterministic_and_content_sensitive() {
+        let profile = test_profile();
+        let same_profile = test_profile();
+        let hash = profile.profile_hash();
+
+        assert!(profile.is_complete());
+        assert_eq!(hash, same_profile.profile_hash());
+        assert_eq!(hash.len(), "sha256:".len() + 64);
+
+        let mut changed_profile = test_profile();
+        changed_profile.transaction_budget += 1;
+        assert_ne!(hash, changed_profile.profile_hash());
+    }
+
+    #[test]
+    fn interaction_fuzz_profile_rejects_implicit_timeout_defaults() {
+        let mut profile = test_profile();
+
+        profile.timeout_policy.no_progress_frame_budget = 0;
+
+        assert!(!profile.is_complete());
+    }
 
     #[test]
     fn pointer_move_is_coalesced_until_frame() {
@@ -3925,8 +4296,11 @@ mod tests {
             vec!["body_cell".to_string()]
         );
 
+        let profile = test_profile();
         let packet = InteractionConfidencePacket::from_input(InteractionConfidencePacketInput {
             run_id: "run-1".to_string(),
+            run_profile_id: profile.profile_id.clone(),
+            run_profile_hash: profile.profile_hash(),
             halcyon_version: "0.82.0-alpha".to_string(),
             git_revision: "test-revision".to_string(),
             fixture_set: vec!["lv1".to_string()],
@@ -3947,6 +4321,10 @@ mod tests {
             skipped_oracles: Vec::new(),
             disabled_generators: Vec::new(),
             out_of_scope_domains: Vec::new(),
+            timeout_policy: profile.timeout_policy.clone(),
+            visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: test_constitution_boundary_check_status(),
         });
 
         let json = serde_json::to_string(&packet).expect("confidence packet should serialize");
@@ -3954,6 +4332,15 @@ mod tests {
             serde_json::from_str(&json).expect("confidence packet should deserialize");
 
         assert_eq!(decoded.failure_count, 0);
+        assert_eq!(decoded.run_profile_id, "test-profile");
+        assert!(decoded.run_profile_hash.starts_with("sha256:"));
+        assert_eq!(decoded.timeout_policy, test_timeout_policy());
+        assert!(decoded.visual_diagnostics_status.unavailable);
+        assert_eq!(
+            decoded.constitution_boundary_profile.input_fusion_owner,
+            "InputFusion"
+        );
+        assert!(decoded.constitution_boundary_check_status.passed);
         assert_eq!(
             decoded.positive_claim,
             INTERACTION_CONFIDENCE_POSITIVE_CLAIM
@@ -3990,10 +4377,13 @@ mod tests {
         pre_fields.insert("width".to_string(), "100".to_string());
         let mut post_fields = BTreeMap::new();
         post_fields.insert("width".to_string(), "110".to_string());
+        let profile = test_profile();
 
         let packet = InteractionFailurePacket {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
             failure_id: "failure-1".to_string(),
+            run_profile_id: profile.profile_id.clone(),
+            run_profile_hash: profile.profile_hash(),
             invariant_id: "ORACLE-346-R4".to_string(),
             invariant_name: "No Opposite-Direction First Drag".to_string(),
             severity: InteractionFailureSeverity::P1,
@@ -4053,6 +4443,25 @@ mod tests {
                 "oracle".to_string(),
             ],
             coverage_key: Some(CoverageKey::ThresholdCrossing),
+            timeout_policy: profile.timeout_policy.clone(),
+            progress_marker_history: vec![InteractionProgressMarker {
+                command_index: 4,
+                frame_index: 2,
+                layout_epoch: 1,
+                scene_epoch: 1,
+                dirty_state_hash: "clean".to_string(),
+                deferred_mutation_count: 0,
+                capture_owner_class: "separator".to_string(),
+                focus_owner_class: "list_view".to_string(),
+                routed_target_class: "header_separator".to_string(),
+            }],
+            visual_trace_artifacts: vec![InteractionVisualTraceArtifact {
+                artifact_kind: "pointer_path_svg".to_string(),
+                path: "diagnostics/pointer-path.svg".to_string(),
+                detector_id: "ORACLE-346-R4".to_string(),
+            }],
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: test_constitution_boundary_check_status(),
             related_specs: vec!["SPEC-HAL-346".to_string()],
             promotion_target: Some("src/tests/interaction_fuzz".to_string()),
         };
@@ -4066,6 +4475,11 @@ mod tests {
         assert_eq!(decoded.failing_intent_index, Some(0));
         assert_eq!(decoded.failing_primitive_step_index, Some(4));
         assert_eq!(decoded.coverage_key, Some(CoverageKey::ThresholdCrossing));
+        assert_eq!(decoded.run_profile_id, "test-profile");
+        assert!(decoded.run_profile_hash.starts_with("sha256:"));
+        assert_eq!(decoded.progress_marker_history.len(), 1);
+        assert_eq!(decoded.visual_trace_artifacts.len(), 1);
+        assert!(decoded.constitution_boundary_check_status.passed);
         assert_eq!(
             decoded.shrunk_trace.primitive_commands().len(),
             decoded.primitive_trace.len()

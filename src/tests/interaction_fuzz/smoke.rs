@@ -15,12 +15,15 @@ use super::registry::{
     LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID, find_interaction_fixture,
 };
 use crate::core::interaction_fuzz::{
-    CoverageKey, EndpointTeleportationMode, InteractionConfidencePacket,
-    InteractionConfidencePacketInput, InteractionCoverageSummary, InteractionDriver,
-    InteractionDriverError, InteractionElapsedTime, InteractionInjectionPath,
+    CoverageKey, EndpointTeleportationMode, INTERACTION_REPLAY_SCHEMA_VERSION,
+    InteractionConfidencePacket, InteractionConfidencePacketInput,
+    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
+    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionElapsedTime,
+    InteractionFuzzMode, InteractionFuzzProfile, InteractionInjectionPath,
     InteractionOracleEvaluation, InteractionOracleStatus, InteractionSaturationSummary,
-    InteractionSettleBoundary, KeyboardNavigationPolicy, PointerCaptureTransitionClass,
-    PointerMoveExposureClass, PointerPathPolicyClass, PointerPathSampleCountClass,
+    InteractionSettleBoundary, InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy,
+    KeyboardNavigationPolicy, PointerCaptureTransitionClass, PointerMoveExposureClass,
+    PointerPathPolicyClass, PointerPathSampleCountClass,
 };
 
 pub const CI_SMOKE_PROFILE_ID: &str = "interaction-fuzz-ci-smoke";
@@ -31,6 +34,10 @@ const CI_SMOKE_FIXTURE_IDS: &[&str] = &[
 const CI_SMOKE_ROOT_SEEDS: &[u64] = &[0x3460_C100, 0x3460_C101];
 const CI_SMOKE_SATURATION_WINDOW: usize = 2;
 const CI_SMOKE_TRANSACTION_BUDGET: usize = 16;
+const CI_SMOKE_COMMAND_BUDGET: usize = 256;
+const CI_SMOKE_ARTIFACT_DIR: &str = "target/interaction-fuzz/ci-smoke";
+const CI_SMOKE_RNG_ALGORITHM: &str = "halcyon-fixed-seed";
+const CI_SMOKE_RNG_VERSION: &str = "1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InteractionSmokeProfile {
@@ -179,23 +186,37 @@ pub fn run_smoke_profile(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let profile_generator_set: Vec<String> = declared_generator_ids
+        .iter()
+        .map(|generator_id| (*generator_id).to_string())
+        .collect();
+    let fuzz_profile =
+        ci_smoke_interaction_fuzz_profile(profile, profile_generator_set, oracle_set.clone());
+    let run_profile_hash = fuzz_profile.profile_hash();
+    let constitution_boundary_check_status =
+        InteractionConstitutionBoundaryCheckStatus::from_oracle_evaluations(&oracle_evaluations);
+    let fixture_set: Vec<String> = executed_fixture_ids
+        .iter()
+        .map(|fixture_id| (*fixture_id).to_string())
+        .collect();
+    let generator_set: Vec<String> = executed_generator_ids
+        .iter()
+        .map(|generator_id| (*generator_id).to_string())
+        .collect();
+    let seed_set: Vec<u64> = used_seed_set.into_iter().collect();
     let disabled_generators = disabled_generators(&executed_generator_ids);
     let failure_count = failed_oracles.len() + usize::from(!frontier_saturated);
     let confidence_packet =
         InteractionConfidencePacket::from_input(InteractionConfidencePacketInput {
             run_id: profile.profile_id.to_string(),
+            run_profile_id: fuzz_profile.profile_id.clone(),
+            run_profile_hash,
             halcyon_version: env!("CARGO_PKG_VERSION").to_string(),
             git_revision: "test-revision".to_string(),
-            fixture_set: executed_fixture_ids
-                .iter()
-                .map(|fixture_id| (*fixture_id).to_string())
-                .collect(),
-            generator_set: executed_generator_ids
-                .iter()
-                .map(|generator_id| (*generator_id).to_string())
-                .collect(),
+            fixture_set,
+            generator_set,
             oracle_set,
-            seed_set: used_seed_set.into_iter().collect(),
+            seed_set,
             injection_path: InteractionInjectionPath::IntentExpansion,
             settle_boundary: InteractionSettleBoundary::Reconcile,
             transaction_count: driver.intent_trace().len(),
@@ -212,6 +233,10 @@ pub fn run_smoke_profile(
             skipped_oracles: Vec::new(),
             disabled_generators,
             out_of_scope_domains: Vec::new(),
+            timeout_policy: fuzz_profile.timeout_policy.clone(),
+            visual_diagnostics_status: fuzz_profile.visual_diagnostics_policy.status(),
+            constitution_boundary_profile: fuzz_profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status,
         });
 
     Ok(InteractionSmokeReport {
@@ -222,6 +247,89 @@ pub fn run_smoke_profile(
         confidence_packet,
         oracle_evaluations,
     })
+}
+
+fn ci_smoke_interaction_fuzz_profile(
+    profile: InteractionSmokeProfile,
+    generator_ids: Vec<String>,
+    oracle_ids: Vec<String>,
+) -> InteractionFuzzProfile {
+    let root_seed = profile
+        .root_seeds
+        .first()
+        .copied()
+        .expect("smoke profile must declare a root seed");
+
+    InteractionFuzzProfile {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        profile_id: profile.profile_id.to_string(),
+        mode: InteractionFuzzMode::ContractSmoke,
+        artifact_dir: CI_SMOKE_ARTIFACT_DIR.to_string(),
+        injection_path: InteractionInjectionPath::IntentExpansion,
+        settle_boundary: InteractionSettleBoundary::Reconcile,
+        fixture_ids: profile
+            .fixture_ids
+            .iter()
+            .map(|fixture_id| (*fixture_id).to_string())
+            .collect(),
+        chaos_surface_ids: Vec::new(),
+        generator_ids,
+        chaos_stream_generator_ids: Vec::new(),
+        oracle_ids: oracle_ids.clone(),
+        hard_failure_oracle_ids: oracle_ids,
+        root_seed,
+        seed_set: profile.root_seeds.to_vec(),
+        rng_algorithm: CI_SMOKE_RNG_ALGORITHM.to_string(),
+        rng_version: CI_SMOKE_RNG_VERSION.to_string(),
+        command_budget: CI_SMOKE_COMMAND_BUDGET,
+        transaction_budget: profile.transaction_budget,
+        coverage_window: profile.saturation_window,
+        timeout_policy: ci_smoke_timeout_policy(root_seed),
+        visual_diagnostics_policy: ci_smoke_visual_diagnostics_policy(),
+        constitution_boundary_profile: ci_smoke_constitution_boundary_profile(),
+        disabled_domains: Vec::new(),
+        expected_unsupported_domains: Vec::new(),
+    }
+}
+
+fn ci_smoke_timeout_policy(root_seed: u64) -> InteractionTimeoutPolicy {
+    InteractionTimeoutPolicy {
+        per_transaction_timeout_ms: 250,
+        run_timeout_ms: 10_000,
+        settle_iteration_budget: 8,
+        frame_progress_budget: 8,
+        no_progress_frame_budget: 4,
+        no_progress_settle_budget: 4,
+        monotonic_clock_seed: root_seed,
+    }
+}
+
+fn ci_smoke_visual_diagnostics_policy() -> InteractionVisualDiagnosticsPolicy {
+    InteractionVisualDiagnosticsPolicy {
+        capture_enabled: false,
+        headless: true,
+        rendering_available: false,
+    }
+}
+
+fn ci_smoke_constitution_boundary_profile() -> InteractionConstitutionBoundaryProfile {
+    InteractionConstitutionBoundaryProfile {
+        input_fusion_owner: "InputFusion".to_string(),
+        event_routing_owner: "EventRouter".to_string(),
+        capture_owner: "PointerCapture".to_string(),
+        focus_owner: "FocusManager".to_string(),
+        layout_owner: "Layout".to_string(),
+        scene_build_owner: "SceneGraph".to_string(),
+        rendering_owner: "Renderer".to_string(),
+        scroll_owner: "Scroll".to_string(),
+        identity_owner: "WidgetIdentity".to_string(),
+        probe_owner: "interaction_probe".to_string(),
+        oracle_owner: "interaction_oracle".to_string(),
+        shrinking_owner: "interaction_shrinker".to_string(),
+        replay_owner: "interaction_replay".to_string(),
+        reporting_owner: "interaction_reporter".to_string(),
+        visual_diagnostics_owner: "interaction_visual_diagnostics".to_string(),
+    }
 }
 
 fn declared_scenarios(
@@ -333,6 +441,30 @@ mod tests {
     }
 
     #[test]
+    fn ci_smoke_profile_expands_to_complete_core_profile() {
+        let profile = ci_smoke_profile();
+        let scenarios = declared_scenarios(profile).expect("fixtures must exist");
+        let generator_ids: Vec<String> = declared_generator_ids(&scenarios)
+            .iter()
+            .map(|generator_id| (*generator_id).to_string())
+            .collect();
+        let oracle_ids = vec![ORACLE_346_C1_ID.to_string()];
+        let fuzz_profile = ci_smoke_interaction_fuzz_profile(profile, generator_ids, oracle_ids);
+
+        assert!(fuzz_profile.is_complete());
+        assert_eq!(fuzz_profile.profile_id, CI_SMOKE_PROFILE_ID);
+        assert_eq!(fuzz_profile.mode, InteractionFuzzMode::ContractSmoke);
+        assert_eq!(fuzz_profile.artifact_dir, CI_SMOKE_ARTIFACT_DIR);
+        assert_eq!(fuzz_profile.command_budget, CI_SMOKE_COMMAND_BUDGET);
+        assert_eq!(
+            fuzz_profile.timeout_policy,
+            ci_smoke_timeout_policy(0x3460_C100)
+        );
+        assert!(fuzz_profile.visual_diagnostics_policy.status().unavailable);
+        assert_eq!(fuzz_profile.profile_hash().len(), "sha256:".len() + 64);
+    }
+
+    #[test]
     fn ci_smoke_run_emits_bounded_confidence_packet_artifact() {
         let report = run_ci_smoke_profile().expect("ci smoke profile must pass");
         let packet = &report.confidence_packet;
@@ -344,8 +476,26 @@ mod tests {
         assert_eq!(report.final_window_new_keys, 0);
         assert_eq!(packet.failure_count, 0);
         assert_eq!(packet.run_id, CI_SMOKE_PROFILE_ID);
+        assert_eq!(packet.run_profile_id, CI_SMOKE_PROFILE_ID);
+        assert!(packet.run_profile_hash.starts_with("sha256:"));
         assert_eq!(packet.halcyon_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(packet.positive_claim, INTERACTION_CONFIDENCE_POSITIVE_CLAIM);
+        assert_eq!(packet.timeout_policy, ci_smoke_timeout_policy(0x3460_C100));
+        assert!(packet.visual_diagnostics_status.unavailable);
+        assert_eq!(
+            packet.visual_diagnostics_status.reason,
+            Some("headless".to_string())
+        );
+        assert_eq!(packet.visual_diagnostics_status.profile_policy, "headless");
+        assert_eq!(
+            packet.constitution_boundary_profile.input_fusion_owner,
+            "InputFusion"
+        );
+        assert!(packet.constitution_boundary_check_status.passed);
+        assert_eq!(
+            packet.constitution_boundary_check_status.failed_checks,
+            Vec::<String>::new()
+        );
         assert_eq!(
             packet.fixture_set,
             vec![
