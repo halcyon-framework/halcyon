@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.110.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 declared timeout/no-progress detection** (`src/tests/interaction_fuzz/chaos.rs`) — added deterministic chaos timeout and no-progress detection from declared profile timeout policy plus recorded progress marker history, emitting replayable hard-failure packets with timeout budget, active command, observed elapsed values, and progress markers. Gates: check_health 0 errors; interaction_fuzz::chaos 10/10; interaction_fuzz 81/81.
+
 ## [0.109.0-alpha] — 2026-06-18
 
 ### Added

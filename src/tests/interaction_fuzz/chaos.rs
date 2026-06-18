@@ -25,6 +25,7 @@ pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
 pub const CHAOS_SURFACE_BASIC_ID: &str = "CHAOS-346-BASIC-SURFACE";
 pub const CHAOS_STREAM_GENERATOR_ID: &str = "CHAOS-346-PRIMITIVE-ALL";
 pub const ORACLE_346_CHAOS_NONFINITE_SINK_ID: &str = "ORACLE-346-CHAOS-NONFINITE-FINAL-SINK";
+pub const ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID: &str = "ORACLE-346-CHAOS-TIMEOUT-NO-PROGRESS";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -96,6 +97,15 @@ struct DetectedChaosFailure {
     command_index: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TimeoutNoProgressDetection {
+    command_index: usize,
+    elapsed_run_ms: u64,
+    elapsed_transaction_ms: u64,
+    failed_requirement: &'static str,
+    failed_value: String,
+}
+
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
     let surface = ci_chaos_surface();
     let profile = ci_chaos_profile(&surface);
@@ -150,10 +160,30 @@ fn run_chaos_smoke_profile_with_commands(
     let pointer_pressure_patterns = pointer_pressure_patterns(&commands);
 
     let mut driver = InteractionDriver::new();
+    let mut progress_marker_history = Vec::new();
     for (command_index, generated) in commands.iter().enumerate() {
+        progress_marker_history.push(chaos_progress_marker(command_index, &driver));
+        if let Some(detection) = detect_timeout_or_no_progress(
+            &profile.timeout_policy,
+            command_index,
+            &progress_marker_history,
+        ) {
+            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                build_chaos_timeout_no_progress_failure_packet(
+                    &profile,
+                    &surface,
+                    &commands,
+                    &generated_primitive_commands,
+                    &driver,
+                    &progress_marker_history,
+                    detection,
+                ),
+            )));
+        }
+
         if let Err(error) = driver.try_execute(generated.command.clone()) {
             return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
-                build_chaos_failure_packet(
+                build_chaos_non_finite_failure_packet(
                     &profile,
                     &surface,
                     &commands,
@@ -221,7 +251,7 @@ fn run_chaos_smoke_profile_with_commands(
     ))
 }
 
-fn build_chaos_failure_packet(
+fn build_chaos_non_finite_failure_packet(
     profile: &InteractionFuzzProfile,
     surface: &InteractionChaosSurface,
     commands: &[GeneratedChaosCommand],
@@ -334,6 +364,136 @@ fn build_chaos_failure_packet(
             failing_command_index,
             failure_detector: InteractionChaosFailureDetector::NonFiniteSink,
             hard_failure_class: InteractionChaosHardFailureClass::NonFiniteFinalSink,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
+fn build_chaos_timeout_no_progress_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    progress_marker_history: &[InteractionProgressMarker],
+    detection: TimeoutNoProgressDetection,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let mut observed_fields = BTreeMap::new();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "timeout_or_no_progress".to_string(),
+    );
+    observed_fields.insert(
+        "failed_requirement".to_string(),
+        detection.failed_requirement.to_string(),
+    );
+    observed_fields.insert("failed_value".to_string(), detection.failed_value.clone());
+    observed_fields.insert(
+        "elapsed_run_ms".to_string(),
+        detection.elapsed_run_ms.to_string(),
+    );
+    observed_fields.insert(
+        "elapsed_transaction_ms".to_string(),
+        detection.elapsed_transaction_ms.to_string(),
+    );
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        detection.command_index.to_string(),
+    );
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-timeout-no-progress".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!("{}-timeout-{}", profile.profile_id, detection.command_index),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID.to_string(),
+        invariant_name: "Declared Timeout and No-Progress Detection".to_string(),
+        severity: InteractionFailureSeverity::P0,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_timeout_failure_packet_uses_declared_policy_and_progress_markers"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(detection.command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(detection.command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: None,
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "within-declared-timeout-budget".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::Oracle,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "timeout_no_progress_detector".to_string(),
+            ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID.to_string(),
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index: detection.command_index,
+            failure_detector: InteractionChaosFailureDetector::TimeoutOrNoProgress,
+            hard_failure_class: InteractionChaosHardFailureClass::TimeoutHangOrNoProgress,
             timeout_budget: profile.timeout_policy.clone(),
             replay_determinism_status: "not_run".to_string(),
             initial_state_snapshot: surface.initial_state_snapshot.clone(),
@@ -458,6 +618,116 @@ fn detect_chaos_failure(commands: &[ReplayInteractionCommand]) -> Option<Detecte
     }
 
     None
+}
+
+fn detect_timeout_or_no_progress(
+    policy: &InteractionTimeoutPolicy,
+    command_index: usize,
+    progress_marker_history: &[InteractionProgressMarker],
+) -> Option<TimeoutNoProgressDetection> {
+    let elapsed_run_ms = deterministic_elapsed_ms(command_index);
+    let elapsed_transaction_ms = elapsed_run_ms;
+
+    if elapsed_transaction_ms > policy.per_transaction_timeout_ms {
+        return Some(TimeoutNoProgressDetection {
+            command_index,
+            elapsed_run_ms,
+            elapsed_transaction_ms,
+            failed_requirement: "per_transaction_timeout_ms",
+            failed_value: elapsed_transaction_ms.to_string(),
+        });
+    }
+
+    if elapsed_run_ms > policy.run_timeout_ms {
+        return Some(TimeoutNoProgressDetection {
+            command_index,
+            elapsed_run_ms,
+            elapsed_transaction_ms,
+            failed_requirement: "run_timeout_ms",
+            failed_value: elapsed_run_ms.to_string(),
+        });
+    }
+
+    if no_progress_frames_exhausted(policy, progress_marker_history) {
+        return Some(TimeoutNoProgressDetection {
+            command_index,
+            elapsed_run_ms,
+            elapsed_transaction_ms,
+            failed_requirement: "no_progress_frame_budget",
+            failed_value: policy.no_progress_frame_budget.to_string(),
+        });
+    }
+
+    if no_progress_settle_exhausted(policy, progress_marker_history) {
+        return Some(TimeoutNoProgressDetection {
+            command_index,
+            elapsed_run_ms,
+            elapsed_transaction_ms,
+            failed_requirement: "no_progress_settle_budget",
+            failed_value: policy.no_progress_settle_budget.to_string(),
+        });
+    }
+
+    None
+}
+
+fn deterministic_elapsed_ms(command_index: usize) -> u64 {
+    command_index as u64 + 1
+}
+
+fn no_progress_frames_exhausted(
+    policy: &InteractionTimeoutPolicy,
+    progress_marker_history: &[InteractionProgressMarker],
+) -> bool {
+    no_progress_budget_exhausted(
+        progress_marker_history,
+        policy.no_progress_frame_budget as usize,
+    )
+}
+
+fn no_progress_settle_exhausted(
+    policy: &InteractionTimeoutPolicy,
+    progress_marker_history: &[InteractionProgressMarker],
+) -> bool {
+    no_progress_budget_exhausted(
+        progress_marker_history,
+        policy.no_progress_settle_budget as usize,
+    )
+}
+
+fn no_progress_budget_exhausted(
+    progress_marker_history: &[InteractionProgressMarker],
+    budget: usize,
+) -> bool {
+    if budget == 0 || progress_marker_history.len() < budget {
+        return false;
+    }
+
+    let window = &progress_marker_history[progress_marker_history.len() - budget..];
+    window
+        .first()
+        .is_some_and(|first| window.iter().all(|marker| marker == first))
+}
+
+fn chaos_progress_marker(
+    command_index: usize,
+    driver: &InteractionDriver,
+) -> InteractionProgressMarker {
+    InteractionProgressMarker {
+        command_index,
+        frame_index: driver.primitive_trace().len() as u64,
+        layout_epoch: driver.coverage().total_keys() as u64,
+        scene_epoch: driver.fused_events().len() as u64,
+        dirty_state_hash: format!(
+            "coverage:{}:primitive:{}",
+            driver.coverage().total_keys(),
+            driver.primitive_trace().len()
+        ),
+        deferred_mutation_count: 0,
+        capture_owner_class: "raw_input_fusion".to_string(),
+        focus_owner_class: "not_observed".to_string(),
+        routed_target_class: "raw_input_fusion".to_string(),
+    }
 }
 
 fn preserves_chaos_failure(
@@ -1306,6 +1576,71 @@ mod tests {
         let decoded: InteractionFailurePacket =
             serde_json::from_str(&json).expect("chaos failure packet must deserialize");
         assert!(decoded.chaos_failure_fields.is_some());
+    }
+
+    #[test]
+    fn chaos_timeout_failure_packet_uses_declared_policy_and_progress_markers() {
+        let surface = ci_chaos_surface();
+        let mut profile = ci_chaos_profile(&surface);
+        profile.timeout_policy.per_transaction_timeout_ms = 1;
+        profile.timeout_policy.run_timeout_ms = 1;
+        profile.command_budget = 4;
+        let mut surface = surface;
+        surface.command_budget = 4;
+
+        let outcome = run_chaos_smoke_profile(profile.clone(), surface).expect("run must complete");
+
+        let InteractionChaosRunOutcome::FailurePacket(packet) = outcome else {
+            panic!("expected timeout failure packet");
+        };
+        assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID);
+        assert_eq!(packet.timeout_policy, profile.timeout_policy);
+        assert!(!packet.progress_marker_history.is_empty());
+        assert_eq!(packet.failing_primitive_step_index, Some(1));
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("failed_requirement")
+                .map(String::as_str),
+            Some("per_transaction_timeout_ms")
+        );
+        let fields = packet.chaos_failure_fields.expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::TimeoutOrNoProgress
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::TimeoutHangOrNoProgress
+        );
+        assert_eq!(fields.timeout_budget, profile.timeout_policy);
+    }
+
+    #[test]
+    fn chaos_no_progress_detector_uses_unchanged_progress_marker_budget() {
+        let policy = chaos_timeout_policy(CHAOS_ROOT_SEED);
+        let marker = InteractionProgressMarker {
+            command_index: 7,
+            frame_index: 11,
+            layout_epoch: 2,
+            scene_epoch: 3,
+            dirty_state_hash: "unchanged".to_string(),
+            deferred_mutation_count: 0,
+            capture_owner_class: "held".to_string(),
+            focus_owner_class: "focused".to_string(),
+            routed_target_class: "target".to_string(),
+        };
+        let markers = vec![marker; policy.no_progress_frame_budget as usize];
+
+        let detection = detect_timeout_or_no_progress(&policy, 7, &markers)
+            .expect("no-progress must be detected");
+
+        assert_eq!(detection.failed_requirement, "no_progress_frame_budget");
+        assert_eq!(
+            detection.failed_value,
+            policy.no_progress_frame_budget.to_string()
+        );
     }
 
     #[test]
