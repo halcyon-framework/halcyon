@@ -22,6 +22,7 @@ pub const LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH: f32 = 400.0;
 pub const LIST_VIEW_RESIZE_COL_STATUS_WIDTH: f32 = 150.0;
 pub const LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH: f32 = 200.0;
 pub const LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL: f32 = 115.0;
+pub const LIST_VIEW_RESIZE_SEPARATOR_HIT_HALF_WIDTH: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListViewResizeFixtureColumns {
@@ -30,6 +31,32 @@ pub struct ListViewResizeFixtureColumns {
     pub description: ColumnId,
     pub status: ColumnId,
     pub category: ColumnId,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListViewResizeColumnProbe {
+    pub column_id: ColumnId,
+    pub label: &'static str,
+    pub resolved_width: f32,
+    pub preferred_width: f32,
+    pub scroll_domain: ColumnScrollDomain,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListViewResizeSeparatorProbe {
+    pub left_column_id: ColumnId,
+    pub right_column_id: ColumnId,
+    pub content_x: f32,
+    pub viewport_x: f32,
+    pub scroll_adjusted: bool,
+    pub hit_half_width: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListViewResizeProbeSnapshot {
+    pub horizontal_scroll: f32,
+    pub columns: Vec<ListViewResizeColumnProbe>,
+    pub separators: Vec<ListViewResizeSeparatorProbe>,
 }
 
 #[derive(Debug)]
@@ -189,6 +216,78 @@ impl ListViewResizeFixture {
     }
 }
 
+pub fn list_view_resize_probe_snapshot(
+    list_view: &ListView<ListViewResizeFixtureSource>,
+    columns: ListViewResizeFixtureColumns,
+    horizontal_scroll: f32,
+) -> ListViewResizeProbeSnapshot {
+    let columns = list_view_resize_probe_columns(list_view, columns);
+    let mut separators = Vec::new();
+    let mut content_x = 0.0;
+
+    for index in 0..columns.len().saturating_sub(1) {
+        let left = &columns[index];
+        let right = &columns[index + 1];
+        content_x += left.resolved_width;
+        let separator_content_x = content_x - 1.0;
+        let scroll_adjusted = left.scroll_domain == ColumnScrollDomain::Scrollable;
+        let viewport_x = if scroll_adjusted {
+            separator_content_x - horizontal_scroll
+        } else {
+            separator_content_x
+        };
+
+        separators.push(ListViewResizeSeparatorProbe {
+            left_column_id: left.column_id,
+            right_column_id: right.column_id,
+            content_x: separator_content_x,
+            viewport_x,
+            scroll_adjusted,
+            hit_half_width: LIST_VIEW_RESIZE_SEPARATOR_HIT_HALF_WIDTH,
+        });
+    }
+
+    ListViewResizeProbeSnapshot {
+        horizontal_scroll,
+        columns,
+        separators,
+    }
+}
+
+fn list_view_resize_probe_columns(
+    list_view: &ListView<ListViewResizeFixtureSource>,
+    columns: ListViewResizeFixtureColumns,
+) -> Vec<ListViewResizeColumnProbe> {
+    let specs = [
+        (columns.index, "Index", ColumnScrollDomain::PinnedLeft),
+        (columns.name, "Name", ColumnScrollDomain::Scrollable),
+        (
+            columns.description,
+            "Description",
+            ColumnScrollDomain::Scrollable,
+        ),
+        (columns.status, "Status", ColumnScrollDomain::Scrollable),
+        (columns.category, "Category", ColumnScrollDomain::Scrollable),
+    ];
+
+    specs
+        .into_iter()
+        .map(
+            |(column_id, label, scroll_domain)| ListViewResizeColumnProbe {
+                column_id,
+                label,
+                resolved_width: list_view
+                    .test_column_width(column_id)
+                    .expect("laid-out fixture column must expose resolved width"),
+                preferred_width: list_view
+                    .test_column_preferred_width(column_id)
+                    .expect("fixture column must expose preferred width"),
+                scroll_domain,
+            },
+        )
+        .collect()
+}
+
 impl Default for ListViewResizeFixture {
     fn default() -> Self {
         Self::new()
@@ -258,6 +357,80 @@ mod tests {
 
         fixture.horizontal_scroll_link.set(128.0);
         assert_eq!(fixture.horizontal_scroll_link.get(), 128.0);
+    }
+
+    #[test]
+    fn resize_fixture_probe_exposes_widths_and_separator_positions() {
+        let (snapshot, columns) = laid_out_resize_probe_snapshot(0.0);
+
+        assert_eq!(snapshot.horizontal_scroll, 0.0);
+        assert_eq!(snapshot.columns.len(), 5);
+        assert_eq!(snapshot.separators.len(), 4);
+        assert_eq!(
+            snapshot.columns[0].resolved_width,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH
+        );
+        assert_eq!(
+            snapshot.columns[1].resolved_width,
+            LIST_VIEW_RESIZE_COL_NAME_WIDTH
+        );
+        assert_eq!(
+            snapshot.columns[0].preferred_width,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH
+        );
+        assert_eq!(
+            snapshot.columns[1].preferred_width,
+            LIST_VIEW_RESIZE_COL_NAME_WIDTH
+        );
+        assert_eq!(snapshot.separators[0].left_column_id, columns.index);
+        assert_eq!(snapshot.separators[0].right_column_id, columns.name);
+        assert_eq!(
+            snapshot.separators[0].content_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH - 1.0
+        );
+        assert_eq!(
+            snapshot.separators[0].viewport_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH - 1.0
+        );
+        assert!(!snapshot.separators[0].scroll_adjusted);
+        assert_eq!(
+            snapshot.separators[1].content_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH - 1.0
+        );
+        assert_eq!(
+            snapshot.separators[1].viewport_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH - 1.0
+        );
+        assert!(snapshot.separators[1].scroll_adjusted);
+    }
+
+    #[test]
+    fn resize_fixture_probe_adjusts_scrollable_separator_viewport_positions() {
+        let (snapshot, _) =
+            laid_out_resize_probe_snapshot(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
+
+        assert_eq!(
+            snapshot.horizontal_scroll,
+            LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL
+        );
+        assert_eq!(
+            snapshot.separators[0].viewport_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH - 1.0
+        );
+        assert_eq!(
+            snapshot.separators[1].viewport_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH + LIST_VIEW_RESIZE_COL_NAME_WIDTH
+                - LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL
+                - 1.0
+        );
+        assert_eq!(
+            snapshot.separators[2].viewport_x,
+            LIST_VIEW_RESIZE_COL_INDEX_WIDTH
+                + LIST_VIEW_RESIZE_COL_NAME_WIDTH
+                + LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH
+                - LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL
+                - 1.0
+        );
     }
 
     #[test]
@@ -435,6 +608,60 @@ mod tests {
         handled: bool,
         capture_requested: bool,
         release_requested: bool,
+    }
+
+    fn laid_out_resize_probe_snapshot(
+        initial_horizontal_scroll: f32,
+    ) -> (ListViewResizeProbeSnapshot, ListViewResizeFixtureColumns) {
+        let _guard = LayoutAuthorityGuard::enter();
+        let fixture = ListViewResizeFixture::new();
+        let columns = fixture.columns;
+        let hscroll_link = fixture.horizontal_scroll_link.clone();
+        let hscroll_freeze = fixture.horizontal_scroll_freeze.clone();
+        hscroll_link.set(initial_horizontal_scroll);
+        let mut tree = WidgetTree::new();
+        let theme = Theme::default();
+        let mut text_engine = FontManagerTextEngine::new();
+
+        let root = tree.create_root(Box::new(fixture.list_view), None, 0);
+        let scroll_area = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(hscroll_link.clone())
+            .with_horizontal_freeze(hscroll_freeze);
+        let scroll_area_id = tree.add_child(root, Box::new(scroll_area), None, 0);
+        let body_id = tree.add_child(scroll_area_id, Box::new(fixture.body), None, 0);
+        tree.node_mut(scroll_area_id)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body_id);
+        tree.add_child(root, Box::new(fixture.footer), None, 0);
+
+        layout_tree(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(
+                LIST_VIEW_RESIZE_WINDOW_WIDTH,
+                LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+            )),
+            &theme,
+            &mut text_engine,
+            None,
+        );
+
+        let list_view = tree
+            .node(root)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ListView<ListViewResizeFixtureSource>>()
+            .unwrap();
+        (
+            list_view_resize_probe_snapshot(list_view, columns, hscroll_link.get()),
+            columns,
+        )
     }
 
     fn list_view_column_width(tree: &WidgetTree, root: NodeId, column_id: ColumnId) -> f32 {

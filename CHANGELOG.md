@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.94.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 ListView resize probe snapshot** (`src/tests/interaction_fuzz/list_view_resize.rs`) — added an internal laid-out ListView probe snapshot exposing resolved/preferred column widths, separator content positions, scroll-adjusted viewport positions, scroll-domain metadata, and separator hit half-widths. Gates: `check_health` 0 errors; `interaction_fuzz` 42/42.
+
 ## [0.93.0-alpha] — 2026-06-18
 
 ### Added
