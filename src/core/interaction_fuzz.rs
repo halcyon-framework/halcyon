@@ -1624,6 +1624,12 @@ pub enum InteractionFuzzMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionGeneratorVersionRecord {
+    pub generator_id: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionFuzzProfile {
     pub schema_version: u32,
     pub schema: String,
@@ -1636,6 +1642,8 @@ pub struct InteractionFuzzProfile {
     pub chaos_surface_ids: Vec<String>,
     pub generator_ids: Vec<String>,
     pub chaos_stream_generator_ids: Vec<String>,
+    pub generator_versions: Vec<InteractionGeneratorVersionRecord>,
+    pub chaos_stream_generator_versions: Vec<InteractionGeneratorVersionRecord>,
     pub oracle_ids: Vec<String>,
     pub hard_failure_oracle_ids: Vec<String>,
     pub root_seed: u64,
@@ -1684,11 +1692,19 @@ impl InteractionFuzzProfile {
                 | InteractionFuzzMode::Continuous => {
                     !self.fixture_ids.is_empty()
                         && !self.generator_ids.is_empty()
+                        && generator_version_records_complete(
+                            &self.generator_ids,
+                            &self.generator_versions,
+                        )
                         && !self.oracle_ids.is_empty()
                 }
                 InteractionFuzzMode::ChaosSmoke | InteractionFuzzMode::ChaosDeep => {
                     !self.chaos_surface_ids.is_empty()
                         && !self.chaos_stream_generator_ids.is_empty()
+                        && generator_version_records_complete(
+                            &self.chaos_stream_generator_ids,
+                            &self.chaos_stream_generator_versions,
+                        )
                         && !self.hard_failure_oracle_ids.is_empty()
                 }
                 InteractionFuzzMode::Replay
@@ -1697,6 +1713,26 @@ impl InteractionFuzzProfile {
                 | InteractionFuzzMode::ProfileDiff => true,
             }
     }
+}
+
+fn generator_version_records_complete(
+    generator_ids: &[String],
+    version_records: &[InteractionGeneratorVersionRecord],
+) -> bool {
+    if generator_ids.len() != version_records.len() {
+        return false;
+    }
+
+    let expected_ids = generator_ids.iter().collect::<BTreeSet<_>>();
+    let actual_ids = version_records
+        .iter()
+        .filter(|record| {
+            !record.generator_id.trim().is_empty() && !record.version.trim().is_empty()
+        })
+        .map(|record| &record.generator_id)
+        .collect::<BTreeSet<_>>();
+
+    expected_ids == actual_ids
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2009,6 +2045,8 @@ pub struct InteractionChaosCorpusEntry {
     pub chaos_surface_id: String,
     pub generator_id: String,
     pub chaos_stream_generator_id: String,
+    pub generator_version: String,
+    pub chaos_stream_generator_version: String,
     pub seed: u64,
     pub rng_algorithm: String,
     pub rng_version: String,
@@ -2056,6 +2094,7 @@ pub struct InteractionChaosReport {
     pub rng_algorithm: String,
     pub rng_version: String,
     pub chaos_stream_generator_ids: Vec<String>,
+    pub chaos_stream_generator_versions: Vec<InteractionGeneratorVersionRecord>,
     pub stream_policy: InteractionChaosStreamPolicy,
     pub executed_command_budget: usize,
     pub executed_transaction_budget: usize,
@@ -2091,6 +2130,7 @@ pub struct InteractionChaosFailureFields {
     pub chaos_surface_state_id: String,
     pub chaos_mode: InteractionFuzzMode,
     pub chaos_stream_generator: String,
+    pub chaos_stream_generator_version: String,
     pub chaos_stream_policy: InteractionChaosStreamPolicy,
     pub rng_algorithm: String,
     pub rng_version: String,
@@ -4124,6 +4164,11 @@ mod tests {
             chaos_surface_ids: Vec::new(),
             generator_ids: vec!["pth1".to_string()],
             chaos_stream_generator_ids: Vec::new(),
+            generator_versions: vec![InteractionGeneratorVersionRecord {
+                generator_id: "pth1".to_string(),
+                version: "1".to_string(),
+            }],
+            chaos_stream_generator_versions: Vec::new(),
             oracle_ids: vec!["oracle-346-u11".to_string()],
             hard_failure_oracle_ids: vec!["oracle-346-u11".to_string()],
             root_seed: 42,
@@ -4161,6 +4206,15 @@ mod tests {
         let mut profile = test_profile();
 
         profile.timeout_policy.no_progress_frame_budget = 0;
+
+        assert!(!profile.is_complete());
+    }
+
+    #[test]
+    fn interaction_fuzz_profile_rejects_missing_generator_version_records() {
+        let mut profile = test_profile();
+
+        profile.generator_versions.clear();
 
         assert!(!profile.is_complete());
     }

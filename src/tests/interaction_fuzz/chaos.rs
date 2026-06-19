@@ -22,17 +22,18 @@ use crate::core::interaction_fuzz::{
     InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
     InteractionDriverError, InteractionFailureLayer, InteractionFailurePacket,
     InteractionFailureSeverity, InteractionFuzzMode, InteractionFuzzProfile,
-    InteractionInjectionPath, InteractionOracleEvaluation, InteractionPrimitiveStreamRange,
-    InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
-    InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
-    InteractionVisualDiagnosticsPolicy, InteractionVisualTraceArtifact, LayoutSettledSnapshot,
-    PrimitiveCommandClass, ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
-    evaluate_capture_owner_validity, evaluate_layout_settled,
+    InteractionGeneratorVersionRecord, InteractionInjectionPath, InteractionOracleEvaluation,
+    InteractionPrimitiveStreamRange, InteractionProgressMarker, InteractionReplayArtifact,
+    InteractionSettleBoundary, InteractionStateSnapshot, InteractionTargetSnapshot,
+    InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy, InteractionVisualTraceArtifact,
+    LayoutSettledSnapshot, PrimitiveCommandClass, ReplayInteractionCommand, ReplayMode,
+    ReplayPrimitiveTraceStep, evaluate_capture_owner_validity, evaluate_layout_settled,
 };
 
 pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
 pub const CHAOS_SURFACE_BASIC_ID: &str = "CHAOS-346-BASIC-SURFACE";
 pub const CHAOS_STREAM_GENERATOR_ID: &str = "CHAOS-346-PRIMITIVE-ALL";
+pub const CHAOS_STREAM_GENERATOR_VERSION: &str = "1";
 pub const ORACLE_346_CHAOS_NONFINITE_SINK_ID: &str = "ORACLE-346-CHAOS-NONFINITE-FINAL-SINK";
 pub const ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID: &str = "ORACLE-346-CHAOS-TIMEOUT-NO-PROGRESS";
 pub const ORACLE_346_CHAOS_PANIC_UNWIND_ID: &str = "ORACLE-346-CHAOS-PANIC-CRASH-UNWIND";
@@ -446,6 +447,7 @@ fn run_chaos_smoke_profile_with_commands(
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
             chaos_stream_generator_ids: profile.chaos_stream_generator_ids.clone(),
+            chaos_stream_generator_versions: profile.chaos_stream_generator_versions.clone(),
             stream_policy: chaos_stream_policy(),
             executed_command_budget: executed_generated_primitive_commands.len(),
             executed_transaction_budget: profile.transaction_budget,
@@ -580,6 +582,7 @@ fn build_chaos_non_finite_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -717,6 +720,7 @@ fn build_chaos_timeout_no_progress_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -847,6 +851,7 @@ fn build_chaos_panic_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -987,6 +992,7 @@ fn build_chaos_capture_teardown_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -1130,6 +1136,7 @@ fn build_chaos_dirty_settle_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -1278,6 +1285,7 @@ fn build_chaos_router_contradiction_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -1425,6 +1433,7 @@ fn build_chaos_authority_violation_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -1569,6 +1578,7 @@ fn build_chaos_replay_nondeterminism_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -1724,6 +1734,7 @@ fn build_chaos_unsupported_command_or_domain_failure_packet(
             chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
             chaos_mode: profile.mode,
             chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
             chaos_stream_policy: chaos_stream_policy(),
             rng_algorithm: profile.rng_algorithm.clone(),
             rng_version: profile.rng_version.clone(),
@@ -2336,6 +2347,8 @@ fn chaos_report_corpus_deltas(
         chaos_surface_id: surface.id.clone(),
         generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
         chaos_stream_generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
+        generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
+        chaos_stream_generator_version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
         seed: profile.root_seed,
         rng_algorithm: profile.rng_algorithm.clone(),
         rng_version: profile.rng_version.clone(),
@@ -2385,6 +2398,8 @@ fn chaos_failure_corpus_entry(
         chaos_surface_id: fields.chaos_surface_id.clone(),
         generator_id: fields.chaos_stream_generator.clone(),
         chaos_stream_generator_id: fields.chaos_stream_generator.clone(),
+        generator_version: fields.chaos_stream_generator_version.clone(),
+        chaos_stream_generator_version: fields.chaos_stream_generator_version.clone(),
         seed: fields.rng_seed,
         rng_algorithm: fields.rng_algorithm.clone(),
         rng_version: fields.rng_version.clone(),
@@ -3040,6 +3055,11 @@ pub(crate) fn ci_chaos_profile(surface: &InteractionChaosSurface) -> Interaction
         chaos_surface_ids: vec![surface.id.clone()],
         generator_ids: Vec::new(),
         chaos_stream_generator_ids: vec![CHAOS_STREAM_GENERATOR_ID.to_string()],
+        generator_versions: Vec::new(),
+        chaos_stream_generator_versions: vec![InteractionGeneratorVersionRecord {
+            generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            version: CHAOS_STREAM_GENERATOR_VERSION.to_string(),
+        }],
         oracle_ids: enabled_chaos_hard_failure_oracles(),
         hard_failure_oracle_ids: enabled_chaos_hard_failure_oracles(),
         root_seed: CHAOS_ROOT_SEED,
@@ -3613,6 +3633,13 @@ mod tests {
             vec![CHAOS_SURFACE_BASIC_ID.to_string()]
         );
         assert_eq!(
+            profile.chaos_stream_generator_versions,
+            vec![InteractionGeneratorVersionRecord {
+                generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
+                version: CHAOS_STREAM_GENERATOR_VERSION.to_string()
+            }]
+        );
+        assert_eq!(
             surface.allowed_primitive_families,
             all_required_primitive_families()
         );
@@ -3705,6 +3732,13 @@ mod tests {
             all_required_pointer_motion_policies()
         );
         assert_eq!(
+            report.chaos_stream_generator_versions,
+            vec![InteractionGeneratorVersionRecord {
+                generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
+                version: CHAOS_STREAM_GENERATOR_VERSION.to_string()
+            }]
+        );
+        assert_eq!(
             report.generated_primitive_commands,
             report
                 .primitive_trace
@@ -3762,6 +3796,10 @@ mod tests {
         assert_eq!(
             corpus_entry.chaos_stream_generator_id.as_str(),
             CHAOS_STREAM_GENERATOR_ID
+        );
+        assert_eq!(
+            corpus_entry.chaos_stream_generator_version.as_str(),
+            CHAOS_STREAM_GENERATOR_VERSION
         );
         assert_eq!(corpus_entry.seed, CHAOS_ROOT_SEED);
         assert_eq!(corpus_entry.rng_algorithm.as_str(), CHAOS_RNG_ALGORITHM);
@@ -4029,6 +4067,10 @@ mod tests {
         assert_eq!(
             fields.chaos_stream_generator.as_str(),
             CHAOS_STREAM_GENERATOR_ID
+        );
+        assert_eq!(
+            fields.chaos_stream_generator_version.as_str(),
+            CHAOS_STREAM_GENERATOR_VERSION
         );
         assert_eq!(fields.rng_seed, CHAOS_ROOT_SEED);
         assert_eq!(fields.primitive_stream_range.start, 0);
@@ -4891,6 +4933,10 @@ mod tests {
         assert_eq!(
             corpus_entry.chaos_stream_generator_id.as_str(),
             CHAOS_STREAM_GENERATOR_ID
+        );
+        assert_eq!(
+            corpus_entry.chaos_stream_generator_version.as_str(),
+            CHAOS_STREAM_GENERATOR_VERSION
         );
         assert_eq!(corpus_entry.seed, CHAOS_ROOT_SEED);
         assert_eq!(

@@ -21,10 +21,11 @@ use crate::core::interaction_fuzz::{
     InteractionConfidencePacketInput, InteractionConstitutionBoundaryCheckStatus,
     InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
     InteractionDriverError, InteractionElapsedTime, InteractionFuzzMode, InteractionFuzzProfile,
-    InteractionInjectionPath, InteractionOracleEvaluation, InteractionOracleStatus,
-    InteractionSaturationSummary, InteractionSettleBoundary, InteractionTimeoutPolicy,
-    InteractionVisualDiagnosticsPolicy, KeyboardNavigationPolicy, PointerCaptureTransitionClass,
-    PointerMoveExposureClass, PointerPathPolicyClass, PointerPathSampleCountClass,
+    InteractionGeneratorVersionRecord, InteractionInjectionPath, InteractionOracleEvaluation,
+    InteractionOracleStatus, InteractionSaturationSummary, InteractionSettleBoundary,
+    InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy, KeyboardNavigationPolicy,
+    PointerCaptureTransitionClass, PointerMoveExposureClass, PointerPathPolicyClass,
+    PointerPathSampleCountClass,
 };
 
 pub const CI_SMOKE_PROFILE_ID: &str = "interaction-fuzz-ci-smoke";
@@ -39,6 +40,7 @@ const CI_SMOKE_COMMAND_BUDGET: usize = 256;
 const CI_SMOKE_ARTIFACT_DIR: &str = "target/interaction-fuzz/ci-smoke";
 const CI_SMOKE_RNG_ALGORITHM: &str = "halcyon-fixed-seed";
 const CI_SMOKE_RNG_VERSION: &str = "1";
+const CI_SMOKE_GENERATOR_VERSION: &str = "1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InteractionSmokeProfile {
@@ -287,6 +289,13 @@ fn ci_smoke_interaction_fuzz_profile(
         .first()
         .copied()
         .expect("smoke profile must declare a root seed");
+    let generator_versions = generator_ids
+        .iter()
+        .map(|generator_id| InteractionGeneratorVersionRecord {
+            generator_id: generator_id.clone(),
+            version: CI_SMOKE_GENERATOR_VERSION.to_string(),
+        })
+        .collect();
 
     InteractionFuzzProfile {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
@@ -304,6 +313,8 @@ fn ci_smoke_interaction_fuzz_profile(
         chaos_surface_ids: Vec::new(),
         generator_ids,
         chaos_stream_generator_ids: Vec::new(),
+        generator_versions,
+        chaos_stream_generator_versions: Vec::new(),
         oracle_ids: oracle_ids.clone(),
         hard_failure_oracle_ids: oracle_ids,
         root_seed,
@@ -486,6 +497,16 @@ mod tests {
         assert_eq!(fuzz_profile.mode, InteractionFuzzMode::ContractSmoke);
         assert_eq!(fuzz_profile.artifact_dir, CI_SMOKE_ARTIFACT_DIR);
         assert_eq!(fuzz_profile.command_budget, CI_SMOKE_COMMAND_BUDGET);
+        assert_eq!(
+            fuzz_profile.generator_versions.len(),
+            fuzz_profile.generator_ids.len()
+        );
+        assert!(
+            fuzz_profile
+                .generator_versions
+                .iter()
+                .all(|record| record.version == CI_SMOKE_GENERATOR_VERSION)
+        );
         assert_eq!(
             fuzz_profile.timeout_policy,
             ci_smoke_timeout_policy(0x3460_C100)
