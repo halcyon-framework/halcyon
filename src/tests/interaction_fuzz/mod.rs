@@ -1,3 +1,4 @@
+pub(crate) mod acceptance;
 pub(crate) mod chaos;
 pub(crate) mod constitution;
 pub(crate) mod generators;

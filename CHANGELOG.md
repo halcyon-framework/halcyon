@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.152.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 executable acceptance audit** (`src/tests/interaction_fuzz/acceptance.rs`, `src/tests/interaction_fuzz/mod.rs`, `src/tests/interaction_fuzz/chaos.rs`) — added a 50-criterion white-box acceptance audit that runs the real driver, intent expansion, CI smoke, chaos, replay, shrink, negative validation, visual trace, visual confirmation, failure corpus, and promotion paths against SPEC-HAL-346 acceptance criteria. Gates: `grip:check_health` 0 errors; focused acceptance audit test 1/1; `interaction_fuzz` lib filter 130/130.
+
 ## [0.151.0-alpha] — 2026-06-19
 
 ### Added

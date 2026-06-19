@@ -2370,7 +2370,7 @@ fn chaos_report_corpus_deltas(
     }]
 }
 
-fn chaos_failure_corpus_entry(
+pub(crate) fn chaos_failure_corpus_entry(
     packet: &InteractionFailurePacket,
     shrink_report: &InteractionChaosShrinkReport,
 ) -> Result<InteractionChaosCorpusEntry, InteractionChaosFailure> {
