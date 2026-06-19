@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
+use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -804,25 +804,17 @@ impl Widget for ToastWidget {
                         None,
                     );
                 }
-                let icon_alpha = if hovered { 1.0 } else { 0.72 } * btn_opacity;
-                let icon_color = colors.icons.primary.with_alpha(icon_alpha);
-                let inset = 5.5;
-                cx.scene.push_line(
-                    Point::new(btn_rect.x + inset, btn_rect.y + inset),
-                    Point::new(
-                        btn_rect.x + btn_rect.width - inset,
-                        btn_rect.y + btn_rect.height - inset,
-                    ),
-                    1.5,
-                    icon_color,
-                    text_layer + 8,
-                    None,
-                );
-                cx.scene.push_line(
-                    Point::new(btn_rect.x + btn_rect.width - inset, btn_rect.y + inset),
-                    Point::new(btn_rect.x + inset, btn_rect.y + btn_rect.height - inset),
-                    1.5,
-                    icon_color,
+                let mark_alpha = if hovered { fg_opacity } else { btn_opacity };
+                let mark_color = colors.icons.primary.with_alpha(mark_alpha);
+                let mark_run = cx.text_engine.shape("x", font_size);
+                let mark_x = btn_rect.x + (btn_rect.width - mark_run.width) * 0.5;
+                let mark_y = btn_rect.y + (btn_rect.height - mark_run.height) * 0.5;
+                cx.scene.push_text_with_backgrounds(
+                    &mark_run,
+                    mark_x,
+                    mark_y,
+                    mark_color,
+                    vec![],
                     text_layer + 8,
                     None,
                 );

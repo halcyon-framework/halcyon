@@ -227,10 +227,10 @@ fn toast_paint_uses_theme_surface_and_draws_expanded_close_marks() {
     });
     assert!(has_light_theme_toast_bg);
 
-    let close_mark_line_count = graph
+    let close_mark_text_count = graph
         .root
         .iter()
-        .filter(|node| matches!(node, SceneNode::Line(line) if (line.width - 1.5).abs() < 0.001))
+        .filter(|node| matches!(node, SceneNode::Text(text) if text.text == "x"))
         .count();
-    assert_eq!(close_mark_line_count, 4);
+    assert_eq!(close_mark_text_count, 2);
 }

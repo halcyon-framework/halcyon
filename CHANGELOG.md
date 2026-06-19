@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.152.3-alpha] — 2026-06-19
+
+### Fixed
+- **Toast close affordance visibility** (`src/widgets/toast.rs`, `src/tests/toast_manager.rs`) — expanded toast dismiss controls now render a centered text close mark through the regular text path instead of short diagonal line strokes, making the close affordance visible on the light theme hover surface. Gates: `grip:check_health` 0 errors; focused toast paint test 1/1; `cargo check --example showcase`.
+
 ## [0.152.2-alpha] — 2026-06-19
 
 ### Fixed
