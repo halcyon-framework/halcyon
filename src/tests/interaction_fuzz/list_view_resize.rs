@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::core::interaction_fuzz::{
     InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus,
-    InteractionSettleBoundary,
+    InteractionProbeSnapshotArtifact, InteractionSettleBoundary,
 };
 use crate::core::math::RectF;
 use crate::core::scroll_container::HorizontalScrollLink;
@@ -1001,6 +1001,24 @@ mod tests {
         );
 
         let json = serde_json::to_value(&snapshot).expect("probe snapshot must serialize");
+        let artifact = InteractionProbeSnapshotArtifact::from_serializable(
+            LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER,
+            LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER,
+            snapshot.layout_epoch,
+            snapshot.frame_number,
+            snapshot.settle_boundary,
+            LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON,
+            &snapshot,
+        )
+        .expect("probe snapshot artifact must serialize");
+
+        assert_eq!(artifact.source_layer, LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER);
+        assert_eq!(artifact.source_owner, LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER);
+        assert_eq!(artifact.payload["resize_state"], "idle");
+        assert_eq!(
+            artifact.payload["realized_rows"][0]["cells"][0]["content_state"],
+            "ready:int:0"
+        );
         assert_eq!(json["source_layer"], LIST_VIEW_RESIZE_PROBE_SOURCE_LAYER);
         assert_eq!(json["source_owner"], LIST_VIEW_RESIZE_PROBE_SOURCE_OWNER);
         assert_eq!(json["layout_epoch"], 1);

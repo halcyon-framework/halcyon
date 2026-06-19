@@ -2644,6 +2644,39 @@ pub struct InteractionStateSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionProbeSnapshotArtifact {
+    pub source_layer: String,
+    pub source_owner: String,
+    pub layout_epoch: u64,
+    pub frame_number: u64,
+    pub settle_boundary: InteractionSettleBoundary,
+    pub snapshot_reason: String,
+    pub payload: serde_json::Value,
+}
+
+impl InteractionProbeSnapshotArtifact {
+    pub fn from_serializable<T: Serialize>(
+        source_layer: impl Into<String>,
+        source_owner: impl Into<String>,
+        layout_epoch: u64,
+        frame_number: u64,
+        settle_boundary: InteractionSettleBoundary,
+        snapshot_reason: impl Into<String>,
+        snapshot: &T,
+    ) -> serde_json::Result<Self> {
+        Ok(Self {
+            source_layer: source_layer.into(),
+            source_owner: source_owner.into(),
+            layout_epoch,
+            frame_number,
+            settle_boundary,
+            snapshot_reason: snapshot_reason.into(),
+            payload: serde_json::to_value(snapshot)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionFailurePacket {
     pub schema_version: u32,
     pub schema: String,
@@ -2676,6 +2709,7 @@ pub struct InteractionFailurePacket {
     pub post_state: InteractionStateSnapshot,
     pub expected_state: InteractionStateSnapshot,
     pub observed_state: InteractionStateSnapshot,
+    pub probe_snapshots: Vec<InteractionProbeSnapshotArtifact>,
     pub layer_classification: InteractionFailureLayer,
     pub ownership_chain: Vec<String>,
     pub coverage_key: Option<CoverageKey>,
@@ -5727,6 +5761,18 @@ mod tests {
                 state_id: "observed".to_string(),
                 fields: post_fields,
             },
+            probe_snapshots: vec![InteractionProbeSnapshotArtifact {
+                source_layer: "widget_probe".to_string(),
+                source_owner: "ListViewResizeProbe".to_string(),
+                layout_epoch: 1,
+                frame_number: 2,
+                settle_boundary: InteractionSettleBoundary::Frame,
+                snapshot_reason: "oracle_failure_context".to_string(),
+                payload: serde_json::json!({
+                    "widget_id": 1,
+                    "resize_state": "dragging"
+                }),
+            }],
             layer_classification: InteractionFailureLayer::WidgetState,
             ownership_chain: vec![
                 "generator".to_string(),
@@ -5771,6 +5817,27 @@ mod tests {
         assert_eq!(decoded.run_profile_id, "test-profile");
         assert!(decoded.run_profile_hash.starts_with("sha256:"));
         assert_eq!(decoded.progress_marker_history.len(), 1);
+        assert_eq!(decoded.probe_snapshots.len(), 1);
+        assert_eq!(decoded.probe_snapshots[0].source_layer, "widget_probe");
+        assert_eq!(
+            decoded.probe_snapshots[0].source_owner,
+            "ListViewResizeProbe"
+        );
+        assert_eq!(decoded.probe_snapshots[0].layout_epoch, 1);
+        assert_eq!(decoded.probe_snapshots[0].frame_number, 2);
+        assert_eq!(
+            decoded.probe_snapshots[0].settle_boundary,
+            InteractionSettleBoundary::Frame
+        );
+        assert_eq!(
+            decoded.probe_snapshots[0].snapshot_reason,
+            "oracle_failure_context"
+        );
+        assert_eq!(decoded.probe_snapshots[0].payload["widget_id"], 1);
+        assert_eq!(
+            decoded.probe_snapshots[0].payload["resize_state"],
+            "dragging"
+        );
         assert!(decoded.visual_diagnostics_status.unavailable);
         assert_eq!(
             decoded.visual_diagnostics_status.reason,

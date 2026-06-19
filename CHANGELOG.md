@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.142.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 failure packet probe snapshots** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/list_view_resize.rs`, `src/tests/interaction_fuzz/chaos.rs`) — failure packets now carry serialized probe snapshot artifacts with provenance fields and payload JSON, the ListView resize probe proves it can be wrapped for failure-packet/report use, and chaos packet builders populate the new field explicitly. Gates: `grip:check_health` 0 errors; focused core failure-packet schema test 1/1; focused ListView probe artifact test 1/1; focused chaos failure-packet serialization test 1/1.
+
 ## [0.141.0-alpha] — 2026-06-18
 
 ### Added

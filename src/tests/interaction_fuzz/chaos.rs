@@ -542,6 +542,7 @@ fn build_chaos_non_finite_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::PrimitiveInjection,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -688,6 +689,7 @@ fn build_chaos_timeout_no_progress_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::Oracle,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -817,6 +819,7 @@ fn build_chaos_panic_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::PrimitiveInjection,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -955,6 +958,7 @@ fn build_chaos_capture_teardown_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::EventRouting,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -1097,6 +1101,7 @@ fn build_chaos_dirty_settle_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::Layout,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -1245,6 +1250,7 @@ fn build_chaos_router_contradiction_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::EventRouting,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -1390,6 +1396,7 @@ fn build_chaos_authority_violation_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::Oracle,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -1533,6 +1540,7 @@ fn build_chaos_replay_nondeterminism_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::Replay,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -1688,6 +1696,7 @@ fn build_chaos_unsupported_command_or_domain_failure_packet(
             fields: BTreeMap::new(),
         },
         observed_state: observed_state.clone(),
+        probe_snapshots: Vec::new(),
         layer_classification: InteractionFailureLayer::PrimitiveInjection,
         ownership_chain: vec![
             CHAOS_STREAM_GENERATOR_ID.to_string(),
