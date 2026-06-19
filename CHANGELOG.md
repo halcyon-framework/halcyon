@@ -7,7 +7,7 @@ All notable changes to the Halcyon UI framework.
 ## [0.145.0-alpha] — 2026-06-19
 
 ### Added
-- **SPEC-HAL-346 generator version provenance** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/smoke.rs`, `src/tests/interaction_fuzz/chaos.rs`) — interaction fuzz profiles now require structured generator-version records, and chaos reports, chaos failure fields, and chaos corpus entries record chaos stream generator version for replay provenance. Gates: `grip:check_health` 0 errors; focused missing-generator-version profile test 1/1; focused CI smoke profile test 1/1; focused chaos profile test 1/1; focused chaos report test 1/1; focused chaos failure packet test 1/1; focused chaos failure corpus test 1/1.
+- **SPEC-HAL-346 generator version provenance** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/smoke.rs`, `src/tests/interaction_fuzz/chaos.rs`) — interaction fuzz profiles now require structured generator-version records, and chaos reports, chaos failure fields, and chaos corpus entries record chaos stream generator version for replay provenance. Gates: `grip:check_health` 0 errors; focused missing-generator-version profile test 1/1; focused CI smoke profile test 1/1; focused chaos profile test 1/1; focused chaos report test 1/1; focused chaos failure packet test 1/1; focused chaos failure corpus test 1/1; `interaction_fuzz` lib filter 127/127.
 
 ## [0.144.0-alpha] — 2026-06-19
 
