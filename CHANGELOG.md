@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.152.5-alpha] — 2026-06-19
+
+### Fixed
+- **Toast dismiss affordance removal** (`src/widgets/toast.rs`, `src/tests/toast_manager.rs`) — removed the expanded toast close icon, hover square, border, dismiss-button geometry, and separate dismiss target after the Showcase close affordance repeatedly rendered without a visible icon; toast body clicks still dismiss visible toasts and the paint test now gates that no dismiss affordance is painted. Gates: `grip:check_health` 0 errors; focused toast paint/body-dismiss test 1/1; `cargo check --example showcase`.
+
 ## [0.152.4-alpha] — 2026-06-19
 
 ### Fixed

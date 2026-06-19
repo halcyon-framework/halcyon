@@ -8,10 +8,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
+use crate::core::paint::{Color, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::toast::{DismissState, ToastId, ToastManager};
@@ -66,7 +65,6 @@ const STACK_OPACITY_2: f32 = 0.45;
 const EXPAND_MS: f32 = 260.0;
 const COLLAPSE_MS: f32 = 200.0;
 const GAP_CLOSE_MS: f32 = 200.0;
-const DISMISS_BTN_SIZE: f32 = 20.0;
 const CLEAR_ALL_GAP: f32 = 6.0;
 const CLEAR_ALL_HEIGHT: f32 = 24.0;
 
@@ -85,7 +83,6 @@ enum StackState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToastControlTarget {
     Action(ToastId),
-    Dismiss(ToastId),
     ClearAll,
 }
 
@@ -122,8 +119,8 @@ pub struct ToastWidget {
     id: WidgetInternalId,
     manager: Rc<RefCell<ToastManager>>,
     /// Canonical rects per entry (in expanded layout). Rebuilt every layout pass.
-    /// (ToastId, toast_rect, action_rect, dismiss_btn_rect, toast_h)
-    rects: RefCell<Vec<(ToastId, RectF, Option<RectF>, RectF, f32)>>,
+    /// (ToastId, toast_rect, action_rect, toast_h)
+    rects: RefCell<Vec<(ToastId, RectF, Option<RectF>, f32)>>,
     /// Clear All button canonical rect (above topmost toast in expanded).
     clear_all_rect: Cell<RectF>,
     /// Stack bounding rect for hover detection.
@@ -158,7 +155,7 @@ impl ToastWidget {
         &self,
         dismissed_id: ToastId,
         dismissed_h: f32,
-        rects: &[(ToastId, RectF, Option<RectF>, RectF, f32)],
+        rects: &[(ToastId, RectF, Option<RectF>, f32)],
         now_ms: u64,
     ) {
         let dismissed_pos = rects.iter().position(|r| r.0 == dismissed_id);
@@ -213,7 +210,7 @@ impl ToastWidget {
         }
 
         let mgr = self.manager.borrow();
-        for (id, toast_rect, action_rect, dismiss_btn_rect, _) in rects.iter() {
+        for (id, toast_rect, action_rect, _) in rects.iter() {
             let entry = match mgr.entry_by_id(*id) {
                 Some(e) => e,
                 None => continue,
@@ -228,15 +225,6 @@ impl ToastWidget {
             }
 
             let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
-            if matches!(state, StackState::Expanded | StackState::Expanding) {
-                let b = *dismiss_btn_rect;
-                let bx = b.x;
-                let by = b.y + dy;
-                if px >= bx && px < bx + b.width && py >= by && py < by + b.height {
-                    return Some(ToastControlTarget::Dismiss(*id));
-                }
-            }
-
             if let Some(act_rect) = action_rect {
                 if px >= act_rect.x
                     && px < act_rect.x + act_rect.width
@@ -295,11 +283,9 @@ impl Widget for ToastWidget {
                 action_h = act_text_h + ACTION_PADDING_Y * 2.0;
                 content_w += ACTION_GAP + action_w;
             }
-            content_w += ACTION_GAP + DISMISS_BTN_SIZE;
-
             let toast_w =
                 (content_w + TOAST_PADDING_H * 2.0).clamp(TOAST_MIN_WIDTH, TOAST_MAX_WIDTH);
-            let toast_h = msg_h.max(action_h).max(DISMISS_BTN_SIZE) + TOAST_PADDING_V * 2.0;
+            let toast_h = msg_h.max(action_h) + TOAST_PADDING_V * 2.0;
             let toast_x = (screen_size.width - toast_w) / 2.0;
             cursor_y -= toast_h;
             let toast_y = cursor_y;
@@ -307,14 +293,8 @@ impl Widget for ToastWidget {
 
             let toast_rect = RectF::new(toast_x, toast_y, toast_w, toast_h);
 
-            // Dismiss button: right-aligned inside toast, vertically centered
-            let dismiss_x = toast_x + toast_w - TOAST_PADDING_H - DISMISS_BTN_SIZE;
-            let dismiss_y = toast_y + (toast_h - DISMISS_BTN_SIZE) / 2.0;
-            let dismiss_btn_rect =
-                RectF::new(dismiss_x, dismiss_y, DISMISS_BTN_SIZE, DISMISS_BTN_SIZE);
-
             if entry.action.is_some() {
-                let act_x = dismiss_x - ACTION_GAP - action_w;
+                let act_x = toast_x + toast_w - TOAST_PADDING_H - action_w;
                 let act_y = toast_y + (toast_h - action_h) / 2.0;
                 action_rect = Some(RectF::new(act_x, act_y, action_w, action_h));
             }
@@ -323,7 +303,7 @@ impl Widget for ToastWidget {
             topmost_toast_x = toast_x;
             topmost_toast_w = toast_w;
 
-            result_rects.push((entry.id, toast_rect, action_rect, dismiss_btn_rect, toast_h));
+            result_rects.push((entry.id, toast_rect, action_rect, toast_h));
         }
 
         if entries.len() >= 2 {
@@ -339,7 +319,7 @@ impl Widget for ToastWidget {
             let mut min_y = clear_rect.y;
             let mut max_x = clear_rect.x + clear_rect.width;
             let mut max_y = clear_rect.y + clear_rect.height;
-            for (_, r, _, _, _) in &result_rects {
+            for (_, r, _, _) in &result_rects {
                 min_x = min_x.min(r.x);
                 min_y = min_y.min(r.y);
                 max_x = max_x.max(r.x + r.width);
@@ -349,7 +329,7 @@ impl Widget for ToastWidget {
                 .set(RectF::new(min_x, min_y, max_x - min_x, max_y - min_y));
         } else {
             self.clear_all_rect.set(RectF::zero());
-            if let Some((_, r, _, _, _)) = result_rects.first() {
+            if let Some((_, r, _, _)) = result_rects.first() {
                 self.stack_rect.set(*r);
             } else {
                 self.stack_rect.set(RectF::zero());
@@ -412,7 +392,7 @@ impl Widget for ToastWidget {
         // Animation goes 0 → offset_px so the toast slides downward to its new slot.
         let mut gc_offsets: Vec<(ToastId, f32)> = Vec::new();
         {
-            let rects_slice: &[(ToastId, RectF, Option<RectF>, RectF, f32)] = &rects;
+            let rects_slice: &[(ToastId, RectF, Option<RectF>, f32)] = &rects;
             let mut gc = self.gap_close.borrow_mut();
             gc.retain(|g| {
                 let elapsed = (now_ms - g.start_ms) as f32;
@@ -427,8 +407,8 @@ impl Widget for ToastWidget {
                 let expected_new_y = g.start_canonical_y + g.offset_px;
                 let current_layout_y = rects_slice
                     .iter()
-                    .find(|(id, _, _, _, _)| *id == g.id)
-                    .map(|(_, r, _, _, _)| r.y)
+                    .find(|(id, _, _, _)| *id == g.id)
+                    .map(|(_, r, _, _)| r.y)
                     .unwrap_or(expected_new_y); // toast gone from layout = settled
                 // Keep alive while layout y hasn't moved to expected position yet.
                 (current_layout_y - expected_new_y).abs() > 0.5
@@ -444,7 +424,7 @@ impl Widget for ToastWidget {
         // Step 4 — Paint each toast
         let active_count = rects
             .iter()
-            .filter(|(id, _, _, _, _)| {
+            .filter(|(id, _, _, _)| {
                 mgr.entry_by_id(*id)
                     .map(|e| e.dismiss_state.get() != DismissState::Dismissed)
                     .unwrap_or(false)
@@ -460,9 +440,7 @@ impl Widget for ToastWidget {
         }
         let mut pos0_rect = RectF::zero();
 
-        for (position, (id, toast_rect, action_rect, _dismiss_btn_rect, toast_h)) in
-            rects.iter().enumerate()
-        {
+        for (position, (id, toast_rect, action_rect, toast_h)) in rects.iter().enumerate() {
             let entry = match mgr.entry_by_id(*id) {
                 Some(e) => e,
                 None => continue,
@@ -755,67 +733,6 @@ impl Widget for ToastWidget {
                 None,
             );
 
-            // Dismiss button (×): only when t_transition > 0.6
-            if t_transition > 0.6 {
-                let btn_opacity = ((t_transition - 0.6) / 0.4).min(1.0) * fg_opacity;
-                // Position relative to draw_rect (visual coordinates)
-                let btn_x = draw_rect.x + draw_rect.width - TOAST_PADDING_H - DISMISS_BTN_SIZE;
-                let btn_y = draw_rect.y + (draw_rect.height - DISMISS_BTN_SIZE) / 2.0;
-                let btn_rect = RectF::new(btn_x, btn_y, DISMISS_BTN_SIZE, DISMISS_BTN_SIZE);
-                let target = ToastControlTarget::Dismiss(*id);
-                let hovered = self.hover_target.get() == Some(target);
-                let pressed = self.press_target.get() == Some(target) && hovered;
-                if hovered || pressed {
-                    let btn_bg = if pressed {
-                        colors.controls.background_pressed
-                    } else {
-                        colors.controls.background_hover
-                    }
-                    .with_alpha(if pressed {
-                        0.96 * btn_opacity
-                    } else {
-                        0.82 * btn_opacity
-                    });
-                    let bg_run = cx.text_engine.shape(" ", font_size);
-                    cx.scene.push_text_with_backgrounds(
-                        &bg_run,
-                        btn_rect.x,
-                        btn_rect.y,
-                        btn_bg,
-                        vec![TextBackgroundSpan {
-                            x_offset: 0.0,
-                            y_offset: 0.0,
-                            width: btn_rect.width,
-                            height: btn_rect.height,
-                            color: btn_bg,
-                        }],
-                        text_layer,
-                        None,
-                    );
-                    cx.scene.push_border_rounded_rect(
-                        btn_rect,
-                        if pressed {
-                            colors.borders.focus.with_alpha(0.8 * btn_opacity)
-                        } else {
-                            colors.borders.default.with_alpha(0.9 * btn_opacity)
-                        },
-                        1.0,
-                        RoundedCorners::uniform(2.0),
-                        text_layer,
-                        None,
-                    );
-                }
-                if let Some(def) = cx.icon_registry.get(IconId::CLOSE) {
-                    let mark_alpha = if hovered { fg_opacity } else { btn_opacity };
-                    let mark_color = colors.icons.primary.with_alpha(mark_alpha);
-                    let mark_size = 16.0;
-                    let mark_x = btn_rect.x + (btn_rect.width - mark_size) * 0.5;
-                    let mark_y = btn_rect.y + (btn_rect.height - mark_size) * 0.5;
-                    cx.scene
-                        .push_icon(def, mark_x, mark_y, mark_size, mark_color, text_layer + 8);
-                }
-            }
-
             // Action label (modulated by visual_opacity)
             if entry.action.is_some() {
                 if let Some(act_layout_rect) = action_rect {
@@ -912,7 +829,7 @@ impl Widget for ToastWidget {
         match state {
             StackState::Collapsed | StackState::Collapsing => {
                 // Register hit region only for position-0 toast (canonical rect)
-                if let Some((id, toast_rect, _, _, _)) = rects.first() {
+                if let Some((id, toast_rect, _, _)) = rects.first() {
                     let entry = mgr.entry_by_id(*id);
                     if let Some(e) = entry {
                         // INV-ANIM-EXIT-HIT: Hit region only for Visible, not Exiting
@@ -929,7 +846,7 @@ impl Widget for ToastWidget {
             StackState::Expanded | StackState::Expanding => {
                 // Register hit region for each Visible entry's animated rect
                 let now_ms = cx.frame_time_ms();
-                for (id, toast_rect, _, _, _) in rects.iter() {
+                for (id, toast_rect, _, _) in rects.iter() {
                     let entry = match mgr.entry_by_id(*id) {
                         Some(e) => e,
                         None => continue,
@@ -954,7 +871,7 @@ impl Widget for ToastWidget {
                 // Register clear_all_rect hit region if N >= 2
                 let active_n = rects
                     .iter()
-                    .filter(|(id, _, _, _, _)| {
+                    .filter(|(id, _, _, _)| {
                         mgr.entry_by_id(*id)
                             .map(|e| e.dismiss_state.get() == DismissState::Visible)
                             .unwrap_or(false)
@@ -1029,7 +946,7 @@ impl Widget for ToastWidget {
                 let rects = self.rects.borrow();
                 let mgr = self.manager.borrow();
 
-                for (id, toast_rect, action_rect, dismiss_btn_rect, toast_h) in rects.iter() {
+                for (id, toast_rect, _, toast_h) in rects.iter() {
                     let entry = match mgr.entry_by_id(*id) {
                         Some(e) => e,
                         None => continue,
@@ -1087,11 +1004,11 @@ impl Widget for ToastWidget {
                         self.manager.borrow_mut().dismiss_all();
                         true
                     }
-                    ToastControlTarget::Dismiss(id) | ToastControlTarget::Action(id) => {
+                    ToastControlTarget::Action(id) => {
                         let rects = self.rects.borrow();
                         let mgr = self.manager.borrow();
-                        if let Some((_, _, _, _, toast_h)) =
-                            rects.iter().find(|(entry_id, _, _, _, _)| *entry_id == id)
+                        if let Some((_, _, _, toast_h)) =
+                            rects.iter().find(|(entry_id, _, _, _)| *entry_id == id)
                         {
                             self.start_gap_close(id, *toast_h, &rects, now_ms);
                         }

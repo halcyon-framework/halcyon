@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use crate::core::animation::Timeline;
 use crate::core::event::{
-    Event, KeyboardAuthorityMode, Modifiers, PointerEvent, PointerEventKind, PointerId, PointerType,
+    Event, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+    PointerId, PointerType,
 };
 use crate::core::icons::builtin_registry;
 use crate::core::layout::Constraints;
@@ -141,12 +142,13 @@ fn repeated_bursts_always_admit_new_visible_entries() {
 }
 
 #[test]
-fn toast_paint_uses_theme_surface_and_draws_expanded_close_marks() {
+fn toast_paint_uses_theme_surface_without_dismiss_affordance() {
     let manager = Rc::new(RefCell::new(ToastManager::new()));
     manager.borrow_mut().push("first", 10_000, None);
     manager.borrow_mut().push("second", 10_000, None);
     manager.borrow().advance_lifecycle(0, false, 0, 180);
 
+    let manager_for_assert = Rc::clone(&manager);
     let mut widget = ToastWidget::new(manager);
     let theme = Theme::light();
     let mut tree = WidgetTree::new();
@@ -213,6 +215,11 @@ fn toast_paint_uses_theme_surface_and_draws_expanded_close_marks() {
 
         enter_paint_authority();
         widget.paint(&mut paint_cx, crate::core::math::RectF::zero(), &[]);
+        widget.paint_overlay(
+            &mut paint_cx,
+            crate::core::math::RectF::zero(),
+            TreeWidgetId::from_raw(1),
+        );
         exit_paint_authority();
     }
 
@@ -227,31 +234,61 @@ fn toast_paint_uses_theme_surface_and_draws_expanded_close_marks() {
     });
     assert!(has_light_theme_toast_bg);
 
-    let close_mark_icons: Vec<_> = graph
+    let dismiss_affordance_lines: Vec<_> = graph
         .root
         .iter()
         .filter_map(|node| match node {
-            SceneNode::Path(path) => Some(path),
+            SceneNode::Line(line) => Some(line),
             _ => None,
         })
         .collect();
-    assert_eq!(close_mark_icons.len(), 2);
-    for icon in close_mark_icons {
-        let bounds = icon.path.bounds();
-        assert!(
-            bounds.width >= 8.0 && bounds.height >= 8.0,
-            "close mark icon bounds must remain visibly sized, got {bounds:?}"
-        );
-        assert!(
-            icon.color.a >= 0.45,
-            "close mark icon alpha must remain visible, got {}",
-            icon.color.a
-        );
-    }
+    assert!(dismiss_affordance_lines.is_empty());
 
     let has_text_fallback_close = graph
         .root
         .iter()
         .any(|node| matches!(node, SceneNode::Text(text) if text.text == "x"));
     assert!(!has_text_fallback_close);
+
+    let has_hover_square_background = graph.root.iter().any(|node| match node {
+        SceneNode::Text(text) => text.backgrounds.iter().any(|bg| {
+            bg.width >= 16.0 && bg.width <= 24.0 && bg.height >= 16.0 && bg.height <= 24.0
+        }),
+        _ => false,
+    });
+    assert!(!has_hover_square_background);
+
+    let hit_region = overlay_hit_regions
+        .first()
+        .expect("toast body hit region must be registered");
+    let click_x = hit_region.abs_rect.x + hit_region.abs_rect.width * 0.5;
+    let click_y = hit_region.abs_rect.y + hit_region.abs_rect.height * 0.5;
+    let down_event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (click_x, click_y),
+        local_pos: (click_x, click_y),
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    });
+    let mut click_cx = EventContext::new(
+        TreeWidgetId::from_raw(1),
+        std::ptr::null_mut(),
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    assert!(widget.handle_event(
+        &mut click_cx,
+        &down_event,
+        crate::core::event::EventPhase::Target,
+    ));
+    let stats = manager_for_assert.borrow().stats();
+    assert_eq!(stats.visible, 1);
+    assert_eq!(stats.exiting, 1);
 }
