@@ -1062,6 +1062,7 @@ fn generated_intent_target(
 fn generated_source_probe_id(kind: InteractionFixtureKind) -> &'static str {
     match kind {
         InteractionFixtureKind::ListViewResize => "list_view_resize_probe",
+        InteractionFixtureKind::TreeViewProjection => "tree_view_projection_probe",
     }
 }
 

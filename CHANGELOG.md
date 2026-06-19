@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.147.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 TreeView fixture registry entry** (`src/tests/interaction_fuzz/registry.rs`, `src/tests/interaction_fuzz/tree_view_projection.rs`, `src/tests/interaction_fuzz/generators.rs`) — `FIXTURE-346-TV1` is now addressable as `tv1` in the deterministic interaction fixture registry, builds a TreeView basic projection fixture, and carries a TreeView probe source id for generated targets. Gates: `grip:check_health` 0 errors; focused fixture registry tests 2/2; focused TreeView projection probe test 1/1.
+
 ## [0.146.0-alpha] — 2026-06-19
 
 ### Added

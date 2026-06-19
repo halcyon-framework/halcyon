@@ -14,26 +14,35 @@ use crate::widgets::tree_view::{
     TreeViewStructuralProbeEntry, TreeViewVisibleProjectionProbeEntry,
 };
 
-const TREE_VIEW_PROJECTION_WINDOW_WIDTH: f32 = 640.0;
-const TREE_VIEW_PROJECTION_WINDOW_HEIGHT: f32 = 320.0;
+pub const TREE_VIEW_PROJECTION_WINDOW_WIDTH: f32 = 640.0;
+pub const TREE_VIEW_PROJECTION_WINDOW_HEIGHT: f32 = 320.0;
+pub const TREE_VIEW_PROJECTION_ROW_COUNT: usize = 5;
 const TREE_VIEW_PROJECTION_FOOTER_HEIGHT: f32 = 24.0;
 const TREE_VIEW_PROJECTION_ROW_HEIGHT: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TreeViewProjectionFixtureColumns {
-    tree: ColumnId,
-    value: ColumnId,
-    status: ColumnId,
+pub(crate) struct TreeViewProjectionFixtureColumns {
+    pub tree: ColumnId,
+    pub value: ColumnId,
+    pub status: ColumnId,
 }
 
 #[derive(Debug, Clone)]
-struct TreeViewProjectionProbeSnapshot {
-    structure: TreeViewStructuralProbeEntry,
-    columns: Vec<TreeViewColumnProbeEntry>,
-    realized_rows: Vec<TreeViewRealizedRowProbeEntry>,
-    visible_projection: Vec<TreeViewVisibleProjectionProbeEntry>,
-    disclosure_hit_zones: Vec<TreeViewDisclosureHitZoneProbeEntry>,
-    indentation_geometry: Vec<TreeViewIndentationGeometryProbeEntry>,
+pub(crate) struct TreeViewProjectionProbeSnapshot {
+    pub structure: TreeViewStructuralProbeEntry,
+    pub columns: Vec<TreeViewColumnProbeEntry>,
+    pub realized_rows: Vec<TreeViewRealizedRowProbeEntry>,
+    pub visible_projection: Vec<TreeViewVisibleProjectionProbeEntry>,
+    pub disclosure_hit_zones: Vec<TreeViewDisclosureHitZoneProbeEntry>,
+    pub indentation_geometry: Vec<TreeViewIndentationGeometryProbeEntry>,
+}
+
+pub(crate) struct TreeViewProjectionFixture {
+    pub tree_view: TreeView,
+    pub body: TreeViewBody,
+    pub columns: TreeViewProjectionFixtureColumns,
+    pub window_width: f32,
+    pub window_height: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -124,7 +133,7 @@ fn tree_view_projection_nodes() -> Vec<NodeMeta> {
     ]
 }
 
-fn tree_view_projection_fixture() -> (TreeView, TreeViewBody, TreeViewProjectionFixtureColumns) {
+pub(crate) fn tree_view_projection_fixture() -> TreeViewProjectionFixture {
     let tree_column = Column::new(260.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft);
     let value_column = Column::new(180.0);
     let status_column = Column::new(120.0);
@@ -154,10 +163,16 @@ fn tree_view_projection_fixture() -> (TreeView, TreeViewBody, TreeViewProjection
     tree_view.set_cell_source(Some(source));
 
     let body = tree_view.create_body_widget();
-    (tree_view, body, columns)
+    TreeViewProjectionFixture {
+        tree_view,
+        body,
+        columns,
+        window_width: TREE_VIEW_PROJECTION_WINDOW_WIDTH,
+        window_height: TREE_VIEW_PROJECTION_WINDOW_HEIGHT,
+    }
 }
 
-fn laid_out_tree_view_projection_probe_snapshot() -> TreeViewProjectionProbeSnapshot {
+pub(crate) fn laid_out_tree_view_projection_probe_snapshot() -> TreeViewProjectionProbeSnapshot {
     use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
     use crate::core::layout::Constraints;
     use crate::core::math::Size;
@@ -168,19 +183,19 @@ fn laid_out_tree_view_projection_probe_snapshot() -> TreeViewProjectionProbeSnap
     use crate::widgets::scroll_area::ScrollArea;
 
     let _guard = LayoutAuthorityGuard::enter();
-    let (mut tree_view, body, _columns) = tree_view_projection_fixture();
-    let footer = tree_view.create_footer_widget();
-    let horizontal_scroll_link = tree_view.horizontal_scroll_link();
+    let mut fixture = tree_view_projection_fixture();
+    let footer = fixture.tree_view.create_footer_widget();
+    let horizontal_scroll_link = fixture.tree_view.horizontal_scroll_link();
     let mut tree = WidgetTree::new();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
 
-    let root = tree.create_root(Box::new(tree_view), None, 0);
+    let root = tree.create_root(Box::new(fixture.tree_view), None, 0);
     let scroll_area = ScrollArea::new_unwired()
         .enable_horizontal_scrollbar(true)
         .with_horizontal_scroll_link(horizontal_scroll_link);
     let scroll_area_id = tree.add_child(root, Box::new(scroll_area), None, 0);
-    let body_id = tree.add_child(scroll_area_id, Box::new(body), None, 0);
+    let body_id = tree.add_child(scroll_area_id, Box::new(fixture.body), None, 0);
     tree.node_mut(scroll_area_id)
         .unwrap()
         .widget
