@@ -17,6 +17,9 @@ use crate::widgets::tree_view::{
 pub const TREE_VIEW_PROJECTION_WINDOW_WIDTH: f32 = 640.0;
 pub const TREE_VIEW_PROJECTION_WINDOW_HEIGHT: f32 = 320.0;
 pub const TREE_VIEW_PROJECTION_ROW_COUNT: usize = 5;
+pub const TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH: f32 = 260.0;
+pub const TREE_VIEW_PROJECTION_VALUE_COLUMN_WIDTH: f32 = 180.0;
+pub const TREE_VIEW_PROJECTION_STATUS_COLUMN_WIDTH: f32 = 120.0;
 const TREE_VIEW_PROJECTION_FOOTER_HEIGHT: f32 = 24.0;
 const TREE_VIEW_PROJECTION_ROW_HEIGHT: f32 = 24.0;
 
@@ -134,9 +137,10 @@ fn tree_view_projection_nodes() -> Vec<NodeMeta> {
 }
 
 pub(crate) fn tree_view_projection_fixture() -> TreeViewProjectionFixture {
-    let tree_column = Column::new(260.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft);
-    let value_column = Column::new(180.0);
-    let status_column = Column::new(120.0);
+    let tree_column = Column::new(TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH)
+        .with_scroll_domain(ColumnScrollDomain::PinnedLeft);
+    let value_column = Column::new(TREE_VIEW_PROJECTION_VALUE_COLUMN_WIDTH);
+    let status_column = Column::new(TREE_VIEW_PROJECTION_STATUS_COLUMN_WIDTH);
     let columns = TreeViewProjectionFixtureColumns {
         tree: tree_column.id,
         value: value_column.id,

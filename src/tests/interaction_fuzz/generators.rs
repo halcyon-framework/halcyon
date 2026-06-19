@@ -6,8 +6,9 @@ use super::list_view_resize::{
 };
 use super::registry::{
     InteractionFixtureDefinition, InteractionFixtureKind, LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-    LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
+    LIST_VIEW_RESIZE_LV2_FIXTURE_ID, TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
 };
+use super::tree_view_projection::TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH;
 use crate::core::event::{KeyCode, Modifiers};
 use crate::core::interaction_fuzz::{
     CoverageKey, EndpointTeleportationMode, IntentCommandClass, InteractionDriver,
@@ -205,10 +206,17 @@ impl InteractionGeneratorDefinition {
     }
 }
 
-pub const INTERACTION_GENERATOR_REGISTRY: [InteractionGeneratorDefinition; 10] = [
+pub const INTERACTION_GENERATOR_REGISTRY: [InteractionGeneratorDefinition; 11] = [
     InteractionGeneratorDefinition {
         generator_id: GEN_346_RSZ1_ID,
         fixture_id: LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
+        kind: InteractionGeneratorKind::SeparatorResize,
+        generator_classes: RSZ_CLASSES,
+        builder: build_rsz1,
+    },
+    InteractionGeneratorDefinition {
+        generator_id: GEN_346_RSZ1_ID,
+        fixture_id: TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
         kind: InteractionGeneratorKind::SeparatorResize,
         generator_classes: RSZ_CLASSES,
         builder: build_rsz1,
@@ -303,11 +311,11 @@ fn build_rsz1(
     fixture: InteractionFixtureDefinition,
     root_seed: u64,
 ) -> Option<GeneratedInteractionScenario> {
-    if fixture.kind != InteractionFixtureKind::ListViewResize {
+    if !is_shared_tabular_resize_fixture(fixture.kind) {
         return None;
     }
 
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, RSZ1_GENERATOR_SEED);
     let drag_start = separator.intent_target(
         fixture,
@@ -333,7 +341,7 @@ fn build_rsz1(
         intended_target: separator,
         incidental_targets: vec![GeneratedInteractionTarget::spatial(
             GeneratedTargetClass::HeaderCell,
-            Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH / 2.0, HEADER_SEPARATOR_Y),
+            Point::new(first_column_width(fixture) / 2.0, HEADER_SEPARATOR_Y),
         )],
         intent_commands: vec![InteractionIntentCommand::drag_pointer_to_targets(
             drag_start,
@@ -431,7 +439,7 @@ fn build_rsz3(
         return None;
     }
 
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let first_drag_dx = resize_delta(root_seed, RSZ3_GENERATOR_SEED);
     let subsequent_drag_dx = first_drag_dx * 0.5;
     let drag_start = separator.intent_target(
@@ -510,7 +518,7 @@ fn build_rsz4(
         return None;
     }
 
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, RSZ4_GENERATOR_SEED);
     let drag_start = separator.intent_target(
         fixture,
@@ -589,7 +597,7 @@ fn build_scr1(
         GeneratedTargetClass::RowCell,
         Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 32.0, BODY_CELL_Y),
     );
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, SCR1_GENERATOR_SEED);
     let wheel_target = row_cell.intent_target(
         fixture,
@@ -707,7 +715,7 @@ fn build_pth1(
         GeneratedTargetClass::RowCell,
         Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 40.0, BODY_CELL_Y),
     );
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, PTH1_GENERATOR_SEED);
     let outside_target = outside.intent_target(
         fixture,
@@ -806,7 +814,7 @@ fn build_pth2(
         GeneratedTargetClass::RowCell,
         Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH + 44.0, BODY_CELL_Y),
     );
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, PTH2_GENERATOR_SEED);
     let row_cell_target = row_cell.intent_target(
         fixture,
@@ -882,7 +890,7 @@ fn build_pth3(
         return None;
     }
 
-    let separator = first_separator_target();
+    let separator = first_separator_target(fixture);
     let drag_dx = resize_delta(root_seed, PTH3_GENERATOR_SEED);
     let hover_target = separator.intent_target(
         fixture,
@@ -1001,10 +1009,24 @@ fn build_kbd1(
     })
 }
 
-fn first_separator_target() -> GeneratedInteractionTarget {
+fn is_shared_tabular_resize_fixture(kind: InteractionFixtureKind) -> bool {
+    matches!(
+        kind,
+        InteractionFixtureKind::ListViewResize | InteractionFixtureKind::TreeViewProjection
+    )
+}
+
+fn first_column_width(fixture: InteractionFixtureDefinition) -> f32 {
+    match fixture.kind {
+        InteractionFixtureKind::ListViewResize => LIST_VIEW_RESIZE_COL_INDEX_WIDTH,
+        InteractionFixtureKind::TreeViewProjection => TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH,
+    }
+}
+
+fn first_separator_target(fixture: InteractionFixtureDefinition) -> GeneratedInteractionTarget {
     GeneratedInteractionTarget::spatial(
         GeneratedTargetClass::Separator,
-        Point::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH - 1.0, HEADER_SEPARATOR_Y),
+        Point::new(first_column_width(fixture) - 1.0, HEADER_SEPARATOR_Y),
     )
 }
 
@@ -1173,24 +1195,25 @@ mod tests {
 
     #[test]
     fn generator_registry_order_is_deterministic() {
-        let generator_ids: Vec<&str> = interaction_generator_registry()
+        let generator_bindings: Vec<(&str, &str)> = interaction_generator_registry()
             .iter()
-            .map(|definition| definition.generator_id)
+            .map(|definition| (definition.generator_id, definition.fixture_id))
             .collect();
 
         assert_eq!(
-            generator_ids,
+            generator_bindings,
             vec![
-                GEN_346_RSZ1_ID,
-                GEN_346_RSZ2_ID,
-                GEN_346_RSZ3_ID,
-                GEN_346_RSZ4_ID,
-                GEN_346_SCR1_ID,
-                GEN_346_FOC1_ID,
-                GEN_346_PTH1_ID,
-                GEN_346_PTH2_ID,
-                GEN_346_PTH3_ID,
-                GEN_346_KBD1_ID
+                (GEN_346_RSZ1_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_RSZ1_ID, TREE_VIEW_PROJECTION_TV1_FIXTURE_ID),
+                (GEN_346_RSZ2_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID),
+                (GEN_346_RSZ3_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_RSZ4_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_SCR1_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_FOC1_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_PTH1_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_PTH2_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_PTH3_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID),
+                (GEN_346_KBD1_ID, LIST_VIEW_RESIZE_LV1_FIXTURE_ID)
             ]
         );
     }
@@ -1201,11 +1224,17 @@ mod tests {
             .expect("lv1 fixture must be registered");
         let lv2 = find_interaction_fixture(LIST_VIEW_RESIZE_LV2_FIXTURE_ID)
             .expect("lv2 fixture must be registered");
+        let tv1 = find_interaction_fixture(TREE_VIEW_PROJECTION_TV1_FIXTURE_ID)
+            .expect("tv1 fixture must be registered");
 
         let rsz1 = find_interaction_generator(GEN_346_RSZ1_ID)
             .expect("rsz1 generator must be registered")
             .build(lv1, 7)
             .expect("rsz1 must build against lv1");
+        let tv1_rsz1 = generate_scenarios_for_fixture(tv1, 7)
+            .into_iter()
+            .find(|scenario| scenario.generator_id == GEN_346_RSZ1_ID)
+            .expect("rsz1 must build against tv1");
         let rsz2 = find_interaction_generator(GEN_346_RSZ2_ID)
             .expect("rsz2 generator must be registered")
             .build(lv2, 7)
@@ -1220,17 +1249,25 @@ mod tests {
             .expect("rsz4 must build against lv1");
 
         assert_eq!(rsz1.fixture_id, LIST_VIEW_RESIZE_LV1_FIXTURE_ID);
+        assert_eq!(tv1_rsz1.fixture_id, TREE_VIEW_PROJECTION_TV1_FIXTURE_ID);
         assert_eq!(rsz2.fixture_id, LIST_VIEW_RESIZE_LV2_FIXTURE_ID);
         assert_eq!(rsz3.fixture_id, LIST_VIEW_RESIZE_LV1_FIXTURE_ID);
         assert_eq!(rsz4.fixture_id, LIST_VIEW_RESIZE_LV1_FIXTURE_ID);
         assert_eq!(rsz1.generator_classes, RSZ_CLASSES);
+        assert_eq!(tv1_rsz1.generator_classes, RSZ_CLASSES);
         assert_eq!(rsz2.generator_classes, RSZ_CLASSES);
         assert_eq!(rsz3.generator_classes, RSZ_CLASSES);
         assert_eq!(rsz4.generator_classes, RSZ_CLASSES);
         assert!(!rsz1.uses_instant_pointer_path());
+        assert!(!tv1_rsz1.uses_instant_pointer_path());
         assert!(!rsz2.uses_instant_pointer_path());
         assert!(!rsz3.uses_instant_pointer_path());
         assert!(!rsz4.uses_instant_pointer_path());
+        assert_eq!(tv1_rsz1.intent_commands.len(), 1);
+        assert_eq!(
+            tv1_rsz1.intended_target.point().x,
+            TREE_VIEW_PROJECTION_TREE_COLUMN_WIDTH - 1.0
+        );
         assert_eq!(rsz3.intent_commands.len(), 2);
         assert_eq!(rsz4.intent_commands.len(), 2);
         assert_eq!(rsz2.intended_target.class, GeneratedTargetClass::Separator);

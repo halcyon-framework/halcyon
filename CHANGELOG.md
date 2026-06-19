@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.148.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 TreeView smoke coverage** (`src/tests/interaction_fuzz/generators.rs`, `src/tests/interaction_fuzz/smoke.rs`, `src/tests/interaction_fuzz/tree_view_projection.rs`) — the bounded CI interaction smoke now executes `tv1` through the shared first-separator resize generator, requires all declared fixtures and root seeds before reporting coverage saturation, and asserts that the transaction budget exactly covers the declared scenario set. Gates: `grip:check_health` 0 errors; focused generator registry tests 11/11; focused fixture registry tests 2/2; focused smoke profile tests 3/3.
+
 ## [0.147.0-alpha] — 2026-06-19
 
 ### Added

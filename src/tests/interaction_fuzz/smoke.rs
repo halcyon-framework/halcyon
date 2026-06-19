@@ -13,7 +13,8 @@ use super::generators::{
     interaction_generator_registry,
 };
 use super::registry::{
-    LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID, find_interaction_fixture,
+    LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
+    TREE_VIEW_PROJECTION_TV1_FIXTURE_ID, find_interaction_fixture,
 };
 use crate::core::interaction_fuzz::{
     CoverageKey, EndpointTeleportationMode, INTERACTION_FUZZ_SCHEMA,
@@ -32,10 +33,11 @@ pub const CI_SMOKE_PROFILE_ID: &str = "interaction-fuzz-ci-smoke";
 const CI_SMOKE_FIXTURE_IDS: &[&str] = &[
     LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
     LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
+    TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
 ];
 const CI_SMOKE_ROOT_SEEDS: &[u64] = &[0x3460_C100, 0x3460_C101];
 const CI_SMOKE_SATURATION_WINDOW: usize = 2;
-const CI_SMOKE_TRANSACTION_BUDGET: usize = 34;
+const CI_SMOKE_TRANSACTION_BUDGET: usize = 36;
 const CI_SMOKE_COMMAND_BUDGET: usize = 256;
 const CI_SMOKE_ARTIFACT_DIR: &str = "target/interaction-fuzz/ci-smoke";
 const CI_SMOKE_RNG_ALGORITHM: &str = "halcyon-fixed-seed";
@@ -177,6 +179,7 @@ pub fn run_smoke_profile(
         if frontier_saturated(&declared_frontier, driver.coverage().keys())
             && executed_generator_ids == declared_generator_ids
             && executed_fixture_ids.len() == profile.fixture_ids.len()
+            && used_seed_set.len() == profile.root_seeds.len()
             && window_new_keys.len() == profile.saturation_window
             && window_new_keys.iter().all(|count| *count == 0)
         {
@@ -195,6 +198,7 @@ pub fn run_smoke_profile(
     if frontier_saturated
         && executed_generator_ids == declared_generator_ids
         && executed_fixture_ids.len() == profile.fixture_ids.len()
+        && used_seed_set.len() == profile.root_seeds.len()
     {
         halt_reason = InteractionSmokeHaltReason::CoverageSaturation;
     }
@@ -472,13 +476,33 @@ mod tests {
             profile.fixture_ids,
             &[
                 LIST_VIEW_RESIZE_LV1_FIXTURE_ID,
-                LIST_VIEW_RESIZE_LV2_FIXTURE_ID
+                LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
+                TREE_VIEW_PROJECTION_TV1_FIXTURE_ID,
             ]
         );
         assert_eq!(profile.root_seeds, &[0x3460_C100, 0x3460_C101]);
         assert_eq!(profile.saturation_window, 2);
-        assert_eq!(profile.transaction_budget, 34);
+        assert_eq!(profile.transaction_budget, 36);
         assert!(profile.strict_failure_on_invariant_violation);
+
+        let scenarios = declared_scenarios(profile).expect("fixtures must exist");
+        let declared_fixture_ids = scenarios
+            .iter()
+            .map(|scenario| scenario.fixture_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        let declared_transaction_count = scenarios
+            .iter()
+            .map(|scenario| scenario.intent_commands.len())
+            .sum::<usize>();
+        assert_eq!(
+            declared_fixture_ids,
+            profile
+                .fixture_ids
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+        assert_eq!(profile.transaction_budget, declared_transaction_count);
     }
 
     #[test]
@@ -551,7 +575,8 @@ mod tests {
             packet.fixture_set,
             vec![
                 LIST_VIEW_RESIZE_LV1_FIXTURE_ID.to_string(),
-                LIST_VIEW_RESIZE_LV2_FIXTURE_ID.to_string()
+                LIST_VIEW_RESIZE_LV2_FIXTURE_ID.to_string(),
+                TREE_VIEW_PROJECTION_TV1_FIXTURE_ID.to_string()
             ]
         );
         assert_eq!(
