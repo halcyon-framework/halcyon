@@ -13,7 +13,8 @@ use crate::core::event::{KeyCode, Modifiers, PointerButton};
 use crate::core::interaction_fuzz::{
     CaptureOwnerSnapshot, CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM, INTERACTION_FUZZ_SCHEMA,
     INTERACTION_REPLAY_SCHEMA_VERSION, InteractionChaosCorpusEntry,
-    InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
+    InteractionChaosFailureDetector, InteractionChaosFailureFields,
+    InteractionChaosGeneratedCommandRecord, InteractionChaosHaltReason,
     InteractionChaosHardFailureClass, InteractionChaosPointerMotionPolicy,
     InteractionChaosPointerPressurePattern, InteractionChaosPressureCoverageSummary,
     InteractionChaosPrimitiveFamily, InteractionChaosReport, InteractionChaosStreamPolicy,
@@ -383,6 +384,7 @@ fn run_chaos_smoke_profile_with_commands(
     }
 
     let executed_commands = &commands[..executed_command_count];
+    let generated_command_records = generated_command_records(executed_commands);
     let executed_generated_primitive_commands = replay_commands(executed_commands);
     let primitive_family_set = primitive_family_set(executed_commands);
     let pointer_pressure_patterns = pointer_pressure_patterns(executed_commands);
@@ -447,6 +449,7 @@ fn run_chaos_smoke_profile_with_commands(
             stream_policy: chaos_stream_policy(),
             executed_command_budget: executed_generated_primitive_commands.len(),
             executed_transaction_budget: profile.transaction_budget,
+            generated_command_records,
             generated_primitive_commands: executed_generated_primitive_commands,
             primitive_trace: replay.primitive_trace,
             primitive_family_set,
@@ -3347,6 +3350,35 @@ fn replay_commands(commands: &[GeneratedChaosCommand]) -> Vec<ReplayInteractionC
         .collect()
 }
 
+fn generated_command_records(
+    commands: &[GeneratedChaosCommand],
+) -> Vec<InteractionChaosGeneratedCommandRecord> {
+    let mut pointer_sample_ordinal = 0usize;
+    commands
+        .iter()
+        .enumerate()
+        .map(|(primitive_step_index, generated)| {
+            let pointer_sample =
+                matches!(generated.command, InteractionCommand::PointerMove { .. }).then(|| {
+                    let ordinal = pointer_sample_ordinal;
+                    pointer_sample_ordinal += 1;
+                    ordinal
+                });
+
+            InteractionChaosGeneratedCommandRecord {
+                primitive_step_index,
+                command: ReplayInteractionCommand::from(&generated.command),
+                command_domain: chaos_command_domain(&generated.command).to_string(),
+                pressure_patterns: generated.pressure_patterns.clone(),
+                pointer_motion_policy: generated.pointer_motion_policy,
+                pointer_sample_ordinal: pointer_sample,
+                frame_boundary: matches!(generated.command, InteractionCommand::Frame { .. }),
+                reconcile_boundary: matches!(generated.command, InteractionCommand::Reconcile),
+            }
+        })
+        .collect()
+}
+
 fn replay_primitive_stream(commands: &[ReplayInteractionCommand]) -> Vec<ReplayPrimitiveTraceStep> {
     commands
         .iter()
@@ -3680,6 +3712,46 @@ mod tests {
                 .map(|step| step.command.clone())
                 .collect::<Vec<_>>()
         );
+        assert_eq!(
+            report.generated_command_records.len(),
+            report.generated_primitive_commands.len()
+        );
+        assert_eq!(
+            report.generated_command_records[0].command_domain,
+            "window_configuration"
+        );
+        let pointer_records = report
+            .generated_command_records
+            .iter()
+            .filter(|record| matches!(record.command, ReplayInteractionCommand::PointerMove { .. }))
+            .collect::<Vec<_>>();
+        assert_eq!(pointer_records.len(), 30);
+        assert_eq!(pointer_records[0].pointer_sample_ordinal, Some(0));
+        assert_eq!(pointer_records[1].pointer_sample_ordinal, Some(1));
+        assert!(
+            pointer_records
+                .iter()
+                .all(|record| record.pointer_motion_policy.is_some())
+        );
+        assert!(report.generated_command_records.iter().any(|record| {
+            record
+                .pressure_patterns
+                .contains(&InteractionChaosPointerPressurePattern::LongDrag)
+                && record.pointer_motion_policy
+                    == Some(InteractionChaosPointerMotionPolicy::LongDragContinuous)
+        }));
+        assert!(
+            report
+                .generated_command_records
+                .iter()
+                .any(|record| record.frame_boundary)
+        );
+        assert!(
+            report
+                .generated_command_records
+                .iter()
+                .any(|record| record.reconcile_boundary)
+        );
         assert_eq!(report.corpus_deltas.len(), 1);
         let corpus_entry = &report.corpus_deltas[0];
         assert_eq!(corpus_entry.fixture_id.as_str(), CHAOS_SURFACE_BASIC_ID);
@@ -3829,6 +3901,10 @@ mod tests {
         assert_eq!(
             decoded.generated_primitive_commands,
             report.generated_primitive_commands
+        );
+        assert_eq!(
+            decoded.generated_command_records,
+            report.generated_command_records
         );
     }
 

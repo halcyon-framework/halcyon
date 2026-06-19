@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.144.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 chaos generated command records** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`) — chaos reports now serialize per-command generation metadata including primitive step index, replay command, command domain, pressure patterns, pointer motion policy, pointer sample ordinal, and frame/reconcile boundary flags. Gates: `grip:check_health` 0 errors; focused chaos report serialization test 1/1.
+
 ## [0.143.0-alpha] — 2026-06-19
 
 ### Added

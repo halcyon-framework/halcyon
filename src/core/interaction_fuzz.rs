@@ -2032,6 +2032,18 @@ pub struct InteractionChaosPressureCoverageSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosGeneratedCommandRecord {
+    pub primitive_step_index: usize,
+    pub command: ReplayInteractionCommand,
+    pub command_domain: String,
+    pub pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
+    pub pointer_motion_policy: Option<InteractionChaosPointerMotionPolicy>,
+    pub pointer_sample_ordinal: Option<usize>,
+    pub frame_boundary: bool,
+    pub reconcile_boundary: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosReport {
     pub schema_version: u32,
     pub schema: String,
@@ -2047,6 +2059,7 @@ pub struct InteractionChaosReport {
     pub stream_policy: InteractionChaosStreamPolicy,
     pub executed_command_budget: usize,
     pub executed_transaction_budget: usize,
+    pub generated_command_records: Vec<InteractionChaosGeneratedCommandRecord>,
     pub generated_primitive_commands: Vec<ReplayInteractionCommand>,
     pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
     pub primitive_family_set: Vec<InteractionChaosPrimitiveFamily>,
