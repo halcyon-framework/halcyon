@@ -9,24 +9,26 @@ use super::constitution::{
 use super::generators::{
     GEN_346_FOC1_ID, GEN_346_KBD1_ID, GEN_346_PTH1_ID, GEN_346_PTH2_ID, GEN_346_PTH3_ID,
     GEN_346_RSZ1_ID, GEN_346_RSZ2_ID, GEN_346_RSZ3_ID, GEN_346_RSZ4_ID, GEN_346_SCR1_ID,
-    GeneratedInteractionScenario, GeneratedTargetClass, generate_scenarios_for_fixture,
-    interaction_generator_registry,
+    GeneratedInteractionScenario, GeneratedInteractionTarget, GeneratedTargetClass,
+    generate_scenarios_for_fixture, interaction_generator_registry,
 };
 use super::registry::{
     LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
     TREE_VIEW_PROJECTION_TV1_FIXTURE_ID, find_interaction_fixture,
 };
 use crate::core::interaction_fuzz::{
-    CoverageKey, EndpointTeleportationMode, INTERACTION_FUZZ_SCHEMA,
-    INTERACTION_REPLAY_SCHEMA_VERSION, InteractionConfidencePacket,
-    InteractionConfidencePacketInput, InteractionConstitutionBoundaryCheckStatus,
-    InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
-    InteractionDriverError, InteractionElapsedTime, InteractionFuzzMode, InteractionFuzzProfile,
-    InteractionGeneratorVersionRecord, InteractionInjectionPath, InteractionOracleEvaluation,
-    InteractionOracleStatus, InteractionSaturationSummary, InteractionSettleBoundary,
+    CoverageKey, EndpointTeleportationMode, FiniteGeometrySink, FiniteSinkGeometrySample,
+    INTERACTION_FUZZ_SCHEMA, INTERACTION_REPLAY_SCHEMA_VERSION, IncidentalNavigationSnapshot,
+    IntentTraceStep, InteractionConfidencePacket, InteractionConfidencePacketInput,
+    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
+    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionElapsedTime,
+    InteractionFuzzMode, InteractionFuzzProfile, InteractionGeneratorVersionRecord,
+    InteractionInjectionPath, InteractionOracleEvaluation, InteractionOracleStatus,
+    InteractionSaturationSummary, InteractionSettleBoundary, InteractionTargetSnapshot,
     InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy, KeyboardNavigationPolicy,
-    PointerCaptureTransitionClass, PointerMoveExposureClass, PointerPathPolicyClass,
-    PointerPathSampleCountClass,
+    ORACLE_346_U1_ID, ORACLE_346_U11_ID, PointerCaptureTransitionClass, PointerMoveExposureClass,
+    PointerPathPolicyClass, PointerPathSampleCountClass, ReplayInteractionIntentCommand,
+    evaluate_finite_sink_geometry, evaluate_incidental_navigation_integrity,
 };
 
 pub const CI_SMOKE_PROFILE_ID: &str = "interaction-fuzz-ci-smoke";
@@ -114,17 +116,11 @@ pub(crate) fn ci_smoke_runner_profile() -> Result<InteractionFuzzProfile, Intera
         .iter()
         .map(|generator_id| (*generator_id).to_string())
         .collect::<Vec<_>>();
-    let oracle_ids = constitution_smoke_evaluations()
-        .iter()
-        .map(|evaluation| evaluation.oracle_id.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
 
     Ok(ci_smoke_interaction_fuzz_profile(
         CI_SMOKE_PROFILE,
         declared_generator_ids,
-        oracle_ids,
+        ci_smoke_declared_oracle_ids(),
     ))
 }
 
@@ -134,15 +130,17 @@ pub fn run_smoke_profile(
     let declared_scenarios = declared_scenarios(profile)?;
     let declared_frontier = declared_frontier(&declared_scenarios);
     let declared_generator_ids = declared_generator_ids(&declared_scenarios);
-    let oracle_evaluations = constitution_smoke_evaluations();
-    let failed_oracles: Vec<InteractionOracleEvaluation> = oracle_evaluations
+    let mut oracle_evaluations = constitution_smoke_evaluations();
+    let failed_constitution_oracles: Vec<InteractionOracleEvaluation> = oracle_evaluations
         .iter()
         .filter(|evaluation| evaluation.status == InteractionOracleStatus::Failed)
         .cloned()
         .collect();
 
-    if profile.strict_failure_on_invariant_violation && !failed_oracles.is_empty() {
-        return Err(InteractionSmokeFailure::OracleFailure { failed_oracles });
+    if profile.strict_failure_on_invariant_violation && !failed_constitution_oracles.is_empty() {
+        return Err(InteractionSmokeFailure::OracleFailure {
+            failed_oracles: failed_constitution_oracles,
+        });
     }
 
     let mut driver = InteractionDriver::new();
@@ -161,7 +159,13 @@ pub fn run_smoke_profile(
         }
 
         let before_coverage: BTreeSet<CoverageKey> = driver.coverage().keys().cloned().collect();
+        let before_intent_count = driver.intent_trace().len();
         scenario.execute(&mut driver)?;
+        let scenario_trace = &driver.intent_trace()[before_intent_count..];
+        oracle_evaluations.extend(scenario_incidental_navigation_evaluations(
+            scenario,
+            scenario_trace,
+        ));
         let after_coverage: BTreeSet<CoverageKey> = driver.coverage().keys().cloned().collect();
         let new_key_count = after_coverage.difference(&before_coverage).count();
         window_new_keys.push_back(new_key_count);
@@ -208,6 +212,16 @@ pub fn run_smoke_profile(
             frontier_keys_seen,
             frontier_keys_required,
         });
+    }
+
+    let failed_oracles: Vec<InteractionOracleEvaluation> = oracle_evaluations
+        .iter()
+        .filter(|evaluation| evaluation.status == InteractionOracleStatus::Failed)
+        .cloned()
+        .collect();
+
+    if profile.strict_failure_on_invariant_violation && !failed_oracles.is_empty() {
+        return Err(InteractionSmokeFailure::OracleFailure { failed_oracles });
     }
 
     let coverage_summary = InteractionCoverageSummary::from_coverage(
@@ -420,6 +434,105 @@ fn constitution_smoke_evaluations() -> Vec<InteractionOracleEvaluation> {
         .collect()
 }
 
+fn ci_smoke_declared_oracle_ids() -> Vec<String> {
+    let mut oracle_ids = constitution_smoke_evaluations()
+        .iter()
+        .map(|evaluation| evaluation.oracle_id.clone())
+        .collect::<BTreeSet<_>>();
+    oracle_ids.insert(ORACLE_346_U1_ID.to_string());
+    oracle_ids.insert(ORACLE_346_U11_ID.to_string());
+    oracle_ids.into_iter().collect()
+}
+
+fn scenario_incidental_navigation_evaluations(
+    scenario: &GeneratedInteractionScenario,
+    trace_steps: &[IntentTraceStep],
+) -> Vec<InteractionOracleEvaluation> {
+    let Some(active_step) = trace_steps.first() else {
+        return Vec::new();
+    };
+
+    scenario
+        .incidental_targets
+        .iter()
+        .copied()
+        .enumerate()
+        .flat_map(|(incidental_index, incidental_target)| {
+            let universal_oracle_evaluations = smoke_incidental_universal_oracle_evaluations(
+                scenario.fixture_id,
+                incidental_index,
+                incidental_target,
+            );
+            let incidental_navigation_evaluation =
+                evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
+                    active_intent_index: active_step.intent_index,
+                    primitive_step_index: active_step.primitive_command_range.start,
+                    active_intent_command: Some(ReplayInteractionIntentCommand::from(
+                        &active_step.intent_command,
+                    )),
+                    intended_target: smoke_target_snapshot(
+                        scenario.fixture_id,
+                        "intended",
+                        0,
+                        scenario.intended_target,
+                    ),
+                    incidental_target: smoke_target_snapshot(
+                        scenario.fixture_id,
+                        "incidental",
+                        incidental_index,
+                        incidental_target,
+                    ),
+                    path_policy: active_step.path_policy.clone(),
+                    side_effects_suppressed: false,
+                    universal_oracle_evaluations: universal_oracle_evaluations.clone(),
+                    authority: "interaction_smoke_runner".to_string(),
+                });
+            universal_oracle_evaluations
+                .into_iter()
+                .chain(std::iter::once(incidental_navigation_evaluation))
+        })
+        .collect()
+}
+
+fn smoke_incidental_universal_oracle_evaluations(
+    fixture_id: &'static str,
+    incidental_index: usize,
+    target: GeneratedInteractionTarget,
+) -> Vec<InteractionOracleEvaluation> {
+    let mut samples = Vec::new();
+    if let Some(point) = target.point {
+        let target_class = smoke_oracle_target_class_token(target.class);
+        samples.push(FiniteSinkGeometrySample::new(
+            FiniteGeometrySink::HitTestBounds,
+            format!("{fixture_id}.incidental.{target_class}.{incidental_index}.x"),
+            "interaction_smoke_runner",
+            point.x,
+        ));
+        samples.push(FiniteSinkGeometrySample::new(
+            FiniteGeometrySink::HitTestBounds,
+            format!("{fixture_id}.incidental.{target_class}.{incidental_index}.y"),
+            "interaction_smoke_runner",
+            point.y,
+        ));
+    }
+
+    vec![evaluate_finite_sink_geometry(samples)]
+}
+
+fn smoke_target_snapshot(
+    fixture_id: &'static str,
+    role: &'static str,
+    ordinal: usize,
+    target: GeneratedInteractionTarget,
+) -> InteractionTargetSnapshot {
+    let target_class = smoke_oracle_target_class_token(target.class);
+    InteractionTargetSnapshot {
+        target_id: Some(format!("{fixture_id}.{role}.{target_class}.{ordinal}")),
+        target_kind: smoke_oracle_target_kind(target.class).to_string(),
+        target_class: Some(target_class.to_string()),
+    }
+}
+
 fn frontier_saturated<'a>(
     declared_frontier: &BTreeSet<CoverageKey>,
     observed_keys: impl Iterator<Item = &'a CoverageKey>,
@@ -456,6 +569,30 @@ fn target_class_token(class: GeneratedTargetClass) -> &'static str {
         GeneratedTargetClass::RowCell => "row_cell",
         GeneratedTargetClass::HeaderCell => "header_cell",
         GeneratedTargetClass::Separator => "separator",
+        GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
+        GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+        GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
+    }
+}
+
+fn smoke_oracle_target_class_token(class: GeneratedTargetClass) -> &'static str {
+    match class {
+        GeneratedTargetClass::OutsideListView => "outside_list_view",
+        GeneratedTargetClass::RowCell => "body_cell",
+        GeneratedTargetClass::HeaderCell => "header_cell",
+        GeneratedTargetClass::Separator => "header_separator",
+        GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
+        GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
+        GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
+    }
+}
+
+fn smoke_oracle_target_kind(class: GeneratedTargetClass) -> &'static str {
+    match class {
+        GeneratedTargetClass::OutsideListView => "outside_list_view",
+        GeneratedTargetClass::RowCell => "body_cell",
+        GeneratedTargetClass::HeaderCell => "header_cell",
+        GeneratedTargetClass::Separator => "column_separator",
         GeneratedTargetClass::KeyboardTraversalStep => "keyboard_traversal_step",
         GeneratedTargetClass::KeyboardActivationTarget => "keyboard_activation_target",
         GeneratedTargetClass::ResizeDragEndpoint => "resize_drag_endpoint",
@@ -513,7 +650,7 @@ mod tests {
             .iter()
             .map(|generator_id| (*generator_id).to_string())
             .collect();
-        let oracle_ids = vec![ORACLE_346_C1_ID.to_string()];
+        let oracle_ids = ci_smoke_declared_oracle_ids();
         let fuzz_profile = ci_smoke_interaction_fuzz_profile(profile, generator_ids, oracle_ids);
 
         assert!(fuzz_profile.is_complete());
@@ -594,7 +731,22 @@ mod tests {
                 GEN_346_SCR1_ID.to_string()
             ]
         );
-        assert_eq!(packet.oracle_set, vec![ORACLE_346_C1_ID.to_string()]);
+        assert_eq!(
+            packet.oracle_set,
+            vec![
+                ORACLE_346_C1_ID.to_string(),
+                ORACLE_346_U1_ID.to_string(),
+                ORACLE_346_U11_ID.to_string()
+            ]
+        );
+        assert!(report.oracle_evaluations.iter().any(|evaluation| {
+            evaluation.oracle_id == ORACLE_346_U11_ID
+                && evaluation.status == InteractionOracleStatus::Passed
+                && evaluation
+                    .derived_values
+                    .get("side_effects_suppressed")
+                    .is_some_and(|value| value == "false")
+        }));
         assert_eq!(packet.seed_set, vec![0x3460_C100, 0x3460_C101]);
         assert_eq!(
             packet.injection_path,

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.149.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 smoke oracle coverage** (`src/tests/interaction_fuzz/smoke.rs`) — the bounded CI smoke now declares and records universal finite-sink and incidental-navigation integrity oracle evaluations in addition to Constitution boundary checks, deriving U11 evaluations from executed intent trace indices and generator-declared incidental targets. Gates: `grip:check_health` 0 errors; focused smoke profile tests 3/3; focused runner tests 25/25.
+
 ## [0.148.0-alpha] — 2026-06-19
 
 ### Added
