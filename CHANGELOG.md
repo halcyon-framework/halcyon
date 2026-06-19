@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.143.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 visual confirmation probe context** (`src/tests/interaction_fuzz/runner.rs`) — visual confirmation reports now carry probe snapshot artifacts copied from the replayed failure packet, preserving probe-derived diagnostic context without reading or mutating live runtime state. Gates: `grip:check_health` 0 errors; focused no-failure visual confirmation test 1/1; focused failure-packet visual confirmation test 1/1.
+
 ## [0.142.0-alpha] — 2026-06-18
 
 ### Added

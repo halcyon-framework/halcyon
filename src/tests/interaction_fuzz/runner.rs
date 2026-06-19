@@ -17,10 +17,10 @@ use crate::core::interaction_fuzz::{
     InteractionConstitutionBoundaryProfile, InteractionDriver, InteractionDriverError,
     InteractionFailurePacket, InteractionFuzzMode, InteractionFuzzProfile,
     InteractionFuzzProfileHash, InteractionInjectionPath, InteractionOracleEvaluation,
-    InteractionOracleStatus, InteractionProgressMarker, InteractionReplayArtifact,
-    InteractionSettleBoundary, InteractionTargetSnapshot, InteractionVisualDiagnosticsPolicy,
-    InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot, PointerPathPolicy,
-    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    InteractionOracleStatus, InteractionProbeSnapshotArtifact, InteractionProgressMarker,
+    InteractionReplayArtifact, InteractionSettleBoundary, InteractionTargetSnapshot,
+    InteractionVisualDiagnosticsPolicy, InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot,
+    PointerPathPolicy, ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
     evaluate_capture_owner_validity, evaluate_finite_sink_geometry,
     evaluate_incidental_navigation_integrity, evaluate_layout_settled,
 };
@@ -193,6 +193,7 @@ pub(crate) struct InteractionVisualConfirmationReport {
     pub command_timeline: Vec<String>,
     pub pointer_path_overlay: Vec<String>,
     pub target_timeline: Vec<String>,
+    pub probe_snapshot_timeline: Vec<InteractionProbeSnapshotArtifact>,
     pub frame_sequence_status: String,
     pub failure_or_no_failure_status: String,
 }
@@ -589,6 +590,9 @@ impl InteractionFuzzRunner {
             visual_confirmation_frame_sequence_status(&visual_trace.visual_diagnostics_status);
         let failure_or_no_failure_status =
             visual_confirmation_failure_status(artifact, failure_packet);
+        let probe_snapshot_timeline = failure_packet
+            .map(|packet| packet.probe_snapshots.clone())
+            .unwrap_or_default();
         let constitution_boundary_profile = visual_trace.constitution_boundary_profile.clone();
         let constitution_boundary_check_status =
             visual_trace.constitution_boundary_check_status.clone();
@@ -605,6 +609,7 @@ impl InteractionFuzzRunner {
             command_timeline: visual_trace.command_timeline,
             pointer_path_overlay: visual_trace.pointer_path_samples,
             target_timeline: visual_trace.target_timeline,
+            probe_snapshot_timeline,
             frame_sequence_status,
             failure_or_no_failure_status,
         })
@@ -2070,6 +2075,7 @@ mod tests {
             confirmation.target_timeline.len(),
             report.primitive_trace.len()
         );
+        assert!(confirmation.probe_snapshot_timeline.is_empty());
         assert_eq!(confirmation.frame_sequence_status, "unavailable:headless");
         assert!(
             confirmation
@@ -2080,8 +2086,20 @@ mod tests {
 
     #[test]
     fn runner_visual_confirmation_report_references_failure_packet() {
-        let (packet, _failing_index, _expected_stream_len) =
+        let (mut packet, _failing_index, _expected_stream_len) =
             chaos::synthetic_non_finite_chaos_failure_packet();
+        packet.probe_snapshots = vec![InteractionProbeSnapshotArtifact {
+            source_layer: "widget_probe".to_string(),
+            source_owner: "ListViewResizeProbe".to_string(),
+            layout_epoch: 7,
+            frame_number: 9,
+            settle_boundary: InteractionSettleBoundary::Frame,
+            snapshot_reason: "visual_confirmation_context".to_string(),
+            payload: serde_json::json!({
+                "capture_owner_class": "header_separator",
+                "routed_target_class": "list_view_header"
+            }),
+        }];
         let surface = chaos::ci_chaos_surface();
         let profile = chaos::ci_chaos_profile(&surface);
         let shrunk = InteractionFuzzRunner::shrink(&profile, &packet).expect("shrink must succeed");
@@ -2113,6 +2131,15 @@ mod tests {
         assert_eq!(
             confirmation.failure_or_no_failure_status,
             format!("failure:{}:{}", shrunk.failure_id, shrunk.invariant_id)
+        );
+        assert_eq!(confirmation.probe_snapshot_timeline.len(), 1);
+        assert_eq!(
+            confirmation.probe_snapshot_timeline[0].source_owner,
+            "ListViewResizeProbe"
+        );
+        assert_eq!(
+            confirmation.probe_snapshot_timeline[0].payload["routed_target_class"],
+            "list_view_header"
         );
     }
 
