@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.152.2-alpha] — 2026-06-19
+
+### Fixed
+- **Theme-aware toast rendering** (`src/widgets/toast.rs`, `src/tests/toast_manager.rs`) — toasts now draw from the active theme surfaces, typography, borders, controls, icons, and accent roles, and expanded toast close controls render direct close marks instead of depending on an absent icon entry. Gates: `grip:check_health` 0 errors; focused toast paint test 1/1; `cargo test toast`; `cargo check --example showcase`.
+
 ## [0.152.1-alpha] — 2026-06-19
 
 ### Fixed

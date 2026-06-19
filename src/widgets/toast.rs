@@ -8,9 +8,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -617,8 +616,11 @@ impl Widget for ToastWidget {
             let bg_opacity: f32 = anim_opacity;
             let fg_opacity: f32 = visual_opacity; // text, border, shadow use full stack opacity
 
+            let colors = cx.theme.colors;
+            let is_dark = cx.theme.is_dark();
+
             // Shadow
-            let shadow_alpha = 0.35 * fg_opacity;
+            let shadow_alpha = if is_dark { 0.35 } else { 0.18 } * fg_opacity;
             cx.scene.push_shadow(
                 draw_rect,
                 TOAST_RADIUS,
@@ -632,12 +634,12 @@ impl Widget for ToastWidget {
             );
 
             // Background fill — INV-BG-FILL: must use TextBackgroundSpan to register text region.
-            let bg_color = Color::from_srgb(
-                0x2C as f32 / 255.0,
-                0x30 as f32 / 255.0,
-                0x38 as f32 / 255.0,
-                bg_opacity,
-            );
+            let bg_color = if is_dark {
+                colors.surfaces.level3
+            } else {
+                colors.surfaces.card
+            }
+            .with_alpha(bg_opacity);
             let bg_run = cx.text_engine.shape(" ", font_size);
             cx.scene.push_text_with_backgrounds(
                 &bg_run,
@@ -657,8 +659,16 @@ impl Widget for ToastWidget {
 
             // Subtle gradient overlay on top of flat fill: darken bottom edge slightly.
             use crate::core::paint::{ColorStop, GradientDef, GradientKind};
-            let overlay_top = Color::from_srgb(1.0, 1.0, 1.0, 0.04 * bg_opacity);
-            let overlay_bottom = Color::from_srgb(0.0, 0.0, 0.0, 0.08 * bg_opacity);
+            let overlay_top = if is_dark {
+                Color::from_srgb(1.0, 1.0, 1.0, 0.04 * bg_opacity)
+            } else {
+                Color::from_srgb(1.0, 1.0, 1.0, 0.18 * bg_opacity)
+            };
+            let overlay_bottom = if is_dark {
+                Color::from_srgb(0.0, 0.0, 0.0, 0.08 * bg_opacity)
+            } else {
+                Color::from_srgb(0.0, 0.0, 0.0, 0.035 * bg_opacity)
+            };
             let grad = GradientDef {
                 kind: GradientKind::Linear,
                 stops: vec![
@@ -686,7 +696,11 @@ impl Widget for ToastWidget {
             );
             cx.scene.push_rect(
                 highlight,
-                Color::from_srgb(1.0, 1.0, 1.0, 0.12 * fg_opacity),
+                colors.borders.highlight.with_alpha(if is_dark {
+                    0.12 * fg_opacity
+                } else {
+                    0.65 * fg_opacity
+                }),
                 bg_layer,
                 None,
             );
@@ -694,7 +708,11 @@ impl Widget for ToastWidget {
             // Border
             cx.scene.push_border_rect(
                 draw_rect,
-                Color::from_srgb(1.0, 1.0, 1.0, 0.08 * fg_opacity),
+                if is_dark {
+                    colors.borders.strong.with_alpha(0.55 * fg_opacity)
+                } else {
+                    colors.borders.default.with_alpha(0.85 * fg_opacity)
+                },
                 1.0,
                 bg_layer,
                 None,
@@ -706,21 +724,9 @@ impl Widget for ToastWidget {
 
             // Left accent stripe
             let accent_color_base = if entry.action.is_some() {
-                // Action toast: success green
-                Color::from_srgb(
-                    0x5A as f32 / 255.0,
-                    0x9E as f32 / 255.0,
-                    0x6F as f32 / 255.0,
-                    fg_opacity,
-                )
+                colors.semantic.success.with_alpha(fg_opacity)
             } else {
-                // Plain toast: slate blue
-                Color::from_srgb(
-                    0x5A as f32 / 255.0,
-                    0x78 as f32 / 255.0,
-                    0x96 as f32 / 255.0,
-                    fg_opacity,
-                )
+                colors.accents.primary.with_alpha(fg_opacity)
             };
             // Inset top/bottom by 4px so the stripe floats as an accent bar, not a full bleed.
             let stripe_inset = 4.0;
@@ -737,7 +743,7 @@ impl Widget for ToastWidget {
             let msg_run = cx.text_engine.shape(&entry.message, font_size);
             let text_x = draw_rect.x + ACCENT_STRIPE_W + TOAST_PADDING_H;
             let text_y = draw_rect.y + TOAST_PADDING_V;
-            let text_color = Color::from_srgb(0.92, 0.93, 0.94, fg_opacity);
+            let text_color = colors.typography.primary.with_alpha(fg_opacity);
             cx.scene.push_text_with_backgrounds(
                 &msg_run,
                 text_x,
@@ -759,46 +765,67 @@ impl Widget for ToastWidget {
                 let hovered = self.hover_target.get() == Some(target);
                 let pressed = self.press_target.get() == Some(target) && hovered;
                 if hovered || pressed {
-                    let bg_alpha = if pressed { 0.20 } else { 0.12 } * btn_opacity;
+                    let btn_bg = if pressed {
+                        colors.controls.background_pressed
+                    } else {
+                        colors.controls.background_hover
+                    }
+                    .with_alpha(if pressed {
+                        0.96 * btn_opacity
+                    } else {
+                        0.82 * btn_opacity
+                    });
                     let bg_run = cx.text_engine.shape(" ", font_size);
                     cx.scene.push_text_with_backgrounds(
                         &bg_run,
                         btn_rect.x,
                         btn_rect.y,
-                        Color::from_srgb(1.0, 1.0, 1.0, bg_alpha),
+                        btn_bg,
                         vec![TextBackgroundSpan {
                             x_offset: 0.0,
                             y_offset: 0.0,
                             width: btn_rect.width,
                             height: btn_rect.height,
-                            color: Color::from_srgb(1.0, 1.0, 1.0, bg_alpha),
+                            color: btn_bg,
                         }],
                         text_layer,
                         None,
                     );
                     cx.scene.push_border_rounded_rect(
                         btn_rect,
-                        Color::from_srgb(1.0, 1.0, 1.0, 0.18 * btn_opacity),
+                        if pressed {
+                            colors.borders.focus.with_alpha(0.8 * btn_opacity)
+                        } else {
+                            colors.borders.default.with_alpha(0.9 * btn_opacity)
+                        },
                         1.0,
                         RoundedCorners::uniform(2.0),
                         text_layer,
                         None,
                     );
                 }
-                if let Some(def) = cx.icon_registry.get(IconId::CLOSE) {
-                    let icon_size = 16.0;
-                    let icon_x = btn_x + (DISMISS_BTN_SIZE - icon_size) / 2.0;
-                    let icon_y = btn_y + (DISMISS_BTN_SIZE - icon_size) / 2.0;
-                    let icon_alpha = if hovered { 1.0 } else { 0.86 } * btn_opacity;
-                    cx.scene.push_icon(
-                        def,
-                        icon_x,
-                        icon_y,
-                        icon_size,
-                        Color::from_srgb(1.0, 1.0, 1.0, icon_alpha),
-                        text_layer + 8,
-                    );
-                }
+                let icon_alpha = if hovered { 1.0 } else { 0.72 } * btn_opacity;
+                let icon_color = colors.icons.primary.with_alpha(icon_alpha);
+                let inset = 5.5;
+                cx.scene.push_line(
+                    Point::new(btn_rect.x + inset, btn_rect.y + inset),
+                    Point::new(
+                        btn_rect.x + btn_rect.width - inset,
+                        btn_rect.y + btn_rect.height - inset,
+                    ),
+                    1.5,
+                    icon_color,
+                    text_layer + 8,
+                    None,
+                );
+                cx.scene.push_line(
+                    Point::new(btn_rect.x + btn_rect.width - inset, btn_rect.y + inset),
+                    Point::new(btn_rect.x + inset, btn_rect.y + btn_rect.height - inset),
+                    1.5,
+                    icon_color,
+                    text_layer + 8,
+                    None,
+                );
             }
 
             // Action label (modulated by visual_opacity)
@@ -814,11 +841,11 @@ impl Widget for ToastWidget {
                     let hovered = self.hover_target.get() == Some(target);
                     let pressed = self.press_target.get() == Some(target) && hovered;
                     let act_text_color = if pressed {
-                        Color::from_srgb(0.34, 0.60, 0.92, fg_opacity)
+                        colors.accents.hover.darken(0.12).with_alpha(fg_opacity)
                     } else if hovered {
-                        Color::from_srgb(0.52, 0.78, 1.0, fg_opacity)
+                        colors.accents.hover.with_alpha(fg_opacity)
                     } else {
-                        Color::from_srgb(0.40, 0.70, 1.0, fg_opacity)
+                        colors.accents.primary.with_alpha(fg_opacity)
                     };
                     let text_x = act_rect.x + (act_rect.width - act_run.width) * 0.5;
                     let text_y = act_rect.y
@@ -855,7 +882,7 @@ impl Widget for ToastWidget {
                     &badge_run,
                     badge_x,
                     badge_y,
-                    Color::from_srgb(0.7, 0.7, 0.7, badge_opacity),
+                    colors.typography.secondary.with_alpha(badge_opacity),
                     vec![],
                     text_layer,
                     None,
@@ -876,7 +903,11 @@ impl Widget for ToastWidget {
                     &clear_run,
                     clear_x,
                     clear_y,
-                    Color::from_srgb(0.6, 0.6, 0.6, clear_opacity),
+                    cx.theme
+                        .colors
+                        .typography
+                        .secondary
+                        .with_alpha(clear_opacity),
                     vec![],
                     TOAST_P0_TEXT_LAYER,
                     None,
