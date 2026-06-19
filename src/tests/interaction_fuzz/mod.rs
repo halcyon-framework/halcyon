@@ -5,3 +5,4 @@ mod list_view_resize;
 pub(crate) mod registry;
 pub(crate) mod runner;
 pub(crate) mod smoke;
+mod tree_view_projection;

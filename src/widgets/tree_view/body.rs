@@ -55,6 +55,56 @@ pub(super) const TREE_CONTROL_WIDTH: f32 = 16.0;
 /// Width of guide lines (pixels).
 const GUIDE_LINE_WIDTH: f32 = 1.0;
 
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewRealizedCellProbeEntry {
+    pub row_id: u64,
+    pub column_id: ColumnId,
+    pub rect: RectF,
+    pub content_state: Option<String>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewRealizedRowProbeEntry {
+    pub row_id: u64,
+    pub data_index: usize,
+    pub visual_index: usize,
+    pub rect: RectF,
+    pub cells: Vec<TreeViewRealizedCellProbeEntry>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewVisibleProjectionProbeEntry {
+    pub node_id: u64,
+    pub data_index: usize,
+    pub visual_index: usize,
+    pub depth: u32,
+    pub expanded: bool,
+    pub has_children: bool,
+    pub guide_mask: u64,
+    pub stem_down: bool,
+    pub label: String,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewDisclosureHitZoneProbeEntry {
+    pub node_id: u64,
+    pub rect: RectF,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewIndentationGeometryProbeEntry {
+    pub node_id: u64,
+    pub depth: u32,
+    pub indent_x: f32,
+    pub control_rect: Option<RectF>,
+    pub tree_column_clip: Option<RectF>,
+}
+
 // =============================================================================
 // Shared state between TreeView (composite) and TreeViewBody (content widget).
 // Mirrors ListViewCore pattern (Rc<RefCell> shared ownership).
@@ -255,6 +305,145 @@ impl TreeViewBody {
         slots[..slots.len() - 1].iter().any(|slot| {
             (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_realized_row_probe_entries(&self) -> Vec<TreeViewRealizedRowProbeEntry> {
+        let core = self.core.borrow();
+        let row_height = core.cms.hts().row_height();
+        let scroll_y = core.cms.hts().scroll_offset();
+        let total_width = core.cms.hts().column_layout().total_width();
+        let tree_col_id = core.tree_column_id;
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
+
+        self.visible_rows
+            .iter()
+            .enumerate()
+            .map(|(visual_index, row)| {
+                let y = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y)
+                    as f32;
+                let cells = slots
+                    .iter()
+                    .map(|slot| {
+                        let content_state = if tree_col_id == Some(slot.column_id) {
+                            Some(row.label.clone())
+                        } else {
+                            core.cms
+                                .realized_cell_value(row.node_id, slot.column_id)
+                                .map(|cell| cell.value.display_text())
+                        };
+                        TreeViewRealizedCellProbeEntry {
+                            row_id: row.node_id,
+                            column_id: slot.column_id,
+                            rect: RectF::new(slot.x, y, slot.width, row_height),
+                            content_state,
+                        }
+                    })
+                    .collect();
+
+                TreeViewRealizedRowProbeEntry {
+                    row_id: row.node_id,
+                    data_index: row.row_index,
+                    visual_index,
+                    rect: RectF::new(0.0, y, total_width, row_height),
+                    cells,
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_visible_projection_probe_entries(
+        &self,
+    ) -> Vec<TreeViewVisibleProjectionProbeEntry> {
+        self.visible_rows
+            .iter()
+            .enumerate()
+            .map(|(visual_index, row)| TreeViewVisibleProjectionProbeEntry {
+                node_id: row.node_id,
+                data_index: row.row_index,
+                visual_index,
+                depth: row.depth,
+                expanded: row.expanded,
+                has_children: row.has_children,
+                guide_mask: row.guide_mask,
+                stem_down: row.stem_down,
+                label: row.label.clone(),
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_disclosure_hit_zone_probe_entries(
+        &self,
+    ) -> Vec<TreeViewDisclosureHitZoneProbeEntry> {
+        self.test_disclosure_geometry()
+            .into_iter()
+            .filter_map(|(row, control_rect)| {
+                control_rect.map(|rect| TreeViewDisclosureHitZoneProbeEntry {
+                    node_id: row.node_id,
+                    rect,
+                })
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_indentation_geometry_probe_entries(
+        &self,
+    ) -> Vec<TreeViewIndentationGeometryProbeEntry> {
+        let tree_column_clip = self.tree_col_clip;
+        self.test_disclosure_geometry()
+            .into_iter()
+            .map(
+                |(row, control_rect)| TreeViewIndentationGeometryProbeEntry {
+                    node_id: row.node_id,
+                    depth: row.depth,
+                    indent_x: row.depth as f32 * TREE_INDENT_STEP,
+                    control_rect,
+                    tree_column_clip,
+                },
+            )
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn test_disclosure_geometry(&self) -> Vec<(VisibleRow, Option<RectF>)> {
+        let core = self.core.borrow();
+        let Some(tree_col_id) = core.tree_column_id else {
+            return self
+                .visible_rows
+                .iter()
+                .cloned()
+                .map(|row| (row, None))
+                .collect();
+        };
+        let row_height = core.cms.hts().row_height();
+        let scroll_y = core.cms.hts().scroll_offset();
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
+        let Some(tree_slot) = slots.iter().find(|slot| slot.column_id == tree_col_id) else {
+            return self
+                .visible_rows
+                .iter()
+                .cloned()
+                .map(|row| (row, None))
+                .collect();
+        };
+        let effective_right = tree_slot.x + tree_slot.width - 1.0;
+
+        self.visible_rows
+            .iter()
+            .enumerate()
+            .map(|(visual_index, row)| {
+                let indent = row.depth as f32 * TREE_INDENT_STEP;
+                let bx = tree_slot.x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                let by = ((self.first_sorted + visual_index) as f64 * row_height as f64 - scroll_y)
+                    as f32;
+                let control_rect = (row.has_children && bx + TREE_CONTROL_WIDTH <= effective_right)
+                    .then_some(RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height));
+                (row.clone(), control_rect)
+            })
+            .collect()
     }
 }
 

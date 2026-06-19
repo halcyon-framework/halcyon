@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.146.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 TreeView projection probes** (`src/widgets/tree_view/tree_view.rs`, `src/widgets/tree_view/body.rs`, `src/tests/interaction_fuzz/tree_view_projection.rs`) — TreeView now exposes test-only tabular and hierarchy probe data after layout, including structural rects, column geometry, realized rows/cells, visible projection, expanded node IDs, disclosure hit zones, and indentation geometry. Gates: `grip:check_health` 0 errors; focused TreeView projection probe test 1/1.
+
 ## [0.145.0-alpha] — 2026-06-19
 
 ### Added

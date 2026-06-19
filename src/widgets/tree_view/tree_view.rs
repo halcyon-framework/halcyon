@@ -158,6 +158,43 @@ impl Default for ResizeState {
     }
 }
 
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewColumnProbeEntry {
+    pub column_id: ColumnId,
+    pub display_index: usize,
+    pub visible: bool,
+    pub resizable: bool,
+    pub reorderable: bool,
+    pub scroll_domain: ColumnScrollDomain,
+    pub preferred_width: f32,
+    pub resolved_x_offset: Option<f32>,
+    pub resolved_width: Option<f32>,
+    pub min_width: f32,
+    pub max_width: Option<f32>,
+    pub separator_x_content: Option<f32>,
+    pub separator_x_viewport: Option<f32>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TreeViewStructuralProbeEntry {
+    pub widget_id: u64,
+    pub root_rect: RectF,
+    pub header_rect: RectF,
+    pub body_rect: RectF,
+    pub footer_rect: RectF,
+    pub horizontal_scroll_offset: f32,
+    pub vertical_scroll_offset: f32,
+    pub resize_state: &'static str,
+    pub active_resize_separator: Option<ColumnId>,
+    pub hovered_separator: Option<ColumnId>,
+    pub pointer_in_expansion_region: bool,
+    pub selected_node_ids: Vec<u64>,
+    pub focused_node: Option<u64>,
+    pub expanded_node_ids: Vec<u64>,
+}
+
 /// TreeView — composite hierarchical widget driven by SPEC-HAL-259 engines.
 ///
 /// Owns shared state via `Rc<RefCell<TreeViewCore>>` (mirrors ListView's
@@ -184,6 +221,8 @@ pub struct TreeView {
     text_padding: f32,
     /// Cached body height from last layout (for page size calculation).
     body_height: f32,
+    /// Cached body width from last layout (for probe geometry).
+    body_width: f32,
     /// Cached scale factor for geometry resolution.
     scale_factor: f32,
 }
@@ -242,6 +281,7 @@ impl TreeView {
             font_size: 14.0,
             text_padding: 6.0,
             body_height: 0.0,
+            body_width: 0.0,
             scale_factor: 1.0,
         }
     }
@@ -425,6 +465,123 @@ impl TreeView {
         }
         let (visible, _total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
         core.cms.realize_cell_values(&visible);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_column_probe_entries(&self) -> Vec<TreeViewColumnProbeEntry> {
+        let core = self.core.borrow();
+        let columns: Vec<_> = core
+            .cms
+            .hts()
+            .column_model()
+            .columns()
+            .iter()
+            .cloned()
+            .collect();
+        let slots: Vec<_> = core
+            .cms
+            .hts()
+            .try_column_layout()
+            .map(|layout| layout.body_slots().collect())
+            .unwrap_or_default();
+        let horizontal_scroll = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |link| link.get());
+
+        columns
+            .into_iter()
+            .enumerate()
+            .map(|(display_index, column)| {
+                let slot = slots
+                    .iter()
+                    .find(|slot| slot.column_id == column.id)
+                    .copied();
+                let separator_x_content = slot.map(|slot| slot.x + slot.width - 1.0);
+                let separator_x_viewport = slot.map(|slot| {
+                    if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                        slot.x + slot.width - horizontal_scroll - 1.0
+                    } else {
+                        slot.x + slot.width - 1.0
+                    }
+                });
+
+                TreeViewColumnProbeEntry {
+                    column_id: column.id,
+                    display_index,
+                    visible: column.visible,
+                    resizable: column.resizable,
+                    reorderable: column.reorderable,
+                    scroll_domain: column.scroll_domain,
+                    preferred_width: column.preferred_width,
+                    resolved_x_offset: slot.map(|slot| slot.x),
+                    resolved_width: slot.map(|slot| slot.width),
+                    min_width: column.min_width,
+                    max_width: column.max_width.is_finite().then_some(column.max_width),
+                    separator_x_content,
+                    separator_x_viewport,
+                }
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_structural_probe_entry(&self) -> TreeViewStructuralProbeEntry {
+        let core = self.core.borrow();
+        let horizontal_scroll_offset = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |link| link.get());
+        let vertical_scroll_offset = core.cms.hts().scroll_offset() as f32;
+        let root_rect = RectF::new(
+            0.0,
+            0.0,
+            self.body_width,
+            self.header_height + self.body_height + self.footer_height,
+        );
+        let header_rect = RectF::new(0.0, 0.0, self.body_width, self.header_height);
+        let body_rect = RectF::new(0.0, self.header_height, self.body_width, self.body_height);
+        let footer_rect = RectF::new(
+            0.0,
+            self.header_height + self.body_height,
+            self.body_width,
+            self.footer_height,
+        );
+        let mut selected_node_ids: Vec<u64> =
+            core.selection.selected_keys.iter().copied().collect();
+        selected_node_ids.sort_unstable();
+
+        let mut expanded_node_ids = Vec::new();
+        {
+            let hts = core.cms.hts();
+            let topology = hts.topology();
+            for row_index in 0..topology.node_count() {
+                if topology.is_expanded(row_index) {
+                    expanded_node_ids.push(topology.node_id(row_index));
+                }
+            }
+        }
+
+        TreeViewStructuralProbeEntry {
+            widget_id: self.id.0,
+            root_rect,
+            header_rect,
+            body_rect,
+            footer_rect,
+            horizontal_scroll_offset,
+            vertical_scroll_offset,
+            resize_state: match self.resize_state {
+                ResizeState::Idle => "idle",
+                ResizeState::Armed { .. } => "armed",
+                ResizeState::Dragging { .. } => "dragging",
+            },
+            active_resize_separator: core.active_resize_separator,
+            hovered_separator: core.hovered_separator,
+            pointer_in_expansion_region: false,
+            selected_node_ids,
+            focused_node: core.selection.focus_key,
+            expanded_node_ids,
+        }
     }
 
     // =========================================================================
@@ -896,6 +1053,7 @@ impl Widget for TreeView {
         let h = constraints.max_height;
         let header_h = self.header_height;
         let body_h = (h - header_h - self.footer_height).max(0.0);
+        self.body_width = w;
         self.body_height = body_h;
 
         // Cache theme values for event-path use (auto-size measurement).
