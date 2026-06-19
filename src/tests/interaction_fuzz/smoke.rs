@@ -12,6 +12,10 @@ use super::generators::{
     GeneratedInteractionScenario, GeneratedInteractionTarget, GeneratedTargetClass,
     generate_scenarios_for_fixture, interaction_generator_registry,
 };
+use super::list_view_resize::{
+    ORACLE_346_R2_ID, ORACLE_346_R4_ID, ORACLE_346_R5_ID, ORACLE_346_R12_ID,
+    list_view_resize_smoke_oracle_evaluations,
+};
 use super::registry::{
     LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID,
     TREE_VIEW_PROJECTION_TV1_FIXTURE_ID, find_interaction_fixture,
@@ -131,15 +135,16 @@ pub fn run_smoke_profile(
     let declared_frontier = declared_frontier(&declared_scenarios);
     let declared_generator_ids = declared_generator_ids(&declared_scenarios);
     let mut oracle_evaluations = constitution_smoke_evaluations();
-    let failed_constitution_oracles: Vec<InteractionOracleEvaluation> = oracle_evaluations
+    oracle_evaluations.extend(list_view_resize_smoke_oracle_evaluations());
+    let failed_preflight_oracles: Vec<InteractionOracleEvaluation> = oracle_evaluations
         .iter()
         .filter(|evaluation| evaluation.status == InteractionOracleStatus::Failed)
         .cloned()
         .collect();
 
-    if profile.strict_failure_on_invariant_violation && !failed_constitution_oracles.is_empty() {
+    if profile.strict_failure_on_invariant_violation && !failed_preflight_oracles.is_empty() {
         return Err(InteractionSmokeFailure::OracleFailure {
-            failed_oracles: failed_constitution_oracles,
+            failed_oracles: failed_preflight_oracles,
         });
     }
 
@@ -441,6 +446,10 @@ fn ci_smoke_declared_oracle_ids() -> Vec<String> {
         .collect::<BTreeSet<_>>();
     oracle_ids.insert(ORACLE_346_U1_ID.to_string());
     oracle_ids.insert(ORACLE_346_U11_ID.to_string());
+    oracle_ids.insert(ORACLE_346_R2_ID.to_string());
+    oracle_ids.insert(ORACLE_346_R4_ID.to_string());
+    oracle_ids.insert(ORACLE_346_R5_ID.to_string());
+    oracle_ids.insert(ORACLE_346_R12_ID.to_string());
     oracle_ids.into_iter().collect()
 }
 
@@ -735,10 +744,22 @@ mod tests {
             packet.oracle_set,
             vec![
                 ORACLE_346_C1_ID.to_string(),
+                ORACLE_346_R12_ID.to_string(),
+                ORACLE_346_R2_ID.to_string(),
+                ORACLE_346_R4_ID.to_string(),
+                ORACLE_346_R5_ID.to_string(),
                 ORACLE_346_U1_ID.to_string(),
                 ORACLE_346_U11_ID.to_string()
             ]
         );
+        assert!(report.oracle_evaluations.iter().any(|evaluation| {
+            evaluation.oracle_id == ORACLE_346_R4_ID
+                && evaluation.status == InteractionOracleStatus::Passed
+        }));
+        assert!(report.oracle_evaluations.iter().any(|evaluation| {
+            evaluation.oracle_id == ORACLE_346_R5_ID
+                && evaluation.status == InteractionOracleStatus::Passed
+        }));
         assert!(report.oracle_evaluations.iter().any(|evaluation| {
             evaluation.oracle_id == ORACLE_346_U11_ID
                 && evaluation.status == InteractionOracleStatus::Passed

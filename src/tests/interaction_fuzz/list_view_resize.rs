@@ -6,18 +6,29 @@ use std::rc::Rc;
 
 use serde::Serialize;
 
+use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+use crate::core::event::{InteractionDomainState, PointerId};
+use crate::core::event_router::EventRouter;
 use crate::core::interaction_fuzz::{
-    InteractionFailureLayer, InteractionOracleEvaluation, InteractionOracleStatus,
-    InteractionProbeSnapshotArtifact, InteractionSettleBoundary,
+    InteractionCommand, InteractionDriver, InteractionFailureLayer, InteractionOracleEvaluation,
+    InteractionOracleStatus, InteractionProbeSnapshotArtifact, InteractionSettleBoundary,
 };
+use crate::core::layout::Constraints;
 use crate::core::math::RectF;
+use crate::core::math::Size;
+use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::theme::Theme;
+use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+use crate::runtime::binding_registry::BindingRegistry;
 use crate::widgets::tabular_view::{
     CellCapabilities, CellValue, Column, ColumnId, ColumnScrollDomain, DataInvalidationEvent,
     DataSource, Extent, RowId, UniverseMode, ValueState,
 };
 
 use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
+use crate::widgets::scroll_area::ScrollArea;
 
 pub const LIST_VIEW_RESIZE_ROW_COUNT: usize = 1_000;
 pub const LIST_VIEW_RESIZE_WINDOW_WIDTH: f32 = 800.0;
@@ -654,6 +665,257 @@ pub fn evaluate_repeated_resize_consistency(
     } else {
         resize_oracle_passed(ORACLE_346_R12_ID, ORACLE_346_R12_NAME, derived_values)
     }
+}
+
+pub(crate) fn list_view_resize_smoke_oracle_evaluations() -> Vec<InteractionOracleEvaluation> {
+    let mut routed_harness = RoutedResizeHarness::new(0.0);
+    let first = routed_harness.route_index_resize(0, 25.0);
+    routed_harness.layout();
+    let subsequent = routed_harness.route_index_resize(1, 25.0);
+
+    let mut repeated_first_harness = RoutedResizeHarness::new(0.0);
+    let mut repeated_second_harness = RoutedResizeHarness::new(0.0);
+    let repeated_first = repeated_first_harness.route_index_resize(0, 33.0);
+    let repeated_second = repeated_second_harness.route_index_resize(0, 33.0);
+
+    let (scrolled_snapshot, _) =
+        laid_out_resize_probe_snapshot(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
+    let pinned_separator = &scrolled_snapshot.separators[0];
+    let scrollable_separator = &scrolled_snapshot.separators[1];
+
+    vec![
+        evaluate_resize_direction_monotonicity(first.clone()),
+        evaluate_no_opposite_direction_first_drag(first, subsequent),
+        evaluate_repeated_resize_consistency(repeated_first, repeated_second),
+        evaluate_scroll_aware_separator_hit_test(ListViewResizeSeparatorHitTestProbe {
+            separator_index: 0,
+            left_column_id: pinned_separator.left_column_id,
+            scroll_domain: scrolled_snapshot.columns[0].scroll_domain,
+            viewport_local_x: pinned_separator.viewport_x,
+            horizontal_scroll_offset: scrolled_snapshot.horizontal_scroll,
+            observed_test_x: pinned_separator.content_x,
+            authority: "list_view_resize_smoke_probe",
+        }),
+        evaluate_scroll_aware_separator_hit_test(ListViewResizeSeparatorHitTestProbe {
+            separator_index: 1,
+            left_column_id: scrollable_separator.left_column_id,
+            scroll_domain: scrolled_snapshot.columns[1].scroll_domain,
+            viewport_local_x: scrollable_separator.viewport_x,
+            horizontal_scroll_offset: scrolled_snapshot.horizontal_scroll,
+            observed_test_x: scrollable_separator.content_x,
+            authority: "list_view_resize_smoke_probe",
+        }),
+    ]
+}
+
+struct RoutedResizeHarness {
+    tree: WidgetTree,
+    root: NodeId,
+    columns: ListViewResizeFixtureColumns,
+    hscroll_freeze: Rc<Cell<bool>>,
+    theme: Theme,
+    text_engine: FontManagerTextEngine,
+    router: EventRouter,
+    domain_state: InteractionDomainState,
+    binding_registry: BindingRegistry,
+}
+
+impl RoutedResizeHarness {
+    fn new(initial_horizontal_scroll: f32) -> Self {
+        let _guard = LayoutAuthorityGuard::enter();
+        let fixture = ListViewResizeFixture::new();
+        let columns = fixture.columns;
+        let hscroll_link = fixture.horizontal_scroll_link.clone();
+        let hscroll_freeze = fixture.horizontal_scroll_freeze.clone();
+        hscroll_link.set(initial_horizontal_scroll);
+        let mut tree = WidgetTree::new();
+        let theme = Theme::default();
+        let mut text_engine = FontManagerTextEngine::new();
+
+        let root = tree.create_root(Box::new(fixture.list_view), None, 0);
+        let scroll_area = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(hscroll_link)
+            .with_horizontal_freeze(hscroll_freeze.clone());
+        let scroll_area_id = tree.add_child(root, Box::new(scroll_area), None, 0);
+        let body_id = tree.add_child(scroll_area_id, Box::new(fixture.body), None, 0);
+        tree.node_mut(scroll_area_id)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body_id);
+        tree.add_child(root, Box::new(fixture.footer), None, 0);
+
+        test_begin_frame_layout_tracking();
+        layout_tree(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(
+                LIST_VIEW_RESIZE_WINDOW_WIDTH,
+                LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+            )),
+            &theme,
+            &mut text_engine,
+            None,
+        );
+
+        Self {
+            tree,
+            root,
+            columns,
+            hscroll_freeze,
+            theme,
+            text_engine,
+            router: EventRouter::new(),
+            domain_state: InteractionDomainState::new(),
+            binding_registry: BindingRegistry::new(),
+        }
+    }
+
+    fn layout(&mut self) {
+        let _guard = LayoutAuthorityGuard::enter();
+        test_begin_frame_layout_tracking();
+        layout_tree(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(
+                LIST_VIEW_RESIZE_WINDOW_WIDTH,
+                LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+            )),
+            &self.theme,
+            &mut self.text_engine,
+            None,
+        );
+    }
+
+    fn route_index_resize(
+        &mut self,
+        transaction_index: usize,
+        dx: f32,
+    ) -> ListViewResizeTransactionProbe {
+        let width_before =
+            list_view_preferred_column_width(&self.tree, self.root, self.columns.index);
+        let separator_x = list_view_column_width(&self.tree, self.root, self.columns.index) - 1.0;
+        let y = 12.0;
+        let mut driver = InteractionDriver::new();
+        let fused = driver.execute_all([
+            InteractionCommand::pointer_down(separator_x, y),
+            InteractionCommand::pointer_move(separator_x + dx, y),
+            InteractionCommand::pointer_up(separator_x + dx, y),
+        ]);
+
+        for event in fused {
+            self.router.route_input_event(
+                &mut self.tree,
+                event,
+                Some(self.root),
+                &mut self.text_engine,
+                None,
+                &mut self.domain_state,
+                &mut self.binding_registry,
+            );
+        }
+
+        assert!(
+            !self
+                .domain_state
+                .pointer_capture_manager
+                .is_captured(PointerId::MOUSE)
+        );
+        assert!(!self.hscroll_freeze.get());
+
+        ListViewResizeTransactionProbe {
+            transaction_index,
+            column_id: self.columns.index,
+            column_label: "Index",
+            dx,
+            width_before,
+            width_after: list_view_preferred_column_width(
+                &self.tree,
+                self.root,
+                self.columns.index,
+            ),
+            clamp_reached: false,
+            clamp_boundary: None,
+            authority: "event_router",
+        }
+    }
+}
+
+fn laid_out_resize_probe_snapshot(
+    initial_horizontal_scroll: f32,
+) -> (ListViewResizeProbeSnapshot, ListViewResizeFixtureColumns) {
+    let _guard = LayoutAuthorityGuard::enter();
+    let fixture = ListViewResizeFixture::new();
+    let columns = fixture.columns;
+    let hscroll_link = fixture.horizontal_scroll_link.clone();
+    let hscroll_freeze = fixture.horizontal_scroll_freeze.clone();
+    hscroll_link.set(initial_horizontal_scroll);
+    let mut tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let root = tree.create_root(Box::new(fixture.list_view), None, 0);
+    let scroll_area = ScrollArea::new_unwired()
+        .enable_horizontal_scrollbar(true)
+        .with_horizontal_scroll_link(hscroll_link.clone())
+        .with_horizontal_freeze(hscroll_freeze);
+    let scroll_area_id = tree.add_child(root, Box::new(scroll_area), None, 0);
+    let body_id = tree.add_child(scroll_area_id, Box::new(fixture.body), None, 0);
+    tree.node_mut(scroll_area_id)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body_id);
+    tree.add_child(root, Box::new(fixture.footer), None, 0);
+
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(
+            LIST_VIEW_RESIZE_WINDOW_WIDTH,
+            LIST_VIEW_RESIZE_WINDOW_HEIGHT,
+        )),
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let list_view = tree
+        .node(root)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ListView<ListViewResizeFixtureSource>>()
+        .unwrap();
+    (list_view_resize_probe_snapshot(list_view, columns), columns)
+}
+
+fn list_view_column_width(tree: &WidgetTree, root: NodeId, column_id: ColumnId) -> f32 {
+    tree.node(root)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ListView<ListViewResizeFixtureSource>>()
+        .unwrap()
+        .test_column_width(column_id)
+        .unwrap()
+}
+
+fn list_view_preferred_column_width(tree: &WidgetTree, root: NodeId, column_id: ColumnId) -> f32 {
+    tree.node(root)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ListView<ListViewResizeFixtureSource>>()
+        .unwrap()
+        .test_column_preferred_width(column_id)
+        .unwrap()
 }
 
 fn resize_transaction_derived_values(

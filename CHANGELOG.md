@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.150.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 ListView resize oracle smoke registration** (`src/tests/interaction_fuzz/list_view_resize.rs`, `src/tests/interaction_fuzz/smoke.rs`) — the CI smoke confidence packet now declares and records ListView resize oracle evaluations for direction monotonicity, no opposite-direction first drag, scroll-aware separator hit-testing, and repeated drag consistency, using routed resize probes and laid-out separator probe snapshots. Gates: `grip:check_health` 0 errors; focused ListView resize tests 14/14; focused smoke profile tests 3/3; focused runner tests 25/25.
+
 ## [0.149.0-alpha] — 2026-06-19
 
 ### Added
