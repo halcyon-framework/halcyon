@@ -72,6 +72,8 @@ pub struct InteractionSmokeReport {
     pub halt_reason: InteractionSmokeHaltReason,
     pub saturation_window: usize,
     pub final_window_new_keys: usize,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub confidence_packet: InteractionConfidencePacket,
     pub oracle_evaluations: Vec<InteractionOracleEvaluation>,
 }
@@ -246,6 +248,7 @@ pub fn run_smoke_profile(
     let fuzz_profile =
         ci_smoke_interaction_fuzz_profile(profile, profile_generator_set, oracle_set.clone());
     let run_profile_hash = fuzz_profile.profile_hash();
+    let constitution_boundary_profile = fuzz_profile.constitution_boundary_profile.clone();
     let constitution_boundary_check_status =
         InteractionConstitutionBoundaryCheckStatus::from_oracle_evaluations(&oracle_evaluations);
     let fixture_set: Vec<String> = executed_fixture_ids
@@ -288,8 +291,8 @@ pub fn run_smoke_profile(
             out_of_scope_domains: Vec::new(),
             timeout_policy: fuzz_profile.timeout_policy.clone(),
             visual_diagnostics_status: fuzz_profile.visual_diagnostics_policy.status(),
-            constitution_boundary_profile: fuzz_profile.constitution_boundary_profile.clone(),
-            constitution_boundary_check_status,
+            constitution_boundary_profile: constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: constitution_boundary_check_status.clone(),
         });
 
     Ok(InteractionSmokeReport {
@@ -297,6 +300,8 @@ pub fn run_smoke_profile(
         halt_reason,
         saturation_window: profile.saturation_window,
         final_window_new_keys: window_new_keys.iter().sum(),
+        constitution_boundary_profile,
+        constitution_boundary_check_status,
         confidence_packet,
         oracle_evaluations,
     })
@@ -713,6 +718,14 @@ mod tests {
             "InputFusion"
         );
         assert!(packet.constitution_boundary_check_status.passed);
+        assert_eq!(
+            report.constitution_boundary_profile,
+            packet.constitution_boundary_profile
+        );
+        assert_eq!(
+            report.constitution_boundary_check_status,
+            packet.constitution_boundary_check_status
+        );
         assert_eq!(
             packet.constitution_boundary_check_status.failed_checks,
             Vec::<String>::new()

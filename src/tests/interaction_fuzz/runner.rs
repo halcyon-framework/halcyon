@@ -7,7 +7,8 @@ use super::chaos::{
 };
 use super::constitution::{
     InteractionFuzzConstitutionCheck, InteractionFuzzForbiddenAction,
-    InteractionFuzzResponsibility, InteractionFuzzRole, evaluate_constitution_boundary,
+    InteractionFuzzResponsibility, InteractionFuzzRole, ORACLE_346_C1_ID,
+    evaluate_constitution_boundary,
 };
 use super::smoke::{self, InteractionSmokeFailure};
 use crate::core::interaction_fuzz::{
@@ -107,6 +108,24 @@ pub(crate) enum InteractionRunnerRunOutput {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct InteractionRunReport {
+    pub schema_version: u32,
+    pub schema: String,
+    pub run_profile_id: String,
+    pub profile_hash: InteractionFuzzProfileHash,
+    pub mode: InteractionFuzzMode,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
+    pub required_artifacts: Vec<String>,
+    pub run_report_artifact: String,
+    pub output_artifact: String,
+    pub output_kind: String,
+    pub confidence_packet_emitted: bool,
+    pub chaos_report_emitted: bool,
+    pub failure_packet_emitted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InteractionRunnerReplayArtifact {
     pub schema_version: u32,
@@ -136,6 +155,8 @@ pub(crate) struct InteractionReplayReport {
 pub(crate) struct InteractionNegativeValidationCaseReport {
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub validator_id: String,
     pub validation_class: String,
     pub expected_failure_class: String,
@@ -350,6 +371,80 @@ impl InteractionFuzzRunner {
             }
             mode => Err(InteractionRunnerError::UnsupportedRunMode(mode)),
         }
+    }
+
+    pub(crate) fn run_report(
+        profile: &InteractionFuzzProfile,
+        output: &InteractionRunnerRunOutput,
+    ) -> Result<InteractionRunReport, InteractionRunnerError> {
+        if !profile.is_complete() {
+            return Err(InteractionRunnerError::IncompleteProfile);
+        }
+
+        let profile_hash = profile.profile_hash();
+        let layout = Self::artifact_layout(profile);
+        let (
+            output_artifact,
+            output_kind,
+            confidence_packet_emitted,
+            chaos_report_emitted,
+            failure_packet_emitted,
+            artifact_profile_hash,
+        ) = match output {
+            InteractionRunnerRunOutput::ConfidencePacket(packet) => (
+                layout.confidence_packet.clone(),
+                "confidence_packet".to_string(),
+                true,
+                false,
+                false,
+                packet.run_profile_hash.clone(),
+            ),
+            InteractionRunnerRunOutput::ChaosReport(report) => (
+                layout.chaos_report.clone(),
+                "chaos_report".to_string(),
+                false,
+                true,
+                false,
+                report.run_profile_hash.clone(),
+            ),
+            InteractionRunnerRunOutput::FailurePacket(packet) => (
+                layout.failure_packet.clone(),
+                "failure_packet".to_string(),
+                false,
+                false,
+                true,
+                packet.run_profile_hash.clone(),
+            ),
+        };
+
+        if artifact_profile_hash != profile_hash {
+            return Err(InteractionRunnerError::ProfileHashMismatch {
+                profile_hash,
+                artifact_profile_hash,
+            });
+        }
+
+        Ok(InteractionRunReport {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
+            run_profile_id: profile.profile_id.clone(),
+            profile_hash,
+            mode: profile.mode,
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: runner_constitution_boundary_check_status(
+                InteractionFuzzRole::Reporter,
+                vec![InteractionFuzzResponsibility::SerializeReport],
+                "interaction_run_reporter",
+                false,
+            ),
+            required_artifacts: layout.required_for_mode(profile.mode),
+            run_report_artifact: layout.run_report,
+            output_artifact,
+            output_kind,
+            confidence_packet_emitted,
+            chaos_report_emitted,
+            failure_packet_emitted,
+        })
     }
 
     pub(crate) fn replay(
@@ -752,6 +847,31 @@ fn ensure_negative_validation_gate(
         });
     }
 
+    for case in report.cases.iter() {
+        if case.run_profile_id != profile.profile_id || case.profile_hash != profile_hash {
+            return Err(InteractionRunnerError::NegativeValidationProfileMismatch {
+                profile_id: profile.profile_id.clone(),
+                report_profile_id: case.run_profile_id.clone(),
+                profile_hash: profile_hash.clone(),
+                report_profile_hash: case.profile_hash.clone(),
+            });
+        }
+
+        if case.constitution_boundary_profile != profile.constitution_boundary_profile
+            || !case.constitution_boundary_check_status.passed
+        {
+            return Err(InteractionRunnerError::NegativeValidationFailed {
+                validator_id: case.validator_id.clone(),
+                validation_class: "negative_validation_case_boundary_status".to_string(),
+                observed_failure_class: if case.constitution_boundary_check_status.passed {
+                    "boundary_profile_mismatch".to_string()
+                } else {
+                    "failed_boundary_check".to_string()
+                },
+            });
+        }
+    }
+
     for required_class in required_negative_validation_classes() {
         if !report
             .cases
@@ -823,17 +943,26 @@ fn negative_validation_case(
 ) -> InteractionNegativeValidationCaseReport {
     let expected_failure_class = expected_negative_failure_class(validation_class);
     let observation = negative_validation_observation(profile, validation_class);
+    let constitution_boundary_check_status = runner_constitution_boundary_check_status(
+        InteractionFuzzRole::Reporter,
+        vec![InteractionFuzzResponsibility::SerializeReport],
+        "interaction_negative_validation_case_reporter",
+        false,
+    );
 
     InteractionNegativeValidationCaseReport {
         run_profile_id: profile.profile_id.clone(),
         profile_hash: profile_hash.clone(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: constitution_boundary_check_status.clone(),
         validator_id: format!("NEG-346-{validation_class}"),
         validation_class: validation_class.to_string(),
         expected_failure_class: expected_failure_class.to_string(),
         passed: observation.observed_failure_class == expected_failure_class
             && !observation.detector_that_fired.is_empty()
             && !observation.artifact_used.is_empty()
-            && !observation.authority_boundary_status.is_empty(),
+            && !observation.authority_boundary_status.is_empty()
+            && constitution_boundary_check_status.passed,
         observed_failure_class: observation.observed_failure_class,
         detector_that_fired: observation.detector_that_fired,
         artifact_used: observation.artifact_used,
@@ -1465,7 +1594,29 @@ mod tests {
     fn runner_run_executes_chaos_profile_without_confidence_packet() {
         let (profile, surface) = chaos_profile_and_surface();
 
-        let output = InteractionFuzzRunner::run(profile, Some(surface)).expect("run must succeed");
+        let output =
+            InteractionFuzzRunner::run(profile.clone(), Some(surface)).expect("run must succeed");
+
+        let run_report =
+            InteractionFuzzRunner::run_report(&profile, &output).expect("run report must build");
+        assert_eq!(run_report.output_kind, "chaos_report");
+        assert_eq!(
+            run_report.run_report_artifact,
+            "target/interaction-fuzz/chaos-smoke/run-report.json"
+        );
+        assert_eq!(
+            run_report.output_artifact,
+            "target/interaction-fuzz/chaos-smoke/chaos-report.json"
+        );
+        assert!(run_report.chaos_report_emitted);
+        assert!(!run_report.confidence_packet_emitted);
+        assert!(!run_report.failure_packet_emitted);
+        assert!(run_report.constitution_boundary_check_status.passed);
+        assert!(
+            run_report
+                .required_artifacts
+                .contains(&"target/interaction-fuzz/chaos-smoke/run-report.json".to_string())
+        );
 
         let InteractionRunnerRunOutput::ChaosReport(report) = output else {
             panic!("expected chaos report");
@@ -1483,6 +1634,22 @@ mod tests {
         let InteractionRunnerRunOutput::ConfidencePacket(packet) = output else {
             panic!("expected confidence packet");
         };
+        let output = InteractionRunnerRunOutput::ConfidencePacket(packet.clone());
+        let run_report =
+            InteractionFuzzRunner::run_report(&profile, &output).expect("run report must build");
+        assert_eq!(run_report.output_kind, "confidence_packet");
+        assert_eq!(
+            run_report.run_report_artifact,
+            "target/interaction-fuzz/ci-smoke/run-report.json"
+        );
+        assert_eq!(
+            run_report.output_artifact,
+            "target/interaction-fuzz/ci-smoke/confidence-packet.json"
+        );
+        assert!(run_report.confidence_packet_emitted);
+        assert!(!run_report.chaos_report_emitted);
+        assert!(!run_report.failure_packet_emitted);
+        assert!(run_report.constitution_boundary_check_status.passed);
         assert_eq!(packet.run_profile_id, profile.profile_id);
         assert_eq!(packet.run_profile_hash, profile.profile_hash());
         assert_eq!(packet.failure_count, 0);
@@ -1533,6 +1700,34 @@ mod tests {
         assert!(matches!(
             rejected,
             Err(InteractionRunnerError::NegativeValidationProfileMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn runner_run_rejects_negative_validation_case_boundary_failure() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let mut report =
+            InteractionFuzzRunner::validate_negative(&profile).expect("validation must run");
+        report.cases[0].constitution_boundary_check_status =
+            InteractionConstitutionBoundaryCheckStatus {
+                passed: false,
+                failed_checks: vec![ORACLE_346_C1_ID.to_string()],
+            };
+
+        let rejected = InteractionFuzzRunner::run_with_negative_validation_report(
+            profile,
+            Some(surface),
+            &report,
+        );
+
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::NegativeValidationFailed {
+                validation_class,
+                observed_failure_class,
+                ..
+            }) if validation_class == "negative_validation_case_boundary_status"
+                && observed_failure_class == "failed_boundary_check"
         ));
     }
 
@@ -1815,6 +2010,10 @@ mod tests {
         assert!(report.constitution_boundary_check_status.passed);
         assert_eq!(report.cases.len(), 17);
         assert!(report.cases.iter().all(|case| case.passed));
+        assert!(report.cases.iter().all(|case| {
+            case.constitution_boundary_profile == profile.constitution_boundary_profile
+                && case.constitution_boundary_check_status.passed
+        }));
         assert!(report.cases.iter().any(|case| {
             case.validation_class == "finite_sink_non_finite_sample"
                 && case.observed_failure_class == "non_finite_final_sink"

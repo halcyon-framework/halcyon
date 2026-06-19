@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.151.0-alpha] — 2026-06-19
+
+### Added
+- **SPEC-HAL-346 run report and boundary report hardening** (`src/tests/interaction_fuzz/runner.rs`, `src/tests/interaction_fuzz/smoke.rs`) — runner output can now emit a typed run report for the required `run-report.json` artifact, smoke reports carry Constitution boundary profile/check status directly, and negative-validation case reports now carry and gate on case-level Constitution boundary metadata. Gates: `grip:check_health` 0 errors; focused smoke profile tests 3/3; focused runner tests 26/26; `interaction_fuzz` lib filter 129/129.
+
 ## [0.150.0-alpha] — 2026-06-19
 
 ### Added
