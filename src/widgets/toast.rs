@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
@@ -742,7 +743,7 @@ impl Widget for ToastWidget {
             // Message text
             let msg_run = cx.text_engine.shape(&entry.message, font_size);
             let text_x = draw_rect.x + ACCENT_STRIPE_W + TOAST_PADDING_H;
-            let text_y = draw_rect.y + TOAST_PADDING_V;
+            let text_y = draw_rect.y + (draw_rect.height - msg_run.height) * 0.5;
             let text_color = colors.typography.primary.with_alpha(fg_opacity);
             cx.scene.push_text_with_backgrounds(
                 &msg_run,
@@ -804,20 +805,15 @@ impl Widget for ToastWidget {
                         None,
                     );
                 }
-                let mark_alpha = if hovered { fg_opacity } else { btn_opacity };
-                let mark_color = colors.icons.primary.with_alpha(mark_alpha);
-                let mark_run = cx.text_engine.shape("x", font_size);
-                let mark_x = btn_rect.x + (btn_rect.width - mark_run.width) * 0.5;
-                let mark_y = btn_rect.y + (btn_rect.height - mark_run.height) * 0.5;
-                cx.scene.push_text_with_backgrounds(
-                    &mark_run,
-                    mark_x,
-                    mark_y,
-                    mark_color,
-                    vec![],
-                    text_layer + 8,
-                    None,
-                );
+                if let Some(def) = cx.icon_registry.get(IconId::CLOSE) {
+                    let mark_alpha = if hovered { fg_opacity } else { btn_opacity };
+                    let mark_color = colors.icons.primary.with_alpha(mark_alpha);
+                    let mark_size = 16.0;
+                    let mark_x = btn_rect.x + (btn_rect.width - mark_size) * 0.5;
+                    let mark_y = btn_rect.y + (btn_rect.height - mark_size) * 0.5;
+                    cx.scene
+                        .push_icon(def, mark_x, mark_y, mark_size, mark_color, text_layer + 8);
+                }
             }
 
             // Action label (modulated by visual_opacity)

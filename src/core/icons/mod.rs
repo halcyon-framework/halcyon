@@ -8,8 +8,8 @@ use crate::core::icon_builder::IconBuilder;
 
 fn def_close() -> IconDefinition {
     IconBuilder::new(24.0)
-        .line(6.0, 6.0, 18.0, 18.0, 1.5)
-        .line(18.0, 6.0, 6.0, 18.0, 1.5)
+        .line(5.5, 5.5, 18.5, 18.5, 2.2)
+        .line(18.5, 5.5, 5.5, 18.5, 2.2)
         .build(
             IconId::CLOSE,
             "close",

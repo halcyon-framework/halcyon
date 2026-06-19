@@ -227,10 +227,31 @@ fn toast_paint_uses_theme_surface_and_draws_expanded_close_marks() {
     });
     assert!(has_light_theme_toast_bg);
 
-    let close_mark_text_count = graph
+    let close_mark_icons: Vec<_> = graph
         .root
         .iter()
-        .filter(|node| matches!(node, SceneNode::Text(text) if text.text == "x"))
-        .count();
-    assert_eq!(close_mark_text_count, 2);
+        .filter_map(|node| match node {
+            SceneNode::Path(path) => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(close_mark_icons.len(), 2);
+    for icon in close_mark_icons {
+        let bounds = icon.path.bounds();
+        assert!(
+            bounds.width >= 8.0 && bounds.height >= 8.0,
+            "close mark icon bounds must remain visibly sized, got {bounds:?}"
+        );
+        assert!(
+            icon.color.a >= 0.45,
+            "close mark icon alpha must remain visible, got {}",
+            icon.color.a
+        );
+    }
+
+    let has_text_fallback_close = graph
+        .root
+        .iter()
+        .any(|node| matches!(node, SceneNode::Text(text) if text.text == "x"));
+    assert!(!has_text_fallback_close);
 }

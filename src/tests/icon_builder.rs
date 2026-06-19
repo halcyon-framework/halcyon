@@ -229,8 +229,8 @@ fn original_hashes() -> [(IconId, u64); 13] {
     // close
     let close_hash = {
         let mut p = Path::new();
-        line_segment_ref(&mut p, 6.0, 6.0, 18.0, 18.0);
-        line_segment_ref(&mut p, 18.0, 6.0, 6.0, 18.0);
+        line_segment_ref_w(&mut p, 5.5, 5.5, 18.5, 18.5, 2.2);
+        line_segment_ref_w(&mut p, 18.5, 5.5, 5.5, 18.5, 2.2);
         single_base_hash(&p)
     };
 

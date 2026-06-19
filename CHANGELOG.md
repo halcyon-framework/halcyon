@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.152.4-alpha] — 2026-06-19
+
+### Fixed
+- **Toast close icon and text alignment** (`src/core/icons/mod.rs`, `src/widgets/toast.rs`, `src/tests/icon_builder.rs`, `src/tests/toast_manager.rs`) — toast dismiss controls now use a visibly sized built-in close icon path instead of a text fallback, the close glyph geometry is wider for compact rendering, and toast message text is vertically centered with action labels. Gates: `grip:check_health` 0 errors; focused toast paint test 1/1; focused icon registry/hash tests; `cargo check --example showcase`.
+
 ## [0.152.3-alpha] — 2026-06-19
 
 ### Fixed
