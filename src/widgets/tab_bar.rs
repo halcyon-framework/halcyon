@@ -297,12 +297,13 @@ impl Widget for TabBar {
                 None,
             );
 
-            // Focus ring on keyboard-focused tab
-            if self.focused && i == self.focus_index {
+            // Roving keyboard focus: active tabs already carry the bottom
+            // indicator, so avoid doubling the selected state with a loud box.
+            if self.focused && i == self.focus_index && !is_active {
                 cx.scene.push_border_rect(
                     abs_rect,
-                    cx.theme.colors.borders.focus,
-                    1.5,
+                    cx.theme.colors.borders.strong.with_alpha(0.35),
+                    cx.one_px(),
                     LAYER_FOCUS,
                     None,
                 );

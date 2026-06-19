@@ -46,6 +46,14 @@ use super::*;
 use crate::tip::Tip;
 
 impl ShowcaseScreen {
+    fn compact_input_groupbox(content: NodeId, label: &str) -> GroupBox {
+        GroupBox::new(content, label)
+            .with_padding(6.0)
+            .with_label_size(13.0)
+            .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.006))
+            .with_border(1.0, Color::from_srgb(0.0, 0.0, 0.0, 0.070))
+    }
+
     /// SPEC-HAL-226A: wrap `widget` in a `Tip` carrying `tip`, add it under
     /// `parent` at `index`, and return the widget's NodeId (the Tip's child).
     /// `Tip` is non-hit-testable and layout-transparent, so the hosted control
@@ -77,8 +85,8 @@ impl ShowcaseScreen {
             scroll,
             Box::new(
                 Flex::column()
-                    .with_spacing(8.0)
-                    .with_padding(EdgeInsets::new(14.0, 14.0, 14.0, 14.0)),
+                    .with_spacing(6.0)
+                    .with_padding(EdgeInsets::new(10.0, 10.0, 10.0, 10.0)),
             ),
             None,
             0,
@@ -89,7 +97,7 @@ impl ShowcaseScreen {
             col,
             Box::new(
                 Flex::row()
-                    .with_spacing(11.0)
+                    .with_spacing(10.0)
                     .with_align_items(Alignment::Start),
             ),
             None,
@@ -99,7 +107,7 @@ impl ShowcaseScreen {
             columns_row,
             Box::new(
                 Flex::column()
-                    .with_spacing(8.0)
+                    .with_spacing(6.0)
                     .with_align_items(Alignment::Stretch),
             ),
             None,
@@ -117,7 +125,7 @@ impl ShowcaseScreen {
             columns_row,
             Box::new(
                 Flex::column()
-                    .with_spacing(8.0)
+                    .with_spacing(6.0)
                     .with_align_items(Alignment::Stretch),
             ),
             None,
@@ -141,12 +149,11 @@ impl ShowcaseScreen {
         );
         let num_col =
             cx.tree
-                .add_child(num_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+                .add_child(num_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             num_box,
-            GroupBox::new(num_col, "Runtime Endpoint")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(num_col, "Runtime Endpoint")
         );
 
         // SpinBox
@@ -169,7 +176,7 @@ impl ShowcaseScreen {
             num_col,
             1,
             "Compute node that receives the control session",
-            Box::new(Flex::column().with_spacing(2.0)),
+            Box::new(Flex::column().with_spacing(1.0)),
         );
         cx.tree
             .add_child(node_col, Box::new(Label::new("Target node")), None, 0);
@@ -190,18 +197,17 @@ impl ShowcaseScreen {
         );
         let sel_col =
             cx.tree
-                .add_child(sel_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+                .add_child(sel_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             sel_box,
-            GroupBox::new(sel_col, "Execution Flags")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(sel_col, "Execution Flags")
         );
 
         // Checkbox row
         let check_row = cx.tree.add_child(
             sel_col,
-            Box::new(Flex::row().with_spacing(16.0).with_wrap()),
+            Box::new(Flex::row().with_spacing(12.0).with_wrap()),
             None,
             0,
         );
@@ -233,7 +239,7 @@ impl ShowcaseScreen {
         // Switch row
         let switch_row = cx.tree.add_child(
             sel_col,
-            Box::new(Flex::row().with_spacing(16.0).with_wrap()),
+            Box::new(Flex::row().with_spacing(12.0).with_wrap()),
             None,
             1,
         );
@@ -281,15 +287,14 @@ impl ShowcaseScreen {
         );
         let range_col = cx.tree.add_child(
             range_box,
-            Box::new(Flex::column().with_spacing(8.0)),
+            Box::new(Flex::column().with_spacing(5.0)),
             None,
             0,
         );
         halcyon::replace_widget!(
             cx.tree,
             range_box,
-            GroupBox::new(range_col, "Envelope")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(range_col, "Envelope")
         );
 
         // Slider
@@ -336,18 +341,17 @@ impl ShowcaseScreen {
         );
         let btn_col =
             cx.tree
-                .add_child(btn_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+                .add_child(btn_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             btn_box,
-            GroupBox::new(btn_col, "Commands")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(btn_col, "Commands")
         );
 
         // Button row
         let btn_row = cx.tree.add_child(
             btn_col,
-            Box::new(Flex::row().with_spacing(8.0).with_wrap()),
+            Box::new(Flex::row().with_spacing(6.0).with_wrap()),
             None,
             0,
         );
@@ -357,7 +361,7 @@ impl ShowcaseScreen {
             btn_row,
             0,
             "Stage the pending configuration without applying",
-            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
+            Box::new(Button::new(NodeId(0)).with_padding(4.0)),
         );
         let b1_label = cx
             .tree
@@ -365,7 +369,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             b1,
-            Button::new(b1_label).with_padding(8.0).on_click(|| {
+            Button::new(b1_label).with_padding(4.0).on_click(|| {
                 println!("Stage clicked");
             })
         );
@@ -375,7 +379,7 @@ impl ShowcaseScreen {
             btn_row,
             1,
             "Apply the staged configuration to the target",
-            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
+            Box::new(Button::new(NodeId(0)).with_padding(4.0)),
         );
         let b2_label = cx
             .tree
@@ -383,7 +387,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             b2,
-            Button::new(b2_label).with_padding(8.0).on_click(|| {
+            Button::new(b2_label).with_padding(4.0).on_click(|| {
                 println!("Apply clicked");
             })
         );
@@ -393,7 +397,7 @@ impl ShowcaseScreen {
             btn_row,
             2,
             "Revert to the last applied configuration",
-            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
+            Box::new(Button::new(NodeId(0)).with_padding(4.0)),
         );
         let b3_label = cx
             .tree
@@ -401,7 +405,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             b3,
-            Button::new(b3_label).with_padding(8.0).on_click(|| {
+            Button::new(b3_label).with_padding(4.0).on_click(|| {
                 println!("Rollback clicked");
             })
         );
@@ -415,12 +419,11 @@ impl ShowcaseScreen {
         );
         let dp_col = cx
             .tree
-            .add_child(dp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+            .add_child(dp_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             dp_box,
-            GroupBox::new(dp_col, "Routing")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(dp_col, "Routing")
         );
 
         // Environment (Label + ComboBox in a column)
@@ -429,7 +432,7 @@ impl ShowcaseScreen {
             dp_col,
             0,
             "Fleet the job is dispatched to",
-            Box::new(Flex::column().with_spacing(2.0)),
+            Box::new(Flex::column().with_spacing(1.0)),
         );
         cx.tree
             .add_child(env_col, Box::new(Label::new("Target fleet")), None, 0);
@@ -451,12 +454,11 @@ impl ShowcaseScreen {
         );
         let rt_col = cx
             .tree
-            .add_child(rt_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+            .add_child(rt_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             rt_box,
-            GroupBox::new(rt_col, "Priority")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(rt_col, "Priority")
         );
 
         // RadioGroup — Size selection
@@ -481,12 +483,11 @@ impl ShowcaseScreen {
         );
         let sla_col =
             cx.tree
-                .add_child(sla_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+                .add_child(sla_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             sla_box,
-            GroupBox::new(sla_col, "Calibration")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(sla_col, "Calibration")
         );
 
         // Slider with editable value display (right side, default)
@@ -525,15 +526,14 @@ impl ShowcaseScreen {
         );
         let text_col = cx.tree.add_child(
             text_box,
-            Box::new(Flex::column().with_spacing(8.0)),
+            Box::new(Flex::column().with_spacing(5.0)),
             None,
             0,
         );
         halcyon::replace_widget!(
             cx.tree,
             text_box,
-            GroupBox::new(text_col, "Connection Profile")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(text_col, "Connection Profile")
         );
 
         let tf = halcyon::widgets::text_field::TextField::new()
@@ -575,7 +575,7 @@ impl ShowcaseScreen {
 
         let ta = halcyon::widgets::text_area::TextArea::new()
             .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
-            .with_min_height(104.0);
+            .with_min_height(88.0);
         Self::add_tipped(cx, text_col, 4, "Session profile (TOML)", Box::new(ta));
 
         // ─── GroupBox: Schedule & Identity ───
@@ -587,22 +587,21 @@ impl ShowcaseScreen {
         );
         let pickers_col = cx.tree.add_child(
             pickers_box,
-            Box::new(Flex::column().with_spacing(8.0)),
+            Box::new(Flex::column().with_spacing(5.0)),
             None,
             0,
         );
         halcyon::replace_widget!(
             cx.tree,
             pickers_box,
-            GroupBox::new(pickers_col, "Schedule & Identity")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(pickers_col, "Schedule & Identity")
         );
 
         // Single row: Start Date | Schedule Time | Theme Color
         // (Environment ComboBox column dropped — ComboBox stays in Inputs.)
         let pickers_row = cx.tree.add_child(
             pickers_col,
-            Box::new(Flex::row().with_spacing(12.0)),
+            Box::new(Flex::row().with_spacing(8.0)),
             None,
             0,
         );
@@ -613,7 +612,7 @@ impl ShowcaseScreen {
             pickers_row,
             0,
             "Date the deployment is scheduled",
-            Box::new(Flex::column().with_spacing(2.0)),
+            Box::new(Flex::column().with_spacing(1.0)),
         );
         cx.tree
             .add_child(sd_col, Box::new(Label::new("Deploy date")), None, 0);
@@ -625,7 +624,7 @@ impl ShowcaseScreen {
             pickers_row,
             Box::new(
                 Flex::column()
-                    .with_spacing(2.0)
+                    .with_spacing(1.0)
                     .with_align_items(halcyon::core::layout::Alignment::Start),
             ),
             None,
@@ -649,7 +648,7 @@ impl ShowcaseScreen {
             pickers_row,
             Box::new(
                 Flex::column()
-                    .with_spacing(2.0)
+                    .with_spacing(1.0)
                     .with_align_items(halcyon::core::layout::Alignment::Start),
             ),
             None,
@@ -676,15 +675,14 @@ impl ShowcaseScreen {
         );
         let tags_col = cx.tree.add_child(
             tags_box,
-            Box::new(Flex::column().with_spacing(8.0)),
+            Box::new(Flex::column().with_spacing(5.0)),
             None,
             0,
         );
         halcyon::replace_widget!(
             cx.tree,
             tags_box,
-            GroupBox::new(tags_col, "Classification")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(tags_col, "Classification")
         );
 
         // TagInput — copy of tab_inputs.rs:399-434
@@ -740,12 +738,11 @@ impl ShowcaseScreen {
         );
         let hs_col = cx
             .tree
-            .add_child(hs_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+            .add_child(hs_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             hs_box,
-            GroupBox::new(hs_col, "Validation")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            Self::compact_input_groupbox(hs_col, "Validation")
         );
 
         // SectionHeader — copy of tab_inputs.rs:483-485
@@ -755,6 +752,6 @@ impl ShowcaseScreen {
 
         // Bottom padding
         cx.tree
-            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 1);
+            .add_child(col, Box::new(FixedSpacer::vertical(2.0)), None, 1);
     }
 }

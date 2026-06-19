@@ -28,6 +28,7 @@ pub struct GroupBox {
     pub label_size: f32,
     /// Label text color. None = use theme.colors.typography.primary (default).
     pub label_color: Option<Color>,
+    padding_override: Option<Padding>,
 }
 
 impl GroupBox {
@@ -50,6 +51,7 @@ impl GroupBox {
             // SPEC-HAL-096B Section 5.1 forbids typography substitution
             label_size: 14.0,
             label_color: None, // Default: use theme.colors.typography.primary
+            padding_override: None,
         }
     }
 
@@ -68,16 +70,20 @@ impl GroupBox {
             label_gap: 6.0,
             label_size: 14.0,
             label_color: None,
+            padding_override: None,
         }
     }
 
     pub fn with_padding(mut self, padding: f32) -> Self {
-        self.padding = Padding::all(padding);
+        let padding = Padding::all(padding);
+        self.padding = padding;
+        self.padding_override = Some(padding);
         self
     }
 
     pub fn with_edge_padding(mut self, padding: Padding) -> Self {
         self.padding = padding;
+        self.padding_override = Some(padding);
         self
     }
 
@@ -101,6 +107,11 @@ impl GroupBox {
         self.label_size = size;
         self
     }
+
+    fn resolved_padding(&self, theme_padding: f32) -> Padding {
+        self.padding_override
+            .unwrap_or_else(|| Padding::all(theme_padding))
+    }
 }
 
 impl WidgetDowncast for GroupBox {
@@ -123,7 +134,7 @@ impl Widget for GroupBox {
         // Theme → local sync MUST happen here in layout(), before paint/event.
         // Paint/event code MUST NOT read theme directly for geometry.
         // Constructor defaults are inert fallbacks only.
-        let padding = Padding::all(cx.theme.padding.m);
+        let padding = self.resolved_padding(cx.theme.padding.m);
         let border_thickness = cx.theme.borders.b1;
 
         // 1. Measure label text (85% of configured size)
@@ -226,7 +237,8 @@ impl Widget for GroupBox {
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
         let border_thickness = one_px;
-        let label_margin_left = cx.theme.padding.m;
+        let padding = self.resolved_padding(cx.theme.padding.m);
+        let label_margin_left = padding.left;
         let label_gap = cx.theme.spacing.s;
 
         // Resolve theme colors.
@@ -291,6 +303,64 @@ impl Widget for GroupBox {
         // Gap around label on top border (snapped to physical pixel grid)
         let gap_start = crate::core::math::snap_to_physical(rect.x + label_margin_left, scale);
         let gap_end = crate::core::math::snap_to_physical(label_x + label_width + label_gap, scale);
+
+        if let Some(flat_border_color) = self.border_color {
+            let bt = (self.border_thickness * one_px).max(one_px);
+            if gap_start > bx {
+                cx.scene.push_rect(
+                    RectF::new(bx, by, gap_start - bx, bt),
+                    flat_border_color,
+                    4,
+                    cx.scene_key,
+                );
+            }
+            if gap_end < br {
+                cx.scene.push_rect(
+                    RectF::new(gap_end, by, br - gap_end, bt),
+                    flat_border_color,
+                    4,
+                    cx.scene_key,
+                );
+            }
+            cx.scene.push_rect(
+                RectF::new(bx, by, bt, bh),
+                flat_border_color,
+                4,
+                cx.scene_key,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, bb - bt, bw, bt),
+                flat_border_color,
+                4,
+                cx.scene_key,
+            );
+            cx.scene.push_rect(
+                RectF::new(br - bt, by, bt, bh),
+                flat_border_color,
+                4,
+                cx.scene_key,
+            );
+            if !self.label.is_empty() && gap_end > gap_start {
+                let chip_pad_y = one_px * 2.0;
+                let chip_y = label_y - chip_pad_y;
+                let chip_h = label_height + chip_pad_y * 2.0;
+                let chip_color = panel_fill.unwrap_or(if is_dark {
+                    cx.theme.colors.surfaces.card
+                } else {
+                    cx.theme.colors.surfaces.level1
+                });
+                cx.scene.push_rect(
+                    RectF::new(gap_start, chip_y, gap_end - gap_start, chip_h),
+                    chip_color,
+                    5,
+                    cx.scene_key,
+                );
+            }
+            let run = cx.text_engine.shape(&self.label, label_font_size);
+            cx.text_engine
+                .draw(&run, label_x, label_y, label_color, cx.scene);
+            return;
+        }
 
         // ---- OUTER (shadow) ----
 

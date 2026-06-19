@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.152.1-alpha] — 2026-06-19
+
+### Fixed
+- **Showcase workstation chrome pass** (`examples/showcase/tab_inputs.rs`, `src/widgets/groupbox.rs`, `src/widgets/tab_bar.rs`, `src/widgets/breadcrumbs.rs`) — tightened Inputs and Controls spacing, made `GroupBox::with_padding` and explicit flat borders affect rendered geometry, and reduced duplicate focus chrome on active tabs and breadcrumbs. Gates: `grip:check_health` 0 errors; `cargo check --example showcase`.
+
 ## [0.152.0-alpha] — 2026-06-19
 
 ### Added

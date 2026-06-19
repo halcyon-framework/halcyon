@@ -341,12 +341,13 @@ impl Widget for Breadcrumbs {
                 None,
             );
 
-            // Focus ring on keyboard-focused crumb
-            if self.focused && i == self.focus_index {
+            // Roving keyboard focus: the current crumb already has selected
+            // background, so only non-current focused crumbs get an outline.
+            if self.focused && i == self.focus_index && !is_current {
                 cx.scene.push_border_rect(
                     abs_rect,
-                    cx.theme.colors.borders.focus,
-                    1.5,
+                    cx.theme.colors.borders.strong.with_alpha(0.35),
+                    cx.one_px(),
                     LAYER_FOCUS,
                     None,
                 );
