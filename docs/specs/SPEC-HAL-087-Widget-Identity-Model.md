@@ -193,24 +193,21 @@ impl Widget for Button {
 }
 ```
 
-#### 5. CI Leakage Check Script
-```bash
-scripts/check_widget_id_leakage.sh
-```
-Verifies no WidgetInternalId appears in engine file public APIs.
+#### 5. Compile-Time Enforcement
+
+`TreeWidgetId` and `WidgetInternalId` are distinct Rust types. Engine APIs that use `TreeWidgetId` reject `WidgetInternalId` at compile time.
 
 ### Files Modified (Stage 3)
 
 | File | Changes |
 |------|---------|
 | `src/utils/id.rs` | New `TreeWidgetId`, `WidgetInternalId` types |
-| `src/core/widget.rs` | `Widget::id()` returns `WidgetInternalId`, `EventContext` uses `TreeWidgetId` |
+| `src/core/widget/mod.rs` | `Widget::id()` returns `WidgetInternalId`, `EventContext` uses `TreeWidgetId` |
 | `src/core/widget_tree.rs` | Import and use `TreeWidgetId` throughout |
-| `src/core/event.rs` | Use `TreeWidgetId` for capture/focus |
+| `src/core/event/mod.rs` | Use `TreeWidgetId` for capture/focus |
 | `src/core/event_router.rs` | Use `TreeWidgetId` in event dispatch |
-| `src/core/scene.rs` | Use `TreeWidgetId` in scene nodes |
+| `src/core/scene/mod.rs` | Use `TreeWidgetId` in scene nodes |
 | `src/widgets/*.rs` | All widgets use `WidgetInternalId` for internal ID |
-| `scripts/check_widget_id_leakage.sh` | CI script for compile-time enforcement |
 
 ### Stage 4 (Implemented): Cleanup and Consolidation
 
