@@ -6,6 +6,8 @@
 // Changes appear instantly in the wireframe window.
 //
 // Usage:
+
+#![allow(unused_assignments)]
 //   Terminal 1: cargo run --example wireframe
 //   Terminal 2 (optional seed): cargo run --example compose_settings
 //   Terminal 3: cargo run --example designer

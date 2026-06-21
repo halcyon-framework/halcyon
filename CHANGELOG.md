@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.0-beta] — 2026-06-21
+
+### Added
+- **Pre-beta cleanup and editor factory boundary wiring** (`src/engines/cell_source/mod.rs`, `src/widgets/cell_editor_factory.rs`, `src/widgets/gauge.rs`, `tests/`, `examples/`) — moved combo-box cell editor state into the engine cell-source boundary, added boolean and combo-box editor factory hooks, repaired stale routed input/focus/geometry tests and examples, resolved Halcyon compiler warnings, and fixed full-circle gauge endpoint label overpaint. Gates: `grip:check_health` 0 errors, 0 warnings; `cargo test --message-format=short` 3269 passed, 39 ignored.
+
 ## [0.152.5-alpha] — 2026-06-19
 
 ### Fixed

@@ -111,6 +111,7 @@ pub struct Binding {
 #[derive(Debug, Clone, Copy)]
 struct ResolvedBinding {
     action_id: ActionId,
+    #[allow(dead_code)]
     layer: BindingLayer,
     priority: BindingPriority,
 }

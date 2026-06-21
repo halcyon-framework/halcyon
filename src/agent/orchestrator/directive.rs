@@ -5,7 +5,7 @@
 //! Each Task dispatches its Operations through the Dispatcher.
 
 use crate::agent::orchestrator::{
-    error::{DirectiveError, Outcome, State},
+    error::{Outcome, State},
     id::CompositeId,
     operation::Dispatcher,
     task::{Task, TaskEvent},

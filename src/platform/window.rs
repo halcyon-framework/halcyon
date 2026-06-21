@@ -74,6 +74,7 @@ impl Window {
             .with_inner_size(winit::dpi::LogicalSize::new(width, height))
             .with_min_inner_size(winit::dpi::LogicalSize::new(64.0, 64.0));
 
+        #[allow(deprecated)]
         let winit_window = event_loop.create_window(window_attributes).unwrap();
 
         let scale_factor = winit_window.scale_factor() as f32;

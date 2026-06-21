@@ -429,6 +429,7 @@ impl Path {
     ///
     /// # Returns
     /// A PathMesh representing the ring shape, or None if the border would be degenerate.
+    #[allow(dead_code)]
     pub(crate) fn build_ring_mesh(rect: RectF, radius: f32, border_width: f32) -> Option<PathMesh> {
         if border_width <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return None;

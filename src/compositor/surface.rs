@@ -289,6 +289,7 @@ impl SurfaceState {
     /// # Panics (debug builds)
     ///
     /// Panics if called on a base surface. Use `to_descriptor()` instead.
+    #[allow(dead_code)]
     pub(super) fn to_overlay_descriptor(&self) -> SurfaceDescriptor<OverlaySurfaceTag> {
         debug_assert!(
             self.is_overlay(),

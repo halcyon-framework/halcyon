@@ -20,11 +20,10 @@ mod body;
 mod footer;
 mod tree_view;
 
-pub(crate) use body::TreeTopologyIntent;
 pub use body::TreeViewBody;
 #[cfg(test)]
 pub(crate) use body::{
-    TreeViewDisclosureHitZoneProbeEntry, TreeViewIndentationGeometryProbeEntry,
+    TreeTopologyIntent, TreeViewDisclosureHitZoneProbeEntry, TreeViewIndentationGeometryProbeEntry,
     TreeViewRealizedCellProbeEntry, TreeViewRealizedRowProbeEntry,
     TreeViewVisibleProjectionProbeEntry,
 };

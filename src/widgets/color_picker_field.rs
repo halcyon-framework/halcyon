@@ -196,8 +196,6 @@ impl Widget for ColorPickerField {
         let button_bar_h = 28.0;
         let popup_inner_h = picker_inner_h + button_bar_h;
         let popup_h = popup_inner_h + 2.0 * pad;
-        let trigger_h = geom.swatch_height;
-
         let (viewport_w, viewport_h) = cx.viewport_size();
         let (popup_rect, open_above) =
             compute_popup_rect(rect, popup_w, popup_h, viewport_w, viewport_h);
@@ -268,7 +266,6 @@ impl Widget for ColorPickerField {
 
         // OK button — unified: background span + text in one call
         let ok_x = popup_rect.x + popup_w - pad - btn_w;
-        let ok_rect = RectF::new(ok_x, bar_y, btn_w, btn_h);
         let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
         let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
         let ok_text_x = ok_x + (btn_w - ok_tw) / 2.0;
@@ -291,7 +288,6 @@ impl Widget for ColorPickerField {
 
         // Cancel button — unified: background span + text in one call
         let cancel_x = ok_x - btn_gap - btn_w;
-        let cancel_rect = RectF::new(cancel_x, bar_y, btn_w, btn_h);
         let cancel_run = cx
             .text_engine
             .shape("Cancel", cx.theme.typography.font_size);

@@ -23,7 +23,6 @@ use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::tree_paint;
 
 /// Inset from box border to +/- sign strokes (px).
 const SIGN_INSET: f32 = 3.0;

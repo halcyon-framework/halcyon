@@ -6,6 +6,8 @@
 //! # What This Proves
 //!
 //! 1. Two OS windows can be created and managed
+
+#![allow(deprecated)]
 //! 2. create_surface_for_window() works (surface creation for windows)
 //! 3. register_render_target() works (surface registration)
 //! 4. Both windows render via compile_multi()/render_multi()

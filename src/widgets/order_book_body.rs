@@ -12,8 +12,8 @@ use crate::core::widget_tree::NodeId;
 use crate::model::order_book::BookSideKind;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::order_book::{
-    find_flash, format_price, format_qty, format_total, OrderBookEvent, OrderBookState,
-    PriceDirection,
+    OrderBookEvent, OrderBookState, PriceDirection, find_flash, format_price, format_qty,
+    format_total,
 };
 use std::cell::RefCell;
 use std::rc::Rc;

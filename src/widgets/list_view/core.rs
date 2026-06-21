@@ -18,6 +18,7 @@ use crate::engines::hierarchical::{NodeMeta, VisibleRow};
 use crate::model::tabular::column::{ColumnModel, ColumnScrollDomain};
 use crate::model::tabular::row_heights::RowHeights;
 use crate::utils::id::TreeWidgetId;
+use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataAdapter, DataSource, ValueState};
@@ -194,9 +195,10 @@ impl<S: DataSource> ListViewCore<S> {
         let row_ids = adapter.fetch_row_ids().to_vec();
         let item_height = 24.0;
         let row_heights = RowHeights::with_fixed_height_count(item_height, row_ids.len());
-        let cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
+        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
             crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
         )));
+        cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         cms.hts_mut().set_row_heights(row_heights.clone());
         cms.hts_mut()
             .set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));

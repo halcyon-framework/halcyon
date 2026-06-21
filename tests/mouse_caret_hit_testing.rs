@@ -2,6 +2,8 @@
 // Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 
+#![allow(dead_code, non_snake_case, unused_variables)]
+
 use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, hit_test, hit_test_x_y};
 use halcyon::core::paragraph::Line;
 

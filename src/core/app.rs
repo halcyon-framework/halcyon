@@ -1359,7 +1359,6 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
 pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id: TreeWidgetId) {
     use crate::core::event::ScrollAlign;
     use crate::core::scroll_container::ScrollInputMode;
-    use crate::core::widget::Widget;
 
     let Some(focus_node_id) = tree.find_node_by_widget_id(focus_widget_id) else {
         return;
@@ -1467,7 +1466,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 /// SPEC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
 /// SPEC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
 /// SPEC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
-pub(crate) struct TooltipRenderState {
+pub struct TooltipRenderState {
     pub anchor: crate::core::math::Point,
     pub content: crate::model::tooltip::TooltipPayload,
 }
@@ -2355,9 +2354,9 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
 
     // SPEC-HAL-088 Stage 5: Check if node needs viewport-based clipping
     // Emit clip node if overflow == Clip OR node is a scroll container
-    let SPEC088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
+    let spec088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
     // SPEC-HAL-141: Use getter for private geometry field
-    let SPEC088_viewport = cx.tree.get_viewport(node_id).unwrap_or(RectF::zero());
+    let spec088_viewport = cx.tree.get_viewport(node_id).unwrap_or(RectF::zero());
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = cx.tree.children(node_id);
@@ -2466,8 +2465,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
 
     // SPEC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
     // This is the unified viewport clipping - use node.viewport computed in Stage 4
-    if SPEC088_clip {
-        cx.scene.begin_clip(SPEC088_viewport, None);
+    if spec088_clip {
+        cx.scene.begin_clip(spec088_viewport, None);
     }
 
     // SPEC Section 5: Paint traversal applies clipping, not widgets
@@ -2568,7 +2567,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
     }
 
     // SPEC-HAL-088 Stage 5: End viewport clip if we started one
-    if SPEC088_clip {
+    if spec088_clip {
         cx.scene.end_clip();
     }
 
@@ -6565,7 +6564,7 @@ fn process_agent_query(
     tree: &WidgetTree,
     domain_state: &crate::core::event::InteractionDomainState,
 ) -> serde_json::Value {
-    use crate::core::agent::{AgentQuery, AgentWidgetInfo};
+    use crate::core::agent::AgentQuery;
 
     match query {
         AgentQuery::VisibleWidgets => {
@@ -8361,6 +8360,7 @@ impl App {
         #[cfg(target_os = "linux")]
         let mut linux_frame_cost_ema_ms: Option<f64> = None;
 
+        #[allow(deprecated)]
         event_loop
             .run(move |event, elwt| {
                 // Default to Wait, but resize burst on Linux uses WaitUntil

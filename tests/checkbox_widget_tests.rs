@@ -10,6 +10,7 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
+use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
@@ -49,7 +50,7 @@ fn widget_construction_checked() {
 }
 
 // ============================================================================
-// Test 2: Layout height equals theme.geometry.checkbox.size
+// Test 2: Layout height equals shared control height
 // ============================================================================
 
 #[test]
@@ -59,7 +60,7 @@ fn layout_height_equals_theme_checkbox_size() {
     let mut text_engine = FontManagerTextEngine::new();
     let theme = Theme::dark();
 
-    let expected_height = theme.geometry.checkbox.size;
+    let expected_height = theme.geometry.text_field.height;
 
     let constraints = Constraints {
         min_width: 0.0,
@@ -73,7 +74,7 @@ fn layout_height_equals_theme_checkbox_size() {
 
     assert_eq!(
         result.size.height, expected_height,
-        "Layout height should equal theme.geometry.checkbox.size ({})",
+        "Layout height should equal theme.geometry.text_field.height ({})",
         expected_height
     );
     assert_eq!(
@@ -222,8 +223,10 @@ fn paint_does_not_mutate_state() {
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
-    // Paint
-    checkbox.paint(&mut cx, rect, &[]);
+    {
+        let _paint_authority = PaintAuthorityGuard::enter();
+        checkbox.paint(&mut cx, rect, &[]);
+    }
 
     // Verify state unchanged
     let state_after = checkbox.state();
@@ -264,7 +267,10 @@ fn paint_does_not_mutate_state_with_focus() {
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
-    checkbox.paint(&mut cx, rect, &[]);
+    {
+        let _paint_authority = PaintAuthorityGuard::enter();
+        checkbox.paint(&mut cx, rect, &[]);
+    }
 
     let state_after = checkbox.state();
     assert_eq!(
@@ -710,7 +716,10 @@ fn paint_does_not_emit() {
         KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
-    checkbox.paint(&mut cx, rect, &[]);
+    {
+        let _paint_authority = PaintAuthorityGuard::enter();
+        checkbox.paint(&mut cx, rect, &[]);
+    }
 
     assert_eq!(capture.count(), count_before_paint, "Paint should not emit");
 }

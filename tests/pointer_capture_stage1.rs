@@ -9,17 +9,21 @@
 // Stage 1 scope: capture manager logic only, no gesture arbitration.
 
 use halcyon::core::event::{
-    CaptureError, EventPhase, InteractionDomainState, PointerButton, PointerCaptureManager,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
+    CaptureError, EventPhase, FusedInputEvent, InteractionDomainState, PointerButton,
+    PointerButtonsState, PointerCaptureManager, PointerDevice, PointerEventKind, PointerId,
+    WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::rect_authority::LayoutAuthorityGuard;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 // ============================================================================
 // Test Widget: Records events for verification
@@ -132,6 +136,7 @@ fn setup_two_widgets(
     widget_b_captures: bool,
 ) -> (WidgetTree, NodeId, TreeWidgetId, TreeWidgetId) {
     let mut tree = WidgetTree::new();
+    let _guard = LayoutAuthorityGuard::enter();
 
     // Root container: 200x100
     let root = tree.create_root(
@@ -185,6 +190,89 @@ fn setup_two_widgets(
     (tree, root, id_a, id_b)
 }
 
+fn route_pointer_down(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    root: NodeId,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+    x: f32,
+    y: f32,
+) {
+    router.route_input_event(
+        tree,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, y),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        Some(root),
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
+}
+
+fn route_pointer_move(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    root: NodeId,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+    x: f32,
+    y: f32,
+) {
+    router.route_input_event(
+        tree,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, y),
+            delta: (0.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState {
+                primary: true,
+                ..PointerButtonsState::default()
+            },
+        },
+        Some(root),
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
+}
+
+fn route_pointer_up(
+    router: &mut EventRouter,
+    tree: &mut WidgetTree,
+    root: NodeId,
+    text_engine: &mut FontManagerTextEngine,
+    domain_state: &mut InteractionDomainState,
+    x: f32,
+    y: f32,
+) {
+    router.route_input_event(
+        tree,
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(x, y),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+        Some(root),
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
+}
+
 // ============================================================================
 // Test: capture_exclusive_per_pointer (INV-PC2)
 // ============================================================================
@@ -231,7 +319,7 @@ fn capture_blocks_other_widgets() {
     let events_a = Rc::new(RefCell::new(Vec::new()));
     let events_b = Rc::new(RefCell::new(Vec::new()));
 
-    let (mut tree, _root, _id_a, _id_b) = setup_two_widgets(
+    let (mut tree, root, _id_a, _id_b) = setup_two_widgets(
         events_a.clone(),
         events_b.clone(),
         true,  // A captures
@@ -240,21 +328,17 @@ fn capture_blocks_other_widgets() {
 
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // 1. Press down on Widget A (x=50, y=50) - A receives and captures
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    route_pointer_down(
+        &mut router,
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
-            id: PointerId::MOUSE,
-        },
+        root,
+        &mut text_engine,
         &mut domain_state,
+        50.0,
+        50.0,
     );
 
     assert!(
@@ -269,19 +353,14 @@ fn capture_blocks_other_widgets() {
     events_b.borrow_mut().clear();
 
     // 2. Move to Widget B's area (x=150, y=50) - should still go to A
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    route_pointer_move(
+        &mut router,
         &mut tree,
-        PointerEvent {
-            global_pos: (150.0, 50.0),
-            local_pos: (150.0, 50.0),
-            kind: PointerEventKind::Move,
-            button: None,
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
-            id: PointerId::MOUSE,
-        },
+        root,
+        &mut text_engine,
         &mut domain_state,
+        150.0,
+        50.0,
     );
 
     // Widget A should receive the move event (routing bypass)
@@ -317,7 +396,7 @@ fn pointer_up_delivered_after_leave() {
     let events_a = Rc::new(RefCell::new(Vec::new()));
     let events_b = Rc::new(RefCell::new(Vec::new()));
 
-    let (mut tree, _root, _id_a, _id_b) = setup_two_widgets(
+    let (mut tree, root, _id_a, _id_b) = setup_two_widgets(
         events_a.clone(),
         events_b.clone(),
         true,  // A captures
@@ -326,21 +405,17 @@ fn pointer_up_delivered_after_leave() {
 
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // 1. Press down on Widget A - captures
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    route_pointer_down(
+        &mut router,
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
-            id: PointerId::MOUSE,
-        },
+        root,
+        &mut text_engine,
         &mut domain_state,
+        50.0,
+        50.0,
     );
 
     assert!(
@@ -353,19 +428,14 @@ fn pointer_up_delivered_after_leave() {
 
     // 2. Pointer leaves window bounds (simulate with position outside tree)
     // 3. PointerUp at position outside window - A must still receive it
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    route_pointer_up(
+        &mut router,
         &mut tree,
-        PointerEvent {
-            global_pos: (500.0, 500.0), // Way outside all widgets
-            local_pos: (500.0, 500.0),
-            kind: PointerEventKind::Up,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
-            id: PointerId::MOUSE,
-        },
+        root,
+        &mut text_engine,
         &mut domain_state,
+        500.0,
+        500.0,
     );
 
     // INV-PC6: Widget A must receive pointer-up
@@ -386,7 +456,7 @@ fn capture_released_on_up() {
     let events_a = Rc::new(RefCell::new(Vec::new()));
     let events_b = Rc::new(RefCell::new(Vec::new()));
 
-    let (mut tree, _root, _id_a, _id_b) = setup_two_widgets(
+    let (mut tree, root, _id_a, _id_b) = setup_two_widgets(
         events_a.clone(),
         events_b.clone(),
         true, // A captures
@@ -395,21 +465,17 @@ fn capture_released_on_up() {
 
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
 
     // 1. Press down on Widget A - captures
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    route_pointer_down(
+        &mut router,
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Down,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
-            id: PointerId::MOUSE,
-        },
+        root,
+        &mut text_engine,
         &mut domain_state,
+        50.0,
+        50.0,
     );
 
     assert!(
@@ -420,19 +486,14 @@ fn capture_released_on_up() {
     );
 
     // 2. Release - INV-PC3: capture ends
-    #[allow(deprecated)]
-    router.route_pointer_event(
+    route_pointer_up(
+        &mut router,
         &mut tree,
-        PointerEvent {
-            global_pos: (50.0, 50.0),
-            local_pos: (50.0, 50.0),
-            kind: PointerEventKind::Up,
-            button: Some(PointerButton::Primary),
-            modifiers: Default::default(),
-            pointer_type: PointerType::Mouse,
-            id: PointerId::MOUSE,
-        },
+        root,
+        &mut text_engine,
         &mut domain_state,
+        50.0,
+        50.0,
     );
 
     assert!(

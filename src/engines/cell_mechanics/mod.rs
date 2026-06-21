@@ -58,15 +58,12 @@ use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::{
-    Cell, CellEditorFactory, CellSource, EditExitReason, PermissionAction, PermissionQuery,
-    PermissionResult, PropertyValue, RowArchetype, Severity,
+    Cell, CellEditorFactory, CellSource, ComboBoxCellEditorSpec, EditExitReason, PermissionAction,
+    PermissionQuery, PermissionResult, PropertyValue, RowArchetype, Severity,
 };
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, SharedHts, VisibleRow};
-use crate::model::selection_resolver::{CommittedValue, OptionId};
+use crate::model::tabular::column::ColumnId;
 use crate::utils::id::TreeWidgetId;
-use crate::widgets::checkbox::Checkbox;
-use crate::widgets::combo_box::ComboBox;
-use crate::widgets::tabular_view::column::ColumnId;
 
 /// Hit-test slop for column separator detection (pixels, each side).
 /// PointerDown within this distance of a separator's centerline bubbles
@@ -107,6 +104,7 @@ impl PeFocus {
     }
 
     /// Row identity when focused. `None` only on `PeFocus::None`.
+    #[allow(dead_code)]
     pub(crate) fn row_id(&self) -> Option<u64> {
         match self {
             PeFocus::Cell { row_id, .. } | PeFocus::Band { row_id } => Some(*row_id),
@@ -144,12 +142,6 @@ pub struct EditOutcome {
     pub col: ColumnId,
     pub reason: EditExitReason,
     pub value: Option<PropertyValue>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ComboBoxCellEditorSpec {
-    pub current_value: String,
-    pub options: Vec<(String, String)>,
 }
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
@@ -874,6 +866,9 @@ impl CellMechanicsSubstrate {
         if visible_rows.is_empty() {
             return;
         }
+        let Some(editor_factory) = self.editor_factory.as_ref() else {
+            return;
+        };
 
         let row_height = self.hts.borrow().row_height();
         // SPEC-PM-017: f32 shim + PM-009 dual-source derivation — CMS
@@ -960,24 +955,20 @@ impl CellMechanicsSubstrate {
                 // fire `on_toggle_changed` (CHECKBOX-EXT) — avoids the
                 // commit re-entrancy loop on revision-driven mirror.
                 if let Some(n) = cx.tree.node_mut(existing) {
-                    if let Some(cb) = n.widget.as_any_mut().downcast_mut::<Checkbox>() {
-                        if cb.is_checked() != current_bool {
-                            cb.set_checked(current_bool);
-                        }
-                        let disabled = !enabled;
-                        if cb.is_disabled() != disabled {
-                            cb.set_disabled(disabled);
-                        }
-                    }
+                    editor_factory.sync_bool_editor(n.widget.as_mut(), current_bool, !enabled);
                 }
                 existing
             } else {
                 let toggle_handler = on_bool_toggle.clone();
                 let captured_col_id = col_id;
-                let mut cb = Checkbox::checked(current_bool).on_toggle_changed(move |new_val| {
-                    toggle_handler(node_id, captured_col_id, new_val);
-                });
-                cb.set_disabled(!enabled);
+                let editor = editor_factory.create_bool_editor(
+                    current_bool,
+                    !enabled,
+                    (node_id, captured_col_id),
+                    Box::new(move |new_val| {
+                        toggle_handler(node_id, captured_col_id, new_val);
+                    }),
+                );
                 // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
                 // 48 bits in bits 16-63; column_index (body-slot ordinal)
                 // 15 bits in bits 1-15. Disjoint from disclosure
@@ -986,7 +977,7 @@ impl CellMechanicsSubstrate {
                     | ((slot_idx as u64 & 0x7FFF) << 1)
                     | 1;
                 let key = Some(WidgetKey::U64(key_u64));
-                let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
+                let child = cx.tree.add_child(self_node_id, editor, key, 0);
                 self.always_mounted_editors.insert(key_pair, child);
                 child
             };
@@ -1019,6 +1010,9 @@ impl CellMechanicsSubstrate {
         if visible_rows.is_empty() {
             return;
         }
+        let Some(editor_factory) = self.editor_factory.as_ref() else {
+            return;
+        };
 
         let row_height = self.hts.borrow().row_height();
         let scroll_offset = self.hts.borrow().scroll_offset() as f32;
@@ -1081,46 +1075,24 @@ impl CellMechanicsSubstrate {
             let child_node =
                 if let Some(&existing) = self.always_mounted_combo_box_editors.get(&key_pair) {
                     if let Some(n) = cx.tree.node_mut(existing) {
-                        if let Some(cb) = n.widget.as_any_mut().downcast_mut::<ComboBox>() {
-                            let options: Vec<(OptionId, &str, &str)> = spec
-                                .options
-                                .iter()
-                                .enumerate()
-                                .map(|(i, (label, value))| {
-                                    (OptionId::from_raw(i as u64), label.as_str(), value.as_str())
-                                })
-                                .collect();
-                            cb.set_options_with_values(&options);
-                            if cb.input_text() != spec.current_value {
-                                cb.set_input_text(spec.current_value.clone());
-                            }
-                            cb.set_text_input_enabled(false);
-                        }
+                        editor_factory.sync_combo_box_editor(n.widget.as_mut(), &spec);
                     }
                     existing
                 } else {
                     let commit_handler = on_commit.clone();
                     let captured_col_id = col_id;
-                    let captured_options = spec.options.clone();
-                    let mut cb = ComboBox::simple_with_values(spec.options.clone());
-                    cb.set_text_input_enabled(false);
-                    cb.set_input_text(spec.current_value.clone());
-                    cb.set_on_committed(move |committed| {
-                        let value = match committed {
-                            CommittedValue::ExistingOption(id) => captured_options
-                                .get(id.raw() as usize)
-                                .map(|(_, value)| value.clone()),
-                            CommittedValue::CustomValue(text) => Some(text.clone()),
-                        };
-                        if let Some(value) = value {
+                    let editor = editor_factory.create_combo_box_editor(
+                        &spec,
+                        (node_id, captured_col_id),
+                        Box::new(move |value| {
                             commit_handler(node_id, captured_col_id, value);
-                        }
-                    });
+                        }),
+                    );
                     let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
                         | ((slot_idx as u64 & 0x3FFF) << 2)
                         | 0b10;
                     let key = Some(WidgetKey::U64(key_u64));
-                    let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
+                    let child = cx.tree.add_child(self_node_id, editor, key, 0);
                     self.always_mounted_combo_box_editors
                         .insert(key_pair, child);
                     child

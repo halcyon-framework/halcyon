@@ -38,7 +38,9 @@ use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{
     ActivationIntent, ReorderIntent, ResizeIntent, TabularIntent,
 };
-use crate::widgets::tabular_view::row::{RowId, RowProjection};
+use crate::widgets::tabular_view::row::RowId;
+#[cfg(test)]
+use crate::widgets::tabular_view::row::RowProjection;
 
 use super::body::ListViewBody;
 use super::cell_painter::CellPainter;
@@ -368,9 +370,6 @@ impl<S: DataSource> ListView<S> {
             panic!("ListView::take_body_scroll_area() called more than once");
         }
         self.body_taken = true;
-
-        // Create body widget with shared core.
-        let body = ListViewBody::new(self.core.clone());
 
         // Create ScrollArea (unwired - will be wired when added to tree).
         // The body widget will be added as ScrollArea's content child.
@@ -1242,12 +1241,9 @@ impl<S: DataSource> ListView<S> {
         if let ColumnDragState::Active {
             column_id,
             current_global_x,
-            ref order_snapshot,
             ..
         } = self.drag_state
         {
-            let order_snapshot = order_snapshot.clone();
-
             let rect = cx.widget_global_rect();
             if let Some(rect) = rect {
                 let Some(insertion_idx) =

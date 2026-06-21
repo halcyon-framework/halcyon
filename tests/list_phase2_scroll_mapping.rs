@@ -233,7 +233,7 @@ fn test_boundary_single_item() {
     assert_eq!((start, end), (0, 1), "Single visible item");
 
     // Scrolled past item
-    let (start, end) = compute_visible_range_from_scroll(60.0, 100.0, &cumulative_y, 1);
+    let (start, _) = compute_visible_range_from_scroll(60.0, 100.0, &cumulative_y, 1);
     assert_eq!(start, 0, "Single item: start clamped to 0");
 }
 

@@ -27,7 +27,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::engines::cell_mechanics::ComboBoxCellEditorSpec;
+use crate::engines::cell_source::ComboBoxCellEditorSpec;
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
@@ -850,7 +850,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let boundary_right_column_id = inter_column_slots
             .iter()
             .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedRight)
-            .and_then(|right_slot| {
+            .and_then(|_| {
                 // The boundary is the scrollable slot just BEFORE the first PinnedRight
                 inter_column_slots
                     .iter()

@@ -6,6 +6,8 @@
 //   INV-WL2 - No Dangling Widget IDs
 //   INV-PC-UP - Pointer-Up Before Cancel
 //   INV-LIFE-ORDER - Teardown Order
+
+#![allow(dead_code)]
 //
 // Stage 5 scope: pointer-up guarantees, widget destruction, session teardown.
 

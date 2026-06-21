@@ -33,6 +33,7 @@ pub struct TreeWidgetId(pub u64);
 
 impl TreeWidgetId {
     /// Create from raw value (internal use by WidgetTree only)
+    #[allow(dead_code)]
     pub(crate) const fn from_raw(id: u64) -> Self {
         TreeWidgetId(id)
     }

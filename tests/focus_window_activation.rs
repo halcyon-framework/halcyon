@@ -509,11 +509,11 @@ fn test_focus_restored_on_window_activate() {
 }
 
 // ============================================================================
-// Test 3: ESC clears focus when no scope is active
+// Test 3: ESC preserves focus when no scope is active
 // ============================================================================
 
 #[test]
-fn test_esc_blurs_focused_widget() {
+fn test_esc_preserves_focused_widget() {
     let _guard = LayoutAuthorityGuard::enter();
     let (mut tree, root, widget_a, events) = setup_focus_test();
     let id_a = tree.node(widget_a).unwrap().id;
@@ -552,17 +552,17 @@ fn test_esc_blurs_focused_widget() {
         &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
-    // Focus should be cleared
+    // Focus should be preserved at root scope.
     assert_eq!(
         domain_state.focus_manager.focused(),
-        None,
-        "ESC should clear focus"
+        Some(id_a),
+        "ESC should preserve focus"
     );
 
-    // on_blur should have been called
+    // on_blur should not have been called.
     assert!(
-        events.borrow().contains(&"A: blur".to_string()),
-        "on_blur should have been called on ESC: {:?}",
+        !events.borrow().contains(&"A: blur".to_string()),
+        "on_blur should not be called on root-scope ESC: {:?}",
         *events.borrow()
     );
 }

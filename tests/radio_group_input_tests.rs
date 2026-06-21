@@ -7,6 +7,7 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
+use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
@@ -188,18 +189,18 @@ fn arrow_navigation_changes_focus_only() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (_, rect) = run_layout(&mut group);
 
-    // Initial: no focus, no selection
-    assert_eq!(group.state().focused, None);
+    // Initial: focus on first member, no selection
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(1)));
+    assert_eq!(group.state().focused, Some(RadioId(1)));
     assert_eq!(group.selected(), None);
 
-    // Arrow down should set focus
+    // Arrow down should move focus
     group.handle_event(&make_key_down(KeyCode::Down), rect);
 
-    // Focus should be on first member
     assert_eq!(
         group.state().focused,
-        Some(RadioId(1)),
-        "Down arrow should set focus"
+        Some(RadioId(2)),
+        "Down arrow should move focus"
     );
 
     // Selection unchanged
@@ -209,7 +210,7 @@ fn arrow_navigation_changes_focus_only() {
     group.handle_event(&make_key_down(KeyCode::Down), rect);
     assert_eq!(
         group.state().focused,
-        Some(RadioId(2)),
+        Some(RadioId(3)),
         "Down arrow should move focus"
     );
     assert_eq!(group.selected(), None, "Arrow should not change selection");
@@ -333,42 +334,44 @@ fn disabled_group_ignores_keyboard() {
 }
 
 // ============================================================================
-// Test 6: Focus wraps correctly at ends
+// Test 6: Focus stops at group boundaries
 // ============================================================================
 
 #[test]
-fn focus_wraps_at_end_down() {
+fn focus_stops_at_end_down() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (_, rect) = run_layout(&mut group);
 
     // Set focus to last member
     group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(3)));
 
-    // Arrow down should wrap to first
-    group.handle_event(&make_key_down(KeyCode::Down), rect);
+    // Arrow down at boundary is unhandled so framework navigation can take over
+    let handled = group.handle_event(&make_key_down(KeyCode::Down), rect);
 
+    assert!(!handled, "Down arrow at boundary should be unhandled");
     assert_eq!(
         group.state().focused,
-        Some(RadioId(1)),
-        "Focus should wrap to first member"
+        Some(RadioId(3)),
+        "Focus should stay on last member"
     );
 }
 
 #[test]
-fn focus_wraps_at_beginning_up() {
+fn focus_stops_at_beginning_up() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (_, rect) = run_layout(&mut group);
 
     // Set focus to first member
     group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(1)));
 
-    // Arrow up should wrap to last
-    group.handle_event(&make_key_down(KeyCode::Up), rect);
+    // Arrow up at boundary is unhandled so framework navigation can take over
+    let handled = group.handle_event(&make_key_down(KeyCode::Up), rect);
 
+    assert!(!handled, "Up arrow at boundary should be unhandled");
     assert_eq!(
         group.state().focused,
-        Some(RadioId(3)),
-        "Focus should wrap to last member"
+        Some(RadioId(1)),
+        "Focus should stay on first member"
     );
 }
 
@@ -414,6 +417,7 @@ fn paint_unaffected_by_input() {
         None,
         KeyboardAuthorityMode::Navigation,
     );
+    let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut paint_cx, rect, &[]);
 
     // State should be unchanged after paint

@@ -85,7 +85,6 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::model::tabular::column::ColumnId;
-use halcyon::prelude::*;
 use halcyon::runtime::actions::{ActionId, Shortcut};
 use halcyon::runtime::binding_registry::{
     Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,

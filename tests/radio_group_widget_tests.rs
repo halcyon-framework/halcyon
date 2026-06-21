@@ -4,6 +4,7 @@
 use halcyon::core::event::KeyboardAuthorityMode;
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
+use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
@@ -237,6 +238,7 @@ fn paint_uses_shared_state() {
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
     // Paint should complete without panic
+    let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut cx, rect, &[]);
 
     // State should be unchanged after paint
@@ -285,6 +287,7 @@ fn paint_does_not_mutate_state() {
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
+    let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut cx, rect, &[]);
 
     assert_eq!(
@@ -327,6 +330,7 @@ fn paint_does_not_mutate_members() {
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
+    let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut cx, rect, &[]);
 
     assert_eq!(

@@ -1,6 +1,8 @@
 // SPEC-HAL-033: Input Fusion Debug Example
 // Logs all FusedInputEvent values to stdout for debugging
 
+#![allow(deprecated)]
+
 use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::{FusedInputEvent, InteractionDomainState, Modifiers, WindowId};

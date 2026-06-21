@@ -117,7 +117,7 @@ impl Widget for FocusRingCard {
         );
 
         // Focus style (rendered as if focused)
-        self.focus_style.paint(cx.scene, box_rect);
+        self.focus_style.paint(cx.scene, box_rect, 1.0);
 
         // Label
         let run = cx.text_engine.shape(&self.label, 11.0);

@@ -6,6 +6,8 @@
 // These tests use ASCII-only boundary generation.
 // UTF-8 multi-byte tests use explicit boundary construction.
 
+#![allow(non_snake_case, unused_comparisons, unused_variables)]
+
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,
 };

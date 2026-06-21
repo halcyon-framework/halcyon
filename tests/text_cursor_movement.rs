@@ -330,12 +330,6 @@ fn test_empty_line_skip_up() {
     // Line 1: (empty - no clusters)
     // Line 2: x(4), y(5), z(6)
     // Note: line 1 has no boundaries, so we only have lines 0 and 2 in boundaries
-    let boundaries = make_multiline_boundaries(&[
-        &[(0, 1), (1, 2), (2, 3)], // line 0: abc
-        // line 1: empty (no entries)
-        &[(4, 5), (5, 6), (6, 7)], // line 2: xyz
-    ]);
-
     // We need to manually fix line indices since our helper doesn't handle gaps
     // Actually let's create boundaries manually for this test
     let boundaries = vec![

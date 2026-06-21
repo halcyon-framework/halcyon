@@ -1,5 +1,6 @@
 pub struct SlidingWindowIter<'a, T> {
     buffer: &'a [Option<T>], // Direct reference to the slice of the buffer
+    #[allow(dead_code)]
     start: usize,
     end: usize,
     current: usize,

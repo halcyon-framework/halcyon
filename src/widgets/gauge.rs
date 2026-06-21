@@ -307,8 +307,13 @@ impl Widget for Gauge {
             let center_x = rect.x + rect.width * 0.5;
             let center_y = rect.y + rect.height * 0.5;
             let label_radius = rect.width * 0.5 * 0.56;
+            let first_label = if cfg.arc_degrees >= 360.0 - f32::EPSILON {
+                1
+            } else {
+                0
+            };
 
-            for i in 0..=cfg.tick_marks.major_divisions {
+            for i in first_label..=cfg.tick_marks.major_divisions {
                 let t = i as f64 / cfg.tick_marks.major_divisions as f64;
                 let value = cfg.min + t * (cfg.max - cfg.min);
 

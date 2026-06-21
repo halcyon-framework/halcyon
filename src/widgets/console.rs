@@ -564,7 +564,7 @@ impl Console {
         }
     }
 
-    pub fn with_capacity(mut self, capacity: usize) -> Self {
+    pub fn with_capacity(self, capacity: usize) -> Self {
         {
             let mut state = self.state.borrow_mut();
             state.lines = SlidingWindow::new(capacity);
@@ -1055,6 +1055,7 @@ fn cached_wrapped_lines(
 }
 
 /// Measure wrapped height for a single console entry.
+#[allow(dead_code)]
 fn measure_wrapped_entry_height(
     line: &ConsoleLine,
     available_width: f32,
@@ -1110,6 +1111,7 @@ fn byte_offset_in_wrapped_entry(
 }
 
 /// Paint a single console entry with word-wrapping.
+#[allow(dead_code)]
 fn paint_wrapped_entry(
     line: &ConsoleLine,
     entry_y: f32,

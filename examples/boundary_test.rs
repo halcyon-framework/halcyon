@@ -30,7 +30,14 @@ fn main() {
     // Layout
     let window_size = Size::new(800.0, 600.0);
     let constraints = Constraints::loose(window_size);
-    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine_stub);
+    layout_tree(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine_stub,
+        None,
+    );
 
     // Extract Button 5 exact coordinates from layout
     println!("--- BUTTON 1 COORDINATES ---\n");

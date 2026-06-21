@@ -6,6 +6,8 @@
 // These tests construct multi-line boundaries manually.
 // line_index field determines visual line membership.
 
+#![allow(non_snake_case, unused_variables)]
+
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, move_down, move_down_select, move_left_collapse,
     move_right_collapse, move_up, move_up_select,

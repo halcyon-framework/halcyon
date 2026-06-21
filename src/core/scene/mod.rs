@@ -292,6 +292,8 @@ impl Color {
     ///
     /// # Example
     /// ```
+    /// use halcyon::core::scene::Color;
+    ///
     /// let red = Color::from_hex(0xFF0000);
     /// let gray = Color::from_hex(0x808080);
     /// ```

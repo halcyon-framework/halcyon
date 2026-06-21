@@ -104,6 +104,7 @@ fn main() {
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
 
+    #[allow(deprecated)]
     event_loop
         .run(move |event, elwt| {
             elwt.set_control_flow(ControlFlow::Poll); // Use Poll for responsiveness

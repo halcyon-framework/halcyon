@@ -1,5 +1,7 @@
 // SPEC-HAL-052 Stage 3: Text Selection Tests
 
+#![allow(unused_assignments, unused_variables)]
+
 use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor};
 
 // ============================================================================

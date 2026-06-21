@@ -159,6 +159,7 @@ impl HierarchicalRowTopology {
     }
 
     /// Clear tree metadata.
+    #[allow(dead_code)]
     pub(crate) fn clear_tree_data(&mut self) {
         self.nodes.clear();
         self.expanded.clear();

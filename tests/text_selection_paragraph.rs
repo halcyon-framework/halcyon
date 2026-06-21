@@ -1,5 +1,7 @@
 // SPEC-HAL-052 Stage 12: Paragraph-Bound Movement & Selection Collapse Tests
 
+#![allow(unused_variables)]
+
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, move_down, move_end, move_end_select, move_home,
     move_home_select, move_left_collapse, move_left_select, move_right_collapse, move_right_select,

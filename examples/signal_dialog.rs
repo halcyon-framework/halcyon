@@ -5,6 +5,8 @@
 //! # Signal Semantics Demonstrated
 //!
 //! 1. **Explicit window-to-window addressing**
+
+#![allow(deprecated)]
 //!    - Child window addresses parent via `WindowId`, not implicit "current" or "parent" pointer
 //!    - Source/target printed on every delivery to prove addressing works
 //!

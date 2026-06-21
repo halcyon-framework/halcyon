@@ -7,6 +7,8 @@
 // - I-4: Cursor/Selection Coupling Invariant
 // - I-5: Vertical Navigation Invariant
 
+#![allow(unused_imports, unused_variables)]
+
 use halcyon::core::editing::ClusterBoundary;
 
 // ============================================================================

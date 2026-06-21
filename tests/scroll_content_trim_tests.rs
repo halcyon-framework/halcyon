@@ -6,6 +6,8 @@
 // Invariants tested:
 // - INV-SCROLL-TRIM-1: Directional legality (delta >= 0)
 // - INV-SCROLL-TRIM-2: Offset compensation
+
+#![allow(dead_code)]
 // - INV-SCROLL-TRIM-3: Viewport stability
 // - INV-SCROLL-TRIM-4: Anchor safety
 // - INV-SCROLL-TRIM-5: Geometry correctness

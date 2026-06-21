@@ -467,6 +467,7 @@ struct ImageTextureEntry {
     /// None when texture is externally owned (register_image_from_view).
     #[allow(dead_code)]
     _texture: Option<wgpu::Texture>,
+    #[allow(dead_code)]
     view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
 }
@@ -665,6 +666,7 @@ pub struct WgpuRenderer {
     path_clips_buffer: wgpu::Buffer,
     path_clips_bind_group: wgpu::BindGroup,
     /// SPEC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
+    #[allow(dead_code)]
     path_clips_capacity: u32,
     /// SPEC-HAL-081B: Number of per-target clip slots in the slab buffer.
     /// Each slot is `path_clips_slot_stride` bytes and contains one target's clips.
@@ -775,8 +777,8 @@ fn should_use_cpu_fallback(adapter: &wgpu::Adapter) -> bool {
 impl WgpuRenderer {
     pub async fn new(
         window: Arc<winit::window::Window>,
-        physical_width: u32,
-        physical_height: u32,
+        _physical_width: u32,
+        _physical_height: u32,
     ) -> Self {
         let scale_factor = window.scale_factor() as f32;
 
@@ -4097,6 +4099,7 @@ impl WgpuRenderer {
     /// Used internally for registering new resources and updating last-used epochs.
     /// Stage 2 does NOT call this anywhere - actual integration with resource
     /// creation happens in Stage 4+.
+    #[allow(dead_code)]
     fn gpu_arena_mut(&mut self) -> &mut GpuResourceArena {
         &mut self.gpu_arena
     }

@@ -2,6 +2,8 @@
 // Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 
+#![allow(non_snake_case)]
+
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, hit_test_click, hit_test_x_y,
 };

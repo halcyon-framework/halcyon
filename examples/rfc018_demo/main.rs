@@ -7,6 +7,8 @@
 // - Modal overlays (M key → SimpleModal)
 // - Back navigation (Backspace/Esc)
 
+#![allow(deprecated)]
+
 mod screens;
 
 use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};

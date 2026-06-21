@@ -9,7 +9,7 @@ use halcyon::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 
 /// Build a 3-depth test tree (pre-order layout):
 ///
-///   [0] Root (depth 0, virtual root — excluded from visible_rows)
+///   [0] Root (depth 0, visible root row)
 ///     [1] A (depth 1, has_children)
 ///       [2] A.1 (depth 2, has_children)
 ///         [3] A.1.a (depth 3, leaf)
@@ -115,12 +115,12 @@ fn expand_subtree_expands_all_descendants() {
     hts.collapse_by_id(6); // B
     hts.collapse_by_id(8); // B.2
 
-    // Only top-level nodes should be visible (A and B, both collapsed).
+    // Only root and top-level nodes should be visible (A and B, both collapsed).
     let ids = visible_ids(&mut hts);
     assert_eq!(
         ids,
-        vec![1, 6],
-        "After collapsing all, only A and B visible"
+        vec![100, 1, 6],
+        "After collapsing all, only root, A, and B visible"
     );
 
     // Expand subtree rooted at A — should expand A, A.1 recursively.

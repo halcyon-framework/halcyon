@@ -35,7 +35,14 @@ fn main() {
     let constraints = Constraints::loose(window_size);
 
     // Use the layout_tree helper
-    let size = layout_tree(&mut tree, root, constraints, &theme, &mut text_engine_stub);
+    let size = layout_tree(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine_stub,
+        None,
+    );
     println!(
         "Root layout complete: size={}x{}\n",
         size.width, size.height
@@ -54,6 +61,7 @@ fn main() {
     // SPEC-HAL-078 Stage 3: Empty interpolated rects for single-frame paint
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
+    let mut tooltip_triggers = Vec::new();
     let _scene = paint_tree(
         &tree,
         root,
@@ -63,6 +71,12 @@ fn main() {
         0,
         &timeline,
         &interpolated_rects,
+        1.0,
+        None,
+        &mut tooltip_triggers,
+        None,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     println!("Paint complete\n");
 

@@ -7,7 +7,7 @@
 //! Left drag = pan, scroll = zoom, right drag = box zoom
 //! Double-click = reset to latest, Escape = exit
 
-use halcyon::plot::series::candle::{CandleInstance, CandleSeries, RenderCandle, Vertex};
+use halcyon::plot::series::candle::{CandleSeries, RenderCandle, Vertex};
 use halcyon::plot::series::{PhysicalRect, Series};
 use halcyon::plot::transform::Transform;
 use halcyon::plot::view_state::ViewState;

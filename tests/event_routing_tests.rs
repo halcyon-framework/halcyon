@@ -4,8 +4,8 @@
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::*;
 use halcyon::core::event::{
-    FusedInputEvent, InteractionDomainState, Modifiers, PointerButton, PointerDevice,
-    PointerEventKind, WindowId,
+    FusedInputEvent, InteractionDomainState, PointerButton, PointerDevice, PointerEventKind,
+    WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};
@@ -173,6 +173,8 @@ fn test_pointer_capture() {
     let mut tree = WidgetTree::new();
     let mut router = EventRouter::new();
     let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut binding_registry = halcyon::runtime::binding_registry::BindingRegistry::new();
 
     // Create two widgets
     let widget1 = Box::new(TestWidget::new(true, false)); // Captures on down
@@ -192,16 +194,23 @@ fn test_pointer_capture() {
     tree.compute_viewports(root);
 
     // Click on widget1 (should capture)
-    let down_event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (25.0, 25.0),
-        local_pos: (25.0, 25.0),
-        kind: PointerEventKind::Down,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let down_event = FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(25.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
     };
-    router.route_pointer_event(&mut tree, down_event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        down_event,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut binding_registry,
+    );
 
     // Verify widget1 is captured
     assert!(domain_state.pointer_capture.is_captured());
@@ -211,31 +220,47 @@ fn test_pointer_capture() {
     );
 
     // Now move pointer over widget2 - should still go to widget1 due to capture
-    let move_event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (75.0, 25.0), // Over widget2
-        local_pos: (75.0, 25.0),
-        kind: PointerEventKind::Move,
-        button: None,
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let move_event = FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(75.0, 25.0), // Over widget2
+        delta: (50.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState {
+            primary: true,
+            ..PointerButtonsState::default()
+        },
     };
-    router.route_pointer_event(&mut tree, move_event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        move_event,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut binding_registry,
+    );
 
     // Widget1 should receive the move event due to capture
     // (We'd need to inspect widget1's events_received to verify)
 
     // Release
-    let up_event = PointerEvent {
-        id: PointerId::MOUSE,
-        global_pos: (75.0, 25.0),
-        local_pos: (75.0, 25.0),
-        kind: PointerEventKind::Up,
-        button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
-        pointer_type: PointerType::Mouse,
+    let up_event = FusedInputEvent::PointerUp {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(75.0, 25.0),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
     };
-    router.route_pointer_event(&mut tree, up_event, &mut domain_state);
+    router.route_input_event(
+        &mut tree,
+        up_event,
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut binding_registry,
+    );
 
     // Capture should be released
     assert!(!domain_state.pointer_capture.is_captured());

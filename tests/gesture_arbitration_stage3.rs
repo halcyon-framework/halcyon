@@ -11,8 +11,8 @@
 
 use halcyon::core::event::{
     EventPhase, FusedInputEvent, GestureArbiter, GestureCommitError, GestureKind, GestureRegistry,
-    InteractionDomainState, PointerButton, PointerDevice, PointerEvent, PointerEventKind,
-    PointerId, PointerType, WindowId,
+    InteractionDomainState, PointerButton, PointerDevice, PointerEventKind, PointerId, PointerType,
+    WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};

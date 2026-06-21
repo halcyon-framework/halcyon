@@ -529,17 +529,15 @@ fn test_alignment_stretch_row() {
     layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
 
     let rect = tree.get_rect(child).unwrap();
-    // Stretch alignment positions child at y=0, but child keeps natural height
-    // (the second-pass relayout uses loose height constraints so child computes its own height)
+    // Stretch alignment positions child at y=0 and fills the cross axis.
     assert!(
         rect.y.abs() < 0.1,
         "Stretch alignment: child y={} should be ~0",
         rect.y
     );
-    // Child height is natural height (Label height), not stretched to container
     assert!(
-        rect.height > 0.0 && rect.height < 100.0,
-        "Stretch alignment: child height={} should be natural size (< 100)",
+        (rect.height - 100.0).abs() < 0.1,
+        "Stretch alignment: child height={} should fill container height",
         rect.height
     );
 }

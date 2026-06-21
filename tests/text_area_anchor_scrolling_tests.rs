@@ -50,7 +50,8 @@ fn test_empty_text_area_no_resolver() {
 
 #[test]
 fn test_layout_cache_empty_has_min_one_line() {
-    let cache = TextLayoutCache::default();
+    let mut cache = TextLayoutCache::default();
+    cache.clear_stale_for_test();
 
     // Empty cache should report at least 1 line (for empty document)
     assert_eq!(cache.line_count(), 1);
@@ -58,7 +59,8 @@ fn test_layout_cache_empty_has_min_one_line() {
 
 #[test]
 fn test_layout_cache_default_line_y_zero() {
-    let cache = TextLayoutCache::default();
+    let mut cache = TextLayoutCache::default();
+    cache.clear_stale_for_test();
 
     // Line 0 always starts at Y = 0
     assert_eq!(cache.line_y(0), 0.0);

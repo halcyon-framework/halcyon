@@ -52,6 +52,7 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarState, ScrollbarV};
 /// Separator hit zone half-width for PointerDown forwarding geometry filter.
 /// Duplicated from ListView to avoid coupling.
 /// INV-RESIZE-ARM-FORWARDING: Used to scope PointerDown bubbling to separator regions.
+#[allow(dead_code)]
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 /// SPEC-HAL-268: Proximity scroll state
@@ -354,6 +355,7 @@ impl ScrollArea {
     ///
     /// INV-RESIZE-ARM-FORWARDING: Returns true if X is within SEPARATOR_HIT_HALF_WIDTH
     /// of any cached separator position.
+    #[allow(dead_code)]
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
         // Convert from ScrollArea-local to geometry-origin.
         // Bands are in geometry-origin space (body-local). Subtract content_offset
@@ -1284,7 +1286,6 @@ impl Widget for ScrollArea {
         self.content_offset = 0.0;
 
         // Track old extents for drag cancellation check
-        let old_viewport = self.state.viewport_extent;
         let old_content = self.state.content_extent;
 
         // INV-LAYOUT-AUTHORITY-1: Layout constraints are authoritative.
@@ -2059,8 +2060,6 @@ impl ScrollArea {
 
         // Geometry authority: config is synced from theme in layout(); all paths consume config.
         let thickness = self.scrollbar_v.config.thickness;
-        let corner_radius = self.scrollbar_v.config.corner_radius;
-
         // PM-002: Scrollbar position MUST match content position.
         // Content renders at visual_offset (smooth lerp). Scrollbar must too.
         let visual = self.smooth.visual_offset();

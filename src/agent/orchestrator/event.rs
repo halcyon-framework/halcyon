@@ -1,5 +1,4 @@
 use crate::agent::orchestrator::error::Outcome;
-use crate::agent::orchestrator::id::CompositeId;
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone)]

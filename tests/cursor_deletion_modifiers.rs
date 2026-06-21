@@ -6,6 +6,8 @@
 // - Shift does NOT change deletion semantics
 // - Ctrl/Opt modifies granularity only (word vs cluster)
 // - Ctrl/Opt + Shift has no additional semantics beyond Ctrl/Opt
+
+#![allow(non_snake_case)]
 // - Range deletion is selection-driven only
 
 use halcyon::core::editing::{

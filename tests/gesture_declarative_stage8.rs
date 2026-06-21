@@ -13,9 +13,8 @@
 // Stage 8 scope: declarative surfaces, commit/cancel callbacks.
 
 use halcyon::core::event::{
-    Event, EventPhase, FusedInputEvent, GestureKind, InteractionDomainState, Modifiers,
-    PointerButton, PointerButtonsState, PointerDevice, PointerEvent, PointerEventKind, PointerId,
-    PointerType, WindowId,
+    Event, EventPhase, FusedInputEvent, GestureKind, InteractionDomainState, PointerButton,
+    PointerButtonsState, PointerDevice, PointerEventKind, PointerId, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};

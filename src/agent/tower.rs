@@ -928,8 +928,8 @@ fn handle_instruct(
     state: &Arc<Mutex<TowerState>>,
     ws: &SharedWs,
     llm: &Arc<LlmClient>,
-    system_prompt: &str,
-    max_tokens: u32,
+    _system_prompt: &str,
+    _max_tokens: u32,
 ) -> TowerResponse {
     // Mark as processing.
     if let Ok(mut s) = state.lock() {
@@ -1068,9 +1068,8 @@ fn handle_instruct(
 
         // 6. Execute via orchestrator.
         let dispatcher = WsDispatcher::new(Arc::clone(ws), 3000);
-        let result = directive.execute(&dispatcher);
+        let _result = directive.execute(&dispatcher);
 
-        let actions_taken = result.tasks_succeeded as u32 + result.tasks_failed as u32;
         let ops_succeeded = directive
             .tasks
             .iter()

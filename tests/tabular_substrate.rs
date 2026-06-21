@@ -8,6 +8,8 @@
 // For white-box engine tests, see src/tests/tabular_substrate.rs
 //
 // Invariants verified:
+
+#![allow(deprecated)]
 // - Focus/Selection via intents work through public API
 // - State accessors report correct values
 // - No geometry, body, or realization helper access

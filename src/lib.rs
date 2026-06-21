@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(dead_code, deprecated, non_snake_case, unused_imports))]
+
 pub mod agent;
 pub mod compositor;
 pub mod core;

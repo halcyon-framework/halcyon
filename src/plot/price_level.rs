@@ -327,8 +327,6 @@ impl PlotBezier {
     /// 1.0 = dramatic curve. Positive = curve above the midpoint
     /// (perpendicular to the line direction), negative = below.
     pub fn arc(id: u64, x1: f64, y1: f64, x2: f64, y2: f64, bend: f64) -> Self {
-        let mx = (x1 + x2) / 2.0;
-        let my = (y1 + y2) / 2.0;
         let dx = x2 - x1;
         let dy = y2 - y1;
         let len = (dx * dx + dy * dy).sqrt();

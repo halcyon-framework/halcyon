@@ -45,6 +45,7 @@ impl<T> Deferred<T> {
     /// Create a new deferred value holder (empty, unsealed).
     ///
     /// Alias for `new()` per SPEC-HAL-154 Section E API shape.
+    #[allow(dead_code)]
     pub fn new_unset() -> Self {
         Self::new()
     }
@@ -101,6 +102,7 @@ impl<T> Deferred<T> {
     }
 
     /// Check if this deferred value has been sealed.
+    #[allow(dead_code)]
     pub fn is_sealed(&self) -> bool {
         self.sealed
     }
@@ -142,8 +144,9 @@ impl<T: Clone> Clone for Deferred<T> {
 ///   - Wiring MUST NOT change
 ///   - Mutation is illegal (hard panic in all builds per SPEC-HAL-154)
 ///
-/// This trait is NOT public API and never exposed to users.
-pub(crate) trait DeferredWiring {
+/// This trait is exposed through Widget's deferred-wiring hooks so the engine can
+/// seal composite widgets before first layout.
+pub trait DeferredWiring {
     /// Returns true if all required references are present.
     fn is_fully_wired(&self) -> bool;
 

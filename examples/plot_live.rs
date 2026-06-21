@@ -5,6 +5,8 @@
 // opens. An EMA-20 line recomputes on each tick. Plot drains the
 // channel in Widget::update() and auto-scales Y.
 
+#![allow(unused_imports, unused_variables)]
+
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;

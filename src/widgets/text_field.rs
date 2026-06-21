@@ -314,6 +314,7 @@ impl TextField {
     }
 
     /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
+    #[allow(dead_code)]
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
@@ -406,11 +407,13 @@ impl TextField {
     }
 
     /// Selection state (for embedded hosts that render manually).
+    #[allow(dead_code)]
     pub(crate) fn selection(&self) -> &Selection {
         &self.state.selection
     }
 
     /// Cursor position in bytes (for embedded hosts that render manually).
+    #[allow(dead_code)]
     pub(crate) fn cursor_pos(&self) -> usize {
         self.state.cursor.pos
     }
@@ -864,6 +867,7 @@ impl TextField {
 
     /// Compute caret X position with scroll offset applied
     /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    #[allow(dead_code)]
     fn caret_x_scrolled(&self, caret_idx: usize, text_viewport: RectF) -> f32 {
         let text_start_x = text_viewport.x;
         let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);

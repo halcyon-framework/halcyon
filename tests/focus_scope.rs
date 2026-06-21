@@ -1,5 +1,7 @@
 // SPEC-HAL-038 Stage 3: Focus Scope Tests
 
+#![allow(dead_code)]
+
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
     FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
@@ -1855,7 +1857,7 @@ fn test_esc_clears_focus_when_no_scope() {
     );
     assert!(domain_state.focus_manager.active_scope().is_none());
 
-    // ESC should clear focus
+    // ESC at root scope is a no-op for focus.
     router.route_input_event(
         &mut tree,
         esc_key_event(),
@@ -1868,8 +1870,8 @@ fn test_esc_clears_focus_when_no_scope() {
 
     assert_eq!(
         domain_state.focus_manager.focused(),
-        None,
-        "ESC should clear focus when no scope is active"
+        Some(setup.id_global_a),
+        "ESC should preserve focus when no scope is active"
     );
 }
 

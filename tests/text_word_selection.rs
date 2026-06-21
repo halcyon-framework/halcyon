@@ -1,6 +1,6 @@
 // SPEC-HAL-052 Stage 4: Word Selection Tests
 
-use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, WordBoundary, find_word_at};
+use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, find_word_at};
 
 // ============================================================================
 // Test Helpers
@@ -32,7 +32,7 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
     let mut boundaries = Vec::new();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
 
-    for (i, (byte_start, ch)) in chars.iter().enumerate() {
+    for (i, (byte_start, _)) in chars.iter().enumerate() {
         let byte_end = if i + 1 < chars.len() {
             chars[i + 1].0
         } else {

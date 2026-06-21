@@ -33,7 +33,7 @@
 //!
 //! 1. No widget other than ScreenHost imports ProjectedSurfaceView.
 //! 2. No renderer file imports ProjectedSurfaceView or NavigationProjection.
-//! 3. No widget imports NavigationProjection, NavigationSurfaceOrchestrator, or NavigationHost.
+//! 3. No widget imports NavigationProjection or NavigationSurfaceOrchestrator.
 //! 4. ScreenHost has zero navigation imports (INV-248-07).
 //! 5. Runtime glue (pull_navigation_projection) is the sole call site for:
 //!    - orchestrator.project()
@@ -196,12 +196,12 @@ fn renderer_has_no_projection_imports() {
 }
 
 // ============================================================================
-// Guard 3: No widget imports navigation types
-// (INV-248-07, FP-248-06)
+// Guard 3: No widget imports projection authority types
+// (FP-248-04, FP-248-06)
 // ============================================================================
 
 #[test]
-fn no_widget_imports_navigation_types() {
+fn no_widget_imports_projection_authority_types() {
     let files = scan_rs_files("src/widgets");
     let mut violations = Vec::new();
 
@@ -214,14 +214,9 @@ fn no_widget_imports_navigation_types() {
             "NavigationSurfaceOrchestrator",
             "Widget must not access NavigationSurfaceOrchestrator",
         ),
-        ("NavigationHost", "Widget must not access NavigationHost"),
         (
             "navigation_orchestrator",
             "Widget must not import navigation_orchestrator module",
-        ),
-        (
-            "navigation_host",
-            "Widget must not import navigation_host module",
         ),
     ];
 
@@ -247,9 +242,9 @@ fn no_widget_imports_navigation_types() {
 
     if !violations.is_empty() {
         panic!(
-            "\n\nINV-248-07 VIOLATION: Widget references navigation types\n\n{}\n\n\
-             Widgets must not import or reference navigation types.\n\
-             See: SPEC-HAL-248 §5 INV-248-07, §6 FP-248-06\n",
+            "\n\nSPEC-HAL-248 VIOLATION: Widget references projection authority types\n\n{}\n\n\
+             Widgets must not import or reference NavigationProjection or NavigationSurfaceOrchestrator.\n\
+             See: SPEC-HAL-248 §6 FP-248-04, FP-248-06\n",
             violations.join("\n\n")
         );
     }

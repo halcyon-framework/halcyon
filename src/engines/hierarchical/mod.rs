@@ -742,11 +742,13 @@ impl HierarchicalTabularSubstrate {
     }
 
     /// Access topology engine (mutable).
+    #[allow(dead_code)]
     pub(crate) fn topology_mut(&mut self) -> &mut HierarchicalRowTopology {
         &mut self.topology
     }
 
     /// Access geometry engine (immutable).
+    #[allow(dead_code)]
     pub(crate) fn geometry(&self) -> &ColumnGeometryEngine {
         &self.geometry
     }

@@ -1150,12 +1150,11 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive.
     ///
-    /// SPEC-HAL-085: RoundedRect routes through path pipeline for actual rounded corners.
-    /// Shader-level rounding removed per SPEC-085; CPU tessellation via path is canonical.
+    /// SPEC-R-022: RoundedRect routes through the SDF rect pipeline for actual rounded corners.
+    /// CPU tessellation via path is forbidden for rounded rects.
     ///
-    /// Contract P-001: PathMesh vertices are authored in unscrolled content-local space.
-    /// Scroll is applied once by `add_path` (via transform translation).
-    /// SPEC-HAL-086 Stage 7: Scroll applied by add_path (path branch) or add_rect (fallback).
+    /// SDF rect parameters are emitted in scroll-adjusted viewport space.
+    /// SPEC-HAL-086 Stage 7: Scroll applied by add_rounded_rect or add_rect (fallback).
     pub fn add_rounded_rect(
         &mut self,
         rect: RectF,
@@ -1239,8 +1238,7 @@ impl Batcher {
 
         if radius <= 0.0 && border_width <= 0.0 {
             // No radius, no border: plain rect
-            let scrolled_rect = self.apply_scroll_to_rect(rect);
-            self.add_rect(scrolled_rect, fill_color, z_index);
+            self.add_rect(rect, fill_color, z_index);
             return;
         }
 
@@ -1866,7 +1864,7 @@ impl Batcher {
             SceneNode::BorderRect(border_node) => {
                 // INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry
                 if border_node.radius > 0.0 {
-                    // Rounded border: route through path pipeline for correct geometry
+                    // Rounded border: route through SDF rect pipeline for correct geometry
                     self.add_rounded_border(
                         border_node.rect,
                         border_node.fill_color,
@@ -1891,7 +1889,7 @@ impl Batcher {
                 }
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // SPEC-HAL-085/SPEC-R-021: Routes through rect pipeline with shader-based corner AA
+                // SPEC-R-022: Routes through SDF rect pipeline with shader-based corner AA
                 self.add_rounded_rect(
                     rounded_node.rect,
                     rounded_node.color,
@@ -2481,6 +2479,35 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn debug_path_draw_count(batcher: &Batcher) -> usize {
+        batcher
+            .path_draws()
+            .iter()
+            .filter(|path| path.color == [1.0, 0.0, 1.0, 1.0])
+            .count()
+    }
+
+    fn first_sdf_rect_metrics(batcher: &Batcher) -> (RectF, (f32, f32), (f32, f32), f32) {
+        batcher
+            .primitives()
+            .iter()
+            .find_map(|prim| {
+                if let PrimitiveData::SdfRect {
+                    quad_rect,
+                    rect_center,
+                    rect_half_size,
+                    radius,
+                    ..
+                } = &prim.data
+                {
+                    Some((*quad_rect, *rect_center, *rect_half_size, *radius))
+                } else {
+                    None
+                }
+            })
+            .expect("expected SdfRect primitive")
+    }
 
     #[test]
     fn test_batch_key_equality() {
@@ -4404,13 +4431,9 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
         batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
-        // Edges mode: emit lines between consecutive vertices
+        // Edges mode: emit path-stroke overlays between consecutive vertices.
         // 4 vertices → 3 edges (between consecutive pairs)
-        let line_count = batcher
-            .primitives()
-            .iter()
-            .filter(|p| matches!(p.data, PrimitiveData::Line { .. }))
-            .count();
+        let line_count = debug_path_draw_count(&batcher);
 
         assert_eq!(line_count, 3, "should have 3 edge lines (4 vertices - 1)");
     }
@@ -4449,13 +4472,9 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
         batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
-        // Triangles mode: emit 3 lines per triangle
+        // Triangles mode: emit 3 path-stroke overlays per triangle.
         // 1 triangle → 3 lines
-        let line_count = batcher
-            .primitives()
-            .iter()
-            .filter(|p| matches!(p.data, PrimitiveData::Line { .. }))
-            .count();
+        let line_count = debug_path_draw_count(&batcher);
 
         assert_eq!(line_count, 3, "should have exactly 3 lines for 1 triangle");
     }
@@ -4684,12 +4703,8 @@ mod tests {
         let scene_node = SceneNode::Path(path_node);
         batcher.flatten_scene(&[scene_node], &mut MeshCache::new(), 1.0, 0);
 
-        // 2 triangles → 6 lines (3 per triangle)
-        let line_count = batcher
-            .primitives()
-            .iter()
-            .filter(|p| matches!(p.data, PrimitiveData::Line { .. }))
-            .count();
+        // 2 triangles → 6 path-stroke overlays (3 per triangle)
+        let line_count = debug_path_draw_count(&batcher);
 
         assert_eq!(line_count, 6, "should have 6 lines for 2 triangles");
     }
@@ -5306,37 +5321,34 @@ mod tests {
             0,
         );
 
-        let pd = &batcher.path_draws()[0];
-        // Mesh vertices are in unscrolled content-local space
-        assert!(
-            (pd.mesh.bounds.y - original_y).abs() < 0.5,
-            "PM-004: mesh.bounds.y ({:.1}) must be in unscrolled space ({:.1})",
-            pd.mesh.bounds.y,
-            original_y
-        );
-        // Bounds are scroll-adjusted (single application)
+        let (quad_rect, rect_center, rect_half_size, radius) = first_sdf_rect_metrics(&batcher);
         let expected_scrolled_y = original_y - scroll_y;
+
+        assert_eq!(radius, 4.0);
+        assert!((rect_half_size.0 - 40.0).abs() < 0.5);
+        assert!((rect_half_size.1 - 15.0).abs() < 0.5);
+
+        // SDF rect geometry is emitted in scroll-adjusted viewport space.
         assert!(
-            (pd.bounds.y - expected_scrolled_y).abs() < 0.5,
-            "PM-004: bounds.y ({:.1}) must equal original_y - scroll_y ({:.1})",
-            pd.bounds.y,
+            ((rect_center.1 - rect_half_size.1) - expected_scrolled_y).abs() < 0.5,
+            "PM-004: SDF rect top ({:.1}) must equal original_y - scroll_y ({:.1})",
+            rect_center.1 - rect_half_size.1,
             expected_scrolled_y
         );
-        // Reject double-scroll
+        // Quad expands by 1px for SDF AA room.
+        assert!(
+            (quad_rect.y - (expected_scrolled_y - 1.0)).abs() < 0.5,
+            "PM-004: SDF quad y ({:.1}) must equal scrolled top - AA expansion ({:.1})",
+            quad_rect.y,
+            expected_scrolled_y - 1.0
+        );
+        // Reject double-scroll.
         let double_scrolled_y = original_y - 2.0 * scroll_y;
         assert!(
-            (pd.bounds.y - double_scrolled_y).abs() > 1.0,
-            "PM-004: bounds.y ({:.1}) must NOT be double-scrolled ({:.1})",
-            pd.bounds.y,
+            ((rect_center.1 - rect_half_size.1) - double_scrolled_y).abs() > 1.0,
+            "PM-004: SDF rect top ({:.1}) must NOT be double-scrolled ({:.1})",
+            rect_center.1 - rect_half_size.1,
             double_scrolled_y
-        );
-        // Delta between mesh and bounds equals scroll_y
-        let delta = pd.mesh.bounds.y - pd.bounds.y;
-        assert!(
-            (delta - scroll_y).abs() < 0.5,
-            "PM-004: mesh.bounds.y - bounds.y ({:.1}) must equal scroll_y ({:.1})",
-            delta,
-            scroll_y
         );
     }
 
@@ -5365,30 +5377,22 @@ mod tests {
             0,
         );
 
-        // First path draw is the fill
-        let pd = &batcher.path_draws()[0];
-        // Mesh vertices are in unscrolled content-local space
-        assert!(
-            (pd.mesh.bounds.y - original_y).abs() < 0.5,
-            "PM-004: border fill mesh.bounds.y ({:.1}) must be in unscrolled space ({:.1})",
-            pd.mesh.bounds.y,
-            original_y
-        );
-        // Bounds are scroll-adjusted (single application)
+        let (_quad_rect, rect_center, rect_half_size, radius) = first_sdf_rect_metrics(&batcher);
         let expected_scrolled_y = original_y - scroll_y;
+
+        assert_eq!(radius, 4.0);
         assert!(
-            (pd.bounds.y - expected_scrolled_y).abs() < 0.5,
-            "PM-004: border fill bounds.y ({:.1}) must equal original_y - scroll_y ({:.1})",
-            pd.bounds.y,
+            ((rect_center.1 - rect_half_size.1) - expected_scrolled_y).abs() < 0.5,
+            "PM-004: SDF border top ({:.1}) must equal original_y - scroll_y ({:.1})",
+            rect_center.1 - rect_half_size.1,
             expected_scrolled_y
         );
-        // Delta between mesh and bounds equals scroll_y
-        let delta = pd.mesh.bounds.y - pd.bounds.y;
+        let double_scrolled_y = original_y - 2.0 * scroll_y;
         assert!(
-            (delta - scroll_y).abs() < 0.5,
-            "PM-004: border fill mesh.bounds.y - bounds.y ({:.1}) must equal scroll_y ({:.1})",
-            delta,
-            scroll_y
+            ((rect_center.1 - rect_half_size.1) - double_scrolled_y).abs() > 1.0,
+            "PM-004: SDF border top ({:.1}) must NOT be double-scrolled ({:.1})",
+            rect_center.1 - rect_half_size.1,
+            double_scrolled_y
         );
     }
 
@@ -5403,7 +5407,7 @@ mod tests {
 
         // Flat rect via rect pipeline
         batcher.add_rect(RectF::new(10.0, original_y, 80.0, 30.0), Color::WHITE, 0);
-        // Rounded rect via path pipeline
+        // Rounded rect via SDF pipeline
         batcher.add_rounded_rect(
             RectF::new(10.0, original_y, 80.0, 30.0),
             Color::WHITE,
@@ -5419,15 +5423,16 @@ mod tests {
             PrimitiveData::Rect { rect, .. } => rect.y,
             other => panic!("Expected Rect primitive, got {:?}", other),
         };
-        // Extract path bounds Y
-        let path_bounds_y = batcher.path_draws()[0].bounds.y;
+        // Extract SDF rect top Y.
+        let (_quad_rect, rect_center, rect_half_size, _radius) = first_sdf_rect_metrics(&batcher);
+        let sdf_rect_y = rect_center.1 - rect_half_size.1;
 
         // Pipeline parity: both pipelines must produce the same scrolled Y
         assert!(
-            (flat_rect_y - path_bounds_y).abs() < 0.5,
-            "PM-004 parity: flat rect Y ({:.1}) must equal path bounds Y ({:.1})",
+            (flat_rect_y - sdf_rect_y).abs() < 0.5,
+            "PM-004 parity: flat rect Y ({:.1}) must equal SDF rect Y ({:.1})",
             flat_rect_y,
-            path_bounds_y
+            sdf_rect_y
         );
     }
 }

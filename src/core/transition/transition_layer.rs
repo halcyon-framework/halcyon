@@ -297,8 +297,8 @@ mod tests {
         let mut layer = TransitionLayer::new();
 
         // Simulate widget handle storage
-        let mut handle_with_capability: Option<TransitionHandle> = None;
-        let mut handle_without_capability: Option<TransitionHandle> = None;
+        let handle_with_capability: Option<TransitionHandle>;
+        let handle_without_capability: Option<TransitionHandle>;
 
         // Case 1: Hover enter WITH animation capability (simulates PointerMove path)
         // This is what happens when update_hover is called with Some(animation)

@@ -1,12 +1,15 @@
 // SPEC-HAL-130/131 Stage 4: RadioGroup Action Emission Tests
 // Tests for action emission on selection delta only.
 
+#![allow(dead_code)]
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use halcyon::core::event::KeyboardAuthorityMode;
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
+use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
@@ -321,6 +324,7 @@ fn paint_emits_nothing() {
         KeyboardAuthorityMode::Navigation, // keyboard_mode: SPEC-HAL-176, default
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
+    let _paint_authority = PaintAuthorityGuard::enter();
     group.paint(&mut paint_cx, rect, &[]);
 
     assert_eq!(capture.count(), count_before_paint, "Paint should not emit");

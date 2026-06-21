@@ -42,14 +42,17 @@ use crate::core::paint::Color;
 use crate::core::widget::Widget;
 use crate::model::default_selection_resolver::DefaultSelectionResolver;
 use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
+use crate::model::tabular::column::ColumnId;
 use crate::runtime::actions::Shortcut;
+use crate::widgets::checkbox::Checkbox;
 use crate::widgets::color_picker_field::ColorPickerField;
 use crate::widgets::combo_box::ComboBox;
 use crate::widgets::keybind_editor::KeybindEditor;
-use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::text_field::TextField;
 
-use crate::engines::cell_source::{CellEditorFactory, EditExitReason, PropertyValue};
+use crate::engines::cell_source::{
+    CellEditorFactory, ComboBoxCellEditorSpec, EditExitReason, PropertyValue,
+};
 
 /// The standard `CellEditorFactory`: maps each editable `PropertyValue`
 /// variant to its editor widget. Stateless unit struct.
@@ -62,6 +65,73 @@ impl DefaultCellEditorFactory {
 }
 
 impl CellEditorFactory for DefaultCellEditorFactory {
+    fn create_bool_editor(
+        &self,
+        checked: bool,
+        disabled: bool,
+        _cell_key: (u64, ColumnId),
+        on_toggle: Box<dyn Fn(bool)>,
+    ) -> Box<dyn Widget> {
+        let mut cb = Checkbox::checked(checked).on_toggle_changed(move |new_val| {
+            on_toggle(new_val);
+        });
+        cb.set_disabled(disabled);
+        Box::new(cb)
+    }
+
+    fn sync_bool_editor(&self, widget: &mut dyn Widget, checked: bool, disabled: bool) {
+        if let Some(cb) = widget.as_any_mut().downcast_mut::<Checkbox>() {
+            if cb.is_checked() != checked {
+                cb.set_checked(checked);
+            }
+            if cb.is_disabled() != disabled {
+                cb.set_disabled(disabled);
+            }
+        }
+    }
+
+    fn create_combo_box_editor(
+        &self,
+        spec: &ComboBoxCellEditorSpec,
+        _cell_key: (u64, ColumnId),
+        on_commit: Box<dyn Fn(String)>,
+    ) -> Box<dyn Widget> {
+        let captured_options = spec.options.clone();
+        let mut cb = ComboBox::simple_with_values(spec.options.clone());
+        cb.set_text_input_enabled(false);
+        cb.set_input_text(spec.current_value.clone());
+        cb.set_on_committed(move |committed| {
+            let value = match committed {
+                CommittedValue::ExistingOption(id) => captured_options
+                    .get(id.raw() as usize)
+                    .map(|(_, value)| value.clone()),
+                CommittedValue::CustomValue(text) => Some(text.clone()),
+            };
+            if let Some(value) = value {
+                on_commit(value);
+            }
+        });
+        Box::new(cb)
+    }
+
+    fn sync_combo_box_editor(&self, widget: &mut dyn Widget, spec: &ComboBoxCellEditorSpec) {
+        if let Some(cb) = widget.as_any_mut().downcast_mut::<ComboBox>() {
+            let options: Vec<(OptionId, &str, &str)> = spec
+                .options
+                .iter()
+                .enumerate()
+                .map(|(i, (label, value))| {
+                    (OptionId::from_raw(i as u64), label.as_str(), value.as_str())
+                })
+                .collect();
+            cb.set_options_with_values(&options);
+            if cb.input_text() != spec.current_value {
+                cb.set_input_text(spec.current_value.clone());
+            }
+            cb.set_text_input_enabled(false);
+        }
+    }
+
     /// SPEC-HAL-260A §6.3: mount-on-demand. Given a `PropertyValue`, returns
     /// the corresponding editor widget with `on_exit` wired into the editor's
     /// commit/cancel callbacks. Panics for variants that are not

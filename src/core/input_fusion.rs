@@ -103,6 +103,7 @@ struct PendingDragUpdate {
     /// Drag origin (unchanged throughout drag)
     origin: Point,
     /// Last emitted drag position (for delta calculation if needed)
+    #[allow(dead_code)]
     last_pos: Point,
     /// Latest position in coalesced batch
     pos: Point,

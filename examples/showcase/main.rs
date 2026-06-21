@@ -2,6 +2,8 @@
 // Single-screen demo with tabbed navigation, breadcrumbs, and status bar.
 // Content for each section is added in subsequent tasks.
 
+#![allow(dead_code, unused_imports)]
+
 use halcyon::core::app::{
     App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext,
     ScreenFrameContext,

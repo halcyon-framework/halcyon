@@ -391,6 +391,7 @@ pub struct Plot {
 
     // Cross-widget coordinate probe
     probe: Option<Arc<Mutex<Probe>>>,
+    #[allow(dead_code)]
     cached_probe_generation: u64,
 
     // Pan/zoom constraints

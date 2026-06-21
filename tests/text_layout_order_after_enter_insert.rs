@@ -9,8 +9,7 @@
 // 3. Rebuild layout from new text
 // 4. Verify ordering
 
-use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, apply_insert_op};
-use halcyon::core::paint::Color;
+use halcyon::core::editing::{Selection, TextCursor, apply_insert_op};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::widgets::text_layout_cache::TextLayoutCache;
 use std::ops::Range;

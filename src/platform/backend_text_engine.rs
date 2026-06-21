@@ -4,7 +4,6 @@
 //! Per SPEC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
-use crate::core::math::Point;
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;

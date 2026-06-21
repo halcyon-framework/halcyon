@@ -12,7 +12,9 @@
 // - TextField: horizontal scroll (scroll_x), viewport construction
 // - TextArea: vertical scroll (ScrollContainer), line data manipulation
 
+#[cfg(any(test, feature = "test-harness"))]
 use crate::core::editing::{ClusterBoundary, Selection, TextCursor};
+#[cfg(any(test, feature = "test-harness"))]
 use crate::widgets::text_layout_cache::TextLayoutCache;
 
 /// Shared test harness interface for text editing widgets.

@@ -18,10 +18,9 @@
 
 use crate::core::drag_drop::DragSession;
 use crate::core::event::{
-    CancellationReason, CursorIcon, Event, EventPhase, FocusManager, FusedInputEvent,
-    GestureArbiter, InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent,
-    KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
-    PointerType,
+    CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, GestureArbiter,
+    InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent, KeyboardAuthorityMode,
+    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use crate::core::layout::Axis;
 use crate::core::math::{Point, RectF};
@@ -207,6 +206,7 @@ impl EventRouter {
     /// Assert we're in the expected phase (debug-only).
     ///
     /// INV-079-PHASE-GUARD: Operations must occur in correct phase.
+    #[allow(dead_code)]
     #[inline]
     fn assert_phase(&self, expected: InputPipelinePhase) {
         #[cfg(debug_assertions)]
@@ -241,6 +241,7 @@ impl EventRouter {
     /// Assert we're in HitTest phase (for hit-test operations).
     ///
     /// INV-079-NO-HITTEST-OUTSIDE-HITTEST: Hit-test forbidden outside HitTest phase.
+    #[allow(dead_code)]
     #[inline]
     fn assert_hittest_phase(&self) {
         #[cfg(debug_assertions)]
@@ -2567,20 +2568,8 @@ impl EventRouter {
             // SPEC-HAL-141: Use getter for private geometry field
             let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
 
-            // If the user had a previous focus position and it is still visible,
-            // restore it rather than jumping to the first visible widget.
-            if let Some(last_id) = domain_state.focus_manager.last_user_focused() {
-                if tree.is_descendant_of_node(last_id, effective_root)
-                    && domain_state
-                        .focus_manager
-                        .is_widget_visible_in_viewport(tree, last_id, root, viewport)
-                {
-                    self.request_focus_for_widget(tree, last_id, domain_state);
-                    return true;
-                }
-            }
-
-            // No remembered focus or it is no longer visible — use viewport-aware selection.
+            // Navigation does not use focus memory. On focus entry, use
+            // viewport-aware selection inside the current effective root.
             if let Some(target_id) = domain_state.focus_manager.first_visible_focusable(
                 tree,
                 effective_root,
@@ -2762,8 +2751,7 @@ impl EventRouter {
     /// Behavior (in priority order):
     /// 1. SPEC-HAL-128 INV-PC4: If ANY gesture session active OR ANY pointer captured → cancel all
     /// 2. If a focus scope is active (modal/dialog): pop the scope
-    /// 3. Else if a widget is focused: clear focus
-    /// 4. Else: return false (ESC unhandled)
+    /// 3. Else: return false (ESC unhandled; root-scope no-op)
     ///
     /// Returns true if ESC was handled.
     pub fn handle_escape(
@@ -2873,17 +2861,11 @@ impl EventRouter {
 
         // Get current focused widget
         let Some(focused_id) = domain_state.focus_manager.focused() else {
-            // No focus — try to restore last user focus if still visible
-            if let Some(last_id) = domain_state.focus_manager.last_user_focused() {
-                let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
-                if tree.is_descendant_of_node(last_id, root)
-                    && domain_state
-                        .focus_manager
-                        .is_widget_visible_in_viewport(tree, last_id, root, viewport)
-                {
-                    self.request_focus_for_widget(tree, last_id, domain_state);
-                    return true;
-                }
+            // SPEC-HAL-328 §8.5: arrows with no focused widget enter at
+            // the first focusable widget in the current scope.
+            if let Some(target_id) = domain_state.focus_manager.tab_next() {
+                self.request_focus_for_widget(tree, target_id, domain_state);
+                return true;
             }
             return false;
         };
@@ -3704,7 +3686,7 @@ impl EventRouter {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         mut animation: Option<crate::core::animation::AnimationContext<'_>>,
         domain_state: &mut InteractionDomainState,
-        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+        _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
         // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
         // We use a raw pointer here because Rust's borrow checker cannot track that we only
@@ -3824,10 +3806,10 @@ impl EventRouter {
                     self.update_hover(tree, None, animation, domain_state);
                 }
 
+                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
-                // Placeholder today - no gesture resolution for Move
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
@@ -3948,6 +3930,7 @@ impl EventRouter {
 
                 if capture_consumed && click_count < 2 {
                     // SPEC-HAL-157 (INV-157-2): Single click fully handled by capture phase
+                    self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                     // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                     self.complete_remaining_phases(
                         InputPipelinePhase::Routing,
@@ -4072,11 +4055,11 @@ impl EventRouter {
                     );
                 }
 
+                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
-                // Gesture resolution would happen here (placeholder today)
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
@@ -4153,6 +4136,7 @@ impl EventRouter {
                     );
                 }
 
+                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
@@ -4270,6 +4254,7 @@ impl EventRouter {
                     );
                 }
 
+                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
@@ -4365,6 +4350,7 @@ impl EventRouter {
                     session.current_pos = Point::new(current.x, current.y);
                 }
 
+                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // ===== PHASE 4: PostProcess =====
@@ -4432,6 +4418,7 @@ impl EventRouter {
                 }
                 // Note: For cancelled drags, we skip the Up event but still release capture below
 
+                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
                 // SPEC-HAL-241: End drag-and-drop session
                 if domain_state.drag_drop.active() {
                     // Deliver drop payload via begin_fade_out (keeps session alive for ghost)
@@ -4894,7 +4881,7 @@ impl EventRouter {
                                 // Query container for item_count and page_size
                                 // INV-NO-IMPLICIT-REALIZE-1: No realization, just queries
                                 let mut item_count: Option<usize> = None;
-                                let mut page_size: usize = 10; // Default page size
+                                let page_size: usize = 10; // Default page size
 
                                 if let Some(node_id) = tree.find_node_by_widget_id(hit.container_id)
                                 {
@@ -4962,14 +4949,19 @@ impl EventRouter {
 
                 match translated_key {
                     KeyCode::Left | KeyCode::Right => {
-                        // SPEC-HAL-326: Tree navigation only for Left/Right.
-                        // No geometric fallback — prevents chaotic jumps.
+                        // SPEC-HAL-328 §8.4: Tree navigation wins when an
+                        // axis ancestor exists. If no ancestor declares an
+                        // axis, spatial navigation is the sole resolver.
                         let direction = if translated_key == KeyCode::Left {
                             Direction::Left
                         } else {
                             Direction::Right
                         };
                         if let Some(focused_id) = domain_state.focus_manager.focused() {
+                            let has_axis_container = tree
+                                .find_node_by_widget_id(focused_id)
+                                .and_then(|node_id| find_axis_container(tree, node_id))
+                                .is_some();
                             if let Some(target) =
                                 Self::navigate_tree_structured(tree, focused_id, direction)
                             {
@@ -4979,6 +4971,32 @@ impl EventRouter {
                                     direction,
                                     domain_state,
                                 );
+                                self.complete_remaining_phases(
+                                    InputPipelinePhase::Routing,
+                                    pointer_id,
+                                    event_kind,
+                                );
+                                return;
+                            }
+                            if !has_axis_container {
+                                if let Some(root_id) = root {
+                                    if self.navigate_directional(
+                                        tree,
+                                        root_id,
+                                        direction,
+                                        domain_state,
+                                    ) {
+                                        self.complete_remaining_phases(
+                                            InputPipelinePhase::Routing,
+                                            pointer_id,
+                                            event_kind,
+                                        );
+                                        return;
+                                    }
+                                }
+                            }
+                        } else if let Some(root_id) = root {
+                            if self.navigate_directional(tree, root_id, direction, domain_state) {
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,

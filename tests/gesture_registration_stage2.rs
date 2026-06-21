@@ -8,7 +8,7 @@
 
 use halcyon::core::event::{
     EventPhase, FusedInputEvent, GestureKind, GestureRegistry, InteractionDomainState,
-    PointerButton, PointerDevice, PointerEvent, PointerEventKind, PointerId, PointerType, WindowId,
+    PointerButton, PointerDevice, PointerEventKind, PointerId, PointerType, WindowId,
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::{Constraints, LayoutResult};

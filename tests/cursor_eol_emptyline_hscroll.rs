@@ -545,6 +545,7 @@ mod t_trailing_caret_geometry {
         let mut cache = TextLayoutCache::default();
         cache.set_boundaries_for_test(boundaries.clone());
         cache.set_cached_doc_len_for_test(doc_len);
+        cache.clear_stale_for_test();
 
         // Query caret positions
         let x_last = cache.caret_x_for_byte(doc_len); // sentinel position
@@ -595,6 +596,7 @@ mod t_trailing_caret_geometry {
         cache.set_boundaries_for_test(boundaries);
         cache.set_cached_doc_len_for_test(doc_len);
         cache.set_lines_for_test(1, 16.0);
+        cache.clear_stale_for_test();
 
         // Manually set content width to simulate what rebuild() does
         // S1.INV6: content_width = max_line_width + CARET_THICKNESS

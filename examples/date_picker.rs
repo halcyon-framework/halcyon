@@ -1,5 +1,7 @@
 // DatePicker Demo: exercises SPEC-HAL-238 inline date picker.
 
+#![allow(unused_assignments)]
+
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::EdgeInsets;

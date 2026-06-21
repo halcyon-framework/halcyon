@@ -1,6 +1,8 @@
 // SPEC-HAL-033: Shortcut Demo Example
 // Demonstrates keyboard shortcut registration and detection
 
+#![allow(deprecated)]
+
 use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::app::{EngineTicker, FrameReason, run_single_frame};
 use halcyon::core::event::{

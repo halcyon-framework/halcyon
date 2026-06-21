@@ -6,6 +6,8 @@
 // - INV-ANCHOR-RESOLVE-SCHED-2: Anchors are resolved at most once per dirtied cycle
 //   - Anchor resolves once, stays stable across multiple frames (no re-resolve)
 //   - After mark_anchor_dirty(), next resolve_anchor_if_needed resolves again
+
+#![allow(dead_code)]
 //   - Clearing anchor removes dirty state
 //   - No anchor → no resolver calls
 

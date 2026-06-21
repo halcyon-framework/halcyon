@@ -377,6 +377,12 @@ pub enum AdvanceDirection {
     Previous,
 }
 
+#[derive(Debug, Clone)]
+pub struct ComboBoxCellEditorSpec {
+    pub current_value: String,
+    pub options: Vec<(String, String)>,
+}
+
 // ----------------------------------------------------------------------------
 // CellEditorFactory — constructs the editor widget for a cell entering edit.
 // ----------------------------------------------------------------------------
@@ -392,6 +398,25 @@ pub enum AdvanceDirection {
 /// `cell_key` is `(row_id, column_id)`. `on_exit(reason, value)` is the sink
 /// the editor's callbacks fire into; the host decides what happens on exit.
 pub trait CellEditorFactory {
+    fn create_bool_editor(
+        &self,
+        checked: bool,
+        disabled: bool,
+        cell_key: (u64, ColumnId),
+        on_toggle: Box<dyn Fn(bool)>,
+    ) -> Box<dyn Widget>;
+
+    fn sync_bool_editor(&self, widget: &mut dyn Widget, checked: bool, disabled: bool);
+
+    fn create_combo_box_editor(
+        &self,
+        spec: &ComboBoxCellEditorSpec,
+        cell_key: (u64, ColumnId),
+        on_commit: Box<dyn Fn(String)>,
+    ) -> Box<dyn Widget>;
+
+    fn sync_combo_box_editor(&self, widget: &mut dyn Widget, spec: &ComboBoxCellEditorSpec);
+
     fn create_editor(
         &self,
         value: &PropertyValue,

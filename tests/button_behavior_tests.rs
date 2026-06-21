@@ -4,8 +4,8 @@
 // ignoring Secondary (right) and other buttons.
 
 use halcyon::core::event::{
-    Event, EventPhase, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
+    PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -119,6 +119,16 @@ fn pointer_event(
         button,
         modifiers: Modifiers::default(),
         pointer_type: PointerType::Mouse,
+    })
+}
+
+fn key_event(key_code: KeyCode, is_down: bool) -> Event {
+    Event::Key(KeyEvent {
+        key_code,
+        is_down,
+        is_repeat: false,
+        modifiers: Modifiers::default(),
+        text: None,
     })
 }
 
@@ -457,21 +467,35 @@ fn test_keyboard_activation_fires_callback() {
     assert_eq!(*click_count.borrow(), 0);
     assert_eq!(button.state, ButtonState::Normal);
 
-    // Simulate keyboard activation (called by event router for Space/Enter)
+    // Simulate keyboard press (called by event router for Space/Enter)
     button.on_keyboard_activate(&mut cx);
 
-    // Callback should have fired exactly once
+    assert_eq!(
+        *click_count.borrow(),
+        0,
+        "KeyDown alone must not activate the button"
+    );
+    assert!(
+        button.keyboard_pulse_active.get(),
+        "KeyDown should arm the keyboard activation cycle"
+    );
+
+    let key_up = key_event(KeyCode::Enter, false);
+    let consumed = button.handle_event(&mut cx, &key_up, EventPhase::Target);
+    assert!(consumed, "Activation KeyUp should be consumed");
+
+    // Callback should fire exactly once on key release.
     assert_eq!(
         *click_count.borrow(),
         1,
-        "Keyboard activation should fire callback exactly once"
+        "Keyboard release should fire callback exactly once"
     );
 
-    // State should be Pressed (visual feedback)
+    // State should be Normal after the release cycle.
     assert_eq!(
         button.state,
-        ButtonState::Pressed,
-        "Keyboard activation should set Pressed state"
+        ButtonState::Normal,
+        "Keyboard release should leave button state Normal"
     );
 }
 
@@ -482,16 +506,17 @@ fn test_keyboard_activation_multiple_times() {
     let root = tree.root.unwrap();
     let mut cx = get_event_context(&mut tree, root);
 
-    // Multiple keyboard activations
-    button.on_keyboard_activate(&mut cx);
-    button.on_keyboard_activate(&mut cx);
-    button.on_keyboard_activate(&mut cx);
+    let key_up = key_event(KeyCode::Enter, false);
+    for _ in 0..3 {
+        button.on_keyboard_activate(&mut cx);
+        button.handle_event(&mut cx, &key_up, EventPhase::Target);
+    }
 
-    // Each should emit exactly once
+    // Each press/release cycle should emit exactly once.
     assert_eq!(
         *click_count.borrow(),
         3,
-        "Each keyboard activation should emit once"
+        "Each keyboard press/release cycle should emit once"
     );
 }
 
@@ -541,13 +566,13 @@ fn test_accepts_keyboard_activation() {
 // After fix (commit 9bc5434), both Space and Enter route through
 // on_keyboard_activate via the event router fallback.
 //
-// This test verifies that on_keyboard_activate (the common activation path
-// for both Space and Enter) works correctly.
+// This test verifies that on_keyboard_activate arms the common activation path
+// for both Space and Enter and that KeyUp emits exactly once.
 
 #[test]
 fn regression_keyboard_activation_emits_exactly_once() {
-    // This test ensures on_keyboard_activate emits exactly once per call.
-    // Both Space and Enter ultimately call this method via event router.
+    // This test ensures one keydown/keyup cycle emits exactly once.
+    // Both Space and Enter ultimately use this path via the event router.
 
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
@@ -557,11 +582,19 @@ fn regression_keyboard_activation_emits_exactly_once() {
     assert_eq!(*click_count.borrow(), 0);
 
     button.on_keyboard_activate(&mut cx);
+    assert_eq!(
+        *click_count.borrow(),
+        0,
+        "on_keyboard_activate must not emit before KeyUp"
+    );
+
+    let key_up = key_event(KeyCode::Enter, false);
+    button.handle_event(&mut cx, &key_up, EventPhase::Target);
 
     assert_eq!(
         *click_count.borrow(),
         1,
-        "on_keyboard_activate must emit exactly once"
+        "keyboard activation cycle must emit exactly once"
     );
 }
 
@@ -896,7 +929,10 @@ fn test_keyboard_activation_does_not_start_pressed_animation() {
         "Keyboard activation should NOT start pressed animation"
     );
 
-    // Callback should have fired (activation works)
+    let key_up = key_event(KeyCode::Enter, false);
+    button.handle_event(&mut cx, &key_up, EventPhase::Target);
+
+    // Callback should have fired on release (activation works)
     assert_eq!(*click_count.borrow(), 1);
 }
 

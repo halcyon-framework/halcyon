@@ -6,6 +6,8 @@
 //! - K2.INV3: Right arrow at EOL moves to next line start
 //! - K2.INV4: ENTER inserts exactly one '\n', caret advances by 1
 //! - K2.INV5: ENTER is idempotent in space (works repeatedly)
+
+#![allow(unused_assignments, unused_variables)]
 //!
 //! Run with: cargo test --features test-harness --test text_area_stage_k2_newline
 
