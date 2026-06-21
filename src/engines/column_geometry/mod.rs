@@ -677,7 +677,6 @@ impl Default for ColumnGeometryEngine {
 /// SPEC-HAL-255: Defines the interface contract for column geometry resolution.
 /// Not used polymorphically — ColumnGeometryEngine is the sole implementation
 /// and is used concretely by TabularSubstrate.
-#[allow(dead_code)]
 pub(crate) trait GeometryEngine {
     /// Resolve column geometry from the model (full recompute).
     fn resolve(&mut self, model: &ColumnModel, available_width: f32, epoch: u64, scale_factor: f32);

@@ -1,7 +1,5 @@
 // SPEC-HAL-038 Stage 3: Focus Scope Tests
 
-#![allow(dead_code)]
-
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
     FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,

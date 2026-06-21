@@ -152,7 +152,6 @@ impl RowWidgetState {
     /// Clear policy dirty flag after capability re-evaluation.
     ///
     /// **Internal:** Use `consume_dirty(UpdatePhase::Policy)` from external code.
-    #[allow(dead_code)]
     pub(crate) fn clear_policy(&mut self) {
         self.dirty.remove(DirtyFlags::POLICY);
     }
@@ -160,7 +159,6 @@ impl RowWidgetState {
     /// Clear geometry dirty flag after layout.
     ///
     /// **Internal:** Use `consume_dirty(UpdatePhase::Layout)` from external code.
-    #[allow(dead_code)]
     pub(crate) fn clear_geometry(&mut self) {
         self.dirty.remove(DirtyFlags::GEOMETRY);
     }
@@ -168,7 +166,6 @@ impl RowWidgetState {
     /// Clear presentation dirty flag after repaint.
     ///
     /// **Internal:** Use `consume_dirty(UpdatePhase::Paint)` from external code.
-    #[allow(dead_code)]
     pub(crate) fn clear_presentation(&mut self) {
         self.dirty.remove(DirtyFlags::PRESENTATION);
     }
@@ -176,7 +173,6 @@ impl RowWidgetState {
     /// Clear all dirty flags.
     ///
     /// **Internal:** Use `consume_dirty()` for each phase from external code.
-    #[allow(dead_code)]
     pub(crate) fn clear_all_dirty(&mut self) {
         self.dirty = DirtyFlags::empty();
         self.version += 1;

@@ -63,7 +63,6 @@ enum InputBgState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SearchIntentOrigin {
     /// Character input via Event::Text (typing, paste, IME).
-    #[allow(dead_code)]
     TextInput,
     /// Key action forwarded to TextField (backspace, delete, cursor movement).
     KeyAction,

@@ -150,7 +150,6 @@ pub(crate) struct PropertyEditorCore {
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) value_column_ids: Vec<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
-    #[allow(dead_code)]
     pub(crate) column_readonly: HashSet<ColumnId>,
 
     // --- Property data (consumer-provided) ---

@@ -1,8 +1,6 @@
 // SPEC-HAL-130/131 Stage 4: RadioGroup Action Emission Tests
 // Tests for action emission on selection delta only.
 
-#![allow(dead_code)]
-
 use std::cell::RefCell;
 use std::rc::Rc;
 

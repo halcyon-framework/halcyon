@@ -95,7 +95,6 @@ impl<'a> LayoutContext<'a> {
     ///
     /// Called by layout_child before invoking widget.layout().
     /// Used for authority lookup.
-    #[allow(dead_code)]
     pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
         self.current_node = Some(node_id);
     }
@@ -1240,21 +1239,16 @@ pub struct EventContext<'a> {
 
     // SPEC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
     /// Global cursor/pointer position
-    #[allow(dead_code)]
     fused_global_pos: Option<crate::core::math::Point>,
     /// Local position relative to widget bounds
-    #[allow(dead_code)]
     fused_local_pos: Option<crate::core::math::Point>,
     /// Pointer movement delta
-    #[allow(dead_code)]
     fused_delta: Option<(f32, f32)>,
     /// Click count for multi-click detection
     fused_click_count: Option<u32>,
     /// Current pointer button states
-    #[allow(dead_code)]
     fused_buttons: Option<crate::core::event::PointerButtonsState>,
     /// Current keyboard modifiers
-    #[allow(dead_code)]
     fused_modifiers: Option<crate::core::event::Modifiers>,
 
     /// SPEC-HAL-128 Stage 3: Pending gesture commit request.
@@ -1356,7 +1350,6 @@ impl<'a> EventContext<'a> {
     }
 
     /// SPEC-HAL-033 Phase 2: Create EventContext with fused event data populated
-    #[allow(dead_code)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_fused_data(
         widget_id: TreeWidgetId,

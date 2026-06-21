@@ -206,7 +206,6 @@ impl EventRouter {
     /// Assert we're in the expected phase (debug-only).
     ///
     /// INV-079-PHASE-GUARD: Operations must occur in correct phase.
-    #[allow(dead_code)]
     #[inline]
     fn assert_phase(&self, expected: InputPipelinePhase) {
         #[cfg(debug_assertions)]
@@ -241,7 +240,6 @@ impl EventRouter {
     /// Assert we're in HitTest phase (for hit-test operations).
     ///
     /// INV-079-NO-HITTEST-OUTSIDE-HITTEST: Hit-test forbidden outside HitTest phase.
-    #[allow(dead_code)]
     #[inline]
     fn assert_hittest_phase(&self) {
         #[cfg(debug_assertions)]

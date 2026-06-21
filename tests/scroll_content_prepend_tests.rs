@@ -7,7 +7,7 @@
 // - INV-SCROLL-PREPEND-1: Top extension only (delta >= 0)
 // - INV-SCROLL-PREPEND-2: Viewport stability (offset compensation)
 
-#![allow(dead_code, unused_variables)]
+#![allow(unused_variables)]
 // - INV-SCROLL-PREPEND-3: Anchor safety (no anchor mutation)
 // - INV-SCROLL-PREPEND-4: Immediate geometry update
 // - INV-SCROLL-PREPEND-5: Jump safety

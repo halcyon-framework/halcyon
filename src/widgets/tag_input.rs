@@ -424,7 +424,6 @@ impl TagInput {
         self.fire_on_change();
     }
 
-    #[allow(dead_code)]
     fn commit(&mut self) {
         if self.working_set != self.committed_set {
             self.committed_set = self.working_set.clone();
@@ -433,7 +432,6 @@ impl TagInput {
         }
     }
 
-    #[allow(dead_code)]
     fn revert(&mut self) {
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
@@ -476,7 +474,6 @@ impl TagInput {
         self.ghost_completion = None;
     }
 
-    #[allow(dead_code)]
     fn close_popup_revert(&mut self) {
         // Toggle/create already committed immediately — nothing to revert
         self.popup_open = false;

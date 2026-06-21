@@ -104,7 +104,6 @@ impl PeFocus {
     }
 
     /// Row identity when focused. `None` only on `PeFocus::None`.
-    #[allow(dead_code)]
     pub(crate) fn row_id(&self) -> Option<u64> {
         match self {
             PeFocus::Cell { row_id, .. } | PeFocus::Band { row_id } => Some(*row_id),

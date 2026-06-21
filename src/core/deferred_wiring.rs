@@ -45,7 +45,6 @@ impl<T> Deferred<T> {
     /// Create a new deferred value holder (empty, unsealed).
     ///
     /// Alias for `new()` per SPEC-HAL-154 Section E API shape.
-    #[allow(dead_code)]
     pub fn new_unset() -> Self {
         Self::new()
     }
@@ -102,7 +101,6 @@ impl<T> Deferred<T> {
     }
 
     /// Check if this deferred value has been sealed.
-    #[allow(dead_code)]
     pub fn is_sealed(&self) -> bool {
         self.sealed
     }

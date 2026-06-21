@@ -283,7 +283,6 @@ pub fn authorize_candidate(
 /// - Zero allocations (in-place filtering)
 ///
 /// In debug builds, records denial reasons for observability.
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 pub(crate) fn authorize_candidates(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -506,7 +505,6 @@ pub fn check_candidate_conflicts(
 /// - Deterministic output
 ///
 /// In debug builds, records denial reasons for observability.
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 pub(crate) fn resolve_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -538,7 +536,6 @@ pub(crate) fn resolve_conflicts(
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same as debug version but without denial recording for zero overhead.
-#[allow(dead_code)]
 #[cfg(not(debug_assertions))]
 pub(crate) fn resolve_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -556,7 +553,6 @@ pub(crate) fn resolve_conflicts(
 /// SPEC-HAL-078B: Get the name of the dominant system for a conflict rule.
 ///
 /// Used for debug observability (Section 10).
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
     match rule {
@@ -609,7 +605,6 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
 /// 1. Whether basic conflict flags are computed correctly
 /// 2. Whether there's a subtree bypassing scroll container detection
 /// 3. Whether this is a legitimate layout transition storm (rare)
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 const MAX_NESTED_CANDIDATES: usize = 128;
 
@@ -633,7 +628,6 @@ pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeI
 /// Takes a function to check scroll container sharing to avoid direct WidgetTree dependency.
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 pub(crate) fn resolve_nested_conflicts<F>(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -853,7 +847,6 @@ pub struct Stage1ConflictDenialRecord {
 /// - Frame-local only
 ///
 /// In debug builds, records denial reasons for observability.
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 pub(crate) fn resolve_transition_conflicts_stage1(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -1243,7 +1236,6 @@ fn determine_winner(
 /// - Frame-local only
 ///
 /// In debug builds, records denial reasons for observability.
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 pub(crate) fn resolve_transition_conflicts_stage2(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -1383,7 +1375,6 @@ pub(crate) fn resolve_transition_conflicts_stage2(
 /// - No floating-point nondeterminism
 ///
 /// In debug builds, records denial reasons for observability.
-#[allow(dead_code)]
 #[cfg(debug_assertions)]
 pub(crate) fn resolve_transition_conflicts(
     candidates: &mut Vec<LayoutTransitionCandidate>,

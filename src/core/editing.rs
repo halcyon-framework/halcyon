@@ -2385,7 +2385,6 @@ fn find_index_of_pos(boundaries: &[ClusterBoundary], pos: usize) -> usize {
 /// Find the boundary index on the given line closest to the specified x position.
 ///
 /// Returns None if no boundaries exist on that line.
-#[allow(dead_code)]
 fn find_closest_on_line(boundaries: &[ClusterBoundary], line: usize, x: f32) -> Option<usize> {
     let mut best_idx: Option<usize> = None;
     let mut best_distance = f32::MAX;

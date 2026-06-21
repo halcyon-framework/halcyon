@@ -7,7 +7,6 @@
 //
 // Stage 4.1 Invariants tested:
 
-#![allow(dead_code)]
 // - S4.1.INV1: One Event → At Most One Modal Close
 // - S4.1.INV2: ESC Dismissal Is Centralized
 // - S4.1.INV3: Outside Click Dismissal Is Centralized

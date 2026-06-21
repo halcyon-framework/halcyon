@@ -3,8 +3,6 @@
 // A counter signal drives three display widgets that auto-update
 // without full screen rebuild.
 
-#![allow(dead_code)]
-
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Constraints, LayoutResult};

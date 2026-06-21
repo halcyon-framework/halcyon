@@ -7,7 +7,6 @@
 //!
 //! 1. Surface stack controls draw order - renderer iterates surfaces in z-order
 
-#![allow(dead_code)]
 //! 2. Batches are filtered by scene_key - each surface's content renders in order
 //! 3. Debug guards prevent invalid configurations
 //!

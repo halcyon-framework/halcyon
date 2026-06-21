@@ -365,7 +365,6 @@ impl TextArea {
         self
     }
 
-    #[allow(dead_code)]
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
@@ -376,7 +375,6 @@ impl TextArea {
         );
     }
 
-    #[allow(dead_code)]
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
@@ -901,7 +899,6 @@ impl TextArea {
     /// Get x_logical for selection start edge
     ///
     /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
-    #[allow(dead_code)]
     fn x_for_byte(&self, byte_idx: usize) -> f32 {
         // K.INV1: Assert cache freshness in debug builds
         #[cfg(debug_assertions)]
@@ -944,7 +941,6 @@ impl TextArea {
     /// Get line_index for a byte position
     ///
     /// K.INV1: Cache must be fresh. K.INV3: No fallback-to-end.
-    #[allow(dead_code)]
     fn line_for_byte(&self, byte_idx: usize) -> usize {
         // K.INV1: Assert cache freshness in debug builds
         #[cfg(debug_assertions)]
@@ -985,7 +981,6 @@ impl TextArea {
     }
 
     /// Get the x_logical of the end of a line (last cluster + advance)
-    #[allow(dead_code)]
     fn line_end_x(&self, line_index: usize) -> f32 {
         let lines = self.state.layout_cache.lines();
         lines.get(line_index).map(|l| l.width).unwrap_or(0.0)

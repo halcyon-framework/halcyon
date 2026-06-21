@@ -45,7 +45,6 @@
 /// WHEN to sort (gating), substrate provides HOW (closure).
 ///
 /// Zero widget imports: engine depends only on std.
-#[allow(dead_code)]
 pub(crate) trait TopologyEngine {
     /// Get the current sorted indices.
     fn sorted_indices(&self) -> &[usize];
@@ -133,7 +132,6 @@ impl RowTopologyEngine {
     /// Number of logical rows in the topology.
     ///
     /// Placeholder: returns 0 until row logic is extracted.
-    #[allow(dead_code)]
     pub(crate) fn row_count(&self) -> usize {
         0
     }

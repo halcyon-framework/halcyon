@@ -40,7 +40,7 @@
 //! - `tree_row_provider`: Tree ↔ ListView projection contract + substrate integration
 
 #![cfg(test)]
-#![allow(dead_code, deprecated, unused_imports, unused_mut, unused_variables)]
+#![allow(deprecated, unused_imports, unused_mut, unused_variables)]
 
 pub(crate) mod _support;
 mod authority_probe;

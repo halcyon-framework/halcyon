@@ -31,7 +31,6 @@ pub struct NotificationLogWidget {
     manager: Rc<RefCell<NotificationManager>>,
     binder: FormBinder,
     dismiss_ids: Vec<u64>,
-    #[allow(dead_code)]
     placeholder: Label,
     needs_rebuild: bool,
 }

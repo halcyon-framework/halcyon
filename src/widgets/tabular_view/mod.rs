@@ -707,7 +707,6 @@ impl TabularSubstrate {
     /// Read-only predicate — does not cause resolution or mutate state.
     /// Used by wrapper widgets to gate geometry reads (e.g., separator_hit_bands)
     /// so they never access geometry before TabularSubstrate::layout() resolves it.
-    #[allow(dead_code)]
     pub(crate) fn geometry_resolved_for_current_epoch(&self) -> bool {
         self.geometry_table.is_resolved()
             && !self
@@ -716,7 +715,6 @@ impl TabularSubstrate {
     }
 
     /// Get total content width.
-    #[allow(dead_code)]
     pub fn content_width(&self) -> f32 {
         if self.geometry_table.is_resolved() {
             self.geometry_table
@@ -727,7 +725,6 @@ impl TabularSubstrate {
     }
 
     /// Get total content height (header + body).
-    #[allow(dead_code)]
     pub fn content_height(&self) -> f32 {
         self.header.height() + self.body.content_height()
     }
@@ -819,7 +816,6 @@ impl TabularSubstrate {
     }
 
     /// Get body domain mutable reference.
-    #[allow(dead_code)]
     pub(crate) fn body_mut(&mut self) -> &mut BodyDomain {
         &mut self.body
     }
@@ -969,13 +965,11 @@ impl TabularSubstrate {
     ///
     /// When embedded, the token-based scroll path (update_visible_range_from_scroll)
     /// is forbidden in debug builds. Scroll sync must use set_scroll_y_from_scroll_area.
-    #[allow(dead_code)]
     pub(crate) fn set_listview_embedded(&mut self) {
         self.is_listview_embedded = true;
     }
 
     /// Whether this substrate is embedded in a ListViewCore.
-    #[allow(dead_code)]
     pub(crate) fn is_embedded_in_listview(&self) -> bool {
         self.is_listview_embedded
     }
@@ -992,7 +986,6 @@ impl TabularSubstrate {
     /// Layout phase = resolution phase. No geometry reads may occur until this
     /// has run. This method also drains any pre-existing VisibleRangeToken to
     /// prevent INV-VZ-34 in subsequent frames.
-    #[allow(dead_code)]
     pub(crate) fn resolve_layout_geometry(&mut self, available_width: f32, scale_factor: f32) {
         // SPEC-HAL-164: Begin new evaluation frame.
         self.evaluation_guard.begin_evaluation();
@@ -1105,7 +1098,6 @@ impl TabularSubstrate {
     /// Returns true if scroll_y changed (caller should mark layout dirty).
     ///
     /// SPEC-HAL-174 INV-174-5: Scroll during editing → Cancel.
-    #[allow(dead_code)]
     pub(crate) fn set_scroll_y_from_scroll_area(&mut self, scroll_y: f32) -> bool {
         if scroll_y == self.body.scroll_y() {
             return false;
@@ -1790,7 +1782,6 @@ impl TabularSubstrate {
     ///
     /// SPEC-HAL-174 INV-174-5: All intents are accepted into the queue.
     /// Destabilization cancel happens at handle_intent time, not at queue entry.
-    #[allow(dead_code)]
     fn emit_intent(&mut self, intent: TabularIntent) {
         if let Some(handler) = &self.on_intent {
             handler(&intent);
@@ -2026,7 +2017,6 @@ impl TabularSubstrate {
     /// Compute all rows between anchor and target in effective order.
     ///
     /// SPEC-HAL-178 INV-178-7: Range computed over effective_row_order().
-    #[allow(dead_code)]
     fn compute_row_range(&mut self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
         let row_order = self.effective_row_order();
         let anchor_pos = row_order
@@ -2388,7 +2378,6 @@ impl TabularSubstrate {
     ///
     /// SPEC-HAL-171: Applies sort ordering to an arbitrary index set.
     /// Used when tree projection filters rows before sort.
-    #[allow(dead_code)]
     fn sort_visible_indices(&self, indices: &mut Vec<usize>) {
         let (column_id, direction) =
             match (self.sort_state.active_column(), self.sort_state.direction()) {
@@ -2450,7 +2439,6 @@ impl TabularSubstrate {
     ///
     /// SPEC-HAL-256: Delegates through RowTopologyEngine. The engine is a
     /// pure passthrough today; future extraction will intercept here.
-    #[allow(dead_code)]
     fn logical_row_count(&self) -> usize {
         let count = self.body.row_model().len();
         self.row_topology.logical_row_count(count)
@@ -2460,7 +2448,6 @@ impl TabularSubstrate {
     ///
     /// SPEC-HAL-257: Delegates through VirtualizationEngine. The engine is a
     /// pure passthrough today; future extraction will intercept here.
-    #[allow(dead_code)]
     fn visible_row_range(&self, start: usize, end: usize) -> (usize, usize) {
         self.virtualization.visible_range_from(start, end)
     }

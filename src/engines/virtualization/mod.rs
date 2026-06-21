@@ -43,7 +43,6 @@ use crate::model::tabular::row_heights::RowHeights;
 /// SPEC-HAL-257: Defines the interface contract for visible row windowing.
 /// Substrate delegates visible range computation here; topology provides
 /// ordering, virtualization produces the visible slice.
-#[allow(dead_code)]
 pub(crate) trait VirtualizationStrategy {
     /// Compute [first_visible, last_visible_exclusive) in sorted-index space.
     ///
@@ -254,7 +253,6 @@ impl VirtualizationEngine {
     /// Visible row range in the topology.
     ///
     /// Placeholder: returns (0, 0) until realization logic is extracted.
-    #[allow(dead_code)]
     pub(crate) fn visible_range(&self) -> (usize, usize) {
         (0, 0)
     }
@@ -263,7 +261,6 @@ impl VirtualizationEngine {
     ///
     /// Passthrough: substrate injects the current start/end; virtualization
     /// engine sits in the query path so future extraction can intercept here.
-    #[allow(dead_code)]
     pub(crate) fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize) {
         (start, end)
     }

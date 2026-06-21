@@ -52,7 +52,6 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarState, ScrollbarV};
 /// Separator hit zone half-width for PointerDown forwarding geometry filter.
 /// Duplicated from ListView to avoid coupling.
 /// INV-RESIZE-ARM-FORWARDING: Used to scope PointerDown bubbling to separator regions.
-#[allow(dead_code)]
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 /// SPEC-HAL-268: Proximity scroll state
@@ -355,7 +354,6 @@ impl ScrollArea {
     ///
     /// INV-RESIZE-ARM-FORWARDING: Returns true if X is within SEPARATOR_HIT_HALF_WIDTH
     /// of any cached separator position.
-    #[allow(dead_code)]
     fn is_in_separator_hit_band(&self, local_x: f32) -> bool {
         // Convert from ScrollArea-local to geometry-origin.
         // Bands are in geometry-origin space (body-local). Subtract content_offset
