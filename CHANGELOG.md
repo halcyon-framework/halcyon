@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.1-beta] — 2026-07-02
+
+### Fixed
+- **ListView drag-reorder inline editor ghost** (`src/engines/cell_mechanics/mod.rs`, `src/widgets/list_view/body.rs`, `src/widgets/list_view/list_view.rs`) — parked always-mounted editor children for the dragged column during active column reorder and painted ComboBox-backed string cells with a ComboBox-shaped drag proxy, preventing stale inline editor chrome from staying overlapped at the original column. Gates: `grip:verify changed refresh check` 0 errors; focused `cargo test --lib` ComboBox drag proxy and editor parking tests 2/2.
+
 ## [0.153.0-beta] — 2026-06-21
 
 ### Added

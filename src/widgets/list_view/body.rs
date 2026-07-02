@@ -454,6 +454,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     }
                 },
             );
+            if let Some(dragged_column_id) = core.dragged_column_id {
+                core.cms
+                    .park_always_mounted_editors_for_column(cx, dragged_column_id);
+            }
             visible
         };
 

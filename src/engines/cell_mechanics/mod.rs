@@ -1117,6 +1117,22 @@ impl CellMechanicsSubstrate {
             || self.always_mounted_combo_box_editors.contains_key(&key)
     }
 
+    pub(crate) fn park_always_mounted_editors_for_column(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        column_id: ColumnId,
+    ) {
+        for ((_, editor_column_id), child_node) in self
+            .always_mounted_editors
+            .iter()
+            .chain(self.always_mounted_combo_box_editors.iter())
+        {
+            if *editor_column_id == column_id {
+                cx.set_child_rect(*child_node, RectF::zero());
+            }
+        }
+    }
+
     /// Read-only access to the active edit session, if any.
     pub fn edit_session(&self) -> Option<&EditSession> {
         self.edit_session.as_ref()
@@ -1420,5 +1436,142 @@ mod try_enter_edit_tests {
         // existing session is untouched (INV-PE-SINGLE-EDIT).
         assert!(!cms.try_enter_edit(9, col2, &PropertyValue::String("x".to_string()), true));
         assert!(cms.edit_session().map(|s| (s.row_id, s.column_id)) == Some((7, col)));
+    }
+}
+
+#[cfg(test)]
+mod drag_reorder_editor_parking_tests {
+    use super::CellMechanicsSubstrate;
+    use crate::core::layout::{Constraints, LayoutResult};
+    use crate::core::math::{RectF, Size};
+    use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
+    use crate::core::rect_authority::LayoutAuthorityGuard;
+    use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
+    use crate::core::theme::Theme;
+    use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+    use crate::core::widget_tree::{NodeId, WidgetTree};
+    use crate::model::tabular::column::ColumnId;
+    use crate::utils::id::WidgetInternalId;
+
+    struct NullTextEngine;
+
+    impl TextEngine for NullTextEngine {
+        fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
+            (text.len() as f32 * font_size * 0.5, font_size)
+        }
+
+        fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
+            TextMetrics {
+                ascent: font_size * 0.8,
+                descent: font_size * 0.2,
+                line_gap: 0.0,
+                line_height: font_size,
+            }
+        }
+
+        fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
+            GlyphRun {
+                glyphs: Vec::new(),
+                width: text.len() as f32 * font_size * 0.5,
+                height: font_size,
+                text: text.to_string(),
+                font_size,
+                ascent: font_size * 0.8,
+                descent: font_size * 0.2,
+            }
+        }
+
+        fn draw(
+            &mut self,
+            _run: &GlyphRun,
+            _x: f32,
+            _y: f32,
+            _color: Color,
+            _sink: &mut dyn PaintSink,
+        ) {
+        }
+
+        fn draw_with_backgrounds(
+            &mut self,
+            run: &GlyphRun,
+            x: f32,
+            y: f32,
+            color: Color,
+            _backgrounds: Vec<TextBackgroundSpan>,
+            sink: &mut dyn PaintSink,
+        ) {
+            self.draw(run, x, y, color, sink);
+        }
+    }
+
+    struct FixedWidget {
+        id: WidgetInternalId,
+    }
+
+    impl FixedWidget {
+        fn new() -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+            }
+        }
+    }
+
+    impl WidgetDowncast for FixedWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for FixedWidget {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(10.0, 10.0))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+    }
+
+    #[test]
+    fn parks_only_editors_in_dragged_column() {
+        let mut cms = CellMechanicsSubstrate::default();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(FixedWidget::new()), None, 0);
+        let dragged_col = ColumnId::new();
+        let stable_col = ColumnId::new();
+        let dragged_child = tree.add_child(root, Box::new(FixedWidget::new()), None, 0);
+        let stable_child = tree.add_child(root, Box::new(FixedWidget::new()), None, 0);
+
+        cms.always_mounted_combo_box_editors
+            .insert((1, dragged_col), dragged_child);
+        cms.always_mounted_combo_box_editors
+            .insert((1, stable_col), stable_child);
+
+        let theme = Theme::default();
+        let mut text_engine = NullTextEngine;
+        let _guard = LayoutAuthorityGuard::enter();
+        {
+            let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+            cx.set_child_rect(dragged_child, RectF::new(12.0, 8.0, 80.0, 24.0));
+            cx.set_child_rect(stable_child, RectF::new(92.0, 8.0, 80.0, 24.0));
+            cms.park_always_mounted_editors_for_column(&mut cx, dragged_col);
+        }
+
+        assert_eq!(tree.get_rect(dragged_child), Some(RectF::zero()));
+        assert_eq!(
+            tree.get_rect(stable_child),
+            Some(RectF::new(92.0, 8.0, 80.0, 24.0))
+        );
     }
 }

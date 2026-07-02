@@ -25,8 +25,10 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::LAYER_OVERLAY;
+use crate::core::paint::{LAYER_OVERLAY, RoundedCorners};
 use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
@@ -260,6 +262,25 @@ impl<S: DataSource> ListView<S> {
     /// Mount inline ComboBox editors for string values in the given column.
     pub fn set_column_combo_options(&mut self, id: ColumnId, options: Vec<(String, String)>) {
         self.core.borrow_mut().set_column_combo_options(id, options);
+    }
+
+    fn cell_uses_combo_box_drag_proxy(
+        core: &ListViewCore<S>,
+        column_id: ColumnId,
+        cell_value: &ValueState<CellValue>,
+    ) -> bool {
+        core.combo_box_options.contains_key(&column_id)
+            && matches!(cell_value, ValueState::Ready(CellValue::String(_)))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_cell_uses_combo_box_drag_proxy(
+        &self,
+        column_id: ColumnId,
+        cell_value: &ValueState<CellValue>,
+    ) -> bool {
+        let core = self.core.borrow();
+        Self::cell_uses_combo_box_drag_proxy(&core, column_id, cell_value)
     }
 
     /// Set column visibility. Returns true if changed.
@@ -1263,7 +1284,7 @@ impl<S: DataSource> ListView<S> {
                 let Some(insertion_idx) =
                     self.compute_insertion_index(column_id, current_global_x, &rect)
                 else {
-                    self.finalize_drag();
+                    self.finalize_drag_and_invalidate_body(cx);
                     return;
                 };
 
@@ -1275,7 +1296,7 @@ impl<S: DataSource> ListView<S> {
                         column_layout.header_slots().map(|s| s.column_id).collect()
                     } else {
                         drop(core);
-                        self.finalize_drag();
+                        self.finalize_drag_and_invalidate_body(cx);
                         return;
                     };
                 // Full column list (visible + hidden) for reorder API.
@@ -1316,7 +1337,7 @@ impl<S: DataSource> ListView<S> {
             }
         }
         // Clean up state
-        self.finalize_drag();
+        self.finalize_drag_and_invalidate_body(cx);
     }
 
     /// Cancel drag reorder: restore order from snapshot.
@@ -1347,7 +1368,7 @@ impl<S: DataSource> ListView<S> {
                 cx.invalidate_layout_by_id(body_id);
             }
         }
-        self.finalize_drag();
+        self.finalize_drag_and_invalidate_body(cx);
     }
 
     /// Clean up drag state, animation handles, and unfreeze scroll.
@@ -1363,6 +1384,135 @@ impl<S: DataSource> ListView<S> {
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
+    }
+
+    fn finalize_drag_and_invalidate_body(&mut self, cx: &mut EventContext) {
+        let body_id = self.core.borrow().body_widget_id;
+        self.finalize_drag();
+        if let Some(body_id) = body_id {
+            cx.invalidate_layout_by_id(body_id);
+        }
+    }
+
+    fn paint_combo_box_drag_proxy(cx: &mut PaintContext, rect: RectF, text: &str) {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+
+        let t = cx.theme;
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(rect.y, scale);
+        let br = snap_to_physical(rect.x + rect.width, scale);
+        let bb = snap_to_physical(rect.y + rect.height, scale);
+        let bw = (br - bx).max(0.0);
+        let bh = (bb - by).max(0.0);
+        let snapped = RectF::new(bx, by, bw, bh);
+        let radius = t.chrome_radius(
+            ControlChromeCategory::RecessedEditable,
+            t.geometry.combo_box.radius,
+            false,
+        );
+        let chrome = t.control_chrome(
+            ControlChromeCategory::RecessedEditable,
+            ControlChromeState::Idle,
+            ControlValidationState::Neutral,
+        );
+        let edge_thick = one_px;
+        let affordance_width = t.geometry.combo_box.affordance_width.min(snapped.width);
+
+        cx.scene.push_rounded_rect(
+            snapped,
+            chrome.border_color,
+            RoundedCorners::uniform(radius),
+            LAYER_OVERLAY - 1,
+            None,
+        );
+        let inset_rect = RectF::new(
+            bx + edge_thick,
+            by + edge_thick,
+            (bw - edge_thick * 2.0).max(0.0),
+            (bh - edge_thick * 2.0).max(0.0),
+        );
+        cx.scene.push_rounded_rect(
+            inset_rect,
+            chrome.fill.unwrap_or(t.colors.surfaces.content),
+            RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+            LAYER_OVERLAY - 1,
+            None,
+        );
+
+        let text_width = (snapped.width - affordance_width).max(0.0);
+        let padding_x = t.geometry.text_field.padding_x;
+        let text_viewport = RectF::new(
+            snapped.x + padding_x,
+            snapped.y,
+            (text_width - padding_x * 2.0).max(0.0),
+            snapped.height,
+        );
+        cx.scene.begin_clip(text_viewport, None);
+        if !text.is_empty() {
+            let font_size = t.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = snapped.y
+                + compute_control_text_baseline_y(
+                    snapped.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    t.typography.baseline_offset,
+                );
+            let text_y = baseline_y - metrics.ascent;
+            let run = cx.text_engine.shape(text, font_size);
+            cx.text_engine.draw(
+                &run,
+                text_viewport.x,
+                text_y,
+                t.colors.typography.primary,
+                cx.scene,
+            );
+        }
+        cx.scene.end_clip();
+
+        let sep_x = snap_to_physical(snapped.x + snapped.width - affordance_width, scale);
+        let sep_inset = edge_thick + 2.0 * one_px;
+        let sep_top = by + sep_inset;
+        let sep_bottom = bb - sep_inset;
+        cx.scene.push_rounded_rect(
+            RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
+            t.colors.borders.subtle,
+            RoundedCorners::uniform(0.5),
+            LAYER_OVERLAY,
+            None,
+        );
+
+        let aff_rect = RectF::new(
+            snapped.x + snapped.width - affordance_width,
+            snapped.y,
+            affordance_width,
+            snapped.height,
+        );
+        let bar_width = (affordance_width * 0.45).round();
+        let bar_height = 1.5;
+        let gap = 3.0;
+        let total_h = bar_height * 2.0 + gap;
+        let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
+        let top_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
+        let bar_radius = RoundedCorners::uniform(0.5);
+        cx.scene.push_rounded_rect(
+            RectF::new(bar_x, top_y, bar_width, bar_height),
+            t.colors.typography.primary,
+            bar_radius,
+            LAYER_OVERLAY,
+            None,
+        );
+        cx.scene.push_rounded_rect(
+            RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
+            t.colors.typography.primary,
+            bar_radius,
+            LAYER_OVERLAY,
+            None,
+        );
     }
 
     /// Compute target visual offsets and start/retarget per-column animations.
@@ -2156,6 +2306,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     };
 
                     let cell_value = core.adapter.read_cell(row_projection.row_id, *column_id);
+                    let use_combo_box_proxy =
+                        Self::cell_uses_combo_box_drag_proxy(&core, *column_id, &cell_value);
                     let text = match cell_value {
                         ValueState::Ready(CellValue::String(s)) => s,
                         ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
@@ -2168,7 +2320,15 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         ValueState::Error { .. } => "[error]".to_string(),
                     };
 
-                    if !text.is_empty() {
+                    if use_combo_box_proxy {
+                        let control_rect = RectF::new(
+                            ghost_x + text_padding,
+                            row_viewport_y,
+                            (ghost_width - text_padding * 2.0).max(0.0),
+                            row_height,
+                        );
+                        Self::paint_combo_box_drag_proxy(cx, control_rect, &text);
+                    } else if !text.is_empty() {
                         let cell_clip =
                             RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
                         cx.scene.begin_clip(cell_clip, None);
@@ -2378,6 +2538,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                         if let Some(ref freeze) = core.horizontal_scroll_freeze {
                                             freeze.set(true);
                                         }
+                                    }
+                                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                                        cx.invalidate_layout_by_id(body_id);
                                     }
                                     // Compute initial slide targets and start animations.
                                     self.update_drag_slide_targets(cx);
@@ -2874,5 +3037,72 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
     fn debug_type_name(&self) -> &'static str {
         "ListView"
+    }
+}
+
+#[cfg(test)]
+mod drag_proxy_tests {
+    use super::*;
+    use crate::widgets::tabular_view::data_adapter::{
+        CellCapabilities, DataInvalidationEvent, Extent, UniverseMode,
+    };
+
+    struct ComboDragProxySource {
+        rows: Vec<RowId>,
+    }
+
+    impl ComboDragProxySource {
+        fn new() -> Self {
+            Self {
+                rows: vec![RowId::new()],
+            }
+        }
+    }
+
+    impl DataSource for ComboDragProxySource {
+        fn row_ids(&self) -> &[RowId] {
+            &self.rows
+        }
+
+        fn extent(&self) -> Extent {
+            Extent::Exact(self.rows.len())
+        }
+
+        fn mode(&self) -> UniverseMode {
+            UniverseMode::Live
+        }
+
+        fn read_cell(&self, _row: RowId, _column: ColumnId) -> ValueState<CellValue> {
+            ValueState::Ready(CellValue::String("Alpha".to_string()))
+        }
+
+        fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
+            CellCapabilities::default()
+        }
+
+        fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn combo_backed_string_cells_use_combo_box_drag_proxy() {
+        let mut list_view = ListView::new(ComboDragProxySource::new());
+        let choice_col = list_view.add_column("Choice", 120.0);
+        let plain_col = list_view.add_column("Plain", 120.0);
+        list_view.set_column_combo_options(
+            choice_col,
+            vec![
+                ("Alpha".to_string(), "Alpha".to_string()),
+                ("Beta".to_string(), "Beta".to_string()),
+            ],
+        );
+
+        let string_value = ValueState::Ready(CellValue::String("Alpha".to_string()));
+        assert!(list_view.test_cell_uses_combo_box_drag_proxy(choice_col, &string_value));
+        assert!(!list_view.test_cell_uses_combo_box_drag_proxy(plain_col, &string_value));
+
+        let bool_value = ValueState::Ready(CellValue::Bool(true));
+        assert!(!list_view.test_cell_uses_combo_box_drag_proxy(choice_col, &bool_value));
     }
 }
