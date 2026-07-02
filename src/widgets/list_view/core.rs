@@ -44,7 +44,7 @@ pub enum ResizeState {
     Idle,
     /// PointerDown detected on separator, waiting for first move.
     Armed {
-        /// Column being resized.
+        /// Column whose right-edge separator is being dragged.
         column_id: ColumnId,
         /// Global X coordinate at arm.
         start_x: f32,
@@ -53,7 +53,7 @@ pub enum ResizeState {
     },
     /// Active resize drag with pointer capture.
     Dragging {
-        /// Column being resized.
+        /// Column whose right-edge separator is being dragged.
         column_id: ColumnId,
         /// Global X coordinate at drag start.
         start_x: f32,

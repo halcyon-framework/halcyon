@@ -1479,6 +1479,52 @@ mod tests {
     }
 
     #[test]
+    fn routed_resize_shifts_right_neighbor_without_resizing_it() {
+        let mut harness = RoutedResizeHarness::new(0.0);
+        let columns = harness.columns;
+        let dx = 25.0;
+        let neighbor_x_before = harness.column_resolved_x(columns.name);
+        let neighbor_width_before =
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.name);
+
+        let transaction = harness.route_separator_resize(0, 0, columns.index, "Index", dx);
+        harness.layout();
+
+        assert_eq!(transaction.width_after, transaction.width_before + dx);
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.name),
+            neighbor_width_before
+        );
+        assert_eq!(
+            harness.column_resolved_x(columns.name),
+            neighbor_x_before + dx
+        );
+    }
+
+    #[test]
+    fn routed_resize_from_final_separator_shifts_last_column_without_resizing_it() {
+        let mut harness = RoutedResizeHarness::new(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
+        let columns = harness.columns;
+        let dx = 25.0;
+        let neighbor_x_before = harness.column_resolved_x(columns.category);
+        let neighbor_width_before =
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.category);
+
+        let transaction = harness.route_separator_resize(0, 3, columns.status, "Status", dx);
+        harness.layout();
+
+        assert_eq!(transaction.width_after, transaction.width_before + dx);
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.category),
+            neighbor_width_before
+        );
+        assert_eq!(
+            harness.column_resolved_x(columns.category),
+            neighbor_x_before + dx
+        );
+    }
+
+    #[test]
     fn first_subsequent_drag_consistency_oracle_reports_opposite_first_drag() {
         let columns = ListViewResizeFixture::new().columns;
         let first = ListViewResizeTransactionProbe {
@@ -1889,6 +1935,87 @@ mod tests {
                 clamp_boundary: None,
                 authority: "event_router",
             }
+        }
+
+        fn route_separator_resize(
+            &mut self,
+            transaction_index: usize,
+            separator_index: usize,
+            observed_column_id: ColumnId,
+            observed_column_label: &'static str,
+            dx: f32,
+        ) -> ListViewResizeTransactionProbe {
+            let width_before =
+                list_view_preferred_column_width(&self.tree, self.root, observed_column_id);
+            let separator_x = self.separator_viewport_x(separator_index);
+            let y = 12.0;
+            let mut driver = InteractionDriver::new();
+            let fused = driver.execute_all([
+                InteractionCommand::pointer_down(separator_x, y),
+                InteractionCommand::pointer_move(separator_x + dx, y),
+                InteractionCommand::pointer_up(separator_x + dx, y),
+            ]);
+
+            for event in fused {
+                self.router.route_input_event(
+                    &mut self.tree,
+                    event,
+                    Some(self.root),
+                    &mut self.text_engine,
+                    None,
+                    &mut self.domain_state,
+                    &mut self.binding_registry,
+                );
+            }
+
+            assert!(
+                !self
+                    .domain_state
+                    .pointer_capture_manager
+                    .is_captured(PointerId::MOUSE)
+            );
+            assert!(!self.hscroll_freeze.get());
+
+            ListViewResizeTransactionProbe {
+                transaction_index,
+                column_id: observed_column_id,
+                column_label: observed_column_label,
+                dx,
+                width_before,
+                width_after: list_view_preferred_column_width(
+                    &self.tree,
+                    self.root,
+                    observed_column_id,
+                ),
+                clamp_reached: false,
+                clamp_boundary: None,
+                authority: "event_router",
+            }
+        }
+
+        fn separator_viewport_x(&self, separator_index: usize) -> f32 {
+            self.probe_snapshot().separators[separator_index].viewport_x
+        }
+
+        fn column_resolved_x(&self, column_id: ColumnId) -> f32 {
+            self.probe_snapshot()
+                .columns
+                .into_iter()
+                .find(|column| column.column_id == column_id)
+                .unwrap()
+                .resolved_x_offset
+        }
+
+        fn probe_snapshot(&self) -> ListViewResizeProbeSnapshot {
+            let list_view = self
+                .tree
+                .node(self.root)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ListView<ListViewResizeFixtureSource>>()
+                .unwrap();
+            list_view_resize_probe_snapshot(list_view, self.columns)
         }
     }
 

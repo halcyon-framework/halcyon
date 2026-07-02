@@ -134,6 +134,11 @@ pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[Visi
 /// Hit-test slop for column separator detection (pixels, each side).
 pub(super) const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ResizeSeparatorHit {
+    column_id: ColumnId,
+}
+
 /// Column resize state machine (mirrors ListView's ResizeState).
 ///
 /// States: Idle → Armed → Dragging → Idle
@@ -593,7 +598,7 @@ impl TreeView {
     /// `local_x` is viewport-local (pe.global_pos.0 - rect.x).
     /// Scrollable columns convert to content-local by adding scroll_x.
     /// Skips last column (no separator after rightmost column).
-    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
+    fn hit_test_separator(&self, local_x: f32) -> Option<ResizeSeparatorHit> {
         let core = self.core.borrow();
         let scroll_x = core
             .horizontal_scroll_link
@@ -606,18 +611,28 @@ impl TreeView {
             return None;
         }
 
-        for slot in &slots[..slots.len().saturating_sub(1)] {
-            let sep_x = slot.x + slot.width - 1.0;
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+        for pair in slots.windows(2) {
+            let left = pair[0];
+            let sep_x = left.x + left.width - 1.0;
+            let test_x = if left.scroll_domain == ColumnScrollDomain::Scrollable {
                 local_x + scroll_x
             } else {
                 local_x
             };
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
-                return Some(slot.column_id);
+                return Some(ResizeSeparatorHit {
+                    column_id: left.column_id,
+                });
             }
         }
         None
+    }
+
+    fn separator_target_resizable(&self, hit: ResizeSeparatorHit) -> bool {
+        let core = self.core.borrow();
+        let hts = core.cms.hts();
+        let model = hts.column_model();
+        model.get(hit.column_id).map_or(true, |c| c.resizable)
     }
 
     /// Get resolved width for a column.
@@ -1251,7 +1266,8 @@ impl Widget for TreeView {
 
                     let local_x = pe.global_pos.0 - rect.x;
                     let hit_sep = self.hit_test_separator(local_x);
-                    self.core.borrow_mut().hovered_separator = hit_sep;
+                    let hit_sep = hit_sep.filter(|hit| self.separator_target_resizable(*hit));
+                    self.core.borrow_mut().hovered_separator = hit_sep.map(|hit| hit.column_id);
 
                     if hit_sep.is_some() {
                         cx.request_cursor(CursorIcon::ColResize);
@@ -1272,8 +1288,7 @@ impl Widget for TreeView {
                     cx.capture_pointer(PointerButton::Primary);
 
                     let delta_x = pe.global_pos.0 - start_x;
-                    let new_width = initial_width + delta_x;
-                    self.apply_column_width(column_id, new_width);
+                    self.apply_column_width(column_id, initial_width + delta_x);
                     cx.invalidate_layout();
                     if let Some(body_id) = self.core.borrow().body_widget_id {
                         cx.invalidate_layout_by_id(body_id);
@@ -1291,8 +1306,7 @@ impl Widget for TreeView {
                         return false;
                     }
                     let delta_x = pe.global_pos.0 - start_x;
-                    let new_width = initial_width + delta_x;
-                    self.apply_column_width(column_id, new_width);
+                    self.apply_column_width(column_id, initial_width + delta_x);
                     cx.invalidate_layout();
                     if let Some(body_id) = self.core.borrow().body_widget_id {
                         cx.invalidate_layout_by_id(body_id);
@@ -1330,17 +1344,22 @@ impl Widget for TreeView {
 
                 let local_x = pe.global_pos.0 - rect.x;
 
-                let Some(column_id) = self.hit_test_separator(local_x) else {
+                let Some(hit) = self.hit_test_separator(local_x) else {
                     return false;
                 };
+                if !self.separator_target_resizable(hit) {
+                    return false;
+                }
 
-                let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
+                let Some(initial_width) = self.get_column_width(hit.column_id) else {
+                    return false;
+                };
                 self.resize_state = ResizeState::Armed {
-                    column_id,
+                    column_id: hit.column_id,
                     start_x: pe.global_pos.0,
                     initial_width,
                 };
-                self.core.borrow_mut().active_resize_separator = Some(column_id);
+                self.core.borrow_mut().active_resize_separator = Some(hit.column_id);
                 cx.request_cursor(CursorIcon::ColResize);
                 true
             }
@@ -1397,7 +1416,8 @@ impl Widget for TreeView {
                 let local_x = pe.global_pos.0 - rect.x;
                 let hit_sep = self.hit_test_separator(local_x);
 
-                if let Some(column_id) = hit_sep {
+                if let Some(hit) = hit_sep {
+                    let column_id = hit.column_id;
                     // Get visible rows for measurement.
                     let visible_rows = {
                         let core = self.core.borrow_mut();
