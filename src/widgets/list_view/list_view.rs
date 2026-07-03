@@ -25,7 +25,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_OVERLAY, RoundedCorners};
+use crate::core::paint::{LAYER_OVERLAY, RoundedCorners, ZIndex};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -143,6 +143,12 @@ enum ColumnDragState {
         order_snapshot: Vec<ColumnId>,
     },
 }
+
+const DRAG_GHOST_SHADOW_LAYER: ZIndex = LAYER_OVERLAY - 4;
+const DRAG_GHOST_SURFACE_LAYER: ZIndex = LAYER_OVERLAY - 3;
+const DRAG_GHOST_ROW_LAYER: ZIndex = LAYER_OVERLAY - 2;
+const DRAG_GHOST_CHROME_LAYER: ZIndex = LAYER_OVERLAY - 1;
+const DRAG_GHOST_BORDER_LAYER: ZIndex = LAYER_OVERLAY;
 
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
@@ -1426,7 +1432,7 @@ impl<S: DataSource> ListView<S> {
             snapped,
             chrome.border_color,
             RoundedCorners::uniform(radius),
-            LAYER_OVERLAY - 1,
+            DRAG_GHOST_CHROME_LAYER,
             None,
         );
         let inset_rect = RectF::new(
@@ -1439,7 +1445,7 @@ impl<S: DataSource> ListView<S> {
             inset_rect,
             chrome.fill.unwrap_or(t.colors.surfaces.content),
             RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-            LAYER_OVERLAY - 1,
+            DRAG_GHOST_CHROME_LAYER,
             None,
         );
 
@@ -1482,7 +1488,7 @@ impl<S: DataSource> ListView<S> {
             RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
             t.colors.borders.subtle,
             RoundedCorners::uniform(0.5),
-            LAYER_OVERLAY,
+            DRAG_GHOST_BORDER_LAYER,
             None,
         );
 
@@ -1503,14 +1509,14 @@ impl<S: DataSource> ListView<S> {
             RectF::new(bar_x, top_y, bar_width, bar_height),
             t.colors.typography.primary,
             bar_radius,
-            LAYER_OVERLAY,
+            DRAG_GHOST_BORDER_LAYER,
             None,
         );
         cx.scene.push_rounded_rect(
             RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
             t.colors.typography.primary,
             bar_radius,
-            LAYER_OVERLAY,
+            DRAG_GHOST_BORDER_LAYER,
             None,
         );
     }
@@ -2205,7 +2211,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let ghost_full_rect = RectF::new(ghost_x, ghost_y, ghost_width, total_height);
 
                 // Drop shadow: offset dark rect behind the ghost.
-                // Z = LAYER_OVERLAY - 2: main pass, below ghost backgrounds.
+                // Main pass, below ghost surface/background layers.
                 let shadow_offset_y = 3.0;
                 let shadow_spread = 4.0;
                 let shadow_color = cx.theme.colors.surfaces.base0.with_alpha(0.35);
@@ -2216,14 +2222,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     total_height + shadow_spread * 0.5,
                 );
                 cx.scene
-                    .push_rect(shadow_rect, shadow_color, LAYER_OVERLAY - 2, None);
+                    .push_rect(shadow_rect, shadow_color, DRAG_GHOST_SHADOW_LAYER, None);
 
                 // Ghost background: fully opaque elevated surface.
-                // Z = LAYER_OVERLAY - 1: main pass, above normal content, below text pass.
-                // Text rendered via text_engine.draw() (z=0 text pass) appears above these rects.
+                // Stays below LAYER_OVERLAY so the text pass remains above it.
                 let ghost_bg_color = cx.theme.colors.surfaces.level3;
-                cx.scene
-                    .push_rect(ghost_full_rect, ghost_bg_color, LAYER_OVERLAY - 1, None);
+                cx.scene.push_rect(
+                    ghost_full_rect,
+                    ghost_bg_color,
+                    DRAG_GHOST_SURFACE_LAYER,
+                    None,
+                );
 
                 // Ghost header region: slightly brighter tint.
                 let ghost_header_rect =
@@ -2231,7 +2240,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.scene.push_rect(
                     ghost_header_rect,
                     cx.theme.colors.surfaces.level2,
-                    LAYER_OVERLAY - 1,
+                    DRAG_GHOST_ROW_LAYER,
                     None,
                 );
 
@@ -2286,7 +2295,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     };
                     let row_rect = RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
                     cx.scene
-                        .push_rect(row_rect, bg_color, LAYER_OVERLAY - 1, None);
+                        .push_rect(row_rect, bg_color, DRAG_GHOST_ROW_LAYER, None);
 
                     // Focus border on focused row (overlay pass, above text).
                     if is_focused_row {
@@ -2294,7 +2303,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             row_rect,
                             cx.theme.colors.borders.focus,
                             1.0,
-                            LAYER_OVERLAY,
+                            DRAG_GHOST_BORDER_LAYER,
                             None,
                         );
                     }
@@ -2352,7 +2361,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     ghost_full_rect,
                     cx.theme.colors.accents.primary,
                     2.0,
-                    LAYER_OVERLAY,
+                    DRAG_GHOST_BORDER_LAYER,
                     None,
                 );
             }
@@ -3083,6 +3092,15 @@ mod drag_proxy_tests {
         fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
             Vec::new()
         }
+    }
+
+    #[test]
+    fn drag_ghost_internal_layers_are_strictly_ordered() {
+        assert!(DRAG_GHOST_SHADOW_LAYER < DRAG_GHOST_SURFACE_LAYER);
+        assert!(DRAG_GHOST_SURFACE_LAYER < DRAG_GHOST_ROW_LAYER);
+        assert!(DRAG_GHOST_ROW_LAYER < DRAG_GHOST_CHROME_LAYER);
+        assert!(DRAG_GHOST_CHROME_LAYER < DRAG_GHOST_BORDER_LAYER);
+        assert_eq!(DRAG_GHOST_BORDER_LAYER, LAYER_OVERLAY);
     }
 
     #[test]

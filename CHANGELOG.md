@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.3-beta] — 2026-07-03
+
+### Fixed
+- **ListView drag ghost zebra flicker** (`src/widgets/list_view/list_view.rs`) — split dragged-column ghost painting into strict shadow, surface, row-fill, chrome, and border layers so zebra row fills no longer share a draw layer with the ghost surface across clipped paint batches. Gates: `cargo test --lib drag_proxy_tests`; `grip:verify changed refresh check` 0 errors.
+
 ## [0.153.2-beta] — 2026-07-03
 
 ### Changed
