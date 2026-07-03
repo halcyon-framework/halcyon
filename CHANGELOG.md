@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.5-beta] — 2026-07-03
+
+### Fixed
+- **ListView row highlight separator visibility** (`src/widgets/list_view/body.rs`) — kept normal body column separators above hovered/selected row overlays so column boundaries remain visible on highlighted rows. Gates: `cargo test --lib body_separator_layers_keep_separators_above_row_state`; `grip:verify changed refresh check` 0 errors.
+
 ## [0.153.4-beta] — 2026-07-03
 
 ### Fixed

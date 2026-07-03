@@ -45,8 +45,8 @@ use super::core::{ListViewCore, RowId};
 /// Separator hit zone half-width (±3px from separator center).
 /// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
-const BODY_SEPARATOR_LAYER: u32 = 1;
 const BODY_ROW_STATE_LAYER: u32 = 2;
+const BODY_SEPARATOR_LAYER: u32 = 4;
 const BODY_INTERACTION_SEPARATOR_LAYER: u32 = LAYER_FOCUS;
 
 /// Body widget that renders rows inside ScrollArea.
@@ -282,9 +282,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn body_separator_layers_keep_active_separator_above_row_state() {
-        assert!(BODY_SEPARATOR_LAYER < BODY_ROW_STATE_LAYER);
-        assert!(BODY_ROW_STATE_LAYER < BODY_INTERACTION_SEPARATOR_LAYER);
+    fn body_separator_layers_keep_separators_above_row_state() {
+        assert!(BODY_ROW_STATE_LAYER < BODY_SEPARATOR_LAYER);
+        assert!(BODY_SEPARATOR_LAYER < BODY_INTERACTION_SEPARATOR_LAYER);
+        assert_eq!(BODY_SEPARATOR_LAYER, LAYER_FOCUS - 1);
         assert_eq!(BODY_INTERACTION_SEPARATOR_LAYER, LAYER_FOCUS);
     }
 }
@@ -1030,10 +1031,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // =====================================================================
         // Pass 5a: Selected row overlay
         //
-        // Re-paints selected row backgrounds AFTER the separator section at
-        // BODY_ROW_STATE_LAYER, covering normal separators. Active/hovered
-        // resize separators repaint above this layer so the held row cannot
-        // bury the separator segment during drag.
+        // Re-paints selected/hovered row backgrounds AFTER the separator
+        // section at BODY_ROW_STATE_LAYER so they survive clipped
+        // cell/separator compositing. Separators use a strictly higher layer
+        // so column boundaries remain visible through row highlights.
         // =====================================================================
         for row_projection in realized_rows {
             let is_selected = core.is_selected(row_projection.row_id);
