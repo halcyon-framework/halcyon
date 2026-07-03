@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.4-beta] — 2026-07-03
+
+### Fixed
+- **ListView active separator held-row visibility** (`src/widgets/list_view/body.rs`) — raised active/hovered body resize separators above the row-state overlay so the row under the original pointer-down cannot cover the separator segment during drag. Gates: `cargo test --lib body_separator_layers_keep_active_separator_above_row_state`; `grip:verify changed refresh check` 0 errors.
+
 ## [0.153.3-beta] — 2026-07-03
 
 ### Fixed

@@ -25,6 +25,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::LAYER_FOCUS;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::engines::cell_source::ComboBoxCellEditorSpec;
@@ -44,6 +45,9 @@ use super::core::{ListViewCore, RowId};
 /// Separator hit zone half-width (±3px from separator center).
 /// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+const BODY_SEPARATOR_LAYER: u32 = 1;
+const BODY_ROW_STATE_LAYER: u32 = 2;
+const BODY_INTERACTION_SEPARATOR_LAYER: u32 = LAYER_FOCUS;
 
 /// Body widget that renders rows inside ScrollArea.
 ///
@@ -270,6 +274,18 @@ impl<S: DataSource> ListViewBody<S> {
                 scene.push_rect(RectF::new(sep_x, seg_top, sep_width, h), color, z, None);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_separator_layers_keep_active_separator_above_row_state() {
+        assert!(BODY_SEPARATOR_LAYER < BODY_ROW_STATE_LAYER);
+        assert!(BODY_ROW_STATE_LAYER < BODY_INTERACTION_SEPARATOR_LAYER);
+        assert_eq!(BODY_INTERACTION_SEPARATOR_LAYER, LAYER_FOCUS);
     }
 }
 
@@ -897,7 +913,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     rect.height,
                     phys_px,
                     cx.theme.colors.borders.subtle,
-                    1,
+                    BODY_SEPARATOR_LAYER,
                     &expansion_ranges,
                 );
             }
@@ -931,7 +947,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     rect.height,
                     sep_width,
                     sep_color,
-                    2,
+                    BODY_INTERACTION_SEPARATOR_LAYER,
                     &expansion_ranges,
                 );
             }
@@ -972,7 +988,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 rect.height,
                 phys_px,
                 sep_color,
-                1,
+                BODY_SEPARATOR_LAYER,
                 &expansion_ranges,
             );
         }
@@ -1006,7 +1022,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 rect.height,
                 sep_width,
                 sep_color,
-                2,
+                BODY_INTERACTION_SEPARATOR_LAYER,
                 &expansion_ranges,
             );
         }
@@ -1014,9 +1030,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // =====================================================================
         // Pass 5a: Selected row overlay
         //
-        // Re-paints selected row backgrounds AFTER the separator section
-        // at z=2, covering normal separators (z=1). Cell text at z=3
-        // paints on top of this overlay.
+        // Re-paints selected row backgrounds AFTER the separator section at
+        // BODY_ROW_STATE_LAYER, covering normal separators. Active/hovered
+        // resize separators repaint above this layer so the held row cannot
+        // bury the separator segment during drag.
         // =====================================================================
         for row_projection in realized_rows {
             let is_selected = core.is_selected(row_projection.row_id);
@@ -1045,7 +1062,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 row_projection.height
             };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
-            cx.scene.push_rect(row_rect, overlay_color, 2, None);
+            cx.scene
+                .push_rect(row_rect, overlay_color, BODY_ROW_STATE_LAYER, None);
         }
 
         // =====================================================================
