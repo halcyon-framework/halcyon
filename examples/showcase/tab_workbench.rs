@@ -1,7 +1,7 @@
 // Showcase — Workbench tab: dense batch-processing / configuration console.
 //
 // SCAFFOLD SHELL ONLY. Establishes the region skeleton:
-//   command bar  ->  SplitPane(Navigator | Workspace)  ->  console status strip
+//   profile strip  ->  SplitPane(Navigator | Workspace)  ->  console status strip
 // Region interiors (source tree, presets, pipeline table, transform-panel
 // wall, inspector) are filled by subsequent tasks. Placeholders mark each region.
 
@@ -774,8 +774,8 @@ impl ShowcaseScreen {
             .add_child(parent, Box::new(Flex::column().with_spacing(0.0)), None, 0);
         cx.tree.set_flex(outer, FlexParams::flexible(1.0));
 
-        // -- Command bar (slot 0) — natural height ------------------
-        let cmd_bar = cx.tree.add_child(
+        // -- Profile strip (slot 0) — natural height ------------------
+        let profile_bar = cx.tree.add_child(
             outer,
             Box::new(
                 Flex::row()
@@ -785,32 +785,15 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        for (i, &label) in ["File", "Edit", "View", "Process", "Help"]
-            .iter()
-            .enumerate()
-        {
-            let b = cx.tree.add_child(
-                cmd_bar,
-                Box::new(Button::new(NodeId(0)).with_padding(6.0)),
-                None,
-                i as i16,
-            );
-            let lbl = cx.tree.add_child(b, Box::new(Label::new(label)), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                b,
-                Button::new(lbl).with_padding(6.0).on_click(|| {})
-            );
-        }
-        let cmd_spacer = cx
+        let profile_spacer = cx
             .tree
-            .add_child(cmd_bar, Box::new(FlexSpacer::new()), None, 5);
-        cx.tree.set_flex(cmd_spacer, FlexParams::flexible(1.0));
+            .add_child(profile_bar, Box::new(FlexSpacer::new()), None, 0);
+        cx.tree.set_flex(profile_spacer, FlexParams::flexible(1.0));
         cx.tree.add_child(
-            cmd_bar,
+            profile_bar,
             Box::new(Label::new("Profile: Default").with_size(11.0)),
             None,
-            6,
+            1,
         );
 
         cx.tree

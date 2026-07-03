@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.2-beta] — 2026-07-03
+
+### Changed
+- **Showcase Workbench toolbar removal** (`examples/showcase/tab_workbench.rs`) — removed the local File/Edit/View/Process/Help command buttons from the Workbench tab while preserving the right-aligned profile strip. Gates: `grip:verify changed refresh check` 0 errors; `cargo check --example showcase`.
+
 ## [0.153.1-beta] — 2026-07-02
 
 ### Fixed
