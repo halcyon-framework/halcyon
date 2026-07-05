@@ -4,6 +4,9 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+### Changed
+- **SPEC-PM-007 row-state layering authority** (`docs/specs/SPEC-PM-007-Clip-Hash-Ordering-Hazard.md`) — aligned the row-state overlay rule and audit table with the landed ListView body ordering from `90bf3812`: base background below row-state repaint, row-state below normal separators, and interaction separators highest.
+
 ## [0.153.5-beta] — 2026-07-03
 
 ### Fixed

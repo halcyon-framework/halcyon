@@ -6,6 +6,7 @@
 **Status:** Post-Mortem + Permanent Rule
 **Severity:** P0 — Caused 2+ months of visible flicker in ListView
 **Applies to:** All widgets that paint at the same z_index across different clip states
+**Amended:** 2026-07-05 — reconciled with the `90bf3812` ListView body ruling that normal column separators remain above row-state overlays.
 
 ---
 
@@ -82,11 +83,18 @@ order and MUST NOT be relied upon for visual correctness.
 | z_index | Purpose |
 |---------|---------|
 | 0 | Backgrounds, fills, tints |
-| 1 | Borders, separators, dividers |
+| 1+ | Borders, separators, dividers |
 | 2+ | LAYER_CONTENT and above — widget content |
 | LAYER_FOCUS | Focus rings |
 | LAYER_SCROLLBAR | Scrollbar affordances |
 | LAYER_OVERLAY | System overlays |
+
+These are allocation minima, not fixed global layer numbers.
+Widgets that have multiple overlapping foreground classes MUST define a
+strict local ordering for those classes. For example, ListView body uses
+`base row background < row-state repaint < normal separators <
+interaction separators`, with normal separators above the row-state
+repaint so column boundaries remain visible on hovered/selected rows.
 
 Widgets that paint backgrounds AND borders/separators in
 the same paint method MUST use different z_index values
@@ -111,21 +119,20 @@ during refactoring.
 4. **Row-state overlays (selection, hover, drag-band, focus
    fill) painted as z=0 row backgrounds:** in a clip-heavy,
    multi-pass tabular widget (ListView, TreeView, Grid) the
-   cell and separator passes run inside nested clips and
-   composite on top of z=0 content regardless of z-index. A
-   row highlight emitted only at z=0 (Pass 1) is therefore
-   buried by those clipped passes — and only *intermittently*,
-   since clip rects shift on resize, so it appears to "work
-   sometimes." Every such overlay MUST be re-painted at
-   z >= 2 (above the separator layer, below cell text) in a
-   dedicated later pass. Selection already does this; any NEW
-   overlay type (hover, drag-band, etc.) MUST replicate the
-   re-paint or the hazard returns for that overlay alone.
+   cell and separator passes run after the base row background
+   and may use different clip states. A row highlight emitted
+   only at z=0 (Pass 1) can therefore be hidden by later clipped
+   content or same-z cross-clip ordering hazards. Every such
+   overlay MUST be re-painted at `LAYER_CONTENT` or higher in a
+   dedicated later pass so it survives the base-background pass.
 
-   This is the inverse framing of patterns 1–3: there the
-   *separator* needed a higher z to sit above a background;
-   here a row *highlight* that is nominally a "background"
-   must itself be lifted above the separators.
+   This does NOT mean the overlay owns the top foreground layer.
+   If column boundaries must remain visible on hovered/selected
+   rows, normal body separators MUST use a strictly higher layer
+   than the row-state repaint, and active/hovered interaction
+   separators MUST use a strictly higher layer than normal
+   separators. The binding rule is relative ordering between
+   overlapping primitives, not a fixed absolute z number.
 
 ---
 
@@ -147,11 +154,12 @@ for all new widgets.
 
 **INV-PM-007-4:** Row-state overlays (selection, hover,
 drag-band, focus fill) in clip-heavy tabular widgets are NOT
-ordinary z=0 backgrounds: they must visually sit above the
-z=1 separator layer. Each MUST be re-painted at z >= 2 in a
-pass after the separators (below cell text). Adding a new
-overlay type at z=0 only is a reintroduction of the
-INV-PAINT-Z-ACROSS-CLIPS hazard scoped to that overlay.
+ordinary z=0 backgrounds: each MUST be re-painted at
+`LAYER_CONTENT` or higher in a dedicated later pass when it
+must survive later clipped cell/separator passes. The row-state
+repaint MUST still remain below any primitive that must visually
+sit above it, such as normal column separators or interaction
+resize separators in ListView body.
 
 ---
 
@@ -171,8 +179,8 @@ or any element that must render on top of a background.
 (hover, selection, drag-band, focus fill) at z_index 0 only,
 without the higher-z (z >= 2) re-paint pass, in any widget
 that opens clips between painting the row background and the
-row content. The z=0 paint alone WILL be buried by the
-clipped cell/separator passes.
+row content. The z=0 paint alone can be hidden by later clipped
+content or same-z cross-clip ordering hazards.
 
 ---
 
@@ -180,16 +188,13 @@ clipped cell/separator passes.
 
 | Widget | File | Status |
 |--------|------|--------|
-| ListView body separators | list_view/body.rs | FIX: z 0→1 |
-| ListView header separators | list_view/list_view.rs | FIX: z 0→1 |
-| ListView header bottom border | list_view/list_view.rs:1509 | FIX: z 0→1 |
-| ListView footer separators | list_view/footer.rs | FIX: z 0→1 |
-| ListView footer top border | list_view/footer.rs:248 | FIX: z 0→1 |
-| ListView row hover highlight | list_view/body.rs | FIX: z=2 re-paint pass (TASK-LISTVIEW-HOVER-VRESIZE-01) — pattern 4 |
-| ListView row selection highlight | list_view/body.rs | OK: already z=2 re-paint (reference pattern) |
-| TreeView header separators | tree_view/tree_view.rs | FIX: z LAYER_CONTENT→LAYER_CONTENT+1 |
-| TreeView header bottom border | tree_view/tree_view.rs:874 | FIX: z LAYER_CONTENT→LAYER_CONTENT+1 |
-| DisclosureToggle | tree_view/disclosure_toggle.rs | INVESTIGATE: child widget, may not be affected |
+| ListView body row state and separators | src/widgets/list_view/body.rs | FIX: row-state repaint z=2, normal separators z=4, interaction separators `LAYER_FOCUS` |
+| ListView header separators and bottom border | src/widgets/list_view/list_view.rs | FIX: header background z=0, normal separators/border z=1, hovered/active separators z=2 |
+| ListView footer separators and top border | src/widgets/list_view/footer.rs | FIX: background/tint z=0, normal separators/top border z=1, hovered/active separators z=2 |
+| TreeView header separators and bottom border | src/widgets/tree_view/tree_view.rs | FIX: header background/content at `LAYER_CONTENT`, separators/border at `LAYER_CONTENT + 1` |
+| TreeView body row state and separators | src/widgets/tree_view/body.rs | AUDIT: row fills at z=0, guides/content/separators strictly above; no confirmed same-z cross-clip row-state symptom |
+| TreeView footer separators and top border | src/widgets/tree_view/footer.rs | VIOLATION: background, separators, border, and active separators all at `LAYER_CONTENT` across clip boundary |
+| DisclosureToggle | src/widgets/disclosure_toggle.rs | INVESTIGATE: child widget, may not be affected |
 | OrderBook separators | order_book/ | AUDIT |
 | Any widget with nested clips | all | AUDIT per rule |
 
@@ -204,10 +209,11 @@ lower-layer primitives must use a lower z_index.
 
 Second check (pattern 4): "Does this widget add a row-state
 highlight (selection / hover / drag-band / focus fill)?" If
-yes, confirm it has a z >= 2 re-paint pass above the
-separators — not just a z=0 background. A new overlay that
-only paints at z=0 is buried by the clipped cell/separator
-passes and will appear to work intermittently.
+yes, confirm it has a `LAYER_CONTENT`-or-higher re-paint pass
+when it must survive later clipped cell/separator passes — not
+just a z=0 background. Then confirm every overlapping
+foreground class has a strict local ordering, such as row-state
+repaint below normal separators and interaction separators.
 
 A compile-time or runtime check is not feasible (clip state
 is dynamic). This is a design-time discipline enforced by
