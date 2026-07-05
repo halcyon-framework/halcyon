@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.8-beta] — 2026-07-05
+
+### Fixed
+- **ListView demo blank footer band** (`examples/showcase/tab_list_view.rs`, `examples/listview.rs`) — kept the structural ListView footer child mounted but zero-height in the showcase and standalone demos so the visible ListView surface no longer ends with a dead separator-only footer strip. Gates: `cargo check --example showcase`; `cargo check --example listview`; `grip:verify changed refresh check` 0 errors.
+
 ## [0.153.7-beta] — 2026-07-05
 
 ### Fixed

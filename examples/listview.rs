@@ -12,7 +12,7 @@
 // 3. Scrollable body (vertical + horizontal scrolling via ScrollArea)
 // 4. Virtualized row rendering (10,000 rows, only ~34 realized)
 // 5. Hit-testing and selection (click selects row, selection highlighted)
-// 6. Horizontal scrolling with header/body/footer lockstep
+// 6. Horizontal scrolling with header/body lockstep
 // 7. Column resize works correctly under horizontal scroll
 //
 // ## Structural Model
@@ -20,7 +20,7 @@
 // ListView is a closed composite:
 // - Header region: Fixed at top, scrolls horizontally via HorizontalScrollLink
 // - Body region: Inside ScrollArea (vertical + horizontal scroll)
-// - Footer region: Fixed at bottom, scrolls horizontally via HorizontalScrollLink
+// - Footer child: Mounted as a 0-height structural no-op for resize completeness
 //
 // =============================================================================
 
@@ -58,8 +58,9 @@ const ROW_HEIGHT: f32 = 24.0;
 /// Header height.
 const HEADER_HEIGHT: f32 = 24.0;
 
-/// Footer height (matches header for visual consistency).
-const FOOTER_HEIGHT: f32 = 24.0;
+/// Footer remains mounted for structural resize completeness, but is hidden in
+/// the demo because it has no content of its own.
+const FOOTER_HEIGHT: f32 = 0.0;
 
 /// Initial window dimensions.
 const WINDOW_WIDTH: f32 = 800.0;
@@ -256,7 +257,7 @@ impl Screen for ListViewDemoScreen {
             col_category,
         );
 
-        // Set footer height (visible footer region for resize completeness).
+        // Keep footer mounted for resize completeness, but hidden by default.
         list_view.set_footer_height(FOOTER_HEIGHT);
 
         // Wire horizontal scroll link for header/footer alignment with body scroll.
@@ -347,7 +348,7 @@ impl Screen for ListViewDemoScreen {
         println!("  - Header: FIXED at top, scrolls horizontally with body");
         println!("  - Body: Scrollable region (vertical + horizontal)");
         println!(
-            "  - Footer: FIXED at bottom, scrolls horizontally with body ({}px)",
+            "  - Footer: mounted structural no-op, hidden by default ({}px)",
             FOOTER_HEIGHT
         );
         println!();
@@ -360,7 +361,7 @@ impl Screen for ListViewDemoScreen {
         println!("Verification checklist:");
         println!("  [ ] 5 columns visible (total > window width)");
         println!("  [ ] Horizontal scrollbar appears");
-        println!("  [ ] Scroll horizontally: header, body, footer move in lockstep");
+        println!("  [ ] Scroll horizontally: header and body move in lockstep");
         println!("  [ ] Hover separator while scrolled: correct separator highlights");
         println!("  [ ] Drag separator while scrolled: correct column resizes");
         println!("  [ ] Double-click separator while scrolled: auto-size works");

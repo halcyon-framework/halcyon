@@ -8,11 +8,11 @@
 //     +- ListView (flex 1.0)
 //          +- ScrollArea (horizontal scrollbar enabled, scroll-link + freeze wired)
 //          |    +- ListViewBody
-//          +- ListViewFooter
+//          +- ListViewFooter (0-height structural no-op)
 //
 // Six columns (Index pinned-left, Name, Description, Status, Choice, Category)
 // total 1150px, exceeding the tab content area on a default-sized window, so the
-// horizontal scrollbar engages and header/body/footer move in lockstep via the
+// horizontal scrollbar engages and header/body move in lockstep via the
 // HorizontalScrollLink. ROW_COUNT rows prove virtualization (only the visible rows
 // are realized). Data is synchronous, in-memory, and deterministic
 // (DemoDataSource, SPEC-HAL-188), so the showcase is reproducible across runs.
@@ -40,8 +40,9 @@ use halcyon::widgets::tabular_view::{Column, ColumnScrollDomain};
 // Number of rows (proves virtualization at scale).
 const ROW_COUNT: usize = 10_000;
 
-// Footer height (matches header for visual consistency).
-const FOOTER_HEIGHT: f32 = 24.0;
+// Footer remains mounted for structural resize completeness, but is hidden in
+// the showcase because it has no content of its own.
+const FOOTER_HEIGHT: f32 = 0.0;
 
 // Column widths. Total 80 + 200 + 400 + 150 + 120 + 200 = 1150px > tab content width
 // on a default window -> horizontal scroll engages.
@@ -246,7 +247,7 @@ impl ShowcaseScreen {
 
         list_view.set_footer_height(FOOTER_HEIGHT);
 
-        // Horizontal scroll link + freeze: header/body/footer move in lockstep.
+        // Horizontal scroll link + freeze: header/body move in lockstep.
         let hscroll_link = HorizontalScrollLink::new();
         let hscroll_freeze = Rc::new(Cell::new(false));
         list_view.set_horizontal_scroll_link(hscroll_link.clone(), hscroll_freeze.clone());
@@ -261,7 +262,7 @@ impl ShowcaseScreen {
         cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
 
         // ScrollArea is the first child of ListView: horizontal scrollbar on,
-        // scroll link + freeze wired so the header/footer track body h-scroll.
+        // scroll link + freeze wired so the header tracks body h-scroll.
         let scroll_area = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
