@@ -20,13 +20,17 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnScrollDomain;
 
 use super::body::TreeViewCore;
+
+const FOOTER_BACKGROUND_LAYER: u32 = 0;
+const FOOTER_SEPARATOR_LAYER: u32 = 1;
+const FOOTER_BORDER_LAYER: u32 = FOOTER_SEPARATOR_LAYER;
+const FOOTER_INTERACTION_SEPARATOR_LAYER: u32 = 2;
 
 /// Footer widget for TreeView.
 ///
@@ -46,6 +50,18 @@ impl TreeViewFooter {
             id: WidgetInternalId::new(),
             core,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_view_footer_layers_keep_chrome_above_background() {
+        assert!(FOOTER_BACKGROUND_LAYER < FOOTER_SEPARATOR_LAYER);
+        assert!(FOOTER_SEPARATOR_LAYER <= FOOTER_BORDER_LAYER);
+        assert!(FOOTER_BORDER_LAYER < FOOTER_INTERACTION_SEPARATOR_LAYER);
     }
 }
 
@@ -81,11 +97,12 @@ impl Widget for TreeViewFooter {
         let core = self.core.borrow();
         let theme = cx.theme;
 
-        // Footer background at LAYER_CONTENT (must not be occluded by TreeView z=0 background).
+        // Footer is a separate structural child; match ListView footer's local
+        // paint ladder so clipped separators never share the background layer.
         cx.scene.push_rect(
             rect,
             theme.colors.list.header_background,
-            LAYER_CONTENT,
+            FOOTER_BACKGROUND_LAYER,
             None,
         );
 
@@ -119,8 +136,12 @@ impl Widget for TreeViewFooter {
             };
             let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-            cx.scene
-                .push_rect(sep_rect, theme.colors.borders.default, LAYER_CONTENT, None);
+            cx.scene.push_rect(
+                sep_rect,
+                theme.colors.borders.default,
+                FOOTER_SEPARATOR_LAYER,
+                None,
+            );
         }
 
         // Footer top border.
@@ -128,7 +149,7 @@ impl Widget for TreeViewFooter {
         cx.scene.push_rect(
             border_rect,
             theme.colors.borders.default,
-            LAYER_CONTENT,
+            FOOTER_BORDER_LAYER,
             None,
         );
 
@@ -151,7 +172,12 @@ impl Widget for TreeViewFooter {
                 (2.0, theme.colors.borders.default)
             };
             let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
+            cx.scene.push_rect(
+                sep_rect,
+                sep_color,
+                FOOTER_INTERACTION_SEPARATOR_LAYER,
+                None,
+            );
         }
 
         cx.scene.end_clip();
