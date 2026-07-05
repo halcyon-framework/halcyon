@@ -493,6 +493,7 @@ impl ShowcaseScreen {
 
         // Pull the horizontal scroll link before moving tree_view.
         let hscroll_link = tree_view.horizontal_scroll_link();
+        let hscroll_freeze = tree_view.horizontal_scroll_freeze();
 
         // Body and footer share Rc state with TreeView — create both
         // before tree_view is moved into the widget tree.
@@ -509,6 +510,7 @@ impl ShowcaseScreen {
         let scroll_area = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
+            .with_horizontal_freeze(hscroll_freeze)
             .with_content_owned_vertical_translation();
         let scroll_area_id = cx
             .tree

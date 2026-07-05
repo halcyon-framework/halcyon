@@ -14,7 +14,7 @@
 // =============================================================================
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -253,6 +253,7 @@ impl TreeView {
     /// (SPEC-HAL-337 §2).
     fn with_handle(hts: SharedHts, ownership: HtsOwnership) -> Self {
         let link = HorizontalScrollLink::new();
+        let freeze = Rc::new(Cell::new(false));
         let mut cms = CellMechanicsSubstrate::new(Rc::clone(&hts));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         Self {
@@ -269,6 +270,7 @@ impl TreeView {
                 active_resize_separator: None,
                 hovered_node: None,
                 horizontal_scroll_link: Some(link),
+                horizontal_scroll_freeze: Some(freeze),
                 focused: false,
                 body_widget_id: None,
                 requested_scroll_y: None,
@@ -333,6 +335,18 @@ impl TreeView {
             .horizontal_scroll_link
             .clone()
             .unwrap_or_default()
+    }
+
+    /// Get the horizontal scroll freeze flag for wiring to ScrollArea.
+    ///
+    /// Caller should pass `flag.clone()` to `ScrollArea::with_horizontal_freeze()`.
+    /// TreeView sets the flag while a column resize is active.
+    pub fn horizontal_scroll_freeze(&self) -> Rc<Cell<bool>> {
+        self.core
+            .borrow()
+            .horizontal_scroll_freeze
+            .clone()
+            .unwrap_or_else(|| Rc::new(Cell::new(false)))
     }
 
     /// Set tree data (nodes with parent/child relationships).
@@ -665,6 +679,10 @@ impl TreeView {
         let mut core = self.core.borrow_mut();
         core.active_resize_separator = None;
         core.hovered_separator = None;
+        // INV-RESIZE-HSCROLL-2: Unfreeze horizontal scroll when resize ends.
+        if let Some(ref freeze) = core.horizontal_scroll_freeze {
+            freeze.set(false);
+        }
     }
 
     /// Cancel resize and rollback to original width (mirrors ListView::cancel_resize).
@@ -1009,6 +1027,39 @@ impl TreeView {
         drop(core);
         cx.invalidate_layout();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_view_horizontal_scroll_freeze_uses_shared_core_flag() {
+        let tree_view = TreeView::new();
+        let freeze = tree_view.horizontal_scroll_freeze();
+
+        assert!(!freeze.get());
+        freeze.set(true);
+        assert!(
+            tree_view
+                .core
+                .borrow()
+                .horizontal_scroll_freeze
+                .as_ref()
+                .is_some_and(|core_freeze| core_freeze.get())
+        );
+    }
+
+    #[test]
+    fn tree_view_finalize_resize_clears_horizontal_scroll_freeze() {
+        let mut tree_view = TreeView::new();
+        let freeze = tree_view.horizontal_scroll_freeze();
+
+        freeze.set(true);
+        tree_view.finalize_resize();
+
+        assert!(!freeze.get());
     }
 }
 
@@ -1359,7 +1410,13 @@ impl Widget for TreeView {
                     start_x: pe.global_pos.0,
                     initial_width,
                 };
-                self.core.borrow_mut().active_resize_separator = Some(hit.column_id);
+                {
+                    let mut core = self.core.borrow_mut();
+                    core.active_resize_separator = Some(hit.column_id);
+                    if let Some(ref freeze) = core.horizontal_scroll_freeze {
+                        freeze.set(true);
+                    }
+                }
                 cx.request_cursor(CursorIcon::ColResize);
                 true
             }

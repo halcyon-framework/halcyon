@@ -21,7 +21,7 @@
 // =============================================================================
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -144,6 +144,8 @@ pub(crate) struct TreeViewCore {
     pub(crate) hovered_node: Option<u64>,
     /// Horizontal scroll link for header alignment with body scroll.
     pub(crate) horizontal_scroll_link: Option<crate::core::scroll_container::HorizontalScrollLink>,
+    /// Horizontal scroll freeze flag for column resize.
+    pub(crate) horizontal_scroll_freeze: Option<Rc<Cell<bool>>>,
     /// Whether the parent TreeView currently has keyboard focus.
     /// Set by TreeView::on_focus / on_blur. Paint uses this to choose
     /// row_selected vs row_selected_inactive (mirrors ListView's core.focused).

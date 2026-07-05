@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.153.7-beta] — 2026-07-05
+
+### Fixed
+- **TreeView resize horizontal scroll freeze** (`src/widgets/tree_view/tree_view.rs`, `src/widgets/tree_view/body.rs`) — added TreeView’s shared horizontal-freeze flag and wired TreeView scroll areas through `ScrollArea::with_horizontal_freeze()` so horizontal wheel/trackpad deltas are frozen while a column resize is armed or dragging. Gates: `cargo test --lib tree_view_horizontal_scroll_freeze`; `cargo test --lib tree_view_finalize_resize_clears_horizontal_scroll_freeze`; `grip:verify changed refresh check` 0 errors.
+
 ## [0.153.6-beta] — 2026-07-05
 
 ### Changed

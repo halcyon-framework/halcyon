@@ -173,6 +173,7 @@ impl Screen for TreeViewDemoScreen {
 
         // Wire horizontal scroll link for header alignment with body scroll.
         let hscroll_link = tree_view.horizontal_scroll_link();
+        let hscroll_freeze = tree_view.horizontal_scroll_freeze();
 
         // Create body and footer widgets BEFORE moving tree_view (shares Rc state).
         let body_widget = tree_view.create_body_widget();
@@ -197,6 +198,7 @@ impl Screen for TreeViewDemoScreen {
         let scroll_area = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link)
+            .with_horizontal_freeze(hscroll_freeze)
             .with_content_owned_vertical_translation();
         let scroll_area_id = cx
             .tree

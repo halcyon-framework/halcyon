@@ -832,6 +832,7 @@ impl ShowcaseScreen {
         tree_view.set_tree_data(tree_nodes);
         tree_view.set_footer_height(22.0);
         let tree_scroll_link = tree_view.horizontal_scroll_link();
+        let tree_scroll_freeze = tree_view.horizontal_scroll_freeze();
         let tree_body_widget = tree_view.create_body_widget();
         let tree_footer_widget = tree_view.create_footer_widget();
         let tree_id = cx.tree.add_child(root, Box::new(tree_view), None, 4);
@@ -840,6 +841,7 @@ impl ShowcaseScreen {
         let tree_scroll_area = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(tree_scroll_link)
+            .with_horizontal_freeze(tree_scroll_freeze)
             .with_content_owned_vertical_translation();
         let tree_scroll_id = cx
             .tree
