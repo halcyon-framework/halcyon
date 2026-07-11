@@ -109,7 +109,8 @@ pub use combo_box::ComboBox;
 // Compact paint-only data readouts.
 pub use readout::{
     KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, ReadoutTextOverflow,
-    StatusGrid, StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridWideRow,
+    StatusGrid, StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridTonePresentation,
+    StatusGridWideRow,
 };
 
 // SPEC-HAL-187/188: ListView (TabularSubstrate consumer)

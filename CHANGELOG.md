@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.156.0-beta] — 2026-07-11
+
+### Added
+- **StatusGrid tone presentation** (`SPEC-HAL-332`, `SPEC-HAL-096`, `src/widgets/readout.rs`) — added grid-level `StatusGridTonePresentation::EdgeRail` for narrow item-owned semantic edge accents while preserving the existing inline-marker default, per-item tooltips, and authoritative text. Edge rails use theme semantic colors and do not consume value-text width. Gate: `status_grid_edge_rail_paints_item_owned_semantic_accents`; `grip:verify changed refresh check`.
+
 ## [0.155.0-beta] — 2026-07-11
 
 ### Added

@@ -742,7 +742,7 @@ impl StatusGridCell {
         self
     }
 
-    /// Adds an auxiliary semantic marker while retaining the textual value.
+    /// Adds an auxiliary semantic tone while retaining the textual value.
     pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
         self.tone = Some(tone);
         self
@@ -775,7 +775,7 @@ impl StatusGridWideRow {
         self
     }
 
-    /// Adds an auxiliary semantic marker while retaining the textual value.
+    /// Adds an auxiliary semantic tone while retaining the textual value.
     pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
         self.tone = Some(tone);
         self
@@ -808,14 +808,14 @@ impl StatusGridMetric {
         self
     }
 
-    /// Adds an auxiliary semantic marker while retaining the textual value.
+    /// Adds an auxiliary semantic tone while retaining the textual value.
     pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
         self.tone = Some(tone);
         self
     }
 }
 
-/// Theme-backed semantic marker tone for a [`StatusGrid`] item.
+/// Theme-backed semantic tone for a [`StatusGrid`] item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusGridTone {
     Info,
@@ -824,11 +824,26 @@ pub enum StatusGridTone {
     Error,
 }
 
+/// Visual treatment used to present a [`StatusGridTone`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StatusGridTonePresentation {
+    /// A compact square immediately before the value text.
+    #[default]
+    InlineMarker,
+    /// A narrow semantic rail along the owning item's left edge.
+    EdgeRail,
+}
+
 const STATUS_GRID_MARKER_SIZE: f32 = 5.0;
 const STATUS_GRID_MARKER_GAP: f32 = 5.0;
+const STATUS_GRID_RAIL_WIDTH: f32 = 3.0;
 
-fn status_grid_value_text_rect(rect: RectF, tone: Option<StatusGridTone>) -> RectF {
-    if tone.is_none() {
+fn status_grid_value_text_rect(
+    rect: RectF,
+    tone: Option<StatusGridTone>,
+    presentation: StatusGridTonePresentation,
+) -> RectF {
+    if tone.is_none() || presentation == StatusGridTonePresentation::EdgeRail {
         return rect;
     }
     let reserve = STATUS_GRID_MARKER_SIZE + STATUS_GRID_MARKER_GAP;
@@ -849,6 +864,22 @@ fn status_grid_marker_rect(rect: RectF) -> RectF {
     )
 }
 
+fn status_grid_tone_rect(
+    item_rect: RectF,
+    value_rect: RectF,
+    presentation: StatusGridTonePresentation,
+) -> RectF {
+    match presentation {
+        StatusGridTonePresentation::InlineMarker => status_grid_marker_rect(value_rect),
+        StatusGridTonePresentation::EdgeRail => RectF::new(
+            item_rect.x,
+            item_rect.y,
+            STATUS_GRID_RAIL_WIDTH.min(item_rect.width),
+            item_rect.height,
+        ),
+    }
+}
+
 fn status_grid_tone_color(cx: &PaintContext, tone: StatusGridTone) -> Color {
     match tone {
         StatusGridTone::Info => cx.theme.colors.semantic.info,
@@ -860,16 +891,18 @@ fn status_grid_tone_color(cx: &PaintContext, tone: StatusGridTone) -> Color {
 
 fn paint_status_grid_value(
     cx: &mut PaintContext,
+    item_rect: RectF,
     rect: RectF,
     value: &str,
     size: f32,
     overflow: ReadoutTextOverflow,
     tone: Option<StatusGridTone>,
+    presentation: StatusGridTonePresentation,
     selection: Option<&ReadOnlyTextSelection>,
 ) {
     if let Some(tone) = tone {
         cx.scene.push_rect(
-            status_grid_marker_rect(rect),
+            status_grid_tone_rect(item_rect, rect, presentation),
             status_grid_tone_color(cx, tone),
             5,
             None,
@@ -877,7 +910,7 @@ fn paint_status_grid_value(
     }
     readout_text_region(
         cx,
-        status_grid_value_text_rect(rect, tone),
+        status_grid_value_text_rect(rect, tone, presentation),
         value,
         size,
         cx.theme.colors.typography.primary,
@@ -903,6 +936,7 @@ pub struct StatusGrid {
     cells: Vec<StatusGridCell>,
     wide_rows: Vec<StatusGridWideRow>,
     metrics: Vec<StatusGridMetric>,
+    tone_presentation: StatusGridTonePresentation,
     overflow: ReadoutTextOverflow,
     selection_policy: TextSelectionPolicy,
     active_selection_key: Option<u64>,
@@ -919,6 +953,7 @@ impl StatusGrid {
             cells,
             wide_rows: Vec::new(),
             metrics: Vec::new(),
+            tone_presentation: StatusGridTonePresentation::default(),
             overflow: ReadoutTextOverflow::default(),
             selection_policy: TextSelectionPolicy::Disabled,
             active_selection_key: None,
@@ -942,6 +977,12 @@ impl StatusGrid {
     /// Sets compact metrics.
     pub fn with_metrics(mut self, metrics: Vec<StatusGridMetric>) -> Self {
         self.metrics = metrics;
+        self
+    }
+
+    /// Sets how semantic tones are presented across this grid.
+    pub fn with_tone_presentation(mut self, presentation: StatusGridTonePresentation) -> Self {
+        self.tone_presentation = presentation;
         self
     }
 
@@ -1015,6 +1056,7 @@ impl StatusGrid {
             &self.cells,
             &self.wide_rows,
             &self.metrics,
+            self.tone_presentation,
             self.overflow,
             self.active_selection_key,
             Some(&self.text_selection),
@@ -1037,6 +1079,7 @@ impl StatusGrid {
             cells,
             wide_rows,
             metrics,
+            StatusGridTonePresentation::default(),
             ReadoutTextOverflow::default(),
             None,
             None,
@@ -1050,6 +1093,7 @@ impl StatusGrid {
         cells: &[StatusGridCell],
         wide_rows: &[StatusGridWideRow],
         metrics: &[StatusGridMetric],
+        tone_presentation: StatusGridTonePresentation,
         overflow: ReadoutTextOverflow,
         active_key: Option<u64>,
         selection: Option<&ReadOnlyTextSelection>,
@@ -1100,11 +1144,13 @@ impl StatusGrid {
             };
             paint_status_grid_value(
                 cx,
+                cell,
                 RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
                 &cell_data.value,
                 value_size,
                 overflow,
                 cell_data.tone,
+                tone_presentation,
                 value_selection,
             );
         }
@@ -1142,6 +1188,7 @@ impl StatusGrid {
             };
             paint_status_grid_value(
                 cx,
+                row_rect,
                 RectF::new(
                     row_rect.x + 94.0,
                     row_rect.y + 2.0,
@@ -1152,6 +1199,7 @@ impl StatusGrid {
                 value_size,
                 overflow,
                 row.tone,
+                tone_presentation,
                 value_selection,
             );
             y = row_rect.bottom();
@@ -1191,6 +1239,7 @@ impl StatusGrid {
                 };
                 paint_status_grid_value(
                     cx,
+                    item_rect,
                     RectF::new(
                         x + metric_w * 0.58,
                         metric_rect.y + 3.0,
@@ -1201,6 +1250,7 @@ impl StatusGrid {
                     12.0,
                     overflow,
                     metric.tone,
+                    tone_presentation,
                     value_selection,
                 );
             }
@@ -1249,6 +1299,7 @@ impl StatusGrid {
             &self.cells,
             &self.wide_rows,
             &self.metrics,
+            self.tone_presentation,
             self.overflow,
             &mut matches,
         )
@@ -1339,6 +1390,7 @@ fn status_grid_region_matching(
     cells: &[StatusGridCell],
     wide_rows: &[StatusGridWideRow],
     metrics: &[StatusGridMetric],
+    tone_presentation: StatusGridTonePresentation,
     overflow: ReadoutTextOverflow,
     matches: &mut impl FnMut(u64, RectF) -> bool,
 ) -> Option<ReadoutTextRegion> {
@@ -1375,6 +1427,7 @@ fn status_grid_region_matching(
         let value_rect = status_grid_value_text_rect(
             RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
             cell_data.tone,
+            tone_presentation,
         );
         let value_key = status_grid_key(1, index);
         if matches(value_key, value_rect) {
@@ -1414,6 +1467,7 @@ fn status_grid_region_matching(
                 22.0,
             ),
             row.tone,
+            tone_presentation,
         );
         let value_key = status_grid_key(3, row_index);
         if matches(value_key, value_rect) {
@@ -1456,6 +1510,7 @@ fn status_grid_region_matching(
                     18.0,
                 ),
                 metric.tone,
+                tone_presentation,
             );
             let value_key = status_grid_key(5, index);
             if matches(value_key, value_rect) {

@@ -16,7 +16,8 @@ use crate::model::tooltip::TooltipPayload;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::{
     KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid,
-    StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridWideRow,
+    StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridTonePresentation,
+    StatusGridWideRow,
 };
 
 fn unbounded_constraints() -> Constraints {
@@ -175,6 +176,86 @@ fn status_grid_registers_item_tooltips_and_paints_semantic_markers() {
             SceneNode::Rect(rect)
                 if rect.rect.width == 5.0
                     && rect.rect.height == 5.0
+                    && rect.color == color.into()
+        )));
+    }
+}
+
+#[test]
+fn status_grid_edge_rail_paints_item_owned_semantic_accents() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let grid = StatusGrid::new(vec![
+        StatusGridCell::new("SESSION", "live").with_tone(StatusGridTone::Success),
+    ])
+    .with_columns(1)
+    .with_wide_rows(vec![
+        StatusGridWideRow::new("POLICY", "caution").with_tone(StatusGridTone::Warning),
+    ])
+    .with_metrics(vec![
+        StatusGridMetric::new("PROOF", "missing").with_tone(StatusGridTone::Error),
+    ])
+    .with_tone_presentation(StatusGridTonePresentation::EdgeRail);
+    let root = tree.create_root(Box::new(grid), None, 0);
+    let (mut widget, children, _) = tree.take_widget(root).unwrap();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let size = {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        layout_cx.set_current_node(root);
+        widget
+            .layout(
+                &mut layout_cx,
+                Constraints::new(0.0, 260.0, 0.0, f32::INFINITY),
+                &children,
+            )
+            .size
+    };
+
+    let mut scene = SceneBuilder::new();
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut overlay_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
+    {
+        let mut paint_cx = PaintContext::new(
+            &tree,
+            &mut scene,
+            &theme,
+            &mut text_engine,
+            &icon_registry,
+            0,
+            &timeline,
+            &interpolated_rects,
+            &mut overlay_regions,
+            &mut tooltip_triggers,
+            1.0,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        paint_cx.set_current_node(root);
+        enter_paint_authority();
+        widget.paint(
+            &mut paint_cx,
+            RectF::new(0.0, 0.0, size.width, size.height),
+            &children,
+        );
+        exit_paint_authority();
+    }
+
+    let graph = scene.build();
+    for (color, height) in [
+        (theme.colors.semantic.success, 34.0),
+        (theme.colors.semantic.warning, 26.0),
+        (theme.colors.semantic.error, 24.0),
+    ] {
+        assert!(graph.root.iter().any(|node| matches!(
+            node,
+            SceneNode::Rect(rect)
+                if rect.rect.width == 3.0
+                    && rect.rect.height == height
                     && rect.color == color.into()
         )));
     }
