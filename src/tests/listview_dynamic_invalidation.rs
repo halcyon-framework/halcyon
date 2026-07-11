@@ -87,6 +87,22 @@ impl DataSource for DynamicSource {
 }
 
 #[test]
+fn consumer_contract_listview_natural_height_uses_owned_band_and_row_geometry() {
+    let (source, handle) = DynamicSource::new();
+    let mut list_view = ListView::new(source);
+
+    assert_eq!(list_view.natural_height(), 24.0);
+
+    let rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
+    handle.replace_rows(rows);
+    list_view.refresh_visible_cells();
+    assert_eq!(list_view.natural_height(), 96.0);
+
+    list_view.set_footer_height(8.0);
+    assert_eq!(list_view.natural_height(), 104.0);
+}
+
+#[test]
 fn empty_listview_realizes_rows_after_flex_height_growth() {
     let _guard = LayoutAuthorityGuard::enter();
     let (source, handle) = DynamicSource::new();

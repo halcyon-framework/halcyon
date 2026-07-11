@@ -89,6 +89,7 @@ pub mod timeline_canvas;
 pub mod timeline_header;
 pub mod timeline_spatial;
 pub mod toast;
+pub mod tooltip_host;
 pub mod tooltip_surface;
 pub mod tree_view;
 pub mod trigger_chrome;
@@ -134,6 +135,8 @@ pub use breadcrumbs::{Breadcrumbs, CrumbId};
 
 // SPEC-HAL-226: TooltipSurface (Overlay-Only, Non-Action)
 pub use tooltip_surface::TooltipSurface;
+// SPEC-HAL-226A: Layout-transparent consumer tooltip binding.
+pub use tooltip_host::TooltipHost;
 
 // SPEC-HAL-238: DatePickerField (Trigger + Anchored Popup)
 pub use date_picker_field::DatePickerField;

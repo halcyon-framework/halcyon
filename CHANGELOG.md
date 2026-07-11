@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.157.0-beta] — 2026-07-11
+
+### Added
+- **TooltipHost consumer wrapper** (`SPEC-HAL-226A`, `src/widgets/tooltip_host.rs`) — added the specified public, layout-transparent, non-hit-testable single-child tooltip host over the existing framework tooltip manager and placement authority. The showcase now consumes this owner primitive instead of maintaining a private duplicate. Gate: `consumer_contract_tooltip_host_preserves_child_layout_and_registers_owned_trigger`; `grip:verify changed refresh check`.
+- **ListView natural-height query** (`SPEC-HAL-183`, `SPEC-HAL-186`, `src/widgets/list_view/list_view.rs`) — added `ListView::natural_height()` as a read-only aggregate of owner-authored header, row-oracle content, and footer height so consumers can size bounded short lists without reconstructing ListView geometry. Gate: `consumer_contract_listview_natural_height_uses_owned_band_and_row_geometry`; `grip:verify changed refresh check`.
+
 ## [0.156.0-beta] — 2026-07-11
 
 ### Added

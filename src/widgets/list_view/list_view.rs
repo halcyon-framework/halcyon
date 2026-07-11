@@ -557,6 +557,17 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow().row_count()
     }
 
+    /// Returns the unconstrained height required to show every row without
+    /// vertical scrolling, including the configured header and footer bands.
+    ///
+    /// This is an owner-authored geometry query only; ListView still fills the
+    /// height allocated by its parent during layout. After data-source
+    /// invalidation, call [`Self::refresh_visible_cells`] before reading the
+    /// updated height.
+    pub fn natural_height(&self) -> f32 {
+        self.header_height + self.core.borrow().content_height() + self.footer_height
+    }
+
     #[cfg(test)]
     pub(crate) fn test_core_weak(&self) -> std::rc::Weak<RefCell<ListViewCore<S>>> {
         Rc::downgrade(&self.core)
