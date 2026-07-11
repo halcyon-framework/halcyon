@@ -37,7 +37,7 @@ use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
-use crate::widgets::tabular_view::intents::{ActivationIntent, SelectionIntent, TabularIntent};
+use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowProjection;
 
 use super::core::{ListViewCore, RowId};
@@ -1203,8 +1203,15 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                     // from the persistent anchor on every call, so
                                     // the press-time commit plus re-apply here
                                     // cannot double-count.
-                                    let mut core = self.core.borrow_mut();
-                                    core.action_extend_to_row(current_row);
+                                    let intent =
+                                        TabularIntent::Selection(SelectionIntent::ExtendToRow {
+                                            row_id: current_row,
+                                        });
+                                    let callbacks = self
+                                        .core
+                                        .borrow_mut()
+                                        .dispatch_intents_and_focus(&[intent], Some(current_row));
+                                    callbacks.invoke();
                                     self.drag_last = hit_row;
                                 }
                             }
@@ -1280,27 +1287,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             if is_range {
                                 // Range operation: capture pointer for potential drag.
                                 cx.capture_pointer(PointerButton::Primary);
+                            }
+
+                            let callbacks = self
+                                .core
+                                .borrow_mut()
+                                .dispatch_intents_and_focus(&intents, Some(row_id));
+                            callbacks.invoke();
+
+                            if is_range {
                                 // Commit the range immediately on press, then arm
                                 // the drag so a subsequent move keeps extending
                                 // from the same anchor.
-                                {
-                                    let mut core = self.core.borrow_mut();
-                                    for intent in &intents {
-                                        core.dispatch_intent(intent);
-                                    }
-                                    core.set_focus_by_row_id(row_id);
-                                }
                                 self.drag_active = true;
                                 self.drag_anchor = Some(row_id);
                                 self.drag_last = Some(row_id);
                                 self.drag_is_range = true;
-                            } else {
-                                // Non-range: dispatch intents immediately.
-                                let mut core = self.core.borrow_mut();
-                                for intent in &intents {
-                                    core.dispatch_intent(intent);
-                                }
-                                core.set_focus_by_row_id(row_id);
                             }
                         } else {
                             // Clicked empty space - finalize any drag session.
@@ -1385,27 +1387,18 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         return false;
                     }
 
-                    // Dispatch intents.
-                    let callback = {
-                        let mut core = self.core.borrow_mut();
-                        for intent in &intents {
-                            core.dispatch_intent(intent);
-                        }
-                        core.activation_callback.clone()
-                    };
+                    let callbacks = self
+                        .core
+                        .borrow_mut()
+                        .dispatch_intents_and_focus(&intents, None);
+                    callbacks.invoke();
 
-                    // Activation callback (if any).
                     let mut needs_invalidation = false;
-                    if let Some(cb) = callback {
-                        for intent in &intents {
-                            if let TabularIntent::Activation(ActivationIntent::Activate {
-                                row_id,
-                            }) = intent
-                            {
-                                cb(*row_id);
-                                needs_invalidation = true;
-                            }
-                        }
+                    if intents
+                        .iter()
+                        .any(|intent| matches!(intent, TabularIntent::Activation(_)))
+                    {
+                        needs_invalidation = true;
                     }
 
                     // Expansion intents require subtree invalidation.

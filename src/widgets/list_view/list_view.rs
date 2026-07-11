@@ -36,10 +36,10 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
-use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
-use crate::widgets::tabular_view::intents::{
-    ActivationIntent, ReorderIntent, ResizeIntent, TabularIntent,
+use crate::widgets::tabular_view::intent_policy::{
+    IntentContext, IntentInput, TabularIntentPolicy,
 };
+use crate::widgets::tabular_view::intents::{ReorderIntent, ResizeIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 #[cfg(test)]
 use crate::widgets::tabular_view::row::RowProjection;
@@ -78,7 +78,6 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 struct ResizeSeparatorHit {
     column_id: ColumnId,
 }
-
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ListViewColumnProbeEntry {
@@ -340,6 +339,37 @@ impl<S: DataSource> ListView<S> {
         core.custom_cell_painter = true;
     }
 
+    /// Configure ListView's single declarative intent policy.
+    ///
+    /// The policy's selection mode and interaction model are synchronized into
+    /// the existing ordered-selection authority. No shadow policy is created.
+    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) {
+        self.core.borrow_mut().set_intent_policy(policy);
+    }
+
+    /// Read the configured declarative intent policy.
+    pub fn intent_policy(&self) -> TabularIntentPolicy {
+        self.core.borrow().intent_policy
+    }
+
+    /// Read the current identity-authoritative row-axis focus.
+    pub fn focused_row(&self) -> Option<RowId> {
+        self.core.borrow().focused_row()
+    }
+
+    /// Install a row-axis focus callback.
+    ///
+    /// The callback receives the committed `RowId` focus after pointer or
+    /// keyboard navigation changes it. It runs after all internal `RefCell`
+    /// borrows are released. This callback observes focus only; it does not
+    /// imply selection or activation.
+    pub fn set_focused_row_callback<F>(&mut self, callback: F)
+    where
+        F: Fn(Option<RowId>) + 'static,
+    {
+        self.core.borrow_mut().focused_row_callback = Some(Rc::new(callback));
+    }
+
     /// Install an activation callback.
     ///
     /// Invoked when an `ActivationIntent::Activate` is produced by the
@@ -521,6 +551,11 @@ impl<S: DataSource> ListView<S> {
     /// Get total row count.
     pub fn row_count(&self) -> usize {
         self.core.borrow().row_count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_core_weak(&self) -> std::rc::Weak<RefCell<ListViewCore<S>>> {
+        Rc::downgrade(&self.core)
     }
 
     #[cfg(test)]
@@ -757,12 +792,11 @@ impl<S: DataSource> ListView<S> {
                 };
                 let intents = policy.interpret(&input, &context);
 
-                // Dispatch intents and set focus.
-                let mut core = self.core.borrow_mut();
-                for intent in &intents {
-                    core.dispatch_intent(intent);
-                }
-                core.set_focus(target_index);
+                let callbacks = self
+                    .core
+                    .borrow_mut()
+                    .dispatch_intents_and_focus(&intents, Some(target_row_id));
+                callbacks.invoke();
             } else {
                 // No valid target (empty list). set_focus is a no-op but preserves behavior.
                 self.core.borrow_mut().set_focus(target_index);
@@ -816,27 +850,20 @@ impl<S: DataSource> ListView<S> {
             return false;
         }
 
-        // Dispatch phase: substrate handles Expansion and Selection intents.
-        // Clone the activation callback before dropping the borrow.
-        let callback = {
-            let mut core = self.core.borrow_mut();
-            for intent in &intents {
-                core.dispatch_intent(intent);
-            }
-            core.activation_callback.clone()
-        };
+        let callbacks = self
+            .core
+            .borrow_mut()
+            .dispatch_intents_and_focus(&intents, None);
+        callbacks.invoke();
 
         // Post-dispatch: check for Activation and Expansion intents.
         let mut needs_invalidation = false;
 
-        // Activation callback (if any Activation intents).
-        if let Some(cb) = callback {
-            for intent in &intents {
-                if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) = intent {
-                    cb(*row_id);
-                    needs_invalidation = true;
-                }
-            }
+        if intents
+            .iter()
+            .any(|intent| matches!(intent, TabularIntent::Activation(_)))
+        {
+            needs_invalidation = true;
         }
 
         // Expansion intents require subtree invalidation for body re-layout.

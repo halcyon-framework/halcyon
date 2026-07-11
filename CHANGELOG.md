@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.154.0-beta] — 2026-07-11
+
+### Added
+- **ListView focused-row consumer observation** (`SPEC-HAL-347`, `src/widgets/list_view/`) — added identity-authoritative `RowId` focus notification after internal borrow release, public `TabularIntentPolicy` configuration/readback, and a read-only focused-row query so pointer and keyboard navigation can drive consumer projections without event reconstruction.
+
+### Fixed
+- **ListView click activation delivery** (`src/widgets/list_view/body.rs`) — pointer clicks now deliver `ActivationMode::OnClick` intents through the existing activation callback while preserving independent focus notification and Enter/double-click activation behavior. Gates: focused ListView interaction callback tests 3/3; focused intent-policy click/keyboard/Enter/double-click oracles 4/4; `grip:verify changed refresh check` 0 errors.
+
 ## [0.153.8-beta] — 2026-07-05
 
 ### Fixed

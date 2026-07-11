@@ -4,6 +4,8 @@
 
 **LOCKED** — Binding.
 
+**Amended by:** SPEC-HAL-347, which narrowly admits ListView's existing-policy configuration/readback, read-only focused-row query, and single focused-row callback. All other locks in this SPEC remain binding.
+
 ## Purpose
 
 SPEC-HAL-192 locks ListView's internal architecture (closed composite, direct substrate).

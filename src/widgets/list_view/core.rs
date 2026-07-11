@@ -24,8 +24,8 @@ use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, Colu
 use crate::widgets::tabular_view::data_adapter::{CellValue, DataAdapter, DataSource, ValueState};
 use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use crate::widgets::tabular_view::intents::{
-    ExpansionIntent, FocusIntent, ReorderIntent, ResizeIntent, SelectionIntent, TabularIntent,
-    VisibilityIntent, WidthIntent,
+    ActivationIntent, ExpansionIntent, FocusIntent, ReorderIntent, ResizeIntent, SelectionIntent,
+    TabularIntent, VisibilityIntent, WidthIntent,
 };
 pub use crate::widgets::tabular_view::row::RowId;
 use crate::widgets::tabular_view::row::RowProjection;
@@ -179,6 +179,9 @@ pub struct ListViewCore<S: DataSource> {
     /// Activation callback.
     pub activation_callback: Option<Rc<dyn Fn(RowId)>>,
 
+    /// Row-axis focus callback.
+    pub focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
+
     /// Cached scale factor for physical pixel snapping.
     pub scale_factor: f32,
 
@@ -235,6 +238,7 @@ impl<S: DataSource> ListViewCore<S> {
             realized_cell_values: HashMap::new(),
             combo_box_options: HashMap::new(),
             activation_callback: None,
+            focused_row_callback: None,
             scale_factor: 1.0,
             pointer_in_expansion_region: false,
             row_widget_factory: None,
@@ -297,6 +301,12 @@ impl<S: DataSource> ListViewCore<S> {
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
         self.selection.selection_mode = mode;
+    }
+
+    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) {
+        self.set_selection_mode(policy.selection_mode);
+        self.selection.interaction_model = policy.interaction_model;
+        self.intent_policy = policy;
     }
 
     pub fn index_to_row_id(&self, index: usize) -> Option<RowId> {
@@ -773,6 +783,38 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    pub(crate) fn dispatch_intents_and_focus(
+        &mut self,
+        intents: &[TabularIntent],
+        focus_row: Option<RowId>,
+    ) -> ListViewDispatchCallbacks {
+        let previous_focused_row = self.focused_row();
+
+        for intent in intents {
+            self.dispatch_intent(intent);
+        }
+        if let Some(row_id) = focus_row {
+            self.set_focus_by_row_id(row_id);
+        }
+
+        let focused_row = self.focused_row();
+        let focused_row_change = (previous_focused_row != focused_row).then_some(focused_row);
+        let activation_rows = intents
+            .iter()
+            .filter_map(|intent| match intent {
+                TabularIntent::Activation(ActivationIntent::Activate { row_id }) => Some(*row_id),
+                _ => None,
+            })
+            .collect();
+
+        ListViewDispatchCallbacks {
+            focused_row_callback: focused_row_change.and(self.focused_row_callback.clone()),
+            focused_row_change,
+            activation_callback: self.activation_callback.clone(),
+            activation_rows,
+        }
+    }
+
     pub fn sync_data_source(&mut self) {
         let result = self.adapter.process_invalidation();
         if !result.has_changes() {
@@ -916,6 +958,29 @@ impl<S: DataSource> ListViewCore<S> {
                 true,
             )),
             ValueState::Missing => None,
+        }
+    }
+}
+
+pub(crate) struct ListViewDispatchCallbacks {
+    focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
+    focused_row_change: Option<Option<RowId>>,
+    activation_callback: Option<Rc<dyn Fn(RowId)>>,
+    activation_rows: Vec<RowId>,
+}
+
+impl ListViewDispatchCallbacks {
+    pub(crate) fn invoke(self) {
+        if let (Some(callback), Some(focused_row)) =
+            (self.focused_row_callback, self.focused_row_change)
+        {
+            callback(focused_row);
+        }
+
+        if let Some(callback) = self.activation_callback {
+            for row_id in self.activation_rows {
+                callback(row_id);
+            }
         }
     }
 }

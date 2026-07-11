@@ -65,6 +65,7 @@ mod interaction_domain_isolation;
 mod interaction_fuzz;
 mod linked_scroll_engine;
 mod listview_closed_composite_lock;
+mod listview_interaction_callbacks;
 mod mesh_cache;
 mod mesh_cache_integration;
 mod navigation_projection_boundary_guard;

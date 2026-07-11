@@ -546,6 +546,26 @@ invalidation. Hosts clear only on `BaseOrderReplaced`
 visibility-based eviction, and index-keyed pooling are
 forbidden.
 
+### Intent policy and focused-row observation
+
+ListView exposes its existing `TabularIntentPolicy` as the
+consumer configuration surface. The single-selection preset
+selects and focuses on primary click and uses click activation.
+The public surface is:
+
+```rust
+pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy)
+pub fn intent_policy(&self) -> TabularIntentPolicy
+pub fn focused_row(&self) -> Option<RowId>
+pub fn set_focused_row_callback<F: Fn(Option<RowId>) + 'static>(&mut self, callback: F)
+```
+
+The focused-row callback receives identity-authoritative
+`Option<RowId>` after ListView commits a pointer or keyboard
+focus change and releases its internal borrows. It is distinct
+from `set_activation_callback`: focus follows row navigation;
+activation remains an explicit open/run/invoke semantic.
+
 ### Canonical wiring (order-sensitive)
 
 Body and footer widgets share `Rc` state with `ListView` and
@@ -636,3 +656,4 @@ geometry sharing. Available for direct use;
 - SPEC-HAL-310 — CellPainter delegate
 - SPEC-HAL-312 / 312A — EventLog (custom painter consumer)
 - SPEC-HAL-313 — Expandable rows / widget factory
+- SPEC-HAL-347 — ListView focused-row observation / intent-policy consumer API
