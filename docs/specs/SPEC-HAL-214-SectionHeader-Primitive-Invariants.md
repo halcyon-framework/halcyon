@@ -5,6 +5,8 @@
 **Scope:** SectionHeader widget only
 **Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-213
 
+**Amended by:** SPEC-HAL-349, which adds theme-owned primary and subtle emphasis presentations without changing SectionHeader ownership or interaction semantics.
+
 ---
 
 ## 0. Purpose

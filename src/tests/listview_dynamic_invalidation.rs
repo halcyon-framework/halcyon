@@ -103,6 +103,70 @@ fn consumer_contract_listview_natural_height_uses_owned_band_and_row_geometry() 
 }
 
 #[test]
+fn consumer_contract_hidden_listview_header_updates_owned_natural_height() {
+    let (source, handle) = DynamicSource::new();
+    let mut list_view = ListView::new(source);
+
+    assert!(list_view.header_visible());
+    assert_eq!(list_view.natural_height(), 24.0);
+
+    list_view.set_header_visible(false);
+    assert!(!list_view.header_visible());
+    assert_eq!(list_view.natural_height(), 0.0);
+
+    let rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
+    handle.replace_rows(rows);
+    list_view.refresh_visible_cells();
+    assert_eq!(list_view.natural_height(), 72.0);
+
+    list_view.set_header_visible(true);
+    assert!(list_view.header_visible());
+    assert_eq!(list_view.natural_height(), 96.0);
+}
+
+#[test]
+fn hidden_listview_header_moves_owned_body_to_top_edge() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let (source, _) = DynamicSource::new();
+    let mut list_view = ListView::new(source);
+    list_view.set_header_visible(false);
+    list_view.add_column("Value", 240.0);
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(240.0));
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired()), None, 0);
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(320.0, 240.0)),
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let scroll_rect = tree.get_rect(scroll).unwrap();
+    assert_eq!(scroll_rect.y, 0.0);
+    assert_eq!(scroll_rect.height, 240.0);
+}
+
+#[test]
 fn empty_listview_realizes_rows_after_flex_height_growth() {
     let _guard = LayoutAuthorityGuard::enter();
     let (source, handle) = DynamicSource::new();

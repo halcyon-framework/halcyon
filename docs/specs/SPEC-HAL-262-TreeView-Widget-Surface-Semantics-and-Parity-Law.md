@@ -10,6 +10,8 @@
 
 **Amended by:** SPEC-HAL-347 for ListView only. ListView exposes pre-interaction `TabularIntentPolicy` configuration; this is construction-time configuration, not runtime selection-mode switching. TreeView's surface remains unchanged.
 
+**Also amended by:** SPEC-HAL-348. TreeView and ListView expose identical optional-header presentation configuration while retaining their owning composite structure.
+
 ---
 
 ## 1. Purpose
@@ -84,6 +86,7 @@ TreeView MUST support:
 - OrderedSelectionState (SPEC-178)
 - Scroll domain separation identical to ListView
 - Header behavior identical to ListView
+- Optional header-band presence identical to ListView
 - Optional footer renderer hook (no fixed semantics)
 
 ### INV-TV-PARITY-2
@@ -325,6 +328,7 @@ TreeView currently exposes:
 | `set_column_title(column_id, title)` | Header text per column. |
 | `set_row_height(height)` | Fixed row height. |
 | `set_footer_height(h)` | Footer height (0 = none). |
+| `set_header_visible(visible)` / `header_visible()` | Configure/read header-band presence per SPEC-HAL-348. |
 | `expand(row_index)` / `collapse(row_index)` / `toggle(row_index)` | Expansion control (index-based public API; see FORBIDDEN-2 note). |
 | `selection_state()` / `selection_state_mut()` | Public accessors returning `Ref`/`RefMut` of `OrderedSelectionState<u64>`. |
 | `clear_selection()` / `select_all()` | Convenience selection methods routing through reducer. |

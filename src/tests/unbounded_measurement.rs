@@ -4,7 +4,7 @@ use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::auxiliary_text::AuxiliaryText;
 use crate::widgets::divider::Divider;
-use crate::widgets::section_header::SectionHeader;
+use crate::widgets::section_header::{SectionHeader, SectionHeaderEmphasis};
 use crate::widgets::text_block::TextBlock;
 
 fn unbounded_constraints() -> Constraints {
@@ -39,6 +39,22 @@ fn text_widgets_report_finite_size_under_unbounded_measurement() {
     assert_finite_layout(&mut text_block);
     assert_finite_layout(&mut auxiliary);
     assert_finite_layout(&mut section);
+}
+
+#[test]
+fn section_header_subtle_emphasis_preserves_case_and_reduces_visual_weight() {
+    let primary = SectionHeader::new("Client [client-local]");
+    let subtle =
+        SectionHeader::new("Client [client-local]").with_emphasis(SectionHeaderEmphasis::Subtle);
+
+    assert_eq!(primary.emphasis(), SectionHeaderEmphasis::Primary);
+    assert_eq!(primary.test_primary_text(), "CLIENT [CLIENT-LOCAL]");
+    assert_eq!(subtle.emphasis(), SectionHeaderEmphasis::Subtle);
+    assert_eq!(subtle.test_primary_text(), "Client [client-local]");
+    assert!(
+        subtle.test_resolved_primary_font_size(14.0)
+            < primary.test_resolved_primary_font_size(14.0)
+    );
 }
 
 #[test]

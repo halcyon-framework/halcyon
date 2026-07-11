@@ -44,6 +44,8 @@ use crate::widgets::tabular_view::row::RowId;
 use super::body::{TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore};
 use super::footer::TreeViewFooter;
 
+const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
+
 /// Ensure the focused node is visible after an expand/collapse/toggle.
 ///
 /// If focus_key is absent or already in visible_rows, no-op.
@@ -281,7 +283,7 @@ impl TreeView {
             })),
             hts,
             ownership,
-            header_height: 24.0,
+            header_height: DEFAULT_HEADER_HEIGHT,
             footer_height: 0.0,
             footer_taken: false,
             resize_state: ResizeState::Idle,
@@ -307,6 +309,20 @@ impl TreeView {
     /// Set footer height (0 = no footer).
     pub fn set_footer_height(&mut self, h: f32) {
         self.footer_height = h;
+    }
+
+    /// Show or omit the owner-rendered header band.
+    ///
+    /// Configure this before mounting the TreeView. A hidden header resolves to
+    /// zero height; the body remains inside the owning composite and begins at
+    /// the TreeView's top edge.
+    pub fn set_header_visible(&mut self, visible: bool) {
+        self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
+    }
+
+    /// Read whether the owner-rendered header band is present.
+    pub fn header_visible(&self) -> bool {
+        self.header_height > 0.0
     }
 
     /// Create the footer widget (TreeViewFooter).
@@ -1161,6 +1177,10 @@ impl Widget for TreeView {
         let theme = cx.theme;
         let header_h = self.header_height;
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
+
+        if !self.header_visible() {
+            return;
+        }
 
         // --- Header ---
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);

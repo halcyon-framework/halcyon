@@ -73,6 +73,7 @@ use crate::widgets::tabular_view::view_config;
 /// so they don't scroll.
 /// Separator hit zone half-width (±3px from separator center).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ResizeSeparatorHit {
@@ -232,7 +233,7 @@ impl<S: DataSource> ListView<S> {
         Self {
             id: WidgetInternalId::new(),
             core,
-            header_height: 24.0,
+            header_height: DEFAULT_HEADER_HEIGHT,
             footer_height: 0.0,
             body_rect: RectF::zero(),
             body_taken: false,
@@ -475,6 +476,23 @@ impl<S: DataSource> ListView<S> {
     /// Set > 0 to show footer region with column separators.
     pub fn set_footer_height(&mut self, height: f32) {
         self.footer_height = height;
+    }
+
+    /// Show or omit the owner-rendered header band.
+    ///
+    /// Configure this before mounting the ListView. A hidden header resolves to
+    /// zero height; the body remains inside the owning composite and begins at
+    /// the ListView's top edge.
+    pub fn set_header_visible(&mut self, visible: bool) {
+        self.header_height = if visible { DEFAULT_HEADER_HEIGHT } else { 0.0 };
+        if !visible {
+            self.core.borrow_mut().config_overlay_open = false;
+        }
+    }
+
+    /// Read whether the owner-rendered header band is present.
+    pub fn header_visible(&self) -> bool {
+        self.header_height > 0.0
     }
 
     /// Set view_id for persistence (builder-style).
@@ -1888,6 +1906,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Cache scale factor for body layout's geometry resolution.
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
+        if !self.header_visible() {
+            let _ = children;
+            return;
+        }
+
         let core = self.core.borrow();
 
         let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
@@ -2190,6 +2213,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         rect: RectF,
         _tree_widget_id: crate::utils::id::TreeWidgetId,
     ) {
+        if !self.header_visible() {
+            return;
+        }
+
         // Column config overlay (if open).
         if self.core.borrow().config_overlay_open && !self.config_snapshot.is_empty() {
             // Anchor below config button at right edge of header.

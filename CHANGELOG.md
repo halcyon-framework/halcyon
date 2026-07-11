@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.158.0-beta] — 2026-07-12
+
+### Added
+- **Optional tabular header bands** (`SPEC-HAL-348`, `src/widgets/list_view/list_view.rs`, `src/widgets/tree_view/tree_view.rs`) — added matching `set_header_visible()` / `header_visible()` consumer APIs to ListView and TreeView. Hidden headers resolve to zero height inside the existing closed composite, move the owned body viewport to the top edge, preserve footer and tabular mechanics, and update ListView natural height without consumer geometry reconstruction. Gates: `hidden_` package tests 11/11; `grip:verify changed refresh check`.
+- **SectionHeader subtle emphasis** (`SPEC-HAL-349`, `src/widgets/section_header.rs`) — added `SectionHeaderEmphasis::Subtle` and builder/readback APIs for compact, case-preserving, secondary-color subsection labels without a background well, container semantics, or consumer-painted replacement. Gate: `section_header_subtle_emphasis_preserves_case_and_reduces_visual_weight`; `grip:verify changed refresh check`.
+
 ## [0.157.0-beta] — 2026-07-11
 
 ### Added

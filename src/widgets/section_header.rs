@@ -14,15 +14,27 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::auxiliary_text::AuxiliaryText;
 use crate::widgets::text_block::TextBlock;
 
+/// Theme-owned visual emphasis for a descriptive section label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionHeaderEmphasis {
+    /// Primary section marker: uppercase and primary typography color.
+    #[default]
+    Primary,
+    /// Dense subsection marker: caller-authored case and secondary color.
+    Subtle,
+}
+
 /// Visual section label. Owns primary text and optional secondary text directly.
 /// No children, no hierarchy, no dividers.
 /// Theme-driven typography and colors.
 pub struct SectionHeader {
     id: WidgetInternalId,
+    primary_text: String,
     primary_block: TextBlock,
     secondary_block: Option<AuxiliaryText>,
     primary_size: Size,
     secondary_y: f32,
+    emphasis: SectionHeaderEmphasis,
 }
 
 impl SectionHeader {
@@ -32,10 +44,29 @@ impl SectionHeader {
             id: WidgetInternalId::new(),
             primary_block: TextBlock::new(primary.to_ascii_uppercase())
                 .with_selection_policy(TextSelectionPolicy::Enabled),
+            primary_text: primary,
             secondary_block: None,
             primary_size: Size::zero(),
             secondary_y: 0.0,
+            emphasis: SectionHeaderEmphasis::Primary,
         }
+    }
+
+    /// Select the visual emphasis for this descriptive header.
+    pub fn with_emphasis(mut self, emphasis: SectionHeaderEmphasis) -> Self {
+        self.emphasis = emphasis;
+        let displayed = match emphasis {
+            SectionHeaderEmphasis::Primary => self.primary_text.to_ascii_uppercase(),
+            SectionHeaderEmphasis::Subtle => self.primary_text.clone(),
+        };
+        self.primary_block =
+            TextBlock::new(displayed).with_selection_policy(TextSelectionPolicy::Enabled);
+        self
+    }
+
+    /// Read the configured visual emphasis.
+    pub fn emphasis(&self) -> SectionHeaderEmphasis {
+        self.emphasis
     }
 
     pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
@@ -44,8 +75,22 @@ impl SectionHeader {
     }
 
     /// INV-E3: Primary text font size — compact hierarchy marker.
-    fn primary_font_size(base: f32) -> f32 {
-        (base - 1.0).max(10.0).round()
+    fn primary_font_size(&self, base: f32) -> f32 {
+        let reduction = match self.emphasis {
+            SectionHeaderEmphasis::Primary => 1.0,
+            SectionHeaderEmphasis::Subtle => 2.0,
+        };
+        (base - reduction).max(10.0).round()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_primary_text(&self) -> &str {
+        self.primary_block.text()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_resolved_primary_font_size(&self, base: f32) -> f32 {
+        self.primary_font_size(base)
     }
 
     /// Gap between primary and secondary text — theme-proportional.
@@ -81,10 +126,13 @@ impl Widget for SectionHeader {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        self.primary_block
-            .set_font_size(Self::primary_font_size(cx.theme.typography.font_size));
-        self.primary_block
-            .set_color(Some(cx.theme.colors.typography.primary));
+        let primary_font_size = self.primary_font_size(cx.theme.typography.font_size);
+        self.primary_block.set_font_size(primary_font_size);
+        let primary_color = match self.emphasis {
+            SectionHeaderEmphasis::Primary => cx.theme.colors.typography.primary,
+            SectionHeaderEmphasis::Subtle => cx.theme.colors.typography.secondary,
+        };
+        self.primary_block.set_color(Some(primary_color));
         self.primary_block
             .set_selection_policy(TextSelectionPolicy::Enabled);
 

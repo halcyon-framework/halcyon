@@ -8,6 +8,8 @@
 **Related:** SPEC-HAL-164–178 (TabularSubstrate series — all semantic authorities)
 **Non-Goals:** Mechanics, APIs, rendering contracts, TreeView, Grid, editing lifecycle
 
+**Amended by:** SPEC-HAL-348, which admits an absent presentation header for redundant single-column and dense surfaces while preserving the closed composite and all owner-authored body geometry.
+
 ---
 
 ## 1. Purpose
@@ -94,7 +96,7 @@ There is no cell-centric ListView variant.
 
 ### 3.3 Header and Footer Semantics
 
-* Header is mandatory.
+* Header is present by default and may be configured absent under SPEC-HAL-348.
 * Footer is optional.
 * Header is part of ListView's canonical structure.
 * Header does not scroll vertically with the body.
@@ -194,7 +196,7 @@ Those are explicitly deferred.
 A minimal lawful demo for this SPEC MUST demonstrate:
 
 * A ListView with:
-    * mandatory header
+    * default visible header
     * multiple columns
     * fixed row height
     * stable row identity

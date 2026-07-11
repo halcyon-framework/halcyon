@@ -8,7 +8,16 @@
 
 #![cfg(test)]
 
+use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+use crate::core::layout::{Constraints, FlexParams};
+use crate::core::math::Size;
+use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::theme::Theme;
+use crate::core::widget_tree::WidgetTree;
 use crate::engines::hierarchical::NodeMeta;
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+use crate::widgets::flex::Flex;
+use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{Column, ColumnModel};
 use crate::widgets::tree_view::TreeView;
 
@@ -156,6 +165,48 @@ fn test_treeview_set_tree_data_bumps_revision() {
     let r0 = tv.revision();
     tv.set_tree_data(build_simple_tree());
     assert!(tv.revision() > r0);
+}
+
+#[test]
+fn hidden_treeview_header_moves_owned_body_to_top_edge() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let mut tree_view = make_tree_view(build_simple_tree());
+    assert!(tree_view.header_visible());
+    tree_view.set_header_visible(false);
+    assert!(!tree_view.header_visible());
+    let body = tree_view.create_body_widget();
+    let footer = tree_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let tree_node = tree.add_child(root, Box::new(tree_view), None, 0);
+    tree.set_flex(tree_node, FlexParams::fixed(240.0));
+    let scroll = tree.add_child(tree_node, Box::new(ScrollArea::new_unwired()), None, 0);
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(tree_node, Box::new(footer), None, 0);
+
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(320.0, 240.0)),
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let scroll_rect = tree.get_rect(scroll).unwrap();
+    assert_eq!(scroll_rect.y, 0.0);
+    assert_eq!(scroll_rect.height, 240.0);
 }
 
 // =============================================================================

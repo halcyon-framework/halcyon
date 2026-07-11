@@ -6,6 +6,8 @@
 
 **Amended by:** SPEC-HAL-347, which narrowly admits ListView's existing-policy configuration/readback, read-only focused-row query, and single focused-row callback. All other locks in this SPEC remain binding.
 
+**Also amended by:** SPEC-HAL-348, which narrowly admits header-visibility configuration/readback without opening header rendering or composite structure.
+
 ## Purpose
 
 SPEC-HAL-192 locks ListView's internal architecture (closed composite, direct substrate).
@@ -56,6 +58,8 @@ The following are the ONLY public entry points:
 | `add_column_with_config(...)` | Add column with full geometry config |
 | `set_item_height(height)` | Uniform row height |
 | `set_scroll_y(scroll_y)` | External scroll sync |
+| `set_header_visible(visible)` | Show or omit the owner-rendered header band |
+| `header_visible()` | Read the configured header-band presence |
 
 **INV-193-CTOR-LOCK**: No other configuration entry points are permitted.
 
