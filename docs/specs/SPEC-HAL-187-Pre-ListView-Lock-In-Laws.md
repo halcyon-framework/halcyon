@@ -7,6 +7,8 @@
 **Depends on:** SPEC-HAL-164, SPEC-HAL-179, SPEC-HAL-180, SPEC-PM-001
 **Non-Goals:** Implementation details, rendering, animation, UX polish
 
+**Amended by:** SPEC-HAL-347 for current ListView selection/focus delegation. ListView hosts one shared-engine `OrderedSelectionState<RowId>` in `ListViewCore` and delegates semantics to `reduce_ordered_selection`; data-authoritative `RowId` order supplies the reducer oracle. This is the SPEC-HAL-262 architecture, not duplicated widget semantics.
+
 ---
 
 ## 1. Purpose

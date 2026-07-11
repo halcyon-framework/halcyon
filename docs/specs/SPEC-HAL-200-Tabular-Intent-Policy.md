@@ -7,6 +7,8 @@
 **Depends On:** SPEC-HAL-169, SPEC-HAL-171, SPEC-HAL-174, SPEC-HAL-175, SPEC-HAL-178, SPEC-HAL-179
 **Supersedes:** `ListInteractionPolicy` (widget-scoped, deleted upon adoption)
 
+**Amended by:** SPEC-HAL-347. Current ListView stores one policy and one reducer-owned `OrderedSelectionState` in `ListViewCore`; policy configuration is allowed only before the first routed row interaction; `multi()` preserves established Shift-range drag through `DragPolicy::RangeOnDrag`.
+
 > **Note:** "List" refers to the sole list implementation (TabularSubstrate-backed). Prior v1/v2 distinctions are obsolete.
 
 ---
@@ -15,7 +17,7 @@
 
 This SPEC defines a **substrate-level, declarative intent policy** that governs interaction semantics for all tabular widgets.
 
-The policy interprets raw input events (pointer, keyboard, modifiers) into semantic intents. It does not own state, mutate data, or depend on geometry. Widgets forward events to the policy; the substrate executes the resulting intents.
+The policy interprets raw input events (pointer, keyboard, modifiers) into semantic intents. It does not own state, mutate data, or depend on geometry. Widgets forward events to the policy; the shared ordered-selection reducer/executor executes the resulting intents. Per SPEC-HAL-262, a composite core may store the single reducer-owned state while using its projected row order as the oracle.
 
 ---
 
@@ -81,7 +83,7 @@ Policy reasons about `RowId`, never about indices. Widgets resolve hit-test coor
 
 ### INV-INTENT-SINGLE-1 — Single Policy Instance
 
-There is exactly one `TabularIntentPolicy` per substrate instance. No per-widget overrides. No shadow policies.
+There is exactly one `TabularIntentPolicy` per tabular consumer instance. No per-layer shadow policy and no per-event override is permitted.
 
 ---
 
@@ -171,7 +173,7 @@ pub struct TabularIntentPolicy {
 }
 ```
 
-All fields are configuration values set at construction time. None are mutated at runtime.
+All fields are configuration values set during consumer construction, before the first routed row interaction. None are mutated after that interaction locks configuration.
 
 ### 7.1 SelectionMode
 
@@ -238,7 +240,7 @@ impl TabularIntentPolicy {
     /// Single selection, click-to-activate, no range, no drag.
     pub fn single() -> Self { ... }
 
-    /// Multi selection, double-click-to-activate, Shift range, no drag.
+    /// Multi selection, double-click-to-activate, Shift range, range drag.
     pub fn multi() -> Self { ... }
 
     /// No selection allowed (focus-only navigation).
@@ -417,20 +419,20 @@ Drag state (active, anchor) is owned by the widget. The policy only interprets i
 |-------|---------------|-----------|
 | **Widget** | Hit-test to `RowId`; detect click/double-click/drag; classify subcontrols; construct `IntentInput`; own transient drag state; visual feedback | Interpret modifiers; decide selection semantics; mutate selection directly |
 | **Policy** | Map `IntentInput` + `IntentContext` → `Vec<TabularIntent>` | Own state; mutate anything; inspect geometry; access widget internals |
-| **Substrate** | Execute intents; own selection, focus, anchor; validate against mode constraints; notify data layer | Interpret input events; know about pointer/keyboard/modifiers |
+| **Selection engine / executor** | Execute intents through the shared reducer; own selection/focus/anchor semantics in one `OrderedSelectionState`; validate mode constraints | Interpret input events; know about pointer/keyboard/modifiers |
 | **Data Layer** | Accept or reject mutations; own model data | Know about input, policy, or widget |
 
 ### INV-INTENT-AUTH-1 — Widget Event Forwarding
 
 Widgets MUST forward input to the policy via `IntentInput`. Widgets MUST NOT contain `if is_ctrl_or_cmd { ... } else if is_shift { ... }` logic. All such logic is centralized in the policy.
 
-### INV-INTENT-AUTH-2 — Substrate Intent Execution
+### INV-INTENT-AUTH-2 — Shared Intent Execution
 
-The substrate executes intents received from the policy. The substrate MUST NOT interpret raw input events. The substrate MAY reject an intent if it violates mode constraints (e.g., `ExtendToRow` in `SelectionMode::Single`).
+The tabular executor executes intents received from the policy through the existing shared engine/reducer. The executor MUST NOT interpret raw input events and MAY reject an intent if it violates mode constraints. Per SPEC-HAL-262, the single `OrderedSelectionState` may be stored in the composite core while retaining reducer-owned semantics.
 
 ### INV-INTENT-AUTH-3 — No Direct Mutation
 
-No code path from pointer/keyboard event to selection mutation may bypass the policy. The chain is always: `event → widget → IntentInput → policy → TabularIntent → substrate`.
+No code path from pointer/keyboard event to selection mutation may bypass the policy. The chain is always: `event → widget → IntentInput → policy → TabularIntent → shared reducer/executor`.
 
 ---
 
@@ -438,16 +440,16 @@ No code path from pointer/keyboard event to selection mutation may bypass the po
 
 ### 10.1 ListView
 
-**Current state:** `ListViewBody` (body.rs:435-456) contains hardcoded modifier interpretation. `ListViewCore` (core.rs) has `action_select_row`, `action_toggle_row`, `action_extend_to_row` which construct `SelectionIntent` and call `substrate.handle_intent()`.
+**Current state:** ListView pointer and keyboard handlers construct `IntentInput`, interpret it through the single configured policy, and forward the resulting intents to `ListViewCore`'s shared ordered-selection reducer/executor. `ListViewCore` stores the one reducer-owned `OrderedSelectionState` and uses its data-source-projected row order as the identity oracle per SPEC-HAL-262 and SPEC-HAL-347.
 
-**Migration:**
+**Required wiring:**
 
 1. `ListViewBody` replaces its `if is_ctrl_or_cmd / is_shift / else` block with construction of `IntentInput::Click { target, modifiers, is_subcontrol }`.
 2. Calls `policy.interpret(&input, &context)` to obtain `Vec<TabularIntent>`.
-3. Forwards each intent to `substrate.handle_intent()`.
-4. `action_select_row`, `action_toggle_row`, `action_extend_to_row` remain as convenience methods on `ListViewCore` but are only called by the policy-driven dispatch, not by hardcoded modifier logic.
+3. Forwards each intent to `ListViewCore::dispatch_intents_and_focus()` and the shared ordered-selection reducer/executor.
+4. Event handlers do not construct `SelectionIntent` or `ActivationIntent` directly.
 
-Keyboard handling in `list_view.rs:230-282` follows the same pattern: construct `IntentInput::KeyPress`, interpret, dispatch.
+Keyboard handling follows the same pattern: construct `IntentInput::KeyPress`, interpret, dispatch.
 
 ### 10.2 List
 

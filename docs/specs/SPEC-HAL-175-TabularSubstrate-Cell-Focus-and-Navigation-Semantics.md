@@ -8,6 +8,8 @@ SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-038, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-1
 **Parent:** SPEC-HAL-164
 **Consumes:** SPEC-HAL-167, SPEC-HAL-173, SPEC-HAL-174
 
+**Clarified by:** SPEC-HAL-347. `OrderedSelectionState::focus_key` is a row-axis navigation cursor; it is distinct from the cell `FocusState` defined here and from framework widget focus.
+
 ---
 
 ## 1. Binding Invariants

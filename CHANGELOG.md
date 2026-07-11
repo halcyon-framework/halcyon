@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.154.1-beta] — 2026-07-11
+
+### Fixed
+- **ListView focused-row owner compliance** (`SPEC-HAL-347`, `src/widgets/list_view/`) — reconciled focused-row observation with the existing `ListViewCore` + `OrderedSelectionState` storage architecture, routed range-drag updates through `IntentInput::DragMove`, made the multi-selection preset declare its established range-drag behavior, and atomically rejected policy changes after the first routed row interaction. Focus callbacks are restricted to pending consumer action/event delivery rather than direct UI or Halcyon `AppState` mutation. Gates: focused ListView interaction callbacks; focused intent-policy drag/factory oracles; `grip:verify changed refresh check`.
+
 ## [0.154.0-beta] — 2026-07-11
 
 ### Added

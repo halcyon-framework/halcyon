@@ -395,8 +395,7 @@ fn key_space_none_mode() {
 /// DragMove | Multi | None | ExtendToRow (if RangeOnDrag)
 #[test]
 fn drag_move_range_on_drag() {
-    let mut policy = TabularIntentPolicy::multi();
-    policy.drag_selection = DragPolicy::RangeOnDrag;
+    let policy = TabularIntentPolicy::multi();
     let r = row(20);
     let input = IntentInput::DragMove { target: r };
     let result = policy.interpret(&input, &ctx_default());
@@ -408,7 +407,8 @@ fn drag_move_range_on_drag() {
 /// DragMove | Multi | None | empty (if DragPolicy::Disabled)
 #[test]
 fn drag_move_disabled() {
-    let policy = TabularIntentPolicy::multi();
+    let mut policy = TabularIntentPolicy::multi();
+    policy.drag_selection = DragPolicy::Disabled;
     let r = row(21);
     let input = IntentInput::DragMove { target: r };
     let result = policy.interpret(&input, &ctx_default());
@@ -569,7 +569,7 @@ fn factory_multi() {
     assert_eq!(p.selection_mode, SelectionMode::Multi);
     assert_eq!(p.activation_mode, ActivationMode::OnDoubleClick);
     assert_eq!(p.range_selection, RangePolicy::ShiftRange);
-    assert_eq!(p.drag_selection, DragPolicy::Disabled);
+    assert_eq!(p.drag_selection, DragPolicy::RangeOnDrag);
     assert_eq!(
         p.subcontrol_behavior,
         SubcontrolBehavior::ClickDoesNotSelectRow

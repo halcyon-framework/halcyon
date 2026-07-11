@@ -1198,20 +1198,34 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             if let (Some(_anchor), Some(current_row)) = (self.drag_anchor, hit_row)
                             {
                                 if self.drag_last != hit_row {
-                                    // Extend selection to current row. ExtendTo is
-                                    // replacing — it recomputes [anchor..target]
-                                    // from the persistent anchor on every call, so
-                                    // the press-time commit plus re-apply here
-                                    // cannot double-count.
-                                    let intent =
-                                        TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                                            row_id: current_row,
-                                        });
-                                    let callbacks = self
-                                        .core
-                                        .borrow_mut()
-                                        .dispatch_intents_and_focus(&[intent], Some(current_row));
-                                    callbacks.invoke();
+                                    let intents = {
+                                        let core = self.core.borrow();
+                                        let context = IntentContext {
+                                            focused: core.focused,
+                                            has_anchor: core.selection.anchor_key.is_some(),
+                                            is_editing: false,
+                                            focused_row: core.focused_row(),
+                                            focused_row_expanded: core
+                                                .cms
+                                                .hts()
+                                                .expansion()
+                                                .is_expanded(current_row),
+                                        };
+                                        core.intent_policy.interpret(
+                                            &IntentInput::DragMove {
+                                                target: current_row,
+                                            },
+                                            &context,
+                                        )
+                                    };
+                                    if !intents.is_empty() {
+                                        let callbacks =
+                                            self.core.borrow_mut().dispatch_intents_and_focus(
+                                                &intents,
+                                                Some(current_row),
+                                            );
+                                        callbacks.invoke();
+                                    }
                                     self.drag_last = hit_row;
                                 }
                             }

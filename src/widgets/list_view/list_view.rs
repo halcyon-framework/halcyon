@@ -339,12 +339,14 @@ impl<S: DataSource> ListView<S> {
         core.custom_cell_painter = true;
     }
 
-    /// Configure ListView's single declarative intent policy.
+    /// Configure ListView's single declarative intent policy before interaction.
     ///
     /// The policy's selection mode and interaction model are synchronized into
     /// the existing ordered-selection authority. No shadow policy is created.
-    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) {
-        self.core.borrow_mut().set_intent_policy(policy);
+    /// Returns `false` if a different policy is requested after the first
+    /// routed row interaction locks selection configuration.
+    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) -> bool {
+        self.core.borrow_mut().set_intent_policy(policy)
     }
 
     /// Read the configured declarative intent policy.
@@ -362,7 +364,9 @@ impl<S: DataSource> ListView<S> {
     /// The callback receives the committed `RowId` focus after pointer or
     /// keyboard navigation changes it. It runs after all internal `RefCell`
     /// borrows are released. This callback observes focus only; it does not
-    /// imply selection or activation.
+    /// imply selection or activation. Consumers may enqueue the identity into
+    /// a pending application-action buffer; they must not mutate WidgetTree,
+    /// other widgets, layout, navigation, or Halcyon AppState directly here.
     pub fn set_focused_row_callback<F>(&mut self, callback: F)
     where
         F: Fn(Option<RowId>) + 'static,

@@ -7,6 +7,8 @@
 **Parent:** SPEC-HAL-164 (TabularSubstrate Core)
 **Depends on:** SPEC-HAL-174 (Edit Authority), SPEC-HAL-175 (Focus Semantics)
 
+**Amended by:** SPEC-HAL-347 for current ListView storage only. ListView stores its single `OrderedSelectionState<RowId>` in `ListViewCore`, as recorded by SPEC-HAL-262, and mutates it only through the shared reducer. The selection semantics and single-authority laws in this SPEC remain binding; obsolete `substrate.ordered_selection()` storage/accessor wording does not require a second selection state in current ListView.
+
 ---
 
 ## 0. Scope and Intent

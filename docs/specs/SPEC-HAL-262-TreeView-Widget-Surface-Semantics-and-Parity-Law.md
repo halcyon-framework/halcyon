@@ -8,6 +8,8 @@
 **Peer Of:** ListView
 **Last synced:** Commit history through `33aef5f`
 
+**Amended by:** SPEC-HAL-347 for ListView only. ListView exposes pre-interaction `TabularIntentPolicy` configuration; this is construction-time configuration, not runtime selection-mode switching. TreeView's surface remains unchanged.
+
 ---
 
 ## 1. Purpose
@@ -466,7 +468,7 @@ All behaviors below are implemented and tested. "Selection" refers to `selected_
 
 ### Selection Mode Configuration
 
-`SelectionMode` is hardcoded to `Multi` at TreeView construction. There is no API to switch between `None`, `Single`, and `Multi` modes at runtime. This applies equally to ListView — neither widget exposes runtime mode switching.
+`SelectionMode` is hardcoded to `Multi` at TreeView construction. TreeView has no API to switch between `None`, `Single`, and `Multi` modes at runtime. ListView admits pre-interaction intent-policy configuration under SPEC-HAL-347, but its first routed row interaction locks the policy-backed selection configuration; it does not admit runtime switching after interaction begins.
 
 ### Transactional Selection
 

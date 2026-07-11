@@ -123,13 +123,17 @@ fn dispatch(
 }
 
 fn pointer_event(kind: PointerEventKind, pos: Point) -> Event {
+    pointer_event_with_modifiers(kind, pos, Modifiers::default())
+}
+
+fn pointer_event_with_modifiers(kind: PointerEventKind, pos: Point, modifiers: Modifiers) -> Event {
     Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
         global_pos: (pos.x, pos.y),
         local_pos: (pos.x, pos.y),
         kind,
         button: Some(PointerButton::Primary),
-        modifiers: Modifiers::default(),
+        modifiers,
         pointer_type: PointerType::Mouse,
     })
 }
@@ -160,7 +164,7 @@ fn single_primary_click_notifies_focus_after_borrow_release_and_activates_on_cli
     let rows: Vec<RowId> = (0..12).map(|_| RowId::new()).collect();
     let mut list_view = ListView::new(InteractionSource::new(rows.clone()));
     list_view.add_column("Value", 240.0);
-    list_view.set_intent_policy(TabularIntentPolicy::single());
+    assert!(list_view.set_intent_policy(TabularIntentPolicy::single()));
 
     let focused = Rc::new(RefCell::new(Vec::new()));
     let activated = Rc::new(RefCell::new(Vec::new()));
@@ -209,12 +213,106 @@ fn single_primary_click_notifies_focus_after_borrow_release_and_activates_on_cli
 }
 
 #[test]
+fn range_drag_routes_through_policy_and_notifies_focused_row() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let rows: Vec<RowId> = (0..6).map(|_| RowId::new()).collect();
+    let mut list_view = ListView::new(InteractionSource::new(rows.clone()));
+    list_view.add_column("Value", 240.0);
+    assert!(list_view.set_intent_policy(TabularIntentPolicy::multi()));
+
+    let focused = Rc::new(RefCell::new(Vec::new()));
+    let focused_log = focused.clone();
+    list_view.set_focused_row_callback(move |row_id| {
+        focused_log.borrow_mut().push(row_id);
+    });
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let activation_log = activated.clone();
+    list_view.set_activation_callback(move |row_id| {
+        activation_log.borrow_mut().push(row_id);
+    });
+    let weak_core = list_view.test_core_weak();
+
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+    let mut fixture = build_tree(list_view, body, footer);
+    let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
+    let first_row = Point::new(body_rect.x + 12.0, body_rect.y + 12.0);
+    let third_row = Point::new(body_rect.x + 12.0, body_rect.y + 60.0);
+    let mut shift = Modifiers::default();
+    shift.shift = true;
+
+    dispatch(
+        &mut fixture.tree,
+        fixture.body,
+        pointer_event_with_modifiers(PointerEventKind::Down, first_row, shift),
+        KeyboardAuthorityMode::Navigation,
+    );
+    dispatch(
+        &mut fixture.tree,
+        fixture.body,
+        pointer_event_with_modifiers(PointerEventKind::Move, third_row, shift),
+        KeyboardAuthorityMode::Navigation,
+    );
+
+    assert_eq!(&*focused.borrow(), &[Some(rows[0]), Some(rows[2])]);
+    assert!(activated.borrow().is_empty());
+    let core = weak_core
+        .upgrade()
+        .expect("ListView core must remain alive");
+    let core = core.borrow();
+    assert!(core.is_selected(rows[0]));
+    assert!(core.is_selected(rows[1]));
+    assert!(core.is_selected(rows[2]));
+}
+
+#[test]
+fn intent_policy_configuration_locks_after_first_routed_row_interaction() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
+    let mut list_view = ListView::new(InteractionSource::new(rows));
+    list_view.add_column("Value", 240.0);
+    assert!(list_view.set_intent_policy(TabularIntentPolicy::single()));
+    let weak_core = list_view.test_core_weak();
+
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+    let mut fixture = build_tree(list_view, body, footer);
+    let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
+    let first_row = Point::new(body_rect.x + 12.0, body_rect.y + 12.0);
+    dispatch(
+        &mut fixture.tree,
+        fixture.body,
+        pointer_event(PointerEventKind::Down, first_row),
+        KeyboardAuthorityMode::Navigation,
+    );
+
+    assert!(
+        weak_core
+            .upgrade()
+            .expect("ListView core must remain alive")
+            .borrow()
+            .selection
+            .is_interaction_model_locked()
+    );
+    let list_view = fixture
+        .tree
+        .node_mut(fixture.root)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ListView<InteractionSource>>()
+        .unwrap();
+    assert!(!list_view.set_intent_policy(TabularIntentPolicy::multi()));
+    assert_eq!(list_view.intent_policy(), TabularIntentPolicy::single());
+}
+
+#[test]
 fn keyboard_navigation_notifies_focused_row_without_activation() {
     let _guard = LayoutAuthorityGuard::enter();
     let rows: Vec<RowId> = (0..12).map(|_| RowId::new()).collect();
     let mut list_view = ListView::new(InteractionSource::new(rows));
     list_view.add_column("Value", 240.0);
-    list_view.set_intent_policy(TabularIntentPolicy::single());
+    assert!(list_view.set_intent_policy(TabularIntentPolicy::single()));
 
     let focused = Rc::new(RefCell::new(Vec::new()));
     let focused_log = focused.clone();
@@ -263,7 +361,7 @@ fn double_click_and_enter_activation_callbacks_remain_intact() {
     let rows: Vec<RowId> = (0..3).map(|_| RowId::new()).collect();
     let mut list_view = ListView::new(InteractionSource::new(rows.clone()));
     list_view.add_column("Value", 240.0);
-    list_view.set_intent_policy(TabularIntentPolicy::multi());
+    assert!(list_view.set_intent_policy(TabularIntentPolicy::multi()));
 
     let activated = Rc::new(RefCell::new(Vec::new()));
     let activation_log = activated.clone();

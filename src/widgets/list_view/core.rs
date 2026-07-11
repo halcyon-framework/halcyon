@@ -303,10 +303,16 @@ impl<S: DataSource> ListViewCore<S> {
         self.selection.selection_mode = mode;
     }
 
-    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) {
+    pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) -> bool {
+        if self.selection.is_interaction_model_locked() {
+            return self.intent_policy == policy;
+        }
+
         self.set_selection_mode(policy.selection_mode);
-        self.selection.interaction_model = policy.interaction_model;
+        self.selection
+            .set_interaction_model(policy.interaction_model);
         self.intent_policy = policy;
+        true
     }
 
     pub fn index_to_row_id(&self, index: usize) -> Option<RowId> {
@@ -788,6 +794,10 @@ impl<S: DataSource> ListViewCore<S> {
         intents: &[TabularIntent],
         focus_row: Option<RowId>,
     ) -> ListViewDispatchCallbacks {
+        if !intents.is_empty() || focus_row.is_some() {
+            self.selection.lock_interaction_model();
+        }
+
         let previous_focused_row = self.focused_row();
 
         for intent in intents {

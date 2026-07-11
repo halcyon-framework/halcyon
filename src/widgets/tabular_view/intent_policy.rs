@@ -26,8 +26,8 @@
 //
 // INV-INTENT-IDENTITY-1: Policy reasons about RowId, never about indices.
 //
-// INV-INTENT-SINGLE-1: Exactly one TabularIntentPolicy per substrate.
-//   No per-widget overrides. No shadow policies.
+// INV-INTENT-SINGLE-1: Exactly one TabularIntentPolicy per tabular consumer.
+//   No per-layer shadow policy. No per-event overrides.
 //
 // =============================================================================
 
@@ -160,8 +160,9 @@ impl IntentContext {
 
 /// Declarative intent policy for all tabular consumers.
 ///
-/// SPEC-HAL-200 §7: All fields are configuration values set at construction time.
-/// None are mutated at runtime.
+/// SPEC-HAL-200 §7 / SPEC-HAL-347: All fields are configuration values set
+/// before the first routed row interaction. None are mutated after the
+/// interaction-model lock is active.
 ///
 /// FORBID-INTENT-3: This struct MUST NOT contain Cell, RefCell, Rc, Arc,
 /// or any interior mutability.
@@ -199,13 +200,13 @@ impl TabularIntentPolicy {
         }
     }
 
-    /// Multi selection, double-click-to-activate, Shift range, no drag.
+    /// Multi selection, double-click-to-activate, Shift range, range drag.
     pub fn multi() -> Self {
         Self {
             selection_mode: SelectionMode::Multi,
             activation_mode: ActivationMode::OnDoubleClick,
             range_selection: RangePolicy::ShiftRange,
-            drag_selection: DragPolicy::Disabled,
+            drag_selection: DragPolicy::RangeOnDrag,
             subcontrol_behavior: SubcontrolBehavior::ClickDoesNotSelectRow,
             interaction_model: SelectionInteractionModel::Immediate,
             expansion_enabled: false,

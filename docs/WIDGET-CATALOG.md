@@ -554,17 +554,24 @@ selects and focuses on primary click and uses click activation.
 The public surface is:
 
 ```rust
-pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy)
+pub fn set_intent_policy(&mut self, policy: TabularIntentPolicy) -> bool
 pub fn intent_policy(&self) -> TabularIntentPolicy
 pub fn focused_row(&self) -> Option<RowId>
 pub fn set_focused_row_callback<F: Fn(Option<RowId>) + 'static>(&mut self, callback: F)
 ```
+
+Intent policy configuration is accepted before the first routed row
+interaction and returns `false` for a different policy after the
+ordered-selection interaction-model lock is active.
 
 The focused-row callback receives identity-authoritative
 `Option<RowId>` after ListView commits a pointer or keyboard
 focus change and releases its internal borrows. It is distinct
 from `set_activation_callback`: focus follows row navigation;
 activation remains an explicit open/run/invoke semantic.
+Consumers use the callback to enqueue a pending application action
+or event. Direct mutation of WidgetTree, other widgets, layout,
+navigation, or Halcyon `AppState` from the callback is forbidden.
 
 ### Canonical wiring (order-sensitive)
 
