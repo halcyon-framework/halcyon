@@ -34,6 +34,27 @@ impl Default for ReadoutTextOverflow {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ReadoutTypography {
+    label_size: f32,
+    value_size: f32,
+}
+
+impl ReadoutTypography {
+    fn from_base_font_size(base_font_size: f32) -> Self {
+        Self {
+            label_size: (base_font_size - 2.0).max(10.0).round(),
+            value_size: (base_font_size - 1.0).max(11.0).round(),
+        }
+    }
+}
+
+impl Default for ReadoutTypography {
+    fn default() -> Self {
+        Self::from_base_font_size(13.0)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ReadoutTextRegion {
     key: u64,
@@ -942,6 +963,7 @@ pub struct StatusGrid {
     active_selection_key: Option<u64>,
     text_selection: ReadOnlyTextSelection,
     layout_size: Size,
+    typography: ReadoutTypography,
 }
 
 impl StatusGrid {
@@ -959,6 +981,7 @@ impl StatusGrid {
             active_selection_key: None,
             text_selection: ReadOnlyTextSelection::disabled(),
             layout_size: Size::zero(),
+            typography: ReadoutTypography::default(),
         }
     }
 
@@ -1106,8 +1129,7 @@ impl StatusGrid {
         let pad = 8.0;
         let gap = 6.0;
         let cell_h = 34.0;
-        let label_size = 10.0;
-        let value_size = 12.0;
+        let typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
         let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32))
             / columns as f32)
             .max(80.0);
@@ -1131,7 +1153,7 @@ impl StatusGrid {
                 cx,
                 RectF::new(cell.x + 7.0, cell.y + 4.0, cell.width - 14.0, 12.0),
                 &cell_data.label,
-                label_size,
+                typography.label_size,
                 colors.typography.muted,
                 overflow,
                 label_selection,
@@ -1147,7 +1169,7 @@ impl StatusGrid {
                 cell,
                 RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
                 &cell_data.value,
-                value_size,
+                typography.value_size,
                 overflow,
                 cell_data.tone,
                 tone_presentation,
@@ -1175,7 +1197,7 @@ impl StatusGrid {
                 cx,
                 RectF::new(row_rect.x + 7.0, row_rect.y + 7.0, 82.0, 12.0),
                 &row.label,
-                label_size,
+                typography.label_size,
                 colors.typography.muted,
                 overflow,
                 label_selection,
@@ -1196,7 +1218,7 @@ impl StatusGrid {
                     22.0,
                 ),
                 &row.value,
-                value_size,
+                typography.value_size,
                 overflow,
                 row.tone,
                 tone_presentation,
@@ -1226,7 +1248,7 @@ impl StatusGrid {
                     cx,
                     RectF::new(x, metric_rect.y + 3.0, metric_w * 0.58, 18.0),
                     &metric.label,
-                    10.0,
+                    typography.label_size,
                     colors.typography.muted,
                     overflow,
                     label_selection,
@@ -1247,7 +1269,7 @@ impl StatusGrid {
                         18.0,
                     ),
                     &metric.value,
-                    12.0,
+                    typography.value_size,
                     overflow,
                     metric.tone,
                     tone_presentation,
@@ -1301,6 +1323,7 @@ impl StatusGrid {
             &self.metrics,
             self.tone_presentation,
             self.overflow,
+            self.typography,
             &mut matches,
         )
     }
@@ -1319,10 +1342,11 @@ impl WidgetDowncast for StatusGrid {
 impl Widget for StatusGrid {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        self.typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
         self.layout_size = Size::new(
             finite_readout_width(constraints, self.natural_width()),
             self.natural_height(),
@@ -1392,6 +1416,7 @@ fn status_grid_region_matching(
     metrics: &[StatusGridMetric],
     tone_presentation: StatusGridTonePresentation,
     overflow: ReadoutTextOverflow,
+    typography: ReadoutTypography,
     matches: &mut impl FnMut(u64, RectF) -> bool,
 ) -> Option<ReadoutTextRegion> {
     let columns = columns.max(1);
@@ -1399,8 +1424,6 @@ fn status_grid_region_matching(
     let pad = 8.0;
     let gap = 6.0;
     let cell_h = 34.0;
-    let label_size = 10.0;
-    let value_size = 12.0;
     let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32))
         / columns as f32)
         .max(80.0);
@@ -1419,7 +1442,7 @@ fn status_grid_region_matching(
                 label_key,
                 label_rect,
                 cell_data.label.clone(),
-                label_size,
+                typography.label_size,
                 overflow,
             ));
         }
@@ -1435,7 +1458,7 @@ fn status_grid_region_matching(
                 value_key,
                 value_rect,
                 cell_data.value.clone(),
-                value_size,
+                typography.value_size,
                 overflow,
             ));
         }
@@ -1454,7 +1477,7 @@ fn status_grid_region_matching(
                 label_key,
                 label_rect,
                 row.label.clone(),
-                label_size,
+                typography.label_size,
                 overflow,
             ));
         }
@@ -1475,7 +1498,7 @@ fn status_grid_region_matching(
                 value_key,
                 value_rect,
                 row.value.clone(),
-                value_size,
+                typography.value_size,
                 overflow,
             ));
         }
@@ -1497,7 +1520,7 @@ fn status_grid_region_matching(
                     label_key,
                     label_rect,
                     metric.label.clone(),
-                    label_size,
+                    typography.label_size,
                     overflow,
                 ));
             }
@@ -1518,7 +1541,7 @@ fn status_grid_region_matching(
                     value_key,
                     value_rect,
                     metric.value.clone(),
-                    value_size,
+                    typography.value_size,
                     overflow,
                 ));
             }
@@ -1578,6 +1601,7 @@ pub struct KeyValueStrip {
     active_selection_key: Option<u64>,
     text_selection: ReadOnlyTextSelection,
     layout_size: Size,
+    typography: ReadoutTypography,
 }
 
 impl KeyValueStrip {
@@ -1592,6 +1616,7 @@ impl KeyValueStrip {
             active_selection_key: None,
             text_selection: ReadOnlyTextSelection::disabled(),
             layout_size: Size::zero(),
+            typography: ReadoutTypography::default(),
         }
     }
 
@@ -1628,6 +1653,7 @@ impl KeyValueStrip {
     /// Paints the strip into an existing readout surface.
     pub fn paint_strip(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
+        let typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
         let columns = self.columns.max(1);
@@ -1648,7 +1674,7 @@ impl KeyValueStrip {
                 cx,
                 RectF::new(x, y, item_w * 0.34, 18.0),
                 &item.label,
-                10.0,
+                typography.label_size,
                 colors.typography.muted,
                 self.overflow,
                 label_selection,
@@ -1663,7 +1689,7 @@ impl KeyValueStrip {
                 cx,
                 RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0),
                 &item.value,
-                12.0,
+                typography.value_size,
                 colors.typography.primary,
                 self.overflow,
                 value_selection,
@@ -1688,6 +1714,7 @@ impl KeyValueStrip {
             self.columns,
             &self.items,
             self.overflow,
+            self.typography,
             &mut matches,
         )
     }
@@ -1710,6 +1737,7 @@ fn key_value_strip_region_matching(
     columns: usize,
     items: &[KeyValueItem],
     overflow: ReadoutTextOverflow,
+    typography: ReadoutTypography,
     matches: &mut impl FnMut(u64, RectF) -> bool,
 ) -> Option<ReadoutTextRegion> {
     let rect = RectF::new(0.0, 0.0, layout_size.width, layout_size.height);
@@ -1730,7 +1758,7 @@ fn key_value_strip_region_matching(
                 label_key,
                 label_rect,
                 item.label.clone(),
-                10.0,
+                typography.label_size,
                 overflow,
             ));
         }
@@ -1742,7 +1770,7 @@ fn key_value_strip_region_matching(
                 value_key,
                 value_rect,
                 item.value.clone(),
-                12.0,
+                typography.value_size,
                 overflow,
             ));
         }
@@ -1764,10 +1792,11 @@ impl WidgetDowncast for KeyValueStrip {
 impl Widget for KeyValueStrip {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        self.typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
         self.layout_size = Size::new(
             finite_readout_width(constraints, self.natural_width()),
             self.natural_height(),

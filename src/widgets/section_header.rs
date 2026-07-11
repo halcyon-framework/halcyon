@@ -75,12 +75,8 @@ impl SectionHeader {
     }
 
     /// INV-E3: Primary text font size — compact hierarchy marker.
-    fn primary_font_size(&self, base: f32) -> f32 {
-        let reduction = match self.emphasis {
-            SectionHeaderEmphasis::Primary => 1.0,
-            SectionHeaderEmphasis::Subtle => 2.0,
-        };
-        (base - reduction).max(10.0).round()
+    fn primary_font_size(base: f32) -> f32 {
+        (base - 1.0).max(10.0).round()
     }
 
     #[cfg(test)]
@@ -90,7 +86,7 @@ impl SectionHeader {
 
     #[cfg(test)]
     pub(crate) fn test_resolved_primary_font_size(&self, base: f32) -> f32 {
-        self.primary_font_size(base)
+        Self::primary_font_size(base)
     }
 
     /// Gap between primary and secondary text — theme-proportional.
@@ -126,7 +122,7 @@ impl Widget for SectionHeader {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let primary_font_size = self.primary_font_size(cx.theme.typography.font_size);
+        let primary_font_size = Self::primary_font_size(cx.theme.typography.font_size);
         self.primary_block.set_font_size(primary_font_size);
         let primary_color = match self.emphasis {
             SectionHeaderEmphasis::Primary => cx.theme.colors.typography.primary,

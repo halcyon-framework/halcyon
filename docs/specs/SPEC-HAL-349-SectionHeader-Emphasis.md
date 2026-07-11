@@ -36,7 +36,7 @@ pub fn emphasis(&self) -> SectionHeaderEmphasis;
 
 `Primary` is the default and preserves the existing uppercase, primary-color section label.
 
-`Subtle` preserves the caller's text case, uses the theme's secondary typography color, and uses a smaller theme-relative size. It remains a SectionHeader: descriptive, non-container, background-free, and without interaction semantics.
+`Subtle` preserves the caller's text case, uses the theme's secondary typography color, and uses the same compact theme-relative label size as `Primary`. Its quieter role comes from case and semantic color, not from making a section label read like undersized metadata. It remains a SectionHeader: descriptive, non-container, background-free, and without interaction semantics.
 
 ---
 
@@ -67,7 +67,6 @@ Mechanical tests must prove:
 
 1. existing SectionHeader construction retains primary emphasis;
 2. subtle emphasis preserves caller case;
-3. subtle emphasis resolves smaller than primary emphasis under the same theme;
+3. subtle emphasis resolves to the same compact label size as primary emphasis under the same theme;
 4. both modes remain finite under unbounded measurement;
 5. neither mode introduces child ownership or background painting.
-

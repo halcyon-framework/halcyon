@@ -42,7 +42,7 @@ fn text_widgets_report_finite_size_under_unbounded_measurement() {
 }
 
 #[test]
-fn section_header_subtle_emphasis_preserves_case_and_reduces_visual_weight() {
+fn section_header_subtle_emphasis_preserves_case_without_undersizing_label() {
     let primary = SectionHeader::new("Client [client-local]");
     let subtle =
         SectionHeader::new("Client [client-local]").with_emphasis(SectionHeaderEmphasis::Subtle);
@@ -51,9 +51,9 @@ fn section_header_subtle_emphasis_preserves_case_and_reduces_visual_weight() {
     assert_eq!(primary.test_primary_text(), "CLIENT [CLIENT-LOCAL]");
     assert_eq!(subtle.emphasis(), SectionHeaderEmphasis::Subtle);
     assert_eq!(subtle.test_primary_text(), "Client [client-local]");
-    assert!(
-        subtle.test_resolved_primary_font_size(14.0)
-            < primary.test_resolved_primary_font_size(14.0)
+    assert_eq!(
+        subtle.test_resolved_primary_font_size(14.0),
+        primary.test_resolved_primary_font_size(14.0)
     );
 }
 

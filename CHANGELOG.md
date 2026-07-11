@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.158.1-beta] — 2026-07-12
+
+### Fixed
+- **SectionHeader subtle-label legibility** (`SPEC-HAL-349`, `src/widgets/section_header.rs`) — kept `Subtle` case-preserving and secondary-colored while restoring the normal compact SectionHeader font size, so dense subsection labels remain quiet without reading as undersized metadata. Gate: `section_header_subtle_emphasis_preserves_case_without_undersizing_label`; `grip:verify changed refresh check`.
+- **Readout field-label legibility** (`SPEC-HAL-350`, `src/widgets/readout.rs`) — replaced separate 10px literals in `StatusGrid` and `KeyValueStrip` with one theme-derived readout typography role, resolving canonical labels to 11px while preserving muted label and primary value semantics. Gate: `status_grid_and_key_value_strip_share_theme_owned_readout_typography`; `grip:verify changed refresh check`.
+
 ## [0.158.0-beta] — 2026-07-12
 
 ### Added

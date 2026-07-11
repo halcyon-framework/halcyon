@@ -42,6 +42,24 @@ fn assert_finite_layout(widget: &mut dyn Widget) {
     assert!(result.content_size.height.is_finite());
 }
 
+fn find_text_node<'a>(
+    nodes: &'a [SceneNode],
+    text: &str,
+) -> Option<&'a crate::core::scene::TextNode> {
+    for node in nodes {
+        match node {
+            SceneNode::Text(node) if node.text == text => return Some(node),
+            SceneNode::Clip(node) => {
+                if let Some(text_node) = find_text_node(&node.children, text) {
+                    return Some(text_node);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 #[test]
 fn readout_widgets_report_finite_size_under_unbounded_measurement() {
     let mut table = ReadoutTable::new(
@@ -73,6 +91,58 @@ fn readout_widgets_report_finite_size_under_unbounded_measurement() {
     assert_finite_layout(&mut table);
     assert_finite_layout(&mut grid);
     assert_finite_layout(&mut strip);
+}
+
+#[test]
+fn status_grid_and_key_value_strip_share_theme_owned_readout_typography() {
+    let tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut scene = SceneBuilder::new();
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut overlay_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
+    {
+        let mut paint_cx = PaintContext::new(
+            &tree,
+            &mut scene,
+            &theme,
+            &mut text_engine,
+            &icon_registry,
+            0,
+            &timeline,
+            &interpolated_rects,
+            &mut overlay_regions,
+            &mut tooltip_triggers,
+            1.0,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        StatusGrid::paint_snapshot(
+            &mut paint_cx,
+            RectF::new(0.0, 0.0, 220.0, 50.0),
+            1,
+            &[StatusGridCell::new("Status field", "Status value")],
+            &[],
+            &[],
+        );
+        KeyValueStrip::new(vec![KeyValueItem::new("Strip field", "Strip value")])
+            .paint_strip(&mut paint_cx, RectF::new(0.0, 60.0, 320.0, 34.0));
+    }
+
+    let graph = scene.build();
+    for label in ["Status field", "Strip field"] {
+        let node = find_text_node(&graph.root, label).expect("readout label text node");
+        assert_eq!(node.font_size, 11.0);
+        assert_eq!(node.color, theme.colors.typography.muted.into());
+    }
+    for value in ["Status value", "Strip value"] {
+        let node = find_text_node(&graph.root, value).expect("readout value text node");
+        assert_eq!(node.font_size, 12.0);
+        assert_eq!(node.color, theme.colors.typography.primary.into());
+    }
 }
 
 #[test]
