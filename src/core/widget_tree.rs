@@ -806,10 +806,21 @@ impl WidgetTree {
         self.node(node_id).map(|n| n.rect)
     }
 
-    /// Set flex params for a node
+    /// Set flex params for a node, invalidating layout when they change.
     pub fn set_flex(&mut self, node_id: NodeId, flex: FlexParams) {
-        if let Some(node) = self.node_mut(node_id) {
-            node.flex = flex;
+        let changed = if let Some(node) = self.node_mut(node_id) {
+            if node.flex == flex {
+                false
+            } else {
+                node.flex = flex;
+                true
+            }
+        } else {
+            false
+        };
+
+        if changed {
+            self.mark_layout_dirty(node_id);
         }
     }
 

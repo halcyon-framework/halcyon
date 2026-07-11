@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.154.2-beta] — 2026-07-11
+
+### Fixed
+- **Retained flex mutation invalidation** (`SPEC-HAL-026`, `SPEC-HAL-158`, `src/core/widget_tree.rs`) — `WidgetTree::set_flex()` now marks the changed node and its ancestors layout-dirty when `FlexParams` change. A mounted ListView that starts with a zero-height body allocation now receives a new layout and realizes newly published rows when its consumer grows the flex allocation, without redraw forcing or caller-owned dirty manipulation. Gate: `empty_listview_realizes_rows_after_flex_height_growth`; `grip:verify changed refresh check`.
+
 ## [0.154.1-beta] — 2026-07-11
 
 ### Fixed
