@@ -1,10 +1,22 @@
+use std::collections::HashMap;
+
+use crate::core::animation::Timeline;
+use crate::core::event::KeyboardAuthorityMode;
+use crate::core::icons::builtin_registry;
 use crate::core::layout::Constraints;
-use crate::core::widget::{LayoutContext, Widget};
-use crate::core::widget_tree::WidgetTree;
+use crate::core::math::RectF;
+use crate::core::rect_authority::{
+    LayoutAuthorityGuard, enter_paint_authority, exit_paint_authority,
+};
+use crate::core::scene::{SceneBuilder, SceneNode};
+use crate::core::theme::Theme;
+use crate::core::widget::{LayoutContext, PaintContext, Widget};
+use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
+use crate::model::tooltip::TooltipPayload;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::{
     KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, StatusGrid,
-    StatusGridCell, StatusGridMetric, StatusGridWideRow,
+    StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridWideRow,
 };
 
 fn unbounded_constraints() -> Constraints {
@@ -60,4 +72,110 @@ fn readout_widgets_report_finite_size_under_unbounded_measurement() {
     assert_finite_layout(&mut table);
     assert_finite_layout(&mut grid);
     assert_finite_layout(&mut strip);
+}
+
+#[test]
+fn status_grid_registers_item_tooltips_and_paints_semantic_markers() {
+    let mut tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let grid = StatusGrid::new(vec![
+        StatusGridCell::new("SESSION", "live")
+            .with_tooltip("The current session is connected.")
+            .with_tone(StatusGridTone::Success),
+    ])
+    .with_columns(1)
+    .with_wide_rows(vec![
+        StatusGridWideRow::new("POLICY", "caution")
+            .with_tooltip("The policy source is stale.")
+            .with_tone(StatusGridTone::Warning),
+    ])
+    .with_metrics(vec![
+        StatusGridMetric::new("PROOF", "missing")
+            .with_tooltip("No proof records are available.")
+            .with_tone(StatusGridTone::Error),
+    ]);
+    let root = tree.create_root(Box::new(grid), None, 0);
+    let (mut widget, children, _) = tree.take_widget(root).unwrap();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let size = {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+        layout_cx.set_current_node(root);
+        widget
+            .layout(
+                &mut layout_cx,
+                Constraints::new(0.0, 260.0, 0.0, f32::INFINITY),
+                &children,
+            )
+            .size
+    };
+
+    let mut scene = SceneBuilder::new();
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut overlay_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
+    {
+        let mut paint_cx = PaintContext::new(
+            &tree,
+            &mut scene,
+            &theme,
+            &mut text_engine,
+            &icon_registry,
+            0,
+            &timeline,
+            &interpolated_rects,
+            &mut overlay_regions,
+            &mut tooltip_triggers,
+            1.0,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        paint_cx.set_current_node(root);
+        enter_paint_authority();
+        widget.paint(
+            &mut paint_cx,
+            RectF::new(0.0, 0.0, size.width, size.height),
+            &children,
+        );
+        exit_paint_authority();
+    }
+
+    assert_eq!(tooltip_triggers.len(), 3);
+    let tooltip_texts: Vec<&str> = tooltip_triggers
+        .iter()
+        .map(|trigger| match &trigger.content {
+            TooltipPayload::Text(text) => text.as_str(),
+        })
+        .collect();
+    assert_eq!(
+        tooltip_texts,
+        [
+            "The current session is connected.",
+            "The policy source is stale.",
+            "No proof records are available.",
+        ]
+    );
+    assert!(
+        tooltip_triggers
+            .windows(2)
+            .all(|pair| pair[0].trigger_rect != pair[1].trigger_rect)
+    );
+
+    let graph = scene.build();
+    for color in [
+        theme.colors.semantic.success,
+        theme.colors.semantic.warning,
+        theme.colors.semantic.error,
+    ] {
+        assert!(graph.root.iter().any(|node| matches!(
+            node,
+            SceneNode::Rect(rect)
+                if rect.rect.width == 5.0
+                    && rect.rect.height == 5.0
+                    && rect.color == color.into()
+        )));
+    }
 }

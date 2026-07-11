@@ -16,6 +16,7 @@ use crate::core::text_selection::{
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::tooltip::TooltipPayload;
 use crate::utils::id::WidgetInternalId;
 
 /// Overflow behavior for compact readout text.
@@ -720,6 +721,8 @@ impl Widget for ReadoutTable {
 pub struct StatusGridCell {
     label: String,
     value: String,
+    tooltip: Option<TooltipPayload>,
+    tone: Option<StatusGridTone>,
 }
 
 impl StatusGridCell {
@@ -728,7 +731,21 @@ impl StatusGridCell {
         Self {
             label: label.into(),
             value: value.into(),
+            tooltip: None,
+            tone: None,
         }
+    }
+
+    /// Adds informational hover text for this cell.
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(TooltipPayload::Text(tooltip.into()));
+        self
+    }
+
+    /// Adds an auxiliary semantic marker while retaining the textual value.
+    pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
+        self.tone = Some(tone);
+        self
     }
 }
 
@@ -737,6 +754,8 @@ impl StatusGridCell {
 pub struct StatusGridWideRow {
     label: String,
     value: String,
+    tooltip: Option<TooltipPayload>,
+    tone: Option<StatusGridTone>,
 }
 
 impl StatusGridWideRow {
@@ -745,7 +764,21 @@ impl StatusGridWideRow {
         Self {
             label: label.into(),
             value: value.into(),
+            tooltip: None,
+            tone: None,
         }
+    }
+
+    /// Adds informational hover text for this row.
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(TooltipPayload::Text(tooltip.into()));
+        self
+    }
+
+    /// Adds an auxiliary semantic marker while retaining the textual value.
+    pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
+        self.tone = Some(tone);
+        self
     }
 }
 
@@ -754,6 +787,8 @@ impl StatusGridWideRow {
 pub struct StatusGridMetric {
     label: String,
     value: String,
+    tooltip: Option<TooltipPayload>,
+    tone: Option<StatusGridTone>,
 }
 
 impl StatusGridMetric {
@@ -762,7 +797,102 @@ impl StatusGridMetric {
         Self {
             label: label.into(),
             value: value.into(),
+            tooltip: None,
+            tone: None,
         }
+    }
+
+    /// Adds informational hover text for this metric.
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(TooltipPayload::Text(tooltip.into()));
+        self
+    }
+
+    /// Adds an auxiliary semantic marker while retaining the textual value.
+    pub fn with_tone(mut self, tone: StatusGridTone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+}
+
+/// Theme-backed semantic marker tone for a [`StatusGrid`] item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusGridTone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+const STATUS_GRID_MARKER_SIZE: f32 = 5.0;
+const STATUS_GRID_MARKER_GAP: f32 = 5.0;
+
+fn status_grid_value_text_rect(rect: RectF, tone: Option<StatusGridTone>) -> RectF {
+    if tone.is_none() {
+        return rect;
+    }
+    let reserve = STATUS_GRID_MARKER_SIZE + STATUS_GRID_MARKER_GAP;
+    RectF::new(
+        rect.x + reserve,
+        rect.y,
+        (rect.width - reserve).max(0.0),
+        rect.height,
+    )
+}
+
+fn status_grid_marker_rect(rect: RectF) -> RectF {
+    RectF::new(
+        rect.x,
+        rect.y + ((rect.height - STATUS_GRID_MARKER_SIZE) * 0.5).max(0.0),
+        STATUS_GRID_MARKER_SIZE,
+        STATUS_GRID_MARKER_SIZE,
+    )
+}
+
+fn status_grid_tone_color(cx: &PaintContext, tone: StatusGridTone) -> Color {
+    match tone {
+        StatusGridTone::Info => cx.theme.colors.semantic.info,
+        StatusGridTone::Success => cx.theme.colors.semantic.success,
+        StatusGridTone::Warning => cx.theme.colors.semantic.warning,
+        StatusGridTone::Error => cx.theme.colors.semantic.error,
+    }
+}
+
+fn paint_status_grid_value(
+    cx: &mut PaintContext,
+    rect: RectF,
+    value: &str,
+    size: f32,
+    overflow: ReadoutTextOverflow,
+    tone: Option<StatusGridTone>,
+    selection: Option<&ReadOnlyTextSelection>,
+) {
+    if let Some(tone) = tone {
+        cx.scene.push_rect(
+            status_grid_marker_rect(rect),
+            status_grid_tone_color(cx, tone),
+            5,
+            None,
+        );
+    }
+    readout_text_region(
+        cx,
+        status_grid_value_text_rect(rect, tone),
+        value,
+        size,
+        cx.theme.colors.typography.primary,
+        overflow,
+        selection,
+    );
+}
+
+fn register_status_grid_tooltip(
+    cx: &mut PaintContext,
+    rect: RectF,
+    tooltip: Option<&TooltipPayload>,
+) {
+    if let Some(tooltip) = tooltip {
+        cx.register_tooltip(rect, tooltip.clone());
     }
 }
 
@@ -946,6 +1076,7 @@ impl StatusGrid {
             let cell = RectF::new(x, y, cell_w, cell_h);
             cx.scene.push_rect(cell, colors.surfaces.level1, 2, None);
             readout_border(cx, cell, colors.borders.default, 4);
+            register_status_grid_tooltip(cx, cell, cell_data.tooltip.as_ref());
             let label_key = status_grid_key(0, index);
             let label_selection = if active_key == Some(label_key) {
                 selection
@@ -967,13 +1098,13 @@ impl StatusGrid {
             } else {
                 None
             };
-            readout_text_region(
+            paint_status_grid_value(
                 cx,
                 RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
                 &cell_data.value,
                 value_size,
-                colors.typography.primary,
                 overflow,
+                cell_data.tone,
                 value_selection,
             );
         }
@@ -987,6 +1118,7 @@ impl StatusGrid {
             cx.scene
                 .push_rect(row_rect, colors.surfaces.level1, 2, None);
             readout_border(cx, row_rect, colors.borders.default, 4);
+            register_status_grid_tooltip(cx, row_rect, row.tooltip.as_ref());
             let label_key = status_grid_key(2, row_index);
             let label_selection = if active_key == Some(label_key) {
                 selection
@@ -1008,7 +1140,7 @@ impl StatusGrid {
             } else {
                 None
             };
-            readout_text_region(
+            paint_status_grid_value(
                 cx,
                 RectF::new(
                     row_rect.x + 94.0,
@@ -1018,8 +1150,8 @@ impl StatusGrid {
                 ),
                 &row.value,
                 value_size,
-                colors.typography.primary,
                 overflow,
+                row.tone,
                 value_selection,
             );
             y = row_rect.bottom();
@@ -1034,6 +1166,8 @@ impl StatusGrid {
             let metric_w = (metric_rect.width - 12.0) / metrics.len() as f32;
             for (index, metric) in metrics.iter().enumerate() {
                 let x = metric_rect.x + 6.0 + index as f32 * metric_w;
+                let item_rect = RectF::new(x, metric_rect.y, metric_w, metric_rect.height);
+                register_status_grid_tooltip(cx, item_rect, metric.tooltip.as_ref());
                 let label_key = status_grid_key(4, index);
                 let label_selection = if active_key == Some(label_key) {
                     selection
@@ -1055,7 +1189,7 @@ impl StatusGrid {
                 } else {
                     None
                 };
-                readout_text_region(
+                paint_status_grid_value(
                     cx,
                     RectF::new(
                         x + metric_w * 0.58,
@@ -1065,8 +1199,8 @@ impl StatusGrid {
                     ),
                     &metric.value,
                     12.0,
-                    colors.typography.primary,
                     overflow,
+                    metric.tone,
                     value_selection,
                 );
             }
@@ -1238,7 +1372,10 @@ fn status_grid_region_matching(
             ));
         }
 
-        let value_rect = RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0);
+        let value_rect = status_grid_value_text_rect(
+            RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
+            cell_data.tone,
+        );
         let value_key = status_grid_key(1, index);
         if matches(value_key, value_rect) {
             return Some(ReadoutTextRegion::new(
@@ -1269,11 +1406,14 @@ fn status_grid_region_matching(
             ));
         }
 
-        let value_rect = RectF::new(
-            row_rect.x + 94.0,
-            row_rect.y + 2.0,
-            row_rect.width - 101.0,
-            22.0,
+        let value_rect = status_grid_value_text_rect(
+            RectF::new(
+                row_rect.x + 94.0,
+                row_rect.y + 2.0,
+                row_rect.width - 101.0,
+                22.0,
+            ),
+            row.tone,
         );
         let value_key = status_grid_key(3, row_index);
         if matches(value_key, value_rect) {
@@ -1308,11 +1448,14 @@ fn status_grid_region_matching(
                 ));
             }
 
-            let value_rect = RectF::new(
-                x + metric_w * 0.58,
-                metric_rect.y + 3.0,
-                metric_w * 0.38,
-                18.0,
+            let value_rect = status_grid_value_text_rect(
+                RectF::new(
+                    x + metric_w * 0.58,
+                    metric_rect.y + 3.0,
+                    metric_w * 0.38,
+                    18.0,
+                ),
+                metric.tone,
             );
             let value_key = status_grid_key(5, index);
             if matches(value_key, value_rect) {

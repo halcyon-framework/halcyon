@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.155.0-beta] — 2026-07-11
+
+### Added
+- **StatusGrid item presentation** (`SPEC-HAL-226A`, `SPEC-HAL-332`, `SPEC-HAL-096`, `src/widgets/readout.rs`) — `StatusGridCell`, `StatusGridWideRow`, and `StatusGridMetric` now accept per-item informational tooltip text and optional theme-backed `Info`, `Success`, `Warning`, or `Error` markers while retaining their textual values. StatusGrid computes and registers its own item trigger geometry, so consumers do not reconstruct readout layout. Gate: `status_grid_registers_item_tooltips_and_paints_semantic_markers`; `grip:verify changed refresh check`.
+
+### Fixed
+- **Composite tooltip trigger identity** (`SPEC-HAL-226A`, `src/model/tooltip.rs`) — `TooltipManager` now distinguishes trigger rectangles owned by the same widget and refreshes content for a stable trigger, allowing paint-only composite widgets to expose item-level tooltips through the existing framework lifecycle. Gates: focused tooltip-manager tests 2/2; `grip:verify changed refresh check`.
+
 ## [0.154.2-beta] — 2026-07-11
 
 ### Fixed

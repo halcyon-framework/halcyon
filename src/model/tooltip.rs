@@ -250,9 +250,12 @@ impl TooltipManager {
         placement: TooltipPlacement,
         frame_time_ms: u64,
     ) {
-        // If already showing for this widget, keep it
-        if let Some(ref target) = self.hover_target {
-            if target.widget_id == widget_id {
+        // Keep the lifecycle only when the same widget-owned trigger remains
+        // active. Composite display widgets may register several item regions.
+        if let Some(ref mut target) = self.hover_target {
+            if target.widget_id == widget_id && target.trigger_rect == trigger_rect {
+                target.content = content;
+                target.placement = placement;
                 return;
             }
         }
