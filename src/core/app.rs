@@ -929,6 +929,7 @@ pub(crate) fn process_linked_scroll_intents(
 /// - Calls ScrollArea::post_layout_resolve_anchors directly
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
+    use crate::widgets::scroll_area::LayoutScrollAnchorResolution;
 
     // SPEC-HAL-131A Stage 16: Set anchor resolution phase flag
     // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
@@ -1011,6 +1012,50 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         };
 
         scroll.post_layout_resolve_anchors(resolver);
+    }
+
+    // SPEC-HAL-352: Resolve explicit layout-change transactions from the
+    // completed layout. Geometry collection is read-only; ScrollArea remains
+    // the sole mutation owner.
+    let mut layout_anchor_work: Vec<(NodeId, Option<LayoutScrollAnchorResolution>)> = Vec::new();
+    for &scroll_id in tree.scroll_anchor_nodes() {
+        let Some(transaction) = tree
+            .node(scroll_id)
+            .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+            .and_then(ScrollArea::pending_layout_anchor)
+        else {
+            continue;
+        };
+
+        let resolution = tree
+            .find_by_id(transaction.anchor)
+            .zip(tree.find_by_id(transaction.affected_region))
+            .and_then(|(anchor_id, region_id)| {
+                if !tree.is_descendant_or_same(anchor_id, region_id) {
+                    return None;
+                }
+                let anchor_rect = tree.layout_anchor_content_rect(scroll_id, anchor_id)?;
+                let region_rect = tree.layout_anchor_content_rect(scroll_id, region_id)?;
+                Some(LayoutScrollAnchorResolution {
+                    anchor_content_y: anchor_rect.y,
+                    affected_region_bottom_y: region_rect.y + region_rect.height,
+                })
+            });
+        layout_anchor_work.push((scroll_id, resolution));
+    }
+
+    for (scroll_id, resolution) in layout_anchor_work {
+        let Some(scroll) = tree
+            .node_mut(scroll_id)
+            .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
+        else {
+            continue;
+        };
+        if let Some(resolution) = resolution {
+            scroll.resolve_layout_anchor_transaction(resolution);
+        } else {
+            scroll.cancel_pending_layout_anchor();
+        }
     }
 
     // SPEC-HAL-131A Stage 16: Clear anchor resolution phase flag

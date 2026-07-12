@@ -1,4 +1,4 @@
-//! SPEC-HAL-265 §7: Built-in icon set (13 core icons).
+//! SPEC-HAL-265 §7: Built-in icon set (16 core icons).
 //!
 //! Icons are authored using `IconBuilder` geometric primitives.
 //! Stroke-style icons use thin filled polygons (~1.5px width).

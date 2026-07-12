@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.0-beta] — 2026-07-12
+
+### Added
+- **Section surface family** (`SPEC-HAL-351`, `src/widgets/section_surfaces.rs`, `examples/section_surfaces.rs`) — added separate public section surfaces for tonal bands, metadata-bearing bands, and disclosure headers while keeping `SectionHeader` as the descriptive label primitive. `DisclosureSectionHeader` reflects externally supplied expanded state and emits only an explicit toggle request; `SectionBandHeader` and `SectionMetaHeader` remain passive visual surfaces. The disclosure header uses a compact inset disclosure control with row-level hover/press activation, up-inside activation with up-outside cancellation, keyboard activation, and control-rect focus geometry while still leaving expanded/content state external. `DisclosureIndicator` paints a pixel-snapped one/two-vertical-bar affordance instead of Unicode text glyphs or filled icon-path disclosure wedges. The standalone demo shows the section-header cases in an inspector-style surface without explanatory demo captions. Gate: `section_surface_family_keeps_distinct_header_authority`; `disclosure_section_header_requests_explicit_toggle_without_owning_state`; `disclosure_indicator_paints_vertical_bar_affordance`; `grip:verify changed refresh check`.
+- **Transient scroll anchoring transactions** (`SPEC-HAL-352`) — added explicit `WidgetTree`/`ScrollArea` coordination for layout-changing disclosures. Collapse preserves the toggled header with transient tail slack separate from true content extent and scrollbar range; expansion minimally reveals newly opened content. User scrolling, committed programmatic/reveal/linked movement, resize, removal, a replacement transaction, or true-range growth retire or absorb slack at the owning boundary. Gate: `scroll_layout_anchor`; `cargo check --example section_surfaces`; native `section_surfaces` runtime confirmation.
+
 ## [0.158.2-beta] — 2026-07-12
 
 ### Fixed

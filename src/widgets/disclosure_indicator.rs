@@ -17,34 +17,50 @@
 //
 // No references to MenuSurface, MenuItem, TreeView, ComboBox, DropdownMenu.
 
-use crate::core::math::RectF;
+use crate::core::math::{RectF, snap_to_physical};
+use crate::core::paint::RoundedCorners;
 use crate::core::widget::PaintContext;
 
-/// Right-pointing small triangle (collapsed). Unicode BLACK RIGHT-POINTING SMALL TRIANGLE.
-const GLYPH_COLLAPSED: &str = "\u{25B8}";
-/// Down-pointing small triangle (expanded). Unicode BLACK DOWN-POINTING SMALL TRIANGLE.
-const GLYPH_EXPANDED: &str = "\u{25BE}";
+const BAR_LENGTH: f32 = 7.0;
+const BAR_THICKNESS: f32 = 1.5;
+const BAR_GAP: f32 = 3.0;
+const BAR_RADIUS: f32 = 0.5;
 
-/// Paint a disclosure indicator (triangle glyph) centered within the given rect.
+/// Paint a disclosure indicator centered within the given rect.
 ///
-/// - `expanded = false`: right-pointing triangle (collapsed).
-/// - `expanded = true`: down-pointing triangle (expanded).
+/// - `expanded = false`: two vertical bars (collapsed).
+/// - `expanded = true`: one centered vertical bar (expanded).
 ///
-/// Glyph is centered in the provided rect. Caller controls positioning via rect.
-/// Color is `theme.colors.icons.primary`. Font size from theme. Layer is caller-specified.
+/// The indicator uses the same one/two-bar affordance language as dropdown controls,
+/// rotated for section disclosure. Caller controls positioning via rect.
+/// Color is `theme.colors.icons.primary`. Layer is caller-specified.
 pub fn paint_disclosure_indicator(cx: &mut PaintContext, rect: RectF, expanded: bool, layer: u32) {
     let color = cx.theme.colors.icons.primary;
-    let font_size = cx.theme.typography.font_size;
-    let glyph = if expanded {
-        GLYPH_EXPANDED
-    } else {
-        GLYPH_COLLAPSED
+    let available = rect.width.min(rect.height).max(0.0);
+    if available <= 0.0 {
+        return;
+    }
+
+    let sf = cx.scene.scale_factor();
+    let bar_width = BAR_THICKNESS.min(available);
+    let bar_height = BAR_LENGTH.min(available);
+    let cx0 = snap_to_physical(rect.x + rect.width * 0.5, sf);
+    let cy0 = snap_to_physical(rect.y + rect.height * 0.5, sf);
+    let radius = RoundedCorners::uniform(BAR_RADIUS);
+
+    let paint_bar = |cx: &mut PaintContext, x: f32, y: f32| {
+        let bar_rect = RectF::new(x, y, bar_width, bar_height).snap_to_physical_pixels(sf);
+        cx.scene
+            .push_rounded_rect(bar_rect, color, radius, layer, None);
     };
 
-    let run = cx.text_engine.shape(glyph, font_size);
-    let glyph_x = rect.x + (rect.width - run.width) * 0.5;
-    let glyph_y = rect.y + (rect.height - run.height) * 0.5;
-
-    cx.scene
-        .push_text_with_backgrounds(&run, glyph_x, glyph_y, color, vec![], layer, None);
+    if expanded {
+        paint_bar(cx, cx0 - bar_width * 0.5, cy0 - bar_height * 0.5);
+    } else {
+        let total_width = bar_width * 2.0 + BAR_GAP;
+        let start_x = cx0 - total_width * 0.5;
+        let y = cy0 - bar_height * 0.5;
+        paint_bar(cx, start_x, y);
+        paint_bar(cx, start_x + bar_width + BAR_GAP, y);
+    }
 }

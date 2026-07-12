@@ -10,6 +10,7 @@ use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
 use crate::core::theme::Theme;
 use crate::core::widget::PaintContext;
 use crate::core::widget_tree::WidgetTree;
+use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
 
 struct NullTextEngine;
 
@@ -73,17 +74,29 @@ impl TextEngine for NullTextEngine {
 /// Paint sink that tracks push_icon calls.
 struct IconTrackingSink {
     icon_calls: Cell<Vec<u32>>,
+    line_calls: Cell<usize>,
+    rounded_rects: Cell<Vec<RectF>>,
 }
 
 impl IconTrackingSink {
     fn new() -> Self {
         Self {
             icon_calls: Cell::new(Vec::new()),
+            line_calls: Cell::new(0),
+            rounded_rects: Cell::new(Vec::new()),
         }
     }
 
     fn take_icon_ids(&self) -> Vec<u32> {
         self.icon_calls.take()
+    }
+
+    fn take_line_count(&self) -> usize {
+        self.line_calls.take()
+    }
+
+    fn take_rounded_rects(&self) -> Vec<RectF> {
+        self.rounded_rects.take()
     }
 }
 
@@ -118,12 +131,15 @@ impl PaintSink for IconTrackingSink {
 
     fn push_rounded_rect(
         &mut self,
-        _rect: RectF,
+        rect: RectF,
         _color: Color,
         _corners: RoundedCorners,
         _z_index: ZIndex,
         _key: Option<SceneNodeKey>,
     ) {
+        let mut rects = self.rounded_rects.take();
+        rects.push(rect);
+        self.rounded_rects.set(rects);
     }
 
     fn push_border_rounded_rect(
@@ -271,6 +287,7 @@ impl PaintSink for IconTrackingSink {
         _z_index: ZIndex,
         _key: Option<SceneNodeKey>,
     ) {
+        self.line_calls.set(self.line_calls.get() + 1);
     }
 
     fn push_polyline(
@@ -374,6 +391,56 @@ fn test_push_icon_through_paint_context() {
 }
 
 #[test]
+fn disclosure_indicator_paints_vertical_bar_affordance() {
+    let tree = WidgetTree::new();
+    let theme = Theme::default();
+    let mut text_engine = NullTextEngine;
+    let icon_registry = builtin_registry();
+    let mut sink = IconTrackingSink::new();
+    let timeline = crate::core::animation::Timeline::new();
+    let interpolated_rects: HashMap<_, _> = HashMap::new();
+    let mut overlay_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
+
+    {
+        let mut cx = PaintContext::new(
+            &tree,
+            &mut sink,
+            &theme,
+            &mut text_engine,
+            &icon_registry,
+            0,
+            &timeline,
+            &interpolated_rects,
+            &mut overlay_regions,
+            &mut tooltip_triggers,
+            1.0,
+            None,
+            crate::core::event::KeyboardAuthorityMode::Navigation,
+        );
+
+        paint_disclosure_indicator(&mut cx, RectF::new(0.0, 0.0, 16.0, 24.0), false, 0);
+        paint_disclosure_indicator(&mut cx, RectF::new(0.0, 0.0, 16.0, 24.0), true, 0);
+    }
+
+    assert_eq!(sink.take_icon_ids(), Vec::<u32>::new());
+    assert_eq!(sink.take_line_count(), 0);
+    let rects = sink.take_rounded_rects();
+    assert_eq!(rects.len(), 3);
+
+    let collapsed_left = rects[0];
+    let collapsed_right = rects[1];
+    let expanded = rects[2];
+
+    assert!(collapsed_left.height > collapsed_left.width * 2.0);
+    assert!(collapsed_right.height > collapsed_right.width * 2.0);
+    assert!(expanded.height > expanded.width * 2.0);
+    assert!(collapsed_right.x > collapsed_left.x + collapsed_left.width);
+    assert_eq!(collapsed_left.y, collapsed_right.y);
+    assert_eq!(collapsed_left.height, collapsed_right.height);
+}
+
+#[test]
 fn test_all_builtins_accessible() {
     let tree = WidgetTree::new();
     let theme = Theme::default();
@@ -415,6 +482,9 @@ fn test_all_builtins_accessible() {
         IconId::FOLDER,
         IconId::FILE,
         IconId::FOLDER_OPEN,
+        IconId::CALENDAR,
+        IconId::SELECT_ALL,
+        IconId::CLEAR_ALL,
     ];
 
     for id in &all_ids {

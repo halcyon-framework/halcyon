@@ -10,7 +10,7 @@
 //
 // KEY ENFORCEMENT POINTS:
 //
-// 1. scroll_offset() returns -logical_offset for paint transform.
+// 1. scroll_offset() returns the effective visual offset for paint transform.
 //    - This is the ONLY source of scroll transform in the render pipeline.
 //    - INV-VIRT-SCROLL-1: Continuous offset, no snapping.
 //
@@ -19,9 +19,9 @@
 //    - Scroll transform is applied by the tree traversal using scroll_offset().
 //    - INV-VIRT-SCROLL-2: Widgets at true absolute coordinates.
 //
-// 3. Anchor resolution happens in layout(), BEFORE child layout.
-//    - After resolution, logical_offset is fixed for this frame.
-//    - INV-VIRT-SCROLL-3: Anchors never affect paint transforms directly.
+// 3. Anchor resolution happens in the engine post-layout phase before paint.
+//    - Ordinary anchors resolve into the base logical offset.
+//    - SPEC-HAL-352 tail slack augments only the effective visual offset.
 //
 // VALIDATION CHECKLIST:
 // - [ ] Scroll with anchor active → content moves smoothly
@@ -87,6 +87,38 @@ impl Default for ProximityScrollState {
             source: ProximityScrollSource::None,
         }
     }
+}
+
+/// SPEC-HAL-352: Intent for an explicit vertical layout-change anchor transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutScrollAnchorIntent {
+    /// Preserve the anchor widget's viewport Y, using transient tail slack if needed.
+    CollapsePreserveHeader,
+    /// Preserve the anchor when possible and minimally reveal the affected region.
+    ExpandRevealRegion,
+}
+
+/// Engine-owned pre-layout snapshot for one layout-change anchor transaction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LayoutScrollAnchorTransaction {
+    pub anchor: TreeWidgetId,
+    pub affected_region: TreeWidgetId,
+    pub intent: LayoutScrollAnchorIntent,
+    pub pre_anchor_viewport_y: f32,
+    pub scrollport_size: Size,
+}
+
+/// Engine-owned post-layout geometry used to resolve one transaction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LayoutScrollAnchorResolution {
+    pub anchor_content_y: f32,
+    pub affected_region_bottom_y: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ActiveLayoutAnchorSlack {
+    preserved_effective_y: f32,
+    tail_slack_y: f32,
 }
 
 /// Scrolling container for large content.
@@ -193,6 +225,15 @@ pub struct ScrollArea {
     /// (visual_x, 0.0). Vertical scroll state, domain, scrollbars,
     /// smoothing, reveal, and sync_scroll dispatch are unchanged.
     content_owns_vertical_translation: bool,
+    /// SPEC-HAL-352: One explicit transaction awaiting post-layout resolution.
+    pending_layout_anchor: Option<LayoutScrollAnchorTransaction>,
+    /// SPEC-HAL-352: Active tail slack preserving an effective vertical offset.
+    active_layout_anchor: Option<ActiveLayoutAnchorSlack>,
+    /// True only when the most recent layout call finalized tight-pass scroll metrics.
+    layout_anchor_metrics_finalized: bool,
+    /// Last tight-pass container size. Measurement-pass allocations are not
+    /// resize testimony for SPEC-HAL-352 transactions.
+    layout_anchor_final_container_size: Size,
 }
 
 impl ScrollArea {
@@ -237,6 +278,10 @@ impl ScrollArea {
             scrollbar_activity: false,
             standalone_empty: false,
             content_owns_vertical_translation: false,
+            pending_layout_anchor: None,
+            active_layout_anchor: None,
+            layout_anchor_metrics_finalized: false,
+            layout_anchor_final_container_size: Size::zero(),
         }
     }
 
@@ -268,6 +313,7 @@ impl ScrollArea {
             !self.is_sealed(),
             "ScrollArea::wire_content called after seal (SPEC-HAL-154: wiring phase violation)"
         );
+        self.retire_layout_anchor_for_scroll_intent();
         self.content.set(content);
     }
 
@@ -277,6 +323,200 @@ impl ScrollArea {
     /// Panics if content was never wired.
     pub fn content(&self) -> NodeId {
         self.content.get()
+    }
+
+    /// SPEC-HAL-352: Current effective vertical offset used by the active
+    /// translation owner. Tail slack is local and never changes true extent.
+    pub(crate) fn effective_visual_scroll_y(&self) -> f32 {
+        self.smooth.visual_offset().1
+            + self
+                .active_layout_anchor
+                .map_or(0.0, |anchor| anchor.tail_slack_y)
+    }
+
+    /// SPEC-HAL-352: Read-only owner-local snapshot used by WidgetTree before
+    /// applying a live layout mutation.
+    pub(crate) fn layout_anchor_request_snapshot(&self) -> Option<(f32, f32, Size)> {
+        let blocked = self.scrollbar_v.dragging
+            || self.scrollbar_h.dragging
+            || self.proximity.active
+            || self.smooth.needs_animation();
+        let size = self.layout_anchor_final_container_size;
+        if blocked
+            || !size.width.is_finite()
+            || !size.height.is_finite()
+            || size.width <= 0.0
+            || size.height <= 0.0
+        {
+            return None;
+        }
+
+        Some((
+            self.smooth.visual_offset().0,
+            self.effective_visual_scroll_y(),
+            size,
+        ))
+    }
+
+    /// SPEC-HAL-352: Install one explicit transaction after WidgetTree has
+    /// validated and snapshotted the pre-mutation geometry.
+    pub(crate) fn begin_layout_anchor_transaction(
+        &mut self,
+        transaction: LayoutScrollAnchorTransaction,
+    ) {
+        self.state.clear_anchor();
+        self.active_layout_anchor = None;
+        self.pending_layout_anchor = Some(transaction);
+    }
+
+    pub(crate) fn pending_layout_anchor(&self) -> Option<LayoutScrollAnchorTransaction> {
+        self.pending_layout_anchor
+    }
+
+    pub(crate) fn cancel_pending_layout_anchor(&mut self) {
+        self.pending_layout_anchor = None;
+        self.active_layout_anchor = None;
+    }
+
+    fn retire_layout_anchor_for_scroll_intent(&mut self) {
+        self.pending_layout_anchor = None;
+        self.active_layout_anchor = None;
+    }
+
+    fn sync_smooth_geometry_for_layout_anchor(&mut self) {
+        self.smooth.set_viewport_size(self.state.viewport_extent);
+        self.smooth.set_content_size(self.state.content_extent);
+    }
+
+    fn record_final_layout_anchor_container_size(&mut self, container_size: Size) {
+        let previous = self.layout_anchor_final_container_size;
+        let resized = previous.width > 0.0
+            && previous.height > 0.0
+            && ((previous.width - container_size.width).abs() > 0.01
+                || (previous.height - container_size.height).abs() > 0.01);
+        self.layout_anchor_final_container_size = container_size;
+        if resized {
+            self.retire_layout_anchor_for_scroll_intent();
+        }
+    }
+
+    fn reconcile_active_layout_anchor(&mut self) {
+        let Some(mut active) = self.active_layout_anchor else {
+            return;
+        };
+
+        if !active.preserved_effective_y.is_finite() {
+            self.active_layout_anchor = None;
+            return;
+        }
+
+        active.preserved_effective_y = active.preserved_effective_y.max(0.0);
+        let base_y = active.preserved_effective_y.min(self.state.max_scroll().y);
+        self.state.set_offset_y(base_y);
+        self.smooth.jump_to_offset_y(base_y);
+        active.tail_slack_y = (active.preserved_effective_y - base_y).max(0.0);
+
+        self.active_layout_anchor = if active.tail_slack_y > 0.01 {
+            Some(active)
+        } else {
+            None
+        };
+    }
+
+    /// SPEC-HAL-352: Resolve one transaction from completed post-layout geometry.
+    pub(crate) fn resolve_layout_anchor_transaction(
+        &mut self,
+        resolution: LayoutScrollAnchorResolution,
+    ) {
+        let Some(transaction) = self.pending_layout_anchor.take() else {
+            return;
+        };
+
+        let size_matches = (transaction.scrollport_size.width
+            - self.layout_anchor_final_container_size.width)
+            .abs()
+            <= 0.01
+            && (transaction.scrollport_size.height
+                - self.layout_anchor_final_container_size.height)
+                .abs()
+                <= 0.01;
+        let finite = resolution.anchor_content_y.is_finite()
+            && resolution.affected_region_bottom_y.is_finite()
+            && self.state.viewport_extent.height.is_finite();
+        if !self.layout_anchor_metrics_finalized || !size_matches || !finite {
+            self.active_layout_anchor = None;
+            self.state.clamp_offset_on_resize();
+            self.smooth.clamp_offsets_on_resize();
+            return;
+        }
+
+        let preserve_y = resolution.anchor_content_y - transaction.pre_anchor_viewport_y;
+        let desired_y = match transaction.intent {
+            LayoutScrollAnchorIntent::CollapsePreserveHeader => preserve_y.max(0.0),
+            LayoutScrollAnchorIntent::ExpandRevealRegion => {
+                let reveal_bottom_y =
+                    resolution.affected_region_bottom_y - self.state.viewport_extent.height;
+                preserve_y
+                    .max(reveal_bottom_y)
+                    .min(resolution.anchor_content_y)
+                    .max(0.0)
+            }
+        };
+        let base_y = desired_y.min(self.state.max_scroll().y);
+        self.state.set_offset_y(base_y);
+        self.smooth.jump_to_offset_y(base_y);
+
+        let tail_slack_y = match transaction.intent {
+            LayoutScrollAnchorIntent::CollapsePreserveHeader => (desired_y - base_y).max(0.0),
+            LayoutScrollAnchorIntent::ExpandRevealRegion => 0.0,
+        };
+        self.active_layout_anchor = if tail_slack_y > 0.01 {
+            Some(ActiveLayoutAnchorSlack {
+                preserved_effective_y: desired_y,
+                tail_slack_y,
+            })
+        } else {
+            None
+        };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_final_layout_anchor_metrics(
+        &mut self,
+        container_size: Size,
+        viewport_extent: Size,
+        content_extent: Size,
+    ) {
+        self.container_size = container_size;
+        self.record_final_layout_anchor_container_size(container_size);
+        self.state.set_viewport_extent(viewport_extent);
+        self.state.set_content_extent(content_extent);
+        self.state.clamp_offset_on_resize();
+        self.sync_smooth_geometry_for_layout_anchor();
+        self.smooth.clamp_offsets_on_resize();
+        self.layout_anchor_metrics_finalized = true;
+        self.reconcile_active_layout_anchor();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_tail_slack_y(&self) -> f32 {
+        self.active_layout_anchor
+            .map_or(0.0, |anchor| anchor.tail_slack_y)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_max_scroll_y(&self) -> f32 {
+        self.state.max_scroll().y
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_has_pending_layout_anchor(&self) -> bool {
+        self.pending_layout_anchor.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_has_ordinary_anchor(&self) -> bool {
+        self.state.anchor.is_some()
     }
 
     /// Set fixed viewport size (width, height)
@@ -411,6 +651,7 @@ impl ScrollArea {
             return false;
         }
         self.link_frame_token = frame_token;
+        self.retire_layout_anchor_for_scroll_intent();
         let changed = self.state.receive_linked_offset(offset);
         if changed {
             // Sync target for frame-driven convergence
@@ -479,6 +720,10 @@ impl ScrollArea {
     /// Forwards directly to ScrollState without reinterpretation.
     pub fn extend_content_height(&mut self, delta: f32) {
         self.state.extend_content_height(delta);
+        if self.active_layout_anchor.is_some() {
+            self.sync_smooth_geometry_for_layout_anchor();
+            self.reconcile_active_layout_anchor();
+        }
     }
 
     /// Prepend content height by delta (upward growth with offset compensation).
@@ -490,7 +735,15 @@ impl ScrollArea {
     /// Use case: Chat history loading, infinite scroll upward.
     /// Forwards directly to ScrollState without reinterpretation.
     pub fn prepend_content_height(&mut self, delta: f32) {
+        let delta = delta.max(0.0);
+        if let Some(active) = &mut self.active_layout_anchor {
+            active.preserved_effective_y += delta;
+        }
         self.state.prepend_content_height(delta);
+        if self.active_layout_anchor.is_some() {
+            self.sync_smooth_geometry_for_layout_anchor();
+            self.reconcile_active_layout_anchor();
+        }
     }
 
     /// Trim content from the top by delta (remove content above origin).
@@ -502,7 +755,15 @@ impl ScrollArea {
     /// Use case: Discarding old chat history above viewport.
     /// Forwards directly to ScrollState without reinterpretation.
     pub fn trim_content_top(&mut self, delta: f32) {
+        let applied = delta.max(0.0).min(self.state.content_extent.height);
+        if let Some(active) = &mut self.active_layout_anchor {
+            active.preserved_effective_y = (active.preserved_effective_y - applied).max(0.0);
+        }
         self.state.trim_content_top(delta);
+        if self.active_layout_anchor.is_some() {
+            self.sync_smooth_geometry_for_layout_anchor();
+            self.reconcile_active_layout_anchor();
+        }
     }
 
     /// Trim content from the bottom by delta (remove content below end).
@@ -515,6 +776,10 @@ impl ScrollArea {
     /// Forwards directly to ScrollState without reinterpretation.
     pub fn trim_content_bottom(&mut self, delta: f32) {
         self.state.trim_content_bottom(delta);
+        if self.active_layout_anchor.is_some() {
+            self.sync_smooth_geometry_for_layout_anchor();
+            self.reconcile_active_layout_anchor();
+        }
     }
 
     // =========================================================================
@@ -529,6 +794,10 @@ impl ScrollArea {
     ///
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
+        let clamped = y.clamp(0.0, self.state.max_scroll().y);
+        if (clamped - self.state.logical_offset.y).abs() > 0.001 {
+            self.retire_layout_anchor_for_scroll_intent();
+        }
         self.state.set_offset_y(y);
         // Sync target for frame-driven convergence
         let offset = self.state.logical_offset;
@@ -538,6 +807,13 @@ impl ScrollArea {
     /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
     /// Use when resetting both axes (e.g., return to Live mode).
     pub fn scroll_to(&mut self, x: f32, y: f32) {
+        let max = self.state.max_scroll();
+        let clamped = Point::new(x.clamp(0.0, max.x), y.clamp(0.0, max.y));
+        if (clamped.x - self.state.logical_offset.x).abs() > 0.001
+            || (clamped.y - self.state.logical_offset.y).abs() > 0.001
+        {
+            self.retire_layout_anchor_for_scroll_intent();
+        }
         self.state.set_offset(Point::new(x, y));
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
@@ -548,6 +824,10 @@ impl ScrollArea {
     /// No smooth animation. Use for auto-follow where entries should
     /// "pop" into view rather than slide.
     pub fn jump_to_y(&mut self, y: f32) {
+        let clamped = y.clamp(0.0, self.state.max_scroll().y);
+        if (clamped - self.state.logical_offset.y).abs() > 0.001 {
+            self.retire_layout_anchor_for_scroll_intent();
+        }
         self.state.set_offset_y(y);
         let offset = self.state.logical_offset;
         self.smooth.jump_to_offset((offset.x, offset.y));
@@ -569,7 +849,7 @@ impl ScrollArea {
     ///
     /// Returns the smoothed visual position (converges toward target each frame).
     pub fn visual_scroll_y(&self) -> f32 {
-        self.smooth.visual_offset().1
+        self.effective_visual_scroll_y()
     }
 
     /// Current content extent height (read-only).
@@ -612,7 +892,7 @@ impl ScrollArea {
         let visible_viewport_height =
             (self.state.viewport_extent.height - 2.0 * self.content_offset).max(0.0);
         let content_height = self.state.content_extent.height;
-        let current_scroll = self.state.logical_offset.y;
+        let current_scroll = self.effective_visual_scroll_y();
 
         // Edge case: viewport can't show content
         if visible_viewport_height <= 0.0 || content_height <= 0.0 {
@@ -671,6 +951,7 @@ impl ScrollArea {
         // what's actually VISIBLE for reveal purposes.
         let max_scroll = self.state.max_scroll().y;
         let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
+        self.retire_layout_anchor_for_scroll_intent();
         self.state.set_offset_y(clamped_scroll);
         // Sync target for frame-driven convergence
         let offset = self.state.logical_offset;
@@ -702,6 +983,7 @@ impl ScrollArea {
     ///
     /// INV-ANCHOR-CREATE-1: Calling twice replaces the existing anchor.
     pub fn set_anchor_at_viewport_y(&mut self, target_id: u64, viewport_y: f32) {
+        self.retire_layout_anchor_for_scroll_intent();
         let anchor = ScrollAnchor::new(
             AnchorId::new(target_id),
             Point::new(0.0, 0.0),
@@ -769,6 +1051,8 @@ impl ScrollArea {
             );
             return;
         }
+
+        self.retire_layout_anchor_for_scroll_intent();
 
         // SPEC-HAL-133 Phase 2: Filter anchor components by axis
         let filtered_anchor = match intent_axis {
@@ -1245,6 +1529,7 @@ impl Widget for ScrollArea {
         let is_tight_w = (constraints.min_width - constraints.max_width).abs() < 0.01;
         let is_tight_h = (constraints.min_height - constraints.max_height).abs() < 0.01;
         let is_final_pass = is_tight_w && is_tight_h;
+        self.layout_anchor_metrics_finalized = is_final_pass;
 
         // Container size = full allocation (for scrollbar positioning in paint)
         let container_size = if let Some(config) = self.configured_viewport {
@@ -1357,6 +1642,8 @@ impl Widget for ScrollArea {
         // In measurement passes (loose constraints), skip all state mutations to avoid
         // premature clamping based on incorrect max_scroll values.
         if is_final_pass {
+            self.record_final_layout_anchor_container_size(container_size);
+
             // =======================================================================
             // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
             // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (no offset).
@@ -1397,6 +1684,10 @@ impl Widget for ScrollArea {
             // This ensures scroll_offset() returns a valid visual position immediately,
             // preventing content from rendering at an invalid scroll offset.
             self.smooth.clamp_offsets_on_resize();
+
+            // SPEC-HAL-352: Preserve the effective offset while true bounds
+            // absorb or release active tail slack.
+            self.reconcile_active_layout_anchor();
 
             // Sync target offset: state.logical_offset is authoritative (input target).
             let offset = self.state.logical_offset;
@@ -1677,6 +1968,7 @@ impl Widget for ScrollArea {
                         let source = self
                             .check_proximity_activation(&pe.modifiers, cx.ctrl_double_tap_active());
                         if source != ProximityScrollSource::None {
+                            self.retire_layout_anchor_for_scroll_intent();
                             self.proximity.active = true;
                             self.proximity.source = source;
                             self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
@@ -1697,6 +1989,7 @@ impl Widget for ScrollArea {
                         && !cx.has_pointer_capture()
                         && !self.proximity.active
                     {
+                        self.retire_layout_anchor_for_scroll_intent();
                         self.proximity.active = true;
                         self.proximity.source = ProximityScrollSource::MiddleMouse;
                         self.proximity.anchor = (pe.local_pos.0, pe.local_pos.1);
@@ -1829,6 +2122,7 @@ impl Widget for ScrollArea {
                         let effective_delta_x = if frozen { 0.0 } else { delta_x };
 
                         // SPEC-HAL-131A: Use scroll_by for incremental scroll
+                        self.retire_layout_anchor_for_scroll_intent();
                         self.state
                             .scroll_by(Point::new(-effective_delta_x, -delta_y));
                         // Sync target to smooth container for frame-driven convergence
@@ -1989,7 +2283,7 @@ impl Widget for ScrollArea {
         if self.content_owns_vertical_translation {
             return Some((offset.0, 0.0));
         }
-        Some(offset)
+        Some((offset.0, self.effective_visual_scroll_y()))
     }
 
     fn wants_scroll(&self) -> bool {
@@ -2405,6 +2699,7 @@ impl ScrollArea {
             if thumb_hit {
                 #[cfg(debug_assertions)]
                 tracing::debug!("[SCROLLAREA] V thumb HIT! Calling begin_drag and capture_pointer");
+                self.retire_layout_anchor_for_scroll_intent();
                 self.scrollbar_v.begin_drag(
                     global_y,
                     scroll_y,
@@ -2430,6 +2725,7 @@ impl ScrollArea {
                 // point.y is already inset-relative
                 let click_ratio = (point.y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
+                self.retire_layout_anchor_for_scroll_intent();
                 self.state.set_offset(Point::new(scroll_x, new_scroll));
                 // Sync target for jump
                 let offset = self.state.logical_offset;
@@ -2482,6 +2778,7 @@ impl ScrollArea {
             let thumb_len = layout.thumb.width;
 
             if thumb_hit {
+                self.retire_layout_anchor_for_scroll_intent();
                 self.scrollbar_h.begin_drag(
                     global_x,
                     scroll_x,
@@ -2501,6 +2798,7 @@ impl ScrollArea {
                 // point_h.x is already inset-relative
                 let click_ratio = (point_h.x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
+                self.retire_layout_anchor_for_scroll_intent();
                 self.state.set_offset(Point::new(new_scroll, scroll_y));
                 // Sync target for jump
                 let offset = self.state.logical_offset;

@@ -66,6 +66,7 @@ pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
 pub mod section_header;
+pub mod section_surfaces;
 pub mod segmented_control;
 pub mod separator_group;
 pub mod slider;
@@ -112,6 +113,10 @@ pub use readout::{
     KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, ReadoutTextOverflow,
     StatusGrid, StatusGridCell, StatusGridMetric, StatusGridTone, StatusGridTonePresentation,
     StatusGridWideRow,
+};
+pub use section_surfaces::{
+    DisclosureSectionHeader, SectionBandHeader, SectionBandLevel, SectionBandMarker,
+    SectionMetaHeader,
 };
 
 // SPEC-HAL-187/188: ListView (TabularSubstrate consumer)

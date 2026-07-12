@@ -7,7 +7,7 @@ use crate::core::icons::builtin_registry;
 #[test]
 fn test_all_builtins_comply_with_visual_contract() {
     let reg = builtin_registry();
-    for i in 1..=13 {
+    for i in 1..=16 {
         let id = IconId(i);
         if let Some(def) = reg.get(id) {
             let result = validate_icon(def);

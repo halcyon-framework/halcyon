@@ -11,8 +11,10 @@ use crate::core::layout_transition::{
 use crate::core::math::{Point, RectF, Size};
 use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
-use crate::prelude::ScrollArea;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::scroll_area::{
+    LayoutScrollAnchorIntent, LayoutScrollAnchorTransaction, ScrollArea,
+};
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
@@ -621,6 +623,141 @@ impl WidgetTree {
     /// Order is deterministic (insertion order).
     pub fn scroll_anchor_nodes(&self) -> &[NodeId] {
         &self.scroll_anchor_nodes
+    }
+
+    fn nearest_scroll_area_ancestor(&self, node_id: NodeId) -> Option<NodeId> {
+        let mut current = self.parent(node_id);
+        while let Some(id) = current {
+            let node = self.node(id)?;
+            if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
+                return Some(id);
+            }
+            current = node.parent;
+        }
+        None
+    }
+
+    pub(crate) fn is_descendant_or_same(&self, node_id: NodeId, ancestor: NodeId) -> bool {
+        let mut current = Some(node_id);
+        while let Some(id) = current {
+            if id == ancestor {
+                return true;
+            }
+            current = self.parent(id);
+        }
+        false
+    }
+
+    /// SPEC-HAL-352: Return a node rect in the owning ScrollArea's content-local
+    /// logical space. Nested ScrollAreas are hard boundaries.
+    pub(crate) fn layout_anchor_content_rect(
+        &self,
+        scroll_id: NodeId,
+        node_id: NodeId,
+    ) -> Option<RectF> {
+        if node_id == scroll_id {
+            return None;
+        }
+
+        let target = self.node(node_id)?;
+        let mut x = 0.0;
+        let mut y = 0.0;
+        let width = target.rect.width;
+        let height = target.rect.height;
+        let mut current = node_id;
+
+        loop {
+            let node = self.node(current)?;
+            x += node.rect.x;
+            y += node.rect.y;
+            let parent = node.parent?;
+            if parent == scroll_id {
+                break;
+            }
+            if self
+                .node(parent)?
+                .widget
+                .as_any()
+                .downcast_ref::<ScrollArea>()
+                .is_some()
+            {
+                return None;
+            }
+            current = parent;
+        }
+
+        Some(RectF::new(x, y, width, height))
+    }
+
+    /// Begin an explicit vertical layout-change anchoring transaction.
+    ///
+    /// SPEC-HAL-352: Call before applying the staged layout-affecting state to
+    /// the live tree. Returns false without mutation when ownership, visibility,
+    /// geometry, or active-scroll requirements are not satisfied.
+    pub fn begin_layout_scroll_anchor(
+        &mut self,
+        anchor_node: NodeId,
+        affected_region_node: NodeId,
+        intent: LayoutScrollAnchorIntent,
+    ) -> bool {
+        if !self.is_descendant_or_same(anchor_node, affected_region_node) {
+            return false;
+        }
+
+        let Some(scroll_id) = self.nearest_scroll_area_ancestor(anchor_node) else {
+            return false;
+        };
+        if self.nearest_scroll_area_ancestor(affected_region_node) != Some(scroll_id) {
+            return false;
+        }
+
+        let Some(anchor_rect) = self.layout_anchor_content_rect(scroll_id, anchor_node) else {
+            return false;
+        };
+        let Some((visual_x, effective_visual_y, scrollport_size)) = self
+            .node(scroll_id)
+            .and_then(|node| node.widget.as_any().downcast_ref::<ScrollArea>())
+            .and_then(ScrollArea::layout_anchor_request_snapshot)
+        else {
+            return false;
+        };
+
+        let viewport = RectF::new(
+            visual_x,
+            effective_visual_y,
+            scrollport_size.width,
+            scrollport_size.height,
+        );
+        let intersects = anchor_rect.x < viewport.x + viewport.width
+            && anchor_rect.x + anchor_rect.width > viewport.x
+            && anchor_rect.y < viewport.y + viewport.height
+            && anchor_rect.y + anchor_rect.height > viewport.y;
+        if !intersects {
+            return false;
+        }
+
+        let Some(anchor) = self.node(anchor_node).map(|node| node.id) else {
+            return false;
+        };
+        let Some(affected_region) = self.node(affected_region_node).map(|node| node.id) else {
+            return false;
+        };
+        let transaction = LayoutScrollAnchorTransaction {
+            anchor,
+            affected_region,
+            intent,
+            pre_anchor_viewport_y: anchor_rect.y - effective_visual_y,
+            scrollport_size,
+        };
+
+        let Some(scroll) = self
+            .node_mut(scroll_id)
+            .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
+        else {
+            return false;
+        };
+        scroll.begin_layout_anchor_transaction(transaction);
+        true
     }
 
     /// SPEC-HAL-131A Stage 14 INV-B5: Iterate all nodes in stable order.

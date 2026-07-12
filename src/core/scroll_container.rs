@@ -187,6 +187,17 @@ impl ScrollContainer {
         self.scroll_offset_visual = clamped;
     }
 
+    /// Jump only the vertical offset, preserving horizontal target and visual state.
+    ///
+    /// SPEC-HAL-352: Layout-change anchoring settles vertical compensation
+    /// immediately without interrupting independent horizontal convergence.
+    pub(crate) fn jump_to_offset_y(&mut self, y: f32) {
+        let max = self.max_scroll();
+        let y = y.clamp(0.0, max.1);
+        self.scroll_offset_target.1 = y;
+        self.scroll_offset_visual.1 = y;
+    }
+
     /// Clamp target offset to current max_scroll bounds.
     /// Call after content/viewport size changes to ensure target stays valid.
     pub fn clamp_target(&mut self) {

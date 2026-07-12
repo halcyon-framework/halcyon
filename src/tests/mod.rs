@@ -83,6 +83,7 @@ mod property_editor_shared_hts;
 mod readout_layout;
 mod route_geometry;
 mod scene_text_ownership;
+mod scroll_layout_anchor;
 mod spatial_public_contract;
 mod svg_import;
 mod svg_path;
