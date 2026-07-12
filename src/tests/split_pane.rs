@@ -1,22 +1,70 @@
 use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
 use crate::core::event::{
-    Event, EventPhase, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+    CursorIcon, Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyboardAuthorityMode,
+    Modifiers, PointerButton, PointerButtonsState, PointerDevice, PointerEvent, PointerEventKind,
+    PointerId, PointerType, WindowId,
 };
-use crate::core::layout::Constraints;
-use crate::core::math::Size;
+use crate::core::event_router::EventRouter;
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::theme::Theme;
-use crate::core::widget::{EventContext, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
-use crate::widgets::fixed_spacer::FixedSpacer;
+use crate::runtime::binding_registry::BindingRegistry;
+use crate::utils::id::WidgetInternalId;
 use crate::widgets::split_pane::SplitPane;
+use std::time::Instant;
 
-const HANDLE_GUTTER: f32 = 9.0;
+const HANDLE_THICKNESS: f32 = 3.0;
+const HANDLE_HIT_THICKNESS: f32 = 9.0;
 const WORKBENCH_REPRO_WIDTH: f32 = 591.0;
 const LEADING_MIN: f32 = 420.0;
 const TRAILING_MIN: f32 = 220.0;
+
+struct HitTargetPane {
+    id: WidgetInternalId,
+}
+
+impl HitTargetPane {
+    fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+        }
+    }
+}
+
+impl WidgetDowncast for HitTargetPane {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for HitTargetPane {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        true
+    }
+}
 
 fn assert_approx_eq(actual: f32, expected: f32) {
     assert!(
@@ -37,6 +85,17 @@ fn pointer_event(kind: PointerEventKind, local_pos: (f32, f32)) -> Event {
     })
 }
 
+fn pointer_move_input(x: f32, y: f32) -> FusedInputEvent {
+    FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(x, y),
+        delta: (0.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState::new(),
+    }
+}
+
 fn build_workbench_repro_split() -> (WidgetTree, NodeId, NodeId, NodeId) {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(
@@ -49,8 +108,8 @@ fn build_workbench_repro_split() -> (WidgetTree, NodeId, NodeId, NodeId) {
         None,
         0,
     );
-    let leading = tree.add_child(root, Box::new(FixedSpacer::new(0.0, 0.0)), None, 0);
-    let trailing = tree.add_child(root, Box::new(FixedSpacer::new(0.0, 0.0)), None, 1);
+    let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
+    let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
 
     let split = tree
         .node_mut(root)
@@ -88,7 +147,7 @@ fn split_pane_proportionally_clamps_when_minimums_exceed_available() {
 
     let leading_rect = tree.get_rect(leading).unwrap();
     let trailing_rect = tree.get_rect(trailing).unwrap();
-    let available = WORKBENCH_REPRO_WIDTH - HANDLE_GUTTER;
+    let available = WORKBENCH_REPRO_WIDTH - HANDLE_THICKNESS;
     let expected_leading = (available * LEADING_MIN / (LEADING_MIN + TRAILING_MIN)).round();
 
     assert!(leading_rect.width.is_finite());
@@ -97,7 +156,7 @@ fn split_pane_proportionally_clamps_when_minimums_exceed_available() {
     assert!(trailing_rect.width >= 0.0);
     assert_approx_eq(leading_rect.width, expected_leading);
     assert_approx_eq(trailing_rect.width, available - expected_leading);
-    assert_approx_eq(trailing_rect.x, leading_rect.width + HANDLE_GUTTER);
+    assert_approx_eq(trailing_rect.x, leading_rect.width + HANDLE_THICKNESS);
 }
 
 #[test]
@@ -158,4 +217,33 @@ fn split_pane_drag_does_not_panic_when_minimums_exceed_available() {
     assert!(trailing_rect.width.is_finite());
     assert!(leading_rect.width >= 0.0);
     assert!(trailing_rect.width >= 0.0);
+}
+
+#[test]
+fn split_pane_hover_cursor_covers_expanded_hit_zone() {
+    let (mut tree, root, leading, _trailing) = build_workbench_repro_split();
+
+    layout_split(&mut tree, root);
+
+    let leading_rect = tree.get_rect(leading).unwrap();
+    let hit_expansion = (HANDLE_HIT_THICKNESS - HANDLE_THICKNESS) / 2.0;
+    let hover_x = leading_rect.width - hit_expansion + 1.0;
+    assert!(hover_x < leading_rect.width);
+
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut bindings = BindingRegistry::new();
+
+    router.route_input_event(
+        &mut tree,
+        pointer_move_input(hover_x, leading_rect.y + 12.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+
+    assert_eq!(router.take_requested_cursor(), Some(CursorIcon::ColResize));
 }

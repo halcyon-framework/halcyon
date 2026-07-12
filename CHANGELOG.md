@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.2-beta] — 2026-07-12
+
+### Fixed
+- **SplitPane separator affordance** (`SPEC-HAL-267`, `src/widgets/split_pane.rs`) — reduced the SplitPane layout gap to a thinner 3px handle with a 1px visual separator while preserving a 9px centered drag hit band, and kept the resize cursor requested across the full hover hit zone even when pointer routing targets an adjacent child pane. Gate: `split_pane`; `grip:verify changed refresh check`.
+
 ## [0.159.1-beta] — 2026-07-12
 
 ### Fixed

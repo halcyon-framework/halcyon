@@ -13,14 +13,15 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
-/// Layout gap between panels — the actual hit-testable area for drag initiation.
-/// Wider than the visual line so users don't need pixel-perfect aim.
-const HANDLE_GUTTER: f32 = 9.0;
+/// Layout gap between panels.
+const HANDLE_THICKNESS: f32 = 3.0;
 
 /// Visual thickness of the painted handle bar, centered within the gutter.
-/// Matches theme divider thickness (1px).
-/// 2px: structural weight matching theme borders.b2. Visible on all DPI.
-const HANDLE_VISUAL_THICKNESS: f32 = 2.0;
+const HANDLE_VISUAL_THICKNESS: f32 = 1.0;
+
+/// Interactive hit band for drag initiation, centered on the layout handle.
+/// Wider than the visible separator so users do not need pixel-perfect aim.
+const HANDLE_HIT_THICKNESS: f32 = 9.0;
 
 /// Keyboard step size in logical pixels.
 const KB_STEP: f32 = 8.0;
@@ -141,7 +142,7 @@ impl SplitPane {
 
     /// Available space for panels (total minus handle thickness).
     fn available(&self) -> f32 {
-        (self.axis_total() - HANDLE_GUTTER).max(0.0)
+        (self.axis_total() - HANDLE_THICKNESS).max(0.0)
     }
 
     fn normalized_min_size(min: f32) -> f32 {
@@ -221,11 +222,18 @@ impl SplitPane {
         }
     }
 
-    /// Check if a position along the split axis is within the handle hit zone.
-    /// Check if position is within the gutter (the entire layout gap is the hit zone).
-    fn in_handle_hit_zone(&self, axis_pos: f32) -> bool {
+    fn handle_hit_bounds(&self) -> (f32, f32) {
         let leading = self.leading_size();
-        axis_pos >= leading && axis_pos <= leading + HANDLE_GUTTER
+        let expansion = ((HANDLE_HIT_THICKNESS - HANDLE_THICKNESS) / 2.0).max(0.0);
+        let start = (leading - expansion).max(0.0);
+        let end = (leading + HANDLE_THICKNESS + expansion).min(self.axis_total());
+        (start, end)
+    }
+
+    /// Check if a position along the split axis is within the handle hit zone.
+    fn in_handle_hit_zone(&self, axis_pos: f32) -> bool {
+        let (start, end) = self.handle_hit_bounds();
+        axis_pos >= start && axis_pos <= end
     }
 
     /// Clamp ratio to respect min constraints.
@@ -296,13 +304,18 @@ impl SplitPane {
             PointerEventKind::Move => {
                 // Hover detection
                 let in_zone = self.in_handle_hit_zone(pos);
-                if in_zone && !self.handle_hovered {
-                    self.handle_hovered = true;
+                if in_zone {
+                    if !self.handle_hovered {
+                        self.handle_hovered = true;
+                    }
                     cx.request_cursor(self.resize_cursor());
+                    true
                 } else if !in_zone && self.handle_hovered {
                     self.handle_hovered = false;
+                    false
+                } else {
+                    false
                 }
-                false
             }
             _ => false,
         }
@@ -438,7 +451,7 @@ impl Widget for SplitPane {
 
             // Preferred main = minimum viable total split.
             let preferred_main = Self::normalized_min_size(self.leading_min)
-                + HANDLE_GUTTER
+                + HANDLE_THICKNESS
                 + Self::normalized_min_size(self.trailing_min);
 
             // Cross extent: if the parent bounded cross, use that; otherwise
@@ -485,7 +498,7 @@ impl Widget for SplitPane {
             Axis::Vertical => constraints.min_width,
         };
 
-        let available = (total - HANDLE_GUTTER).max(0.0);
+        let available = (total - HANDLE_THICKNESS).max(0.0);
         let leading_size = self.leading_size_for_available(available, self.split_ratio);
         let trailing_size = (available - leading_size).max(0.0);
 
@@ -517,14 +530,14 @@ impl Widget for SplitPane {
         let trailing_result_size = cx.layout_child(self.trailing, trailing_c);
         let trailing_rect = match self.orientation {
             Axis::Horizontal => RectF::new(
-                leading_size + HANDLE_GUTTER,
+                leading_size + HANDLE_THICKNESS,
                 0.0,
                 trailing_result_size.width,
                 trailing_result_size.height,
             ),
             Axis::Vertical => RectF::new(
                 0.0,
-                leading_size + HANDLE_GUTTER,
+                leading_size + HANDLE_THICKNESS,
                 trailing_result_size.width,
                 trailing_result_size.height,
             ),
@@ -558,8 +571,7 @@ impl Widget for SplitPane {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let leading = self.leading_size();
 
-        // Visual handle: 1px line centered within the gutter
-        let visual_offset = ((HANDLE_GUTTER - HANDLE_VISUAL_THICKNESS) / 2.0).floor();
+        let visual_offset = ((HANDLE_THICKNESS - HANDLE_VISUAL_THICKNESS) / 2.0).floor();
         let handle_rect = match self.orientation {
             Axis::Horizontal => RectF::new(
                 rect.x + leading + visual_offset,
@@ -619,13 +631,11 @@ impl Widget for SplitPane {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
-            return false;
-        }
-
         match event {
-            Event::Pointer(pe) => self.handle_pointer(cx, pe),
-            Event::Key(ke) => self.handle_key(cx, ke),
+            Event::Pointer(pe) if phase == EventPhase::Capture || phase == EventPhase::Target => {
+                self.handle_pointer(cx, pe)
+            }
+            Event::Key(ke) if phase == EventPhase::Target => self.handle_key(cx, ke),
             _ => false,
         }
     }
@@ -655,7 +665,7 @@ impl Widget for SplitPane {
     ///
     /// SplitPane partitions whatever main-axis space its parent supplies
     /// and has no intrinsic main-axis size. Per SPEC-HAL-267, SplitPane's
-    /// unbounded-main path returns `leading_min + HANDLE_GUTTER +
+    /// unbounded-main path returns `leading_min + HANDLE_THICKNESS +
     /// trailing_min` as its preferred main extent — a proper MIN-viable
     /// measurement.
     ///
