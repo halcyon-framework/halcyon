@@ -238,6 +238,7 @@ fn range_drag_routes_through_policy_and_notifies_focused_row() {
     let body_rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
     let first_row = Point::new(body_rect.x + 12.0, body_rect.y + 12.0);
     let third_row = Point::new(body_rect.x + 12.0, body_rect.y + 60.0);
+    let fifth_row = Point::new(body_rect.x + 12.0, body_rect.y + 108.0);
     let mut shift = Modifiers::default();
     shift.shift = true;
 
@@ -253,16 +254,27 @@ fn range_drag_routes_through_policy_and_notifies_focused_row() {
         pointer_event_with_modifiers(PointerEventKind::Move, third_row, shift),
         KeyboardAuthorityMode::Navigation,
     );
+    dispatch(
+        &mut fixture.tree,
+        fixture.body,
+        pointer_event_with_modifiers(PointerEventKind::Move, fifth_row, shift),
+        KeyboardAuthorityMode::Navigation,
+    );
 
-    assert_eq!(&*focused.borrow(), &[Some(rows[0]), Some(rows[2])]);
+    assert_eq!(
+        &*focused.borrow(),
+        &[Some(rows[0]), Some(rows[2]), Some(rows[4])]
+    );
     assert!(activated.borrow().is_empty());
     let core = weak_core
         .upgrade()
         .expect("ListView core must remain alive");
     let core = core.borrow();
-    assert!(core.is_selected(rows[0]));
-    assert!(core.is_selected(rows[1]));
-    assert!(core.is_selected(rows[2]));
+    for row_id in rows.iter().take(5) {
+        assert!(core.is_selected(*row_id));
+    }
+    assert!(!core.is_selected(rows[5]));
+    assert_eq!(core.selection.selection_count(), 5);
 }
 
 #[test]

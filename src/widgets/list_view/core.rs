@@ -799,11 +799,24 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         let previous_focused_row = self.focused_row();
+        let selection_sets_focus = intents.iter().any(|intent| {
+            matches!(
+                intent,
+                TabularIntent::Selection(
+                    SelectionIntent::SelectRow { .. }
+                        | SelectionIntent::ExtendToRow { .. }
+                        | SelectionIntent::ToggleRow { .. }
+                        | SelectionIntent::SetSelection { .. }
+                )
+            )
+        });
 
         for intent in intents {
             self.dispatch_intent(intent);
         }
-        if let Some(row_id) = focus_row {
+        if let Some(row_id) = focus_row
+            && !selection_sets_focus
+        {
             self.set_focus_by_row_id(row_id);
         }
 

@@ -144,14 +144,65 @@ impl SplitPane {
         (self.axis_total() - HANDLE_GUTTER).max(0.0)
     }
 
+    fn normalized_min_size(min: f32) -> f32 {
+        if min.is_finite() { min.max(0.0) } else { 0.0 }
+    }
+
+    fn leading_size_bounds_for_available(&self, available: f32) -> (f32, f32) {
+        if !available.is_finite() || available <= 0.0 {
+            return (0.0, 0.0);
+        }
+
+        let leading_min = Self::normalized_min_size(self.leading_min);
+        let trailing_min = Self::normalized_min_size(self.trailing_min);
+        let combined_min = f64::from(leading_min) + f64::from(trailing_min);
+
+        if combined_min <= f64::from(available) {
+            return (leading_min, available - trailing_min);
+        }
+
+        if combined_min > 0.0 {
+            let leading_share = f64::from(leading_min) / combined_min;
+            let leading_size = (f64::from(available) * leading_share)
+                .round()
+                .clamp(0.0, f64::from(available)) as f32;
+            return (leading_size, leading_size);
+        }
+
+        (0.0, available)
+    }
+
+    fn ratio_bounds_for_available(&self, available: f32) -> (f32, f32) {
+        if !available.is_finite() || available <= 0.0 {
+            let ratio = self.split_ratio.max(0.0).min(1.0);
+            return (ratio, ratio);
+        }
+
+        let (min_size, max_size) = self.leading_size_bounds_for_available(available);
+        let min_ratio = (min_size / available).max(0.0).min(1.0);
+        let max_ratio = (max_size / available).max(min_ratio).min(1.0);
+        (min_ratio, max_ratio)
+    }
+
+    fn leading_size_for_available(&self, available: f32, ratio: f32) -> f32 {
+        if !available.is_finite() || available <= 0.0 {
+            return 0.0;
+        }
+
+        let ratio = if ratio.is_finite() {
+            ratio.max(0.0).min(1.0)
+        } else {
+            self.split_ratio.max(0.0).min(1.0)
+        };
+        let raw = (available * ratio).round();
+        let (min_size, max_size) = self.leading_size_bounds_for_available(available);
+        raw.max(min_size).min(max_size)
+    }
+
     /// Leading panel size from current ratio and available space.
     fn leading_size(&self) -> f32 {
         let available = self.available();
-        let raw = (available * self.split_ratio).round();
-        raw.clamp(
-            self.leading_min,
-            (available - self.trailing_min).max(self.leading_min),
-        )
+        self.leading_size_for_available(available, self.split_ratio)
     }
 
     /// Resize cursor for current orientation.
@@ -180,20 +231,13 @@ impl SplitPane {
     /// Clamp ratio to respect min constraints.
     fn clamp_ratio(&self, ratio: f32) -> f32 {
         let available = self.available();
-        if available <= 0.0 {
-            return self.split_ratio;
-        }
-        let min_ratio = if self.leading_min > 0.0 {
-            self.leading_min / available
+        let (min_ratio, max_ratio) = self.ratio_bounds_for_available(available);
+        let ratio = if ratio.is_finite() {
+            ratio
         } else {
-            0.0
+            self.split_ratio
         };
-        let max_ratio = if self.trailing_min > 0.0 {
-            1.0 - self.trailing_min / available
-        } else {
-            1.0
-        };
-        ratio.clamp(min_ratio, max_ratio)
+        ratio.max(min_ratio).min(max_ratio)
     }
 
     /// Set ratio, clamp, and fire callback.
@@ -310,21 +354,13 @@ impl SplitPane {
             }
             // Home/End for any orientation
             (_, KeyCode::Home) => {
-                let min_ratio = if self.leading_min > 0.0 {
-                    self.leading_min / available
-                } else {
-                    0.0
-                };
+                let (min_ratio, _) = self.ratio_bounds_for_available(available);
                 self.set_ratio(min_ratio);
                 cx.invalidate_layout();
                 true
             }
             (_, KeyCode::End) => {
-                let max_ratio = if self.trailing_min > 0.0 {
-                    1.0 - self.trailing_min / available
-                } else {
-                    1.0
-                };
+                let (_, max_ratio) = self.ratio_bounds_for_available(available);
                 self.set_ratio(max_ratio);
                 cx.invalidate_layout();
                 true
@@ -401,7 +437,9 @@ impl Widget for SplitPane {
             );
 
             // Preferred main = minimum viable total split.
-            let preferred_main = self.leading_min + HANDLE_GUTTER + self.trailing_min;
+            let preferred_main = Self::normalized_min_size(self.leading_min)
+                + HANDLE_GUTTER
+                + Self::normalized_min_size(self.trailing_min);
 
             // Cross extent: if the parent bounded cross, use that; otherwise
             // synthesize from children's reported cross sizes (mirrors the
@@ -448,12 +486,8 @@ impl Widget for SplitPane {
         };
 
         let available = (total - HANDLE_GUTTER).max(0.0);
-        let raw_leading = (available * self.split_ratio).round();
-        let leading_size = raw_leading.clamp(
-            self.leading_min,
-            (available - self.trailing_min).max(self.leading_min),
-        );
-        let trailing_size = available - leading_size;
+        let leading_size = self.leading_size_for_available(available, self.split_ratio);
+        let trailing_size = (available - leading_size).max(0.0);
 
         // Build child constraints
         let (leading_c, trailing_c) = match self.orientation {

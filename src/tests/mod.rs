@@ -85,6 +85,7 @@ mod route_geometry;
 mod scene_text_ownership;
 mod scroll_layout_anchor;
 mod spatial_public_contract;
+mod split_pane;
 mod svg_import;
 mod svg_path;
 mod tabular_substrate;

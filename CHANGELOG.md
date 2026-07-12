@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.1-beta] — 2026-07-12
+
+### Fixed
+- **ListView range-drag anchor preservation** (`SPEC-HAL-347`, `src/widgets/list_view/core.rs`) — kept selection intents as the focus authority during drag extension so `ExtendToRow` no longer gets followed by a fallback `FocusTo` that moves the anchor to the previous cursor row. Range drag now extends from the original anchor across continued pointer moves. Gate: `range_drag_routes_through_policy_and_notifies_focused_row`; `grip:verify changed refresh check`.
+- **SplitPane constrained minimum handling** (`SPEC-HAL-267`, `src/widgets/split_pane.rs`) — centralized SplitPane size/range bounds so layout, hit-testing, pointer drag, and keyboard Home/End proportionally clamp panels when the parent allocation is smaller than both panel minimums plus the handle. Workbench center/inspector pane resizing no longer panics from an invalid `f32::clamp` range or emits negative child constraints. Gate: `split_pane`; `grip:verify changed refresh check`.
+
 ## [0.159.0-beta] — 2026-07-12
 
 ### Added
