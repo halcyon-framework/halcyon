@@ -9,13 +9,16 @@
 #![cfg(test)]
 
 use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+use crate::core::event::KeyboardAuthorityMode;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::Size;
 use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::theme::Theme;
+use crate::core::widget::{EventContext, Widget};
 use crate::core::widget_tree::WidgetTree;
 use crate::engines::hierarchical::NodeMeta;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+use crate::utils::id::TreeWidgetId;
 use crate::widgets::flex::Flex;
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{Column, ColumnModel};
@@ -165,6 +168,30 @@ fn test_treeview_set_tree_data_bumps_revision() {
     let r0 = tv.revision();
     tv.set_tree_data(build_simple_tree());
     assert!(tv.revision() > r0);
+}
+
+#[test]
+fn treeview_body_hover_leave_clears_identity_hover_projection() {
+    let tree_view = make_tree_view(build_simple_tree());
+    let mut body = tree_view.create_body_widget();
+    body.test_set_hovered_node(Some(1));
+    assert_eq!(body.test_hovered_node(), Some(1));
+
+    let mut tree = WidgetTree::new();
+    let mut cx = EventContext::new(
+        TreeWidgetId::from_raw(1),
+        &mut tree as *mut WidgetTree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    Widget::on_hover_leave(&mut body, &mut cx);
+
+    assert_eq!(body.test_hovered_node(), None);
 }
 
 #[test]

@@ -6,7 +6,7 @@
 **Layer:** Widget Layer (Composite over HierarchicalTabularSubstrate + Column Geometry Engine + Selection Engine)
 **Depends on:** SPEC-HAL-178, 180-197, 249-259, 261
 **Peer Of:** ListView
-**Last synced:** Commit history through `33aef5f`
+**Last synced:** 2026-07-12 owner correction
 
 **Amended by:** SPEC-HAL-347 for ListView only. ListView exposes pre-interaction `TabularIntentPolicy` configuration; this is construction-time configuration, not runtime selection-mode switching. TreeView's surface remains unchanged.
 
@@ -243,7 +243,7 @@ Disclosure controls must remain within tree column clip.
 
 ### INV-TV-RENDER-4
 
-Row background, selection highlight, and hover states must not bleed across column boundaries.
+Per-cell content must remain clipped to resolved column boundaries. Row-wide selection and hover bands may span the resolved body width, but must not escape the body clip.
 
 ### Implementation Status
 
@@ -252,7 +252,7 @@ Row background, selection highlight, and hover states must not bleed across colu
 | INV-TV-RENDER-1 (Cell clip = separator) | **Implemented.** Body paint uses `(base_x + slot.x + slot.width - 1.0).round()` for clip right edge. Header paint uses `(visual_x + slot.width - 1.0).round()`. Both derived from Column Engine slot geometry. |
 | INV-TV-RENDER-2 (Header clip parity) | **Implemented.** Per-slot `begin_clip`/`end_clip` in header paint with whole-header outer clip. Separator rendering outside per-slot clip. |
 | INV-TV-RENDER-3 (Disclosure in tree column) | **Implemented.** `clip_bounds()` returns `tree_col_clip`. `eligible_ids` filter rejects toggles that don't fit within effective clip boundary. |
-| INV-TV-RENDER-4 (No bleed) | **Partial.** Selection background spans full content width (`row_bg_width`), which is intentional (selection highlight is a row-wide visual, same as ListView). Per-cell text content is clipped per column. No hover row state exists. |
+| INV-TV-RENDER-4 (No bleed) | **Implemented.** Selection and identity-based hover backgrounds intentionally span the full row width, matching ListView row-wide visual semantics. Per-cell text content remains clipped per column. |
 
 ---
 
@@ -498,10 +498,6 @@ No `set_footer_renderer(...)` hook. TreeViewFooter is structural only.
 
 Enter key has no behavior. No `on_activate` callback or event exists.
 
-### Hover Row State
-
-No row hover visual exists (no hover row background color change on pointer move over body).
-
 ---
 
 ## 15. Outcome
@@ -547,11 +543,11 @@ All other mechanics remain unified through shared OrderedSelectionState reducer 
 - Focus lifecycle (on_focus/on_blur with inactive selection visuals)
 - Resize cancel rollback on ESC and blur
 - Anchor reset on plain focus navigation (FocusPrevious/Next/First/Last/Page/To)
+- Identity-based row hover, including lifecycle clear when the pointer leaves `TreeViewBody`
 
 ### Partially Implemented
 
 - Expand/collapse public API uses row_index (FORBIDDEN-2 violation); internal paths correctly use _by_id. No bulk operations.
-- No hover row state.
 
 ### Not Implemented
 

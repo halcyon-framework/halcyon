@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.158.2-beta] — 2026-07-12
+
+### Fixed
+- **TreeView row-hover lifecycle** (`SPEC-HAL-262`, `src/widgets/tree_view/body.rs`) — clear the identity-based row-hover projection through Halcyon's existing `on_hover_leave` lifecycle when the pointer moves to another widget or leaves the window, preventing a stale hover band after the cursor exits TreeView. Gate: `treeview_body_hover_leave_clears_identity_hover_projection`; `grip:verify changed refresh check`.
+
 ## [0.158.1-beta] — 2026-07-12
 
 ### Fixed

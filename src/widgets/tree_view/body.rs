@@ -410,6 +410,16 @@ impl TreeViewBody {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_set_hovered_node(&self, hovered_node: Option<u64>) {
+        self.core.borrow_mut().hovered_node = hovered_node;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_hovered_node(&self) -> Option<u64> {
+        self.core.borrow().hovered_node
+    }
+
+    #[cfg(test)]
     fn test_disclosure_geometry(&self) -> Vec<(VisibleRow, Option<RectF>)> {
         let core = self.core.borrow();
         let Some(tree_col_id) = core.tree_column_id else {
@@ -1255,6 +1265,15 @@ impl Widget for TreeViewBody {
     /// Called by app.rs Phase 5 (separator_hit_bands sync).
     fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.core.borrow_mut().requested_scroll_y.take()
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let mut core = self.core.borrow_mut();
+        if core.hovered_node.is_some() {
+            core.hovered_node = None;
+            drop(core);
+            cx.invalidate_layout();
+        }
     }
 
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
