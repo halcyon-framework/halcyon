@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.11-beta] — 2026-07-13
+
+### Fixed
+- **StatusGrid boundary padding** (`SPEC-HAL-350`, `src/widgets/readout.rs`) — reserves symmetric 8px top and bottom outer padding in `StatusGrid` so dense readout cells do not visually collapse into following widgets such as `ListView` headers. Gate: `status_grid_natural_height_reserves_symmetric_outer_padding`; `grip:verify changed refresh check`.
+
 ## [0.159.10-beta] — 2026-07-13
 
 ### Fixed

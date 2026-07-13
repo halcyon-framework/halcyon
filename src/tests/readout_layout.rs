@@ -114,6 +114,29 @@ fn readout_widgets_report_finite_size_under_unbounded_measurement() {
 }
 
 #[test]
+fn status_grid_natural_height_reserves_symmetric_outer_padding() {
+    let mut grid = StatusGrid::new(vec![
+        StatusGridCell::new("A", "1"),
+        StatusGridCell::new("B", "2"),
+        StatusGridCell::new("C", "3"),
+        StatusGridCell::new("D", "4"),
+        StatusGridCell::new("E", "5"),
+        StatusGridCell::new("F", "6"),
+    ])
+    .with_columns(3);
+
+    assert_eq!(grid.natural_height(), 90.0);
+
+    let theme = crate::core::theme::Theme::dark();
+    let mut tree = WidgetTree::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+    let result = grid.layout(&mut cx, unbounded_constraints(), &[]);
+
+    assert_eq!(result.size.height, 90.0);
+}
+
+#[test]
 fn status_grid_and_key_value_strip_share_theme_owned_readout_typography() {
     let tree = WidgetTree::new();
     let theme = Theme::dark();

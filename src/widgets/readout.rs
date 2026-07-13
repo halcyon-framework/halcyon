@@ -1597,7 +1597,7 @@ fn status_grid_height(
     let columns = columns.max(1);
     let cell_rows = cell_count.div_ceil(columns);
     let pad_top = 8.0;
-    let pad_bottom = 4.0;
+    let pad_bottom = 8.0;
     let gap = 6.0;
     let cell_h = 34.0;
     let mut height = pad_top + cell_rows as f32 * cell_h;
