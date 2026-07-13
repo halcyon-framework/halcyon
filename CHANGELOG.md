@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.13-beta] — 2026-07-13
+
+### Fixed
+- **ListView hydrated header/body boundary** (`SPEC-HAL-192`, `SPEC-HAL-193`, `src/widgets/list_view/list_view.rs`) — moves the fixed header/body boundary into `paint_overlay()` so hydrated body rows painted by the ScrollArea child cannot cover it. Gate: `listview_paints_fixed_strong_header_body_boundary`; `grip:verify changed refresh check`.
+
 ## [0.159.12-beta] — 2026-07-13
 
 ### Fixed

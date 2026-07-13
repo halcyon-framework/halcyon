@@ -95,25 +95,16 @@ fn approx_eq(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.001
 }
 
-fn scene_contains_rect<F>(nodes: &[SceneNode], predicate: F) -> bool
-where
-    F: Fn(&RectNode) -> bool + Copy,
-{
+fn collect_rects<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a RectNode>) {
     for node in nodes {
         match node {
-            SceneNode::Rect(rect) if predicate(rect) => return true,
-            SceneNode::Clip(clip) if scene_contains_rect(&clip.children, predicate) => return true,
-            SceneNode::Layer(layer) if scene_contains_rect(&layer.children, predicate) => {
-                return true;
-            }
-            SceneNode::Scroll(scroll) if scene_contains_rect(&scroll.children, predicate) => {
-                return true;
-            }
+            SceneNode::Rect(rect) => out.push(rect),
+            SceneNode::Clip(clip) => collect_rects(&clip.children, out),
+            SceneNode::Layer(layer) => collect_rects(&layer.children, out),
+            SceneNode::Scroll(scroll) => collect_rects(&scroll.children, out),
             _ => {}
         }
     }
-
-    false
 }
 
 #[test]
@@ -263,15 +254,30 @@ fn listview_paints_fixed_strong_header_body_boundary() {
         KeyboardAuthorityMode::Navigation,
     );
 
+    let mut rects = Vec::new();
+    collect_rects(&graph.root, &mut rects);
+
+    let row_color = theme.colors.list.row_background.into();
+    let row_index = rects.iter().position(|node| {
+        node.color == row_color
+            && approx_eq(node.rect.x, 0.0)
+            && approx_eq(node.rect.y, 24.0)
+            && approx_eq(node.rect.width, 320.0)
+            && approx_eq(node.rect.height, 24.0)
+    });
     let boundary_color = theme.colors.borders.strong.into();
-    assert!(scene_contains_rect(&graph.root, |node| {
+    let boundary_index = rects.iter().position(|node| {
         node.color == boundary_color
             && node.z_index == 1
             && approx_eq(node.rect.x, 0.0)
             && approx_eq(node.rect.y, 23.5)
             && approx_eq(node.rect.width, 320.0)
             && approx_eq(node.rect.height, 0.5)
-    }));
+    });
+
+    assert!(row_index.is_some());
+    assert!(boundary_index.is_some());
+    assert!(boundary_index.unwrap() > row_index.unwrap());
 }
 
 #[test]

@@ -2202,16 +2202,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // End header clip.
         cx.scene.end_clip();
 
-        // Phase 2: Header/body boundary (fixed to the ListView viewport).
-        let header_border_rect = RectF::new(
-            rect.x,
-            snap_to_physical(header_y + self.header_height - phys_px, sf),
-            rect.width,
-            phys_px,
-        );
-        cx.scene
-            .push_rect(header_border_rect, cx.theme.colors.borders.strong, 1, None);
-
         // =====================================================================
         // BODY REGION (painted by ScrollArea child via tree traversal)
         // =====================================================================
@@ -2236,6 +2226,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         if !self.header_visible() {
             return;
         }
+
+        let sf = cx.scene.scale_factor();
+        let phys_px = 1.0 / sf;
+        let header_border_rect = RectF::new(
+            rect.x,
+            snap_to_physical(rect.y + self.header_height - phys_px, sf),
+            rect.width,
+            phys_px,
+        );
+        cx.scene
+            .push_rect(header_border_rect, cx.theme.colors.borders.strong, 1, None);
 
         // Column config overlay (if open).
         if self.core.borrow().config_overlay_open && !self.config_snapshot.is_empty() {
@@ -2467,8 +2468,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
-        let sf = cx.scene.scale_factor();
-        let phys_px = 1.0 / sf;
         let base_x = snap_to_physical(rect.x, sf);
 
         // =====================================================================
