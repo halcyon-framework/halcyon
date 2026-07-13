@@ -38,14 +38,29 @@ impl Default for ReadoutTextOverflow {
 struct ReadoutTypography {
     label_size: f32,
     value_size: f32,
+    label_line_height: f32,
 }
 
 impl ReadoutTypography {
     fn from_base_font_size(base_font_size: f32) -> Self {
+        let label_size = (base_font_size - 2.0).max(10.0).round();
+        let value_size = (base_font_size - 1.0).max(11.0).round();
         Self {
-            label_size: (base_font_size - 2.0).max(10.0).round(),
-            value_size: (base_font_size - 1.0).max(11.0).round(),
+            label_size,
+            value_size,
+            label_line_height: (label_size * 1.2).ceil().max(label_size.ceil() + 2.0),
         }
+    }
+
+    fn from_text_engine(text_engine: &mut dyn TextEngine, base_font_size: f32) -> Self {
+        let mut typography = Self::from_base_font_size(base_font_size);
+        let metrics = text_engine.font_metrics(typography.label_size);
+        typography.label_line_height = metrics.line_height.ceil().max(typography.label_line_height);
+        typography
+    }
+
+    fn label_region_height(&self) -> f32 {
+        self.label_line_height
     }
 }
 
@@ -940,6 +955,26 @@ fn paint_status_grid_value(
     );
 }
 
+fn status_grid_cell_label_rect(cell: RectF, typography: ReadoutTypography) -> RectF {
+    let height = typography.label_region_height();
+    RectF::new(
+        cell.x + 7.0,
+        cell.y + 10.0 - height * 0.5,
+        cell.width - 14.0,
+        height,
+    )
+}
+
+fn status_grid_wide_label_rect(row_rect: RectF, typography: ReadoutTypography) -> RectF {
+    let height = typography.label_region_height();
+    RectF::new(
+        row_rect.x + 7.0,
+        row_rect.y + 13.0 - height * 0.5,
+        82.0,
+        height,
+    )
+}
+
 fn register_status_grid_tooltip(
     cx: &mut PaintContext,
     rect: RectF,
@@ -1122,6 +1157,8 @@ impl StatusGrid {
         selection: Option<&ReadOnlyTextSelection>,
     ) {
         let columns = columns.max(1);
+        let typography =
+            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         let colors = &cx.theme.colors;
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
@@ -1129,7 +1166,6 @@ impl StatusGrid {
         let pad = 8.0;
         let gap = 6.0;
         let cell_h = 34.0;
-        let typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
         let cell_w = ((rect.width - pad * 2.0 - gap * (columns.saturating_sub(1) as f32))
             / columns as f32)
             .max(80.0);
@@ -1151,7 +1187,7 @@ impl StatusGrid {
             };
             readout_text_region(
                 cx,
-                RectF::new(cell.x + 7.0, cell.y + 4.0, cell.width - 14.0, 12.0),
+                status_grid_cell_label_rect(cell, typography),
                 &cell_data.label,
                 typography.label_size,
                 colors.typography.muted,
@@ -1195,7 +1231,7 @@ impl StatusGrid {
             };
             readout_text_region(
                 cx,
-                RectF::new(row_rect.x + 7.0, row_rect.y + 7.0, 82.0, 12.0),
+                status_grid_wide_label_rect(row_rect, typography),
                 &row.label,
                 typography.label_size,
                 colors.typography.muted,
@@ -1346,7 +1382,8 @@ impl Widget for StatusGrid {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        self.typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
+        self.typography =
+            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         self.layout_size = Size::new(
             finite_readout_width(constraints, self.natural_width()),
             self.natural_height(),
@@ -1435,7 +1472,7 @@ fn status_grid_region_matching(
         let y = rect.y + pad + row as f32 * (cell_h + gap);
         let cell = RectF::new(x, y, cell_w, cell_h);
 
-        let label_rect = RectF::new(cell.x + 7.0, cell.y + 4.0, cell.width - 14.0, 12.0);
+        let label_rect = status_grid_cell_label_rect(cell, typography);
         let label_key = status_grid_key(0, index);
         if matches(label_key, label_rect) {
             return Some(ReadoutTextRegion::new(
@@ -1470,7 +1507,7 @@ fn status_grid_region_matching(
         y += gap;
         let row_rect = RectF::new(rect.x + pad, y, rect.width - pad * 2.0, 26.0);
 
-        let label_rect = RectF::new(row_rect.x + 7.0, row_rect.y + 7.0, 82.0, 12.0);
+        let label_rect = status_grid_wide_label_rect(row_rect, typography);
         let label_key = status_grid_key(2, row_index);
         if matches(label_key, label_rect) {
             return Some(ReadoutTextRegion::new(
@@ -1653,7 +1690,8 @@ impl KeyValueStrip {
     /// Paints the strip into an existing readout surface.
     pub fn paint_strip(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
-        let typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
+        let typography =
+            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
         readout_border(cx, rect, colors.borders.subtle, 3);
         let columns = self.columns.max(1);
@@ -1796,7 +1834,8 @@ impl Widget for KeyValueStrip {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        self.typography = ReadoutTypography::from_base_font_size(cx.theme.typography.font_size);
+        self.typography =
+            ReadoutTypography::from_text_engine(cx.text_engine, cx.theme.typography.font_size);
         self.layout_size = Size::new(
             finite_readout_width(constraints, self.natural_width()),
             self.natural_height(),

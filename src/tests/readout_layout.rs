@@ -9,6 +9,7 @@ use crate::core::rect_authority::{
     LayoutAuthorityGuard, enter_paint_authority, exit_paint_authority,
 };
 use crate::core::scene::{SceneBuilder, SceneNode};
+use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
@@ -58,6 +59,25 @@ fn find_text_node<'a>(
         }
     }
     None
+}
+
+fn find_text_clip_rect(nodes: &[SceneNode], text: &str) -> Option<RectF> {
+    fn walk(nodes: &[SceneNode], active_clip: Option<RectF>, text: &str) -> Option<RectF> {
+        for node in nodes {
+            match node {
+                SceneNode::Text(node) if node.text == text => return active_clip,
+                SceneNode::Clip(node) => {
+                    if let Some(rect) = walk(&node.children, Some(node.rect), text) {
+                        return Some(rect);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    walk(nodes, None, text)
 }
 
 #[test]
@@ -142,6 +162,70 @@ fn status_grid_and_key_value_strip_share_theme_owned_readout_typography() {
         let node = find_text_node(&graph.root, value).expect("readout value text node");
         assert_eq!(node.font_size, 12.0);
         assert_eq!(node.color, theme.colors.typography.primary.into());
+    }
+}
+
+#[test]
+fn status_grid_label_clip_regions_cover_active_font_metrics() {
+    let tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut scene = SceneBuilder::new();
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut overlay_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
+    let label_size = (theme.typography.font_size - 2.0).max(10.0).round();
+    let label_line_height = text_engine.font_metrics(label_size).line_height.ceil();
+    {
+        let mut paint_cx = PaintContext::new(
+            &tree,
+            &mut scene,
+            &theme,
+            &mut text_engine,
+            &icon_registry,
+            0,
+            &timeline,
+            &interpolated_rects,
+            &mut overlay_regions,
+            &mut tooltip_triggers,
+            1.0,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        StatusGrid::paint_snapshot(
+            &mut paint_cx,
+            RectF::new(0.0, 0.0, 360.0, 90.0),
+            1,
+            &[StatusGridCell::new(
+                "Display name",
+                "BNBUSDT spot @ binance",
+            )],
+            &[StatusGridWideRow::new(
+                "Inspector feed",
+                "Snapshot/heartbeat only",
+            )],
+            &[],
+        );
+    }
+
+    let graph = scene.build();
+    for label in ["Display name", "Inspector feed"] {
+        let node = find_text_node(&graph.root, label).expect("status-grid label text node");
+        let clip = find_text_clip_rect(&graph.root, label).expect("status-grid label clip rect");
+
+        assert_eq!(node.font_size, label_size);
+        assert!(
+            clip.height >= label_line_height,
+            "label clip height {} must cover typography line height {} for {label}",
+            clip.height,
+            label_line_height
+        );
+        assert!(
+            clip.height > 12.0,
+            "label clip height must not regress to the old fixed 12px rect"
+        );
     }
 }
 

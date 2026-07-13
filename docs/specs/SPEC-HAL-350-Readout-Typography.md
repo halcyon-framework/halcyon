@@ -35,6 +35,7 @@ Field labels use the theme's muted typography color. Field values use the theme'
 - **INV-350-HIERARCHY-1:** Labels remain smaller than values and use muted typography; values use primary typography.
 - **INV-350-SELECTION-1:** Paint and read-only text-selection hit regions use the same resolved font sizes.
 - **INV-350-GEOMETRY-1:** Typography correction does not transfer readout geometry, hit-testing, or paint ownership to consumers.
+- **INV-350-CLIP-1:** Readout label clip regions must be at least the active label font metrics line height, and any owner-side label clip adjustment must preserve alignment between paint and read-only text-selection hit regions.
 
 ---
 
@@ -55,4 +56,5 @@ Mechanical tests must prove:
 1. `StatusGrid` and `KeyValueStrip` paint field labels with the same theme-derived size and muted color;
 2. both primitives paint values with the same theme-derived size and primary color;
 3. label size remains below value size;
-4. existing finite-layout, tooltip, tone, overflow, and read-only selection behavior remains intact.
+4. `StatusGrid` label clip regions cover the active label font metrics line height;
+5. existing finite-layout, tooltip, tone, overflow, and read-only selection behavior remains intact.

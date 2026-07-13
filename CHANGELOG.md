@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.3-beta] — 2026-07-13
+
+### Fixed
+- **StatusGrid readout label clipping** (`SPEC-HAL-350`, `src/widgets/readout.rs`) — derives StatusGrid label clip/hit region height from active readout typography metrics instead of fixed 12px rectangles, preserving dense row geometry while keeping paint and read-only text-selection regions aligned for inspector labels. Gate: `status_grid_label_clip_regions_cover_active_font_metrics`; `grip:verify changed refresh check`.
+
 ## [0.159.2-beta] — 2026-07-12
 
 ### Fixed
