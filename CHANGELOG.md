@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.12-beta] — 2026-07-13
+
+### Fixed
+- **ListView header/body boundary** (`SPEC-HAL-192`, `SPEC-HAL-193`, `src/widgets/list_view/list_view.rs`) — paints the ListView-owned header/body boundary as a fixed, pixel-snapped strong hairline so dense table headers remain visually separated from the first row without moving body geometry or requiring consumer-side padding. Gate: `listview_paints_fixed_strong_header_body_boundary`; `grip:verify changed refresh check`.
+
 ## [0.159.11-beta] — 2026-07-13
 
 ### Fixed

@@ -1,10 +1,15 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+use crate::core::animation::Timeline;
+use crate::core::app::{layout_tree, paint_tree, test_begin_frame_layout_tracking};
+use crate::core::event::KeyboardAuthorityMode;
+use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::Size;
 use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::scene::{RectNode, SceneNode};
 use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -86,6 +91,31 @@ impl DataSource for DynamicSource {
     }
 }
 
+fn approx_eq(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.001
+}
+
+fn scene_contains_rect<F>(nodes: &[SceneNode], predicate: F) -> bool
+where
+    F: Fn(&RectNode) -> bool + Copy,
+{
+    for node in nodes {
+        match node {
+            SceneNode::Rect(rect) if predicate(rect) => return true,
+            SceneNode::Clip(clip) if scene_contains_rect(&clip.children, predicate) => return true,
+            SceneNode::Layer(layer) if scene_contains_rect(&layer.children, predicate) => {
+                return true;
+            }
+            SceneNode::Scroll(scroll) if scene_contains_rect(&scroll.children, predicate) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    false
+}
+
 #[test]
 fn consumer_contract_listview_natural_height_uses_owned_band_and_row_geometry() {
     let (source, handle) = DynamicSource::new();
@@ -164,6 +194,84 @@ fn hidden_listview_header_moves_owned_body_to_top_edge() {
     let scroll_rect = tree.get_rect(scroll).unwrap();
     assert_eq!(scroll_rect.y, 0.0);
     assert_eq!(scroll_rect.height, 240.0);
+}
+
+#[test]
+fn listview_paints_fixed_strong_header_body_boundary() {
+    let (source, handle) = DynamicSource::new();
+    let rows = vec![RowId::new()];
+    handle.replace_rows(rows);
+
+    let mut list_view = ListView::new(source);
+    list_view.add_column("Symbol", 160.0);
+    list_view.add_column("Venue", 160.0);
+    list_view.refresh_visible_cells();
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(48.0));
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired()), None, 0);
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    test_begin_frame_layout_tracking();
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        layout_tree(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(320.0, 48.0)),
+            &theme,
+            &mut text_engine,
+            None,
+        );
+    }
+
+    assert_eq!(tree.get_rect(list).unwrap().height, 48.0);
+    assert_eq!(tree.get_rect(scroll).unwrap().y, 24.0);
+
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut tooltip_triggers = Vec::new();
+    let (graph, _) = paint_tree(
+        &tree,
+        root,
+        &theme,
+        &mut text_engine,
+        &icon_registry,
+        0,
+        &timeline,
+        &interpolated_rects,
+        2.0,
+        None,
+        &mut tooltip_triggers,
+        None,
+        None,
+        KeyboardAuthorityMode::Navigation,
+    );
+
+    let boundary_color = theme.colors.borders.strong.into();
+    assert!(scene_contains_rect(&graph.root, |node| {
+        node.color == boundary_color
+            && node.z_index == 1
+            && approx_eq(node.rect.x, 0.0)
+            && approx_eq(node.rect.y, 23.5)
+            && approx_eq(node.rect.width, 320.0)
+            && approx_eq(node.rect.height, 0.5)
+    }));
 }
 
 #[test]

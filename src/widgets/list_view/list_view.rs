@@ -2202,11 +2202,15 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // End header clip.
         cx.scene.end_clip();
 
-        // Phase 2: Header bottom border (above normal separators, full width).
-        let header_border_rect =
-            RectF::new(rect.x, header_y + self.header_height - 1.0, rect.width, 1.0);
+        // Phase 2: Header/body boundary (fixed to the ListView viewport).
+        let header_border_rect = RectF::new(
+            rect.x,
+            snap_to_physical(header_y + self.header_height - phys_px, sf),
+            rect.width,
+            phys_px,
+        );
         cx.scene
-            .push_rect(header_border_rect, cx.theme.colors.borders.default, 1, None);
+            .push_rect(header_border_rect, cx.theme.colors.borders.strong, 1, None);
 
         // =====================================================================
         // BODY REGION (painted by ScrollArea child via tree traversal)
