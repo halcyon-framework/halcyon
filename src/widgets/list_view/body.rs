@@ -593,6 +593,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let collapsed_h = core.item_height;
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
+        // Body paint is in ScrollArea content space. ScrollArea owns viewport
+        // clipping; body-internal column clips must span logical content.
+        let body_clip_height = self
+            .content_height
+            .max(self.viewport_height)
+            .max(rect.height);
 
         let substrate_y = realized_rows
             .first()
@@ -686,8 +692,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         {
             let scrollable_clip_x = base_x + pinned_width + scroll_x;
             let scrollable_clip_w = (rect.x + rect.width - base_x - pinned_width).max(0.0);
-            let scrollable_clip =
-                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
+            let scrollable_clip = RectF::new(
+                scrollable_clip_x,
+                rect.y,
+                scrollable_clip_w,
+                body_clip_height,
+            );
             cx.scene.begin_clip(scrollable_clip, None);
 
             for row_projection in realized_rows {
@@ -884,8 +894,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         {
             let scrollable_clip_x = base_x + pinned_width + scroll_x;
             let scrollable_clip_w = (rect.x + rect.width - base_x - pinned_width).max(0.0);
-            let scrollable_clip =
-                RectF::new(scrollable_clip_x, rect.y, scrollable_clip_w, rect.height);
+            let scrollable_clip = RectF::new(
+                scrollable_clip_x,
+                rect.y,
+                scrollable_clip_w,
+                body_clip_height,
+            );
             cx.scene.begin_clip(scrollable_clip, None);
 
             for slot in inter_column_slots
@@ -911,7 +925,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     cx.scene,
                     sep_x,
                     rect.y,
-                    rect.height,
+                    body_clip_height,
                     phys_px,
                     cx.theme.colors.borders.subtle,
                     BODY_SEPARATOR_LAYER,
@@ -945,7 +959,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     cx.scene,
                     sep_x,
                     rect.y,
-                    rect.height,
+                    body_clip_height,
                     sep_width,
                     sep_color,
                     BODY_INTERACTION_SEPARATOR_LAYER,
@@ -986,7 +1000,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene,
                 sep_x,
                 rect.y,
-                rect.height,
+                body_clip_height,
                 phys_px,
                 sep_color,
                 BODY_SEPARATOR_LAYER,
@@ -1020,7 +1034,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene,
                 sep_x,
                 rect.y,
-                rect.height,
+                body_clip_height,
                 sep_width,
                 sep_color,
                 BODY_INTERACTION_SEPARATOR_LAYER,

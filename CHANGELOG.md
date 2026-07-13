@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.16-beta] — 2026-07-14
+
+### Fixed
+- **ListView scrolled body clip extent** (`SPEC-HAL-186`, `SPEC-HAL-110`, `src/widgets/list_view/body.rs`) — keeps ListViewBody’s internal scrollable-column clips in content space after the body layout result became viewport-sized, so hydrated scrolled rows do not lose scrollable-cell text while pinned cells remain visible. Gate: `listview_scrollable_cells_remain_inside_content_clip_after_scroll`; `grip:verify changed refresh check`.
+
 ## [0.159.15-beta] — 2026-07-13
 
 ### Fixed

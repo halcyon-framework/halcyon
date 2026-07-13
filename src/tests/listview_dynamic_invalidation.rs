@@ -7,7 +7,7 @@ use crate::core::app::{layout_tree, paint_tree, test_begin_frame_layout_tracking
 use crate::core::event::KeyboardAuthorityMode;
 use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
-use crate::core::math::Size;
+use crate::core::math::{Point, RectF, Size};
 use crate::core::rect_authority::LayoutAuthorityGuard;
 use crate::core::scene::{RectNode, SceneNode};
 use crate::core::theme::Theme;
@@ -16,7 +16,7 @@ use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::flex::Flex;
 use crate::widgets::list_view::{ListView, RowId};
 use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
@@ -105,6 +105,40 @@ fn collect_rects<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a RectNode>) {
             _ => {}
         }
     }
+}
+
+fn collect_text_clip_stacks(
+    nodes: &[SceneNode],
+    text: &str,
+    active_clips: &mut Vec<RectF>,
+    out: &mut Vec<(Point, Vec<RectF>)>,
+) {
+    for node in nodes {
+        match node {
+            SceneNode::Text(text_node) if text_node.text == text => {
+                out.push((text_node.position, active_clips.clone()));
+            }
+            SceneNode::Clip(clip) => {
+                active_clips.push(clip.rect);
+                collect_text_clip_stacks(&clip.children, text, active_clips, out);
+                active_clips.pop();
+            }
+            SceneNode::Layer(layer) => {
+                collect_text_clip_stacks(&layer.children, text, active_clips, out);
+            }
+            SceneNode::Scroll(scroll) => {
+                collect_text_clip_stacks(&scroll.children, text, active_clips, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn clip_contains_point(rect: RectF, point: Point) -> bool {
+    point.x >= rect.x
+        && point.x <= rect.x + rect.width
+        && point.y >= rect.y
+        && point.y <= rect.y + rect.height
 }
 
 #[test]
@@ -245,6 +279,109 @@ fn listview_body_layout_size_stays_viewport_sized_after_hydration() {
     assert_eq!(scroll_rect.height, 96.0);
     assert_eq!(body_rect.height, 96.0);
     assert_eq!(body_content.height, 2400.0);
+}
+
+#[test]
+fn listview_scrollable_cells_remain_inside_content_clip_after_scroll() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let (source, handle) = DynamicSource::new();
+    let rows: Vec<RowId> = (0..100).map(|_| RowId::new()).collect();
+    let target_text = format!("Row {}", rows[52].raw());
+    handle.replace_rows(rows);
+
+    let mut list_view = ListView::new(source);
+    list_view.add_column_raw(
+        "Pinned",
+        Column::new(120.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
+    );
+    list_view.add_column("Scrollable", 180.0);
+    list_view.refresh_visible_cells();
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(120.0));
+    let scroll = tree.add_child(
+        list,
+        Box::new(ScrollArea::new_unwired().enable_vertical_scrollbar(true)),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let constraints = Constraints::tight(Size::new(320.0, 120.0));
+    test_begin_frame_layout_tracking();
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
+
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .scroll_to_y(1200.0);
+
+    tree.node_mut(body).unwrap().widget.sync_scroll(1200.0);
+    tree.mark_layout_dirty(body);
+    test_begin_frame_layout_tracking();
+    layout_tree(&mut tree, root, constraints, &theme, &mut text_engine, None);
+
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut tooltip_triggers = Vec::new();
+    let (graph, _) = paint_tree(
+        &tree,
+        root,
+        &theme,
+        &mut text_engine,
+        &icon_registry,
+        0,
+        &timeline,
+        &interpolated_rects,
+        2.0,
+        None,
+        &mut tooltip_triggers,
+        None,
+        None,
+        KeyboardAuthorityMode::Navigation,
+    );
+
+    let mut text_clip_stacks = Vec::new();
+    collect_text_clip_stacks(
+        &graph.root,
+        &target_text,
+        &mut Vec::new(),
+        &mut text_clip_stacks,
+    );
+
+    assert!(
+        text_clip_stacks.iter().any(|(position, clips)| {
+            position.x >= 120.0
+                && clips.iter().any(|clip| {
+                    (clip.x - 120.0).abs() <= 0.5
+                        && (clip.y - 24.0).abs() <= 0.5
+                        && clip.width >= 199.0
+                        && clip.height >= 2399.0
+                        && clip_contains_point(*clip, *position)
+                })
+        }),
+        "scrolled scrollable cell text `{}` must remain inside a content-height scrollable body clip: {:?}",
+        target_text,
+        text_clip_stacks
+    );
 }
 
 #[test]
