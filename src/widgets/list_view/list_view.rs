@@ -31,7 +31,6 @@ use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::model::tabular::column::MIN_COL_WIDTH;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
@@ -78,9 +77,7 @@ const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ResizeSeparatorHit {
-    left_column_id: ColumnId,
-    right_column_id: ColumnId,
-    visual_separator_column_id: ColumnId,
+    column_id: ColumnId,
 }
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1102,7 +1099,6 @@ impl<S: DataSource> ListView<S> {
         let all_slots: Vec<_> = column_layout.header_slots().collect();
         for pair in all_slots.windows(2) {
             let left = pair[0];
-            let right = pair[1];
             let sep_x = left.x + left.width - 1.0;
 
             // Pinned columns: test in viewport-local space (no scroll adjustment).
@@ -1115,9 +1111,7 @@ impl<S: DataSource> ListView<S> {
 
             if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return Some(ResizeSeparatorHit {
-                    left_column_id: left.column_id,
-                    right_column_id: right.column_id,
-                    visual_separator_column_id: left.column_id,
+                    column_id: left.column_id,
                 });
             }
         }
@@ -1128,9 +1122,7 @@ impl<S: DataSource> ListView<S> {
     fn separator_target_resizable(&self, hit: ResizeSeparatorHit) -> bool {
         let core = self.core.borrow();
         let model = core.column_model();
-        let left_resizable = model.get(hit.left_column_id).map_or(true, |c| c.resizable);
-        let right_resizable = model.get(hit.right_column_id).map_or(true, |c| c.resizable);
-        left_resizable && right_resizable
+        model.get(hit.column_id).map_or(true, |c| c.resizable)
     }
 
     /// Hit-test which column cell a local X coordinate falls within.
@@ -1206,15 +1198,12 @@ impl<S: DataSource> ListView<S> {
     fn cancel_resize(&mut self) {
         // Rollback widths if we were dragging.
         if let ResizeState::Dragging {
-            left_column_id,
-            right_column_id,
-            initial_left_width,
-            initial_right_width,
+            column_id,
+            initial_width,
             ..
         } = self.resize_state
         {
-            self.apply_column_width(left_column_id, initial_left_width);
-            self.apply_column_width(right_column_id, initial_right_width);
+            self.apply_column_width(column_id, initial_width);
         }
         self.finalize_resize();
     }
@@ -1236,54 +1225,6 @@ impl<S: DataSource> ListView<S> {
             column_id,
             proposed_width: width,
         }));
-    }
-
-    fn resize_delta_bounds(
-        &self,
-        left_column_id: ColumnId,
-        right_column_id: ColumnId,
-        initial_left_width: f32,
-        initial_right_width: f32,
-    ) -> Option<(f32, f32)> {
-        let core = self.core.borrow();
-        let model = core.column_model();
-        let left = model.get(left_column_id)?;
-        let right = model.get(right_column_id)?;
-
-        if !left.resizable || !right.resizable {
-            return None;
-        }
-
-        let left_min = left.min_width.max(MIN_COL_WIDTH);
-        let right_min = right.min_width.max(MIN_COL_WIDTH);
-        let min_delta = (left_min - initial_left_width).max(initial_right_width - right.max_width);
-        let max_delta = (left.max_width - initial_left_width).min(initial_right_width - right_min);
-        if min_delta > max_delta {
-            return None;
-        }
-
-        Some((min_delta, max_delta))
-    }
-
-    fn apply_boundary_resize(
-        &mut self,
-        left_column_id: ColumnId,
-        right_column_id: ColumnId,
-        initial_left_width: f32,
-        initial_right_width: f32,
-        delta_x: f32,
-    ) {
-        let Some((min_delta, max_delta)) = self.resize_delta_bounds(
-            left_column_id,
-            right_column_id,
-            initial_left_width,
-            initial_right_width,
-        ) else {
-            return;
-        };
-        let bounded_delta = delta_x.max(min_delta).min(max_delta);
-        self.apply_column_width(left_column_id, initial_left_width + bounded_delta);
-        self.apply_column_width(right_column_id, initial_right_width - bounded_delta);
     }
 
     /// Compute auto-size width for a column based on visible content.
@@ -2700,24 +2641,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             // to the capturing widget in TARGET phase (not Capture phase).
                             // See event_router.rs route_to_widget() which dispatches with Target.
                             ResizeState::Dragging {
-                                left_column_id,
-                                right_column_id,
+                                column_id,
                                 start_x,
-                                initial_left_width,
-                                initial_right_width,
+                                initial_width,
                             } => {
                                 if phase == EventPhase::Capture || phase == EventPhase::Target {
                                     // INV-RESIZE-DETERMINISTIC: Width delta from pointer movement.
                                     let delta_x = pe.global_pos.0 - start_x;
 
                                     // INV-MIN-WIDTH: apply_column_width handles all clamping.
-                                    self.apply_boundary_resize(
-                                        left_column_id,
-                                        right_column_id,
-                                        initial_left_width,
-                                        initial_right_width,
-                                        delta_x,
-                                    );
+                                    self.apply_column_width(column_id, initial_width + delta_x);
                                     cx.invalidate_layout();
 
                                     // Mark Body dirty so it re-resolves geometry with new column width.
@@ -2746,33 +2679,23 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             // dragging, regardless of EventPhase. In header, DragStart may
                             // arrive in Capture phase; gating on Target/Bubble would block it.
                             ResizeState::Armed {
-                                left_column_id,
-                                right_column_id,
+                                column_id,
                                 start_x,
-                                initial_left_width,
-                                initial_right_width,
+                                initial_width,
                             } => {
                                 // Transition to Dragging and capture pointer.
                                 // INV-RESIZE-CAPTURE: Capture only in Dragging state.
                                 self.resize_state = ResizeState::Dragging {
-                                    left_column_id,
-                                    right_column_id,
+                                    column_id,
                                     start_x,
-                                    initial_left_width,
-                                    initial_right_width,
+                                    initial_width,
                                 };
                                 cx.capture_pointer(PointerButton::Primary);
 
                                 // Apply initial delta (may be non-zero if mouse moved before capture).
                                 // INV-MIN-WIDTH: apply_column_width handles all clamping.
                                 let delta_x = pe.global_pos.0 - start_x;
-                                self.apply_boundary_resize(
-                                    left_column_id,
-                                    right_column_id,
-                                    initial_left_width,
-                                    initial_right_width,
-                                    delta_x,
-                                );
+                                self.apply_column_width(column_id, initial_width + delta_x);
                                 cx.invalidate_layout();
 
                                 // Mark Body dirty so it re-resolves geometry with new column width.
@@ -2824,7 +2747,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                                 // Update hover state in shared core.
                                 self.core.borrow_mut().hovered_separator =
-                                    hit_sep.map(|hit| hit.visual_separator_column_id);
+                                    hit_sep.map(|hit| hit.column_id);
 
                                 // Request cursor if hovering separator.
                                 if hit_sep.is_some() {
@@ -2920,14 +2843,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                             if let Some(hit) = hit_sep {
                                 if self.separator_target_resizable(hit) {
-                                    // Get resolved initial widths for divider-transfer delta calculation.
-                                    let Some(initial_left_width) =
-                                        self.get_column_width(hit.left_column_id)
-                                    else {
-                                        return false;
-                                    };
-                                    let Some(initial_right_width) =
-                                        self.get_column_width(hit.right_column_id)
+                                    // Get resolved initial width for delta calculation.
+                                    let Some(initial_width) = self.get_column_width(hit.column_id)
                                     else {
                                         return false;
                                     };
@@ -2935,19 +2852,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     // Transition to Armed state.
                                     // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
                                     self.resize_state = ResizeState::Armed {
-                                        left_column_id: hit.left_column_id,
-                                        right_column_id: hit.right_column_id,
+                                        column_id: hit.column_id,
                                         start_x: pe.global_pos.0,
-                                        initial_left_width,
-                                        initial_right_width,
+                                        initial_width,
                                     };
 
                                     // Set shared visual state for separator highlight.
                                     // INV-RESIZE-HSCROLL-2: Freeze horizontal scroll during resize.
                                     {
                                         let mut core = self.core.borrow_mut();
-                                        core.active_resize_separator =
-                                            Some(hit.visual_separator_column_id);
+                                        core.active_resize_separator = Some(hit.column_id);
                                         if let Some(ref freeze) = core.horizontal_scroll_freeze {
                                             freeze.set(true);
                                         }
@@ -3042,7 +2956,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         let hit_sep = self.hit_test_separator(local_x);
 
                         if let Some(hit) = hit_sep {
-                            let column_id = hit.left_column_id;
+                            let column_id = hit.column_id;
                             // Per-column resizable guard.
                             let is_resizable = self
                                 .core

@@ -1492,7 +1492,7 @@ mod tests {
     }
 
     #[test]
-    fn routed_resize_transfers_width_between_adjacent_columns() {
+    fn routed_resize_moves_subsequent_columns_without_resizing_neighbor() {
         let mut harness = RoutedResizeHarness::new(0.0);
         let columns = harness.columns;
         let dx = 25.0;
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(transaction.width_after, transaction.width_before + dx);
         assert_eq!(
             list_view_preferred_column_width(&harness.tree, harness.root, columns.name),
-            neighbor_width_before - dx
+            neighbor_width_before
         );
         assert_eq!(
             harness.column_resolved_x(columns.name),
@@ -1515,7 +1515,7 @@ mod tests {
     }
 
     #[test]
-    fn routed_resize_from_late_separator_moves_divider_and_shrinks_right_column() {
+    fn routed_resize_from_late_separator_moves_subsequent_columns_without_resizing_neighbor() {
         let mut harness = RoutedResizeHarness::new(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
         let columns = harness.columns;
         let dx = 25.0;
@@ -1529,7 +1529,7 @@ mod tests {
         assert_eq!(transaction.width_after, transaction.width_before + dx);
         assert_eq!(
             list_view_preferred_column_width(&harness.tree, harness.root, columns.category),
-            neighbor_width_before - dx
+            neighbor_width_before
         );
         assert_eq!(
             harness.column_resolved_x(columns.category),
@@ -1538,7 +1538,7 @@ mod tests {
     }
 
     #[test]
-    fn routed_resize_transfers_late_separator_width_without_elastic_sibling_absorption() {
+    fn routed_resize_keeps_elastic_sibling_frozen_while_subsequent_columns_translate() {
         let mut harness = RoutedResizeHarness::with_flex_name(0.0);
         let columns = harness.columns;
         let dx = 25.0;
@@ -1558,7 +1558,7 @@ mod tests {
         );
         assert_eq!(
             list_view_preferred_column_width(&harness.tree, harness.root, columns.category),
-            neighbor_width_before - dx
+            neighbor_width_before
         );
         assert_eq!(
             harness.column_resolved_x(columns.category),

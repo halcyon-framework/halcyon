@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.8-beta] — 2026-07-13
+
+### Fixed
+- **ListView resize sibling translation** (`SPEC-HAL-169`, `src/widgets/list_view/list_view.rs`, `src/widgets/list_view/core.rs`) — restores resize to a single-column width commit so columns to the right translate with the resized column instead of having the adjacent neighbor absorb the inverse delta, while preserving the elastic-sibling freeze from `0.159.6-beta`. Gate: `routed_resize_moves_subsequent_columns_without_resizing_neighbor`; `routed_resize_keeps_elastic_sibling_frozen_while_subsequent_columns_translate`; `grip:verify changed refresh check`.
+
 ## [0.159.7-beta] — 2026-07-13
 
 ### Fixed
