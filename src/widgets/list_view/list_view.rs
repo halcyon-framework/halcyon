@@ -1722,6 +1722,261 @@ impl<S: DataSource> ListView<S> {
         handles.retain(|id, _| target_map.contains_key(id));
         self.drag_slide_targets = target_map;
     }
+
+    fn paint_header_chrome(&self, cx: &mut PaintContext, rect: RectF, core: &ListViewCore<S>) {
+        let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
+            let hts = core.cms.hts();
+            let Some(column_layout) = hts.try_column_layout() else {
+                return;
+            };
+            (
+                column_layout.pinned_width(),
+                column_layout.header_slots().collect::<Vec<_>>(),
+                column_layout.scrollable_slots().collect::<Vec<_>>(),
+                column_layout.pinned_slots().collect::<Vec<_>>(),
+            )
+        };
+
+        let font_size = cx.theme.typography.font_size;
+        let text_padding = cx.theme.list_geom.padding_x;
+
+        let header_y = rect.y;
+        let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
+        cx.scene
+            .push_rect(header_rect, cx.theme.colors.list.header_background, 0, None);
+
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+
+        cx.scene.begin_clip(header_rect, None);
+
+        let sf = cx.scene.scale_factor();
+        let phys_px = 1.0 / sf;
+        let base_x = snap_to_physical(rect.x, sf);
+        let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
+
+        let boundary_left_column_id = inter_column_slots
+            .iter()
+            .rev()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
+            .map(|s| s.column_id);
+        let boundary_right_column_id = inter_column_slots
+            .iter()
+            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedRight)
+            .and_then(|_| {
+                inter_column_slots
+                    .iter()
+                    .rev()
+                    .find(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+                    .map(|s| s.column_id)
+            });
+
+        let drag_visual_offsets = &core.drag_visual_offsets;
+        let ghost_occlude = core.ghost_occlude_range;
+
+        {
+            let scrollable_clip_x = base_x + pinned_width;
+            let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
+            let scrollable_clip = RectF::new(
+                scrollable_clip_x,
+                header_y,
+                scrollable_clip_w,
+                self.header_height,
+            );
+            cx.scene.begin_clip(scrollable_clip, None);
+
+            for slot in scrollable_slots {
+                if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
+                    if slot.column_id == *column_id {
+                        continue;
+                    }
+                }
+                let visual_x = if let Some(offsets) = drag_visual_offsets {
+                    offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
+                } else {
+                    slot.x
+                };
+                let cell_x = base_x + visual_x - scroll_x;
+                let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
+
+                let text_clip = if let Some((gs, ge)) = ghost_occlude {
+                    let cs = visual_x;
+                    let ce = visual_x + slot.width;
+                    if cs >= ge || ce <= gs {
+                        Some(cell_rect)
+                    } else if cs >= gs && ce <= ge {
+                        None
+                    } else if cs < gs {
+                        Some(RectF::new(cell_x, header_y, gs - cs, self.header_height))
+                    } else {
+                        Some(RectF::new(
+                            cell_x + (ge - cs),
+                            header_y,
+                            ce - ge,
+                            self.header_height,
+                        ))
+                    }
+                } else {
+                    Some(cell_rect)
+                };
+                if let Some(clip) = text_clip {
+                    if let Some(title) = core.column_titles.get(&slot.column_id) {
+                        cx.scene.begin_clip(clip, None);
+                        let run = cx.text_engine.shape(title, font_size);
+                        let text_y = header_y + (self.header_height - run.height) / 2.0;
+                        cx.text_engine.draw(
+                            &run,
+                            cell_rect.x + text_padding,
+                            text_y,
+                            cx.theme.colors.typography.secondary,
+                            cx.scene,
+                        );
+                        cx.scene.end_clip();
+                    }
+                }
+            }
+
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = if let Some(offsets) = drag_visual_offsets {
+                    let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
+                    snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px - scroll_x
+                } else {
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px - scroll_x
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
+                cx.scene
+                    .push_rect(sep_rect, cx.theme.colors.borders.default, 1, None);
+            }
+
+            cx.scene.end_clip();
+        }
+
+        {
+            if pinned_width > 0.0 {
+                let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
+                cx.scene
+                    .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
+            }
+
+            for slot in pinned_slots {
+                if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
+                    if slot.column_id == *column_id {
+                        continue;
+                    }
+                }
+                let visual_x = if let Some(offsets) = drag_visual_offsets {
+                    offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
+                } else {
+                    slot.x
+                };
+                let cell_x = base_x + visual_x;
+                let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
+
+                let text_clip = if let Some((gs, ge)) = ghost_occlude {
+                    let cs = visual_x;
+                    let ce = visual_x + slot.width;
+                    if cs >= ge || ce <= gs {
+                        Some(cell_rect)
+                    } else if cs >= gs && ce <= ge {
+                        None
+                    } else if cs < gs {
+                        Some(RectF::new(cell_x, header_y, gs - cs, self.header_height))
+                    } else {
+                        Some(RectF::new(
+                            cell_x + (ge - cs),
+                            header_y,
+                            ce - ge,
+                            self.header_height,
+                        ))
+                    }
+                } else {
+                    Some(cell_rect)
+                };
+                if let Some(clip) = text_clip {
+                    if let Some(title) = core.column_titles.get(&slot.column_id) {
+                        cx.scene.begin_clip(clip, None);
+                        let run = cx.text_engine.shape(title, font_size);
+                        let text_y = header_y + (self.header_height - run.height) / 2.0;
+                        cx.text_engine.draw(
+                            &run,
+                            cell_rect.x + text_padding,
+                            text_y,
+                            cx.theme.colors.typography.secondary,
+                            cx.scene,
+                        );
+                        cx.scene.end_clip();
+                    }
+                }
+            }
+
+            for slot in inter_column_slots
+                .iter()
+                .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
+            {
+                let is_active = core.active_resize_separator == Some(slot.column_id);
+                let is_hovered = core.hovered_separator == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = if let Some(offsets) = drag_visual_offsets {
+                    let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
+                    snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px
+                } else {
+                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px
+                };
+                let is_boundary = boundary_left_column_id == Some(slot.column_id)
+                    || boundary_right_column_id == Some(slot.column_id);
+                let sep_color = if is_boundary {
+                    cx.theme.colors.borders.strong
+                } else {
+                    cx.theme.colors.borders.default
+                };
+                let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
+                cx.scene.push_rect(sep_rect, sep_color, 1, None);
+            }
+        }
+
+        {
+            let btn_size = 24.0;
+            let btn_x = rect.x + rect.width - btn_size - 4.0;
+            let btn_y = header_y + (self.header_height - btn_size) / 2.0;
+            let btn_rect = RectF::new(btn_x, btn_y, btn_size, btn_size);
+            cx.scene
+                .push_rect(btn_rect, cx.theme.colors.surfaces.level3, 0, None);
+            cx.scene
+                .push_border_rect(btn_rect, cx.theme.colors.borders.default, 1.0, 0, None);
+            let icon_run = cx.text_engine.shape("\u{2699}", font_size);
+            let icon_y = btn_y + (btn_size - icon_run.height) / 2.0;
+            cx.text_engine.draw(
+                &icon_run,
+                btn_x + (btn_size - icon_run.width) / 2.0,
+                icon_y,
+                cx.theme.colors.typography.primary,
+                cx.scene,
+            );
+        }
+
+        let header_border_rect = RectF::new(
+            rect.x,
+            snap_to_physical(rect.y + self.header_height - phys_px, sf),
+            rect.width,
+            phys_px,
+        );
+        cx.scene
+            .push_rect(header_border_rect, cx.theme.colors.borders.strong, 1, None);
+
+        cx.scene.end_clip();
+    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for ListView<S> {
@@ -1866,7 +2121,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         LayoutResult::new(size, size)
     }
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+    fn paint(&self, cx: &mut PaintContext, _rect: RectF, children: &[NodeId]) {
         // Read animation-system-driven visual offsets and write to core for body to read.
         // Mirrors Button pattern: read cx.get_animation() in paint, cache values.
         // Must happen before the main immutable borrow of core.
@@ -1922,299 +2177,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Cache scale factor for body layout's geometry resolution.
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
-        if !self.header_visible() {
-            let _ = children;
-            return;
-        }
-
-        let core = self.core.borrow();
-
-        let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
-            let hts = core.cms.hts();
-            let Some(column_layout) = hts.try_column_layout() else {
-                return;
-            };
-            (
-                column_layout.pinned_width(),
-                column_layout.header_slots().collect::<Vec<_>>(),
-                column_layout.scrollable_slots().collect::<Vec<_>>(),
-                column_layout.pinned_slots().collect::<Vec<_>>(),
-            )
-        };
-
-        let font_size = cx.theme.typography.font_size;
-        let text_padding = cx.theme.list_geom.padding_x;
-
-        // =====================================================================
-        // HEADER PAINTING (fixed at top)
-        // INV-PAINT-HSCROLL-1: Header reads scroll_x from HorizontalScrollLink.
-        // =====================================================================
-        let header_y = rect.y;
-        let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
-        cx.scene
-            .push_rect(header_rect, cx.theme.colors.list.header_background, 0, None);
-
-        // INV-PAINT-HSCROLL-1: Read scroll_x for header alignment with body.
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
-
-        // INV-PAINT-HSCROLL-2: Clip header content to prevent overflow during scroll.
-        cx.scene.begin_clip(header_rect, None);
-
-        // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
-        // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
-        let sf = cx.scene.scale_factor();
-        let phys_px = 1.0 / sf;
-        let base_x = snap_to_physical(rect.x, sf);
-
-        // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
-
-        // Boundary separator: last PinnedLeft slot = pinned_left→scrollable transition.
-        let boundary_left_column_id = inter_column_slots
-            .iter()
-            .rev()
-            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedLeft)
-            .map(|s| s.column_id);
-        // Boundary: last scrollable slot before PinnedRight = scrollable→pinned_right transition.
-        let boundary_right_column_id = inter_column_slots
-            .iter()
-            .find(|s| s.scroll_domain == ColumnScrollDomain::PinnedRight)
-            .and_then(|_| {
-                inter_column_slots
-                    .iter()
-                    .rev()
-                    .find(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
-                    .map(|s| s.column_id)
-            });
-
-        // Visual offsets for live column sliding (computed above, stored in core).
-        let drag_visual_offsets = &core.drag_visual_offsets;
-        // Ghost occlusion range for suppressing text under the ghost column.
-        let ghost_occlude = core.ghost_occlude_range;
-
-        // ---- Scrollable domain: clip to area right of pinned boundary ----
-        {
-            let scrollable_clip_x = base_x + pinned_width;
-            let scrollable_clip_w = (rect.x + rect.width - scrollable_clip_x).max(0.0);
-            let scrollable_clip = RectF::new(
-                scrollable_clip_x,
-                header_y,
-                scrollable_clip_w,
-                self.header_height,
-            );
-            cx.scene.begin_clip(scrollable_clip, None);
-
-            // Paint scrollable header cells.
-            for slot in scrollable_slots {
-                // Skip dragged column during active drag.
-                if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
-                    if slot.column_id == *column_id {
-                        continue;
-                    }
-                }
-                let visual_x = if let Some(offsets) = drag_visual_offsets {
-                    offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
-                } else {
-                    slot.x
-                };
-                let cell_x = base_x + visual_x - scroll_x;
-                let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
-
-                // Clip text to exclude ghost overlap area (prevents bleed-through
-                // while keeping partially-visible cells).
-                let text_clip = if let Some((gs, ge)) = ghost_occlude {
-                    let cs = visual_x;
-                    let ce = visual_x + slot.width;
-                    if cs >= ge || ce <= gs {
-                        Some(cell_rect)
-                    } else if cs >= gs && ce <= ge {
-                        None
-                    } else if cs < gs {
-                        Some(RectF::new(cell_x, header_y, gs - cs, self.header_height))
-                    } else {
-                        Some(RectF::new(
-                            cell_x + (ge - cs),
-                            header_y,
-                            ce - ge,
-                            self.header_height,
-                        ))
-                    }
-                } else {
-                    Some(cell_rect)
-                };
-                if let Some(clip) = text_clip {
-                    if let Some(title) = core.column_titles.get(&slot.column_id) {
-                        cx.scene.begin_clip(clip, None);
-                        let run = cx.text_engine.shape(title, font_size);
-                        let text_y = header_y + (self.header_height - run.height) / 2.0;
-                        cx.text_engine.draw(
-                            &run,
-                            cell_rect.x + text_padding,
-                            text_y,
-                            cx.theme.colors.typography.secondary,
-                            cx.scene,
-                        );
-                        cx.scene.end_clip();
-                    }
-                }
-            }
-
-            // Paint scrollable normal separators.
-            for slot in inter_column_slots
-                .iter()
-                .filter(|s| s.scroll_domain == ColumnScrollDomain::Scrollable)
-            {
-                let is_active = core.active_resize_separator == Some(slot.column_id);
-                let is_hovered = core.hovered_separator == Some(slot.column_id);
-                if is_active || is_hovered {
-                    continue;
-                }
-                let sep_x = if let Some(offsets) = drag_visual_offsets {
-                    let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px - scroll_x
-                } else {
-                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px - scroll_x
-                };
-                let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
-                cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.default, 1, None);
-            }
-
-            cx.scene.end_clip(); // End scrollable clip
-        }
-
-        // ---- Pinned domain: paints in pinned area (no scroll_x) ----
-        {
-            // Pinned background tint: color differentiation from scrollable columns.
-            if pinned_width > 0.0 {
-                let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
-                cx.scene
-                    .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
-            }
-
-            // Paint pinned header cells.
-            for slot in pinned_slots {
-                // Skip dragged column during active drag.
-                if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
-                    if slot.column_id == *column_id {
-                        continue;
-                    }
-                }
-                let visual_x = if let Some(offsets) = drag_visual_offsets {
-                    offsets.get(&slot.column_id).copied().unwrap_or(slot.x)
-                } else {
-                    slot.x
-                };
-                let cell_x = base_x + visual_x;
-                let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
-
-                // Clip text to exclude ghost overlap area (prevents bleed-through
-                // while keeping partially-visible cells).
-                let text_clip = if let Some((gs, ge)) = ghost_occlude {
-                    let cs = visual_x;
-                    let ce = visual_x + slot.width;
-                    if cs >= ge || ce <= gs {
-                        Some(cell_rect)
-                    } else if cs >= gs && ce <= ge {
-                        None
-                    } else if cs < gs {
-                        Some(RectF::new(cell_x, header_y, gs - cs, self.header_height))
-                    } else {
-                        Some(RectF::new(
-                            cell_x + (ge - cs),
-                            header_y,
-                            ce - ge,
-                            self.header_height,
-                        ))
-                    }
-                } else {
-                    Some(cell_rect)
-                };
-                if let Some(clip) = text_clip {
-                    if let Some(title) = core.column_titles.get(&slot.column_id) {
-                        cx.scene.begin_clip(clip, None);
-                        let run = cx.text_engine.shape(title, font_size);
-                        let text_y = header_y + (self.header_height - run.height) / 2.0;
-                        cx.text_engine.draw(
-                            &run,
-                            cell_rect.x + text_padding,
-                            text_y,
-                            cx.theme.colors.typography.secondary,
-                            cx.scene,
-                        );
-                        cx.scene.end_clip();
-                    }
-                }
-            }
-
-            // Paint pinned normal separators.
-            for slot in inter_column_slots
-                .iter()
-                .filter(|s| s.scroll_domain != ColumnScrollDomain::Scrollable)
-            {
-                let is_active = core.active_resize_separator == Some(slot.column_id);
-                let is_hovered = core.hovered_separator == Some(slot.column_id);
-                if is_active || is_hovered {
-                    continue;
-                }
-                let sep_x = if let Some(offsets) = drag_visual_offsets {
-                    let visual_x = offsets.get(&slot.column_id).copied().unwrap_or(slot.x);
-                    snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px
-                } else {
-                    snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px
-                };
-                let is_boundary = boundary_left_column_id == Some(slot.column_id)
-                    || boundary_right_column_id == Some(slot.column_id);
-                let sep_color = if is_boundary {
-                    cx.theme.colors.borders.strong
-                } else {
-                    cx.theme.colors.borders.default
-                };
-                let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
-                cx.scene.push_rect(sep_rect, sep_color, 1, None);
-            }
-        }
-
-        // Config button: settings affordance at right edge of header.
-        {
-            let btn_size = 24.0;
-            let btn_x = rect.x + rect.width - btn_size - 4.0;
-            let btn_y = header_y + (self.header_height - btn_size) / 2.0;
-            let btn_rect = RectF::new(btn_x, btn_y, btn_size, btn_size);
-            cx.scene
-                .push_rect(btn_rect, cx.theme.colors.surfaces.level3, 0, None);
-            cx.scene
-                .push_border_rect(btn_rect, cx.theme.colors.borders.default, 1.0, 0, None);
-            let icon_run = cx.text_engine.shape("\u{2699}", font_size);
-            let icon_y = btn_y + (btn_size - icon_run.height) / 2.0;
-            cx.text_engine.draw(
-                &icon_run,
-                btn_x + (btn_size - icon_run.width) / 2.0,
-                icon_y,
-                cx.theme.colors.typography.primary,
-                cx.scene,
-            );
-        }
-
-        // End header clip.
-        cx.scene.end_clip();
-
-        // =====================================================================
-        // BODY REGION (painted by ScrollArea child via tree traversal)
-        // =====================================================================
-        // Children are painted by the tree traversal, not here.
-        // The ScrollArea child handles body clipping and scrolling.
-        let _ = children; // Children painted by traversal
-
-        // =====================================================================
-        // FOOTER REGION (painted by ListViewFooter child via tree traversal)
-        // =====================================================================
-        // Footer (children[1] if present) is painted by tree traversal.
-        // Default height is 0 (structural no-op). When height > 0, footer
-        // paints column separators aligned with header and body.
+        // Children are painted by tree traversal. The fixed header is visual
+        // chrome and is painted in paint_overlay() after the ScrollArea body.
+        let _ = children;
     }
 
     fn paint_overlay(
@@ -2229,17 +2194,14 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         let sf = cx.scene.scale_factor();
         let phys_px = 1.0 / sf;
-        let header_border_rect = RectF::new(
-            rect.x,
-            snap_to_physical(rect.y + self.header_height - phys_px, sf),
-            rect.width,
-            phys_px,
-        );
-        cx.scene
-            .push_rect(header_border_rect, cx.theme.colors.borders.strong, 1, None);
+        let config_overlay_open = {
+            let core = self.core.borrow();
+            self.paint_header_chrome(cx, rect, &core);
+            core.config_overlay_open
+        };
 
         // Column config overlay (if open).
-        if self.core.borrow().config_overlay_open && !self.config_snapshot.is_empty() {
+        if config_overlay_open && !self.config_snapshot.is_empty() {
             // Anchor below config button at right edge of header.
             let anchor_x = (rect.x + rect.width - 180.0).max(rect.x);
             let anchor_y = rect.y + self.header_height;
@@ -2473,7 +2435,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // =====================================================================
         // INV-SEP-Z-PRIORITY: Phase 3 - Hovered/Active separators (above border)
         //
-        // Normal separators and border are painted in paint().
+        // Normal separators and border are painted by paint_header_chrome().
         // This overlay paints only hovered/active separators on top of everything.
         // =====================================================================
 

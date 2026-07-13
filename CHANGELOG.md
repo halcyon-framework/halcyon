@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.14-beta] — 2026-07-13
+
+### Fixed
+- **ListView hydrated header chrome** (`SPEC-HAL-192`, `SPEC-HAL-193`, `src/widgets/list_view/list_view.rs`) — paints the fixed header background, labels, config affordance, and normal separators in the overlay phase after the ScrollArea body, so hydrated rows cannot visually collapse into or cover the header band. Gate: `listview_paints_fixed_header_chrome_above_hydrated_body`; `grip:verify changed refresh check`.
+
 ## [0.159.13-beta] — 2026-07-13
 
 ### Fixed

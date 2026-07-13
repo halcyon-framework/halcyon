@@ -188,7 +188,7 @@ fn hidden_listview_header_moves_owned_body_to_top_edge() {
 }
 
 #[test]
-fn listview_paints_fixed_strong_header_body_boundary() {
+fn listview_paints_fixed_header_chrome_above_hydrated_body() {
     let (source, handle) = DynamicSource::new();
     let rows = vec![RowId::new()];
     handle.replace_rows(rows);
@@ -265,6 +265,14 @@ fn listview_paints_fixed_strong_header_body_boundary() {
             && approx_eq(node.rect.width, 320.0)
             && approx_eq(node.rect.height, 24.0)
     });
+    let header_color = theme.colors.list.header_background.into();
+    let header_index = rects.iter().position(|node| {
+        node.color == header_color
+            && approx_eq(node.rect.x, 0.0)
+            && approx_eq(node.rect.y, 0.0)
+            && approx_eq(node.rect.width, 320.0)
+            && approx_eq(node.rect.height, 24.0)
+    });
     let boundary_color = theme.colors.borders.strong.into();
     let boundary_index = rects.iter().position(|node| {
         node.color == boundary_color
@@ -276,7 +284,9 @@ fn listview_paints_fixed_strong_header_body_boundary() {
     });
 
     assert!(row_index.is_some());
+    assert!(header_index.is_some());
     assert!(boundary_index.is_some());
+    assert!(header_index.unwrap() > row_index.unwrap());
     assert!(boundary_index.unwrap() > row_index.unwrap());
 }
 
