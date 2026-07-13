@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.6-beta] — 2026-07-13
+
+### Fixed
+- **ListView resize with elastic siblings** (`SPEC-HAL-169`, `SPEC-HAL-180`, `src/widgets/tabular_view/mod.rs`, `src/model/tabular/column.rs`) — freezes visible flex columns at their resolved widths before applying a user resize, so elastic columns no longer absorb the target column delta and make the dragged separator appear to resize the wrong column. Gate: `routed_resize_freezes_elastic_siblings_before_applying_target_width`; `list_view_resize`; `grip:verify changed refresh check`.
+
 ## [0.159.5-beta] — 2026-07-13
 
 ### Fixed

@@ -1795,6 +1795,30 @@ impl TabularSubstrate {
     /// SPEC-HAL-180 INV-COL-RESIZE-2: Last column right edge immovable.
     /// SPEC-HAL-180 INV-COL-RESIZE-3: Hard minimum on neighbor.
     /// SPEC-HAL-169 INVARIANT-5: Substrate applies clamping, not interaction code.
+    fn elastic_freeze_snapshot_for_resize(
+        &self,
+        target_column_id: ColumnId,
+    ) -> Vec<(ColumnId, f32)> {
+        let epoch = self.evaluation_guard.evaluation_epoch();
+        if !self.geometry_table.is_resolved() || self.geometry_table.is_stale(epoch) {
+            return Vec::new();
+        }
+
+        self.geometry_table
+            .header_slots(epoch)
+            .filter_map(|slot| {
+                if slot.column_id == target_column_id {
+                    return None;
+                }
+                let column = self.column_model.get(slot.column_id)?;
+                column
+                    .flex
+                    .is_some()
+                    .then_some((slot.column_id, slot.width))
+            })
+            .collect()
+    }
+
     fn handle_resize_intent(&mut self, intent: &intents::ResizeIntent) {
         match intent {
             intents::ResizeIntent::Commit {
@@ -1809,10 +1833,13 @@ impl TabularSubstrate {
                 // ColumnModel. handle_resize_intent is the substrate-level
                 // entry point that adds the interaction-model guard and
                 // tracks invalidation; the model performs the mutation.
-                if self
+                let elastic_freeze = self.elastic_freeze_snapshot_for_resize(*column_id);
+                let froze_elastic = self.column_model.freeze_elastic_widths(elastic_freeze);
+                let resized = self
                     .column_model
-                    .commit_user_resize(*column_id, *proposed_width)
-                {
+                    .commit_user_resize(*column_id, *proposed_width);
+
+                if froze_elastic || resized {
                     self.engine_invalidation.geometry_dirty = true;
                 }
             }

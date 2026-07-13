@@ -376,6 +376,41 @@ impl ColumnModel {
         changed
     }
 
+    /// Freeze visible elastic columns at their current resolved widths before a user resize.
+    ///
+    /// User resizing must not let a flex sibling absorb the target column's delta.
+    /// The caller supplies frame-resolved widths from the geometry authority; this
+    /// method clears only columns that are still elastic.
+    pub fn freeze_elastic_widths<I>(&mut self, widths: I) -> bool
+    where
+        I: IntoIterator<Item = (ColumnId, f32)>,
+    {
+        let mut changed = false;
+
+        for (id, resolved_width) in widths {
+            let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
+                continue;
+            };
+            if col.flex.is_none() {
+                continue;
+            }
+
+            let floor = col.min_width.max(MIN_COL_WIDTH);
+            let frozen_width = resolved_width.max(floor).min(col.max_width);
+            col.flex = None;
+            changed = true;
+
+            if col.preferred_width != frozen_width {
+                col.preferred_width = frozen_width;
+            }
+        }
+
+        if changed {
+            self.version += 1;
+        }
+        changed
+    }
+
     /// Set scroll domain for a column.
     ///
     /// Returns true if the domain was changed, false if column not found or already set.

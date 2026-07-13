@@ -290,8 +290,21 @@ impl ListViewResizeFixture {
     }
 
     pub fn with_row_count(row_count: usize) -> Self {
+        Self::with_row_count_and_name_flex(row_count, false)
+    }
+
+    pub fn with_flex_name() -> Self {
+        Self::with_row_count_and_name_flex(LIST_VIEW_RESIZE_ROW_COUNT, true)
+    }
+
+    fn with_row_count_and_name_flex(row_count: usize, name_flex: bool) -> Self {
         let source = ListViewResizeFixtureSource::new(row_count);
         let mut list_view = ListView::new(source);
+        let name_column = if name_flex {
+            Column::new(LIST_VIEW_RESIZE_COL_NAME_WIDTH).with_flex(1.0)
+        } else {
+            Column::new(LIST_VIEW_RESIZE_COL_NAME_WIDTH)
+        };
 
         let columns = ListViewResizeFixtureColumns {
             index: list_view.add_column_raw(
@@ -299,7 +312,7 @@ impl ListViewResizeFixture {
                 Column::new(LIST_VIEW_RESIZE_COL_INDEX_WIDTH)
                     .with_scroll_domain(ColumnScrollDomain::PinnedLeft),
             ),
-            name: list_view.add_column("Name", LIST_VIEW_RESIZE_COL_NAME_WIDTH),
+            name: list_view.add_column_raw("Name", name_column),
             description: list_view
                 .add_column("Description", LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH),
             status: list_view.add_column("Status", LIST_VIEW_RESIZE_COL_STATUS_WIDTH),
@@ -1525,6 +1538,29 @@ mod tests {
     }
 
     #[test]
+    fn routed_resize_freezes_elastic_siblings_before_applying_target_width() {
+        let mut harness = RoutedResizeHarness::with_flex_name(0.0);
+        let columns = harness.columns;
+        let dx = 25.0;
+        let elastic_width_before =
+            list_view_column_width(&harness.tree, harness.root, columns.name);
+        let neighbor_x_before = harness.column_resolved_x(columns.category);
+
+        let transaction = harness.route_separator_resize(0, 3, columns.status, "Status", dx);
+        harness.layout();
+
+        assert_eq!(transaction.width_after, transaction.width_before + dx);
+        assert_eq!(
+            list_view_column_width(&harness.tree, harness.root, columns.name),
+            elastic_width_before
+        );
+        assert_eq!(
+            harness.column_resolved_x(columns.category),
+            neighbor_x_before + dx
+        );
+    }
+
+    #[test]
     fn first_subsequent_drag_consistency_oracle_reports_opposite_first_drag() {
         let columns = ListViewResizeFixture::new().columns;
         let first = ListViewResizeTransactionProbe {
@@ -1815,8 +1851,18 @@ mod tests {
 
     impl RoutedResizeHarness {
         fn new(initial_horizontal_scroll: f32) -> Self {
+            Self::with_fixture(ListViewResizeFixture::new(), initial_horizontal_scroll)
+        }
+
+        fn with_flex_name(initial_horizontal_scroll: f32) -> Self {
+            Self::with_fixture(
+                ListViewResizeFixture::with_flex_name(),
+                initial_horizontal_scroll,
+            )
+        }
+
+        fn with_fixture(fixture: ListViewResizeFixture, initial_horizontal_scroll: f32) -> Self {
             let _guard = LayoutAuthorityGuard::enter();
-            let fixture = ListViewResizeFixture::new();
             let columns = fixture.columns;
             let hscroll_link = fixture.horizontal_scroll_link.clone();
             let hscroll_freeze = fixture.horizontal_scroll_freeze.clone();
