@@ -1739,15 +1739,18 @@ impl EventRouter {
         reason: CancellationReason,
         domain_state: &mut InteractionDomainState,
     ) {
-        tracing::info!(
-            "SPEC-HAL-128 Stage 6/8: Cancelling ALL pointer sessions for reason {:?} (with callbacks)",
-            reason
-        );
-
         // SPEC-HAL-128 Stage 6: Collect all active pointers from both subsystems
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+        if all_pointers.is_empty() {
+            return;
+        }
+
+        tracing::info!(
+            "SPEC-HAL-128 Stage 6/8: Cancelling ALL pointer sessions for reason {:?} (with callbacks)",
+            reason
+        );
 
         // Cancel each pointer session with callbacks
         for pointer_id in all_pointers {
@@ -1767,14 +1770,17 @@ impl EventRouter {
         reason: CancellationReason,
         domain_state: &mut InteractionDomainState,
     ) {
+        let mut all_pointers = std::collections::HashSet::new();
+        all_pointers.extend(domain_state.gesture_registry.active_pointers());
+        all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+        if all_pointers.is_empty() {
+            return;
+        }
+
         tracing::info!(
             "SPEC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?} (no callbacks)",
             reason
         );
-
-        let mut all_pointers = std::collections::HashSet::new();
-        all_pointers.extend(domain_state.gesture_registry.active_pointers());
-        all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
 
         for pointer_id in all_pointers {
             self.cancel_pointer_session(pointer_id, reason, domain_state);

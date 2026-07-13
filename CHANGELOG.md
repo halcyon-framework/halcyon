@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.4-beta] — 2026-07-13
+
+### Fixed
+- **Runtime debug log noise** (`SPEC-HAL-345`, `SPEC-HAL-128`, `src/core/app.rs`, `src/core/widget/mod.rs`, `src/core/event_router.rs`) — gated stale `[HAL-PASS]` layout-pass dumps behind explicit `HAL_PROFILE_LAYOUT_PASS` opt-in, skipped disabled per-child timing work, and suppressed empty bulk pointer-cancel `INFO` traces while preserving real cancellation logging. Gate: `grip:verify changed refresh check`.
+
 ## [0.159.3-beta] — 2026-07-13
 
 ### Fixed

@@ -1611,11 +1611,15 @@ pub fn build_scene(
     // 1. Layout (with profiling)
     let layout_start = std::time::Instant::now();
     #[cfg(debug_assertions)]
-    hal_pass_probe::reset();
+    let hal_pass_probe_enabled = hal_pass_probe::is_enabled();
+    #[cfg(debug_assertions)]
+    if hal_pass_probe_enabled {
+        hal_pass_probe::reset();
+    }
     layout_tree(widget_tree, root, constraints, theme, text_engine, signals);
     resize_profiler::add_layout_time_us(layout_start.elapsed().as_micros() as u64);
     #[cfg(debug_assertions)]
-    {
+    if hal_pass_probe_enabled {
         let hal_layout_us = layout_start.elapsed().as_micros() as u64;
         if hal_layout_us > 8_000 {
             hal_pass_probe::dump(hal_layout_us);
@@ -10521,11 +10525,19 @@ pub(crate) mod hal_pass_probe {
         static ACC: RefCell<HashMap<&'static str, (u32, u64)>> = RefCell::new(HashMap::new());
     }
 
+    pub(crate) fn is_enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("HAL_PROFILE_LAYOUT_PASS").is_some())
+    }
+
     pub(crate) fn reset() {
         ACC.with(|a| a.borrow_mut().clear());
     }
 
     pub(crate) fn record(type_name: &'static str, us: u64) {
+        if !is_enabled() {
+            return;
+        }
         ACC.with(|a| {
             let mut m = a.borrow_mut();
             let e = m.entry(type_name).or_insert((0, 0));
@@ -10535,6 +10547,9 @@ pub(crate) mod hal_pass_probe {
     }
 
     pub(crate) fn dump(total_layout_us: u64) {
+        if !is_enabled() {
+            return;
+        }
         ACC.with(|a| {
             let m = a.borrow();
             let mut rows: Vec<(&'static str, u32, u64)> =

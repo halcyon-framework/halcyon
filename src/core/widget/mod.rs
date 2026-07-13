@@ -226,15 +226,19 @@ impl<'a> LayoutContext<'a> {
 
         // SPEC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         #[cfg(debug_assertions)]
-        let hal_pass_name = widget.debug_type_name();
+        let hal_pass_probe = crate::core::app::hal_pass_probe::is_enabled()
+            .then(|| (widget.debug_type_name(), std::time::Instant::now()));
         #[cfg(debug_assertions)]
-        let hal_pass_t = std::time::Instant::now();
+        let result = widget.layout(self, constraints, &children);
+        #[cfg(not(debug_assertions))]
         let result = widget.layout(self, constraints, &children);
         #[cfg(debug_assertions)]
-        crate::core::app::hal_pass_probe::record(
-            hal_pass_name,
-            hal_pass_t.elapsed().as_micros() as u64,
-        );
+        if let Some((hal_pass_name, hal_pass_t)) = hal_pass_probe {
+            crate::core::app::hal_pass_probe::record(
+                hal_pass_name,
+                hal_pass_t.elapsed().as_micros() as u64,
+            );
+        }
         let size = result.size;
 
         // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
