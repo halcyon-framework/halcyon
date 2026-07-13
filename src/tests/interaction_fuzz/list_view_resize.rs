@@ -1109,6 +1109,7 @@ mod tests {
     use crate::core::theme::Theme;
     use crate::core::widget::EventContext;
     use crate::core::widget_tree::{NodeId, WidgetTree};
+    use crate::model::tabular::column::MIN_COL_WIDTH;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use crate::runtime::binding_registry::BindingRegistry;
     use crate::widgets::scroll_area::ScrollArea;
@@ -1588,6 +1589,105 @@ mod tests {
     }
 
     #[test]
+    fn routed_resize_flex_target_moves_subsequent_columns_in_both_directions() {
+        for dx in [25.0, -25.0] {
+            let mut harness = RoutedResizeHarness::with_flex_name(0.0);
+            let columns = harness.columns;
+            let target_width_before =
+                list_view_column_width(&harness.tree, harness.root, columns.name);
+            let neighbor_x_before = harness.column_resolved_x(columns.description);
+            let neighbor_width_before =
+                list_view_preferred_column_width(&harness.tree, harness.root, columns.description);
+
+            let transaction = harness.route_separator_resize(0, 1, columns.name, "Name", dx);
+            harness.layout();
+
+            assert_eq!(transaction.width_after, target_width_before + dx);
+            assert_eq!(
+                list_view_preferred_column_width(&harness.tree, harness.root, columns.description),
+                neighbor_width_before
+            );
+            assert_eq!(
+                harness.column_resolved_x(columns.description),
+                neighbor_x_before + dx
+            );
+        }
+    }
+
+    #[test]
+    fn routed_resize_flex_target_reverse_drag_moves_subsequent_columns_back_after_layout() {
+        let mut harness = RoutedResizeHarness::with_flex_name(0.0);
+        let columns = harness.columns;
+        let target_width_before = list_view_column_width(&harness.tree, harness.root, columns.name);
+        let neighbor_x_before = harness.column_resolved_x(columns.description);
+        let first_dx = 40.0;
+        let final_dx = -30.0;
+
+        harness.route_separator_drag_deltas_with_layouts(1, &[first_dx, final_dx]);
+
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.name),
+            target_width_before + final_dx
+        );
+        assert_eq!(
+            harness.column_resolved_x(columns.description),
+            neighbor_x_before + final_dx
+        );
+    }
+
+    #[test]
+    fn routed_resize_after_elastic_sibling_reverse_drag_moves_subsequent_columns_back_after_layout()
+    {
+        let mut harness = RoutedResizeHarness::with_flex_name(0.0);
+        let columns = harness.columns;
+        let elastic_width_before =
+            list_view_column_width(&harness.tree, harness.root, columns.name);
+        let target_width_before =
+            list_view_column_width(&harness.tree, harness.root, columns.status);
+        let neighbor_x_before = harness.column_resolved_x(columns.category);
+        let first_dx = 40.0;
+        let final_dx = -30.0;
+
+        harness.route_separator_drag_deltas_with_layouts(3, &[first_dx, final_dx]);
+
+        assert_eq!(
+            list_view_column_width(&harness.tree, harness.root, columns.name),
+            elastic_width_before
+        );
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.status),
+            target_width_before + final_dx
+        );
+        assert_eq!(
+            harness.column_resolved_x(columns.category),
+            neighbor_x_before + final_dx
+        );
+    }
+
+    #[test]
+    fn routed_resize_reverse_after_min_clamp_moves_subsequent_columns_immediately() {
+        let mut harness = RoutedResizeHarness::with_flex_name(0.0);
+        let columns = harness.columns;
+        let target_width_before =
+            list_view_column_width(&harness.tree, harness.root, columns.status);
+        let neighbor_x_before = harness.column_resolved_x(columns.category);
+        let first_dx = -200.0;
+        let final_dx = -190.0;
+        let expected_width = MIN_COL_WIDTH + (final_dx - first_dx);
+
+        harness.route_separator_drag_deltas_with_layouts(3, &[first_dx, final_dx]);
+
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.status),
+            expected_width
+        );
+        assert_eq!(
+            harness.column_resolved_x(columns.category),
+            neighbor_x_before + (expected_width - target_width_before)
+        );
+    }
+
+    #[test]
     fn first_subsequent_drag_consistency_oracle_reports_opposite_first_drag() {
         let columns = ListViewResizeFixture::new().columns;
         let first = ListViewResizeTransactionProbe {
@@ -2063,6 +2163,57 @@ mod tests {
                 clamp_reached: false,
                 clamp_boundary: None,
                 authority: "event_router",
+            }
+        }
+
+        fn route_separator_drag_deltas_with_layouts(
+            &mut self,
+            separator_index: usize,
+            deltas: &[f32],
+        ) {
+            assert!(
+                !deltas.is_empty(),
+                "resize drag path must include at least one move delta"
+            );
+            let separator_x = self.separator_viewport_x(separator_index);
+            let y = 12.0;
+            let mut driver = InteractionDriver::new();
+
+            self.route_fused_events(
+                driver.execute(InteractionCommand::pointer_down(separator_x, y)),
+            );
+            for dx in deltas {
+                self.route_fused_events(
+                    driver.execute(InteractionCommand::pointer_move(separator_x + *dx, y)),
+                );
+                self.layout();
+            }
+            let final_dx = *deltas.last().unwrap();
+            self.route_fused_events(
+                driver.execute(InteractionCommand::pointer_up(separator_x + final_dx, y)),
+            );
+            self.layout();
+
+            assert!(
+                !self
+                    .domain_state
+                    .pointer_capture_manager
+                    .is_captured(PointerId::MOUSE)
+            );
+            assert!(!self.hscroll_freeze.get());
+        }
+
+        fn route_fused_events(&mut self, events: Vec<FusedInputEvent>) {
+            for event in events {
+                self.router.route_input_event(
+                    &mut self.tree,
+                    event,
+                    Some(self.root),
+                    &mut self.text_engine,
+                    None,
+                    &mut self.domain_state,
+                    &mut self.binding_registry,
+                );
             }
         }
 

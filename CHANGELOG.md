@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.10-beta] — 2026-07-13
+
+### Fixed
+- **ListView resize clamp reversal** (`SPEC-HAL-165`, `SPEC-HAL-169`, `src/widgets/list_view/list_view.rs`) — re-anchors the active resize drag baseline when the substrate clamps a proposed width at min/max, so reversing direction after overdragging a narrow column immediately moves the column and its suffix instead of waiting for the cursor to cross the overshoot distance. Gate: `routed_resize_reverse_after_min_clamp_moves_subsequent_columns_immediately`; `routed_resize`.
+
 ## [0.159.9-beta] — 2026-07-13
 
 ### Fixed

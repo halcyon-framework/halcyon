@@ -39,7 +39,7 @@ use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueSta
 use crate::widgets::tabular_view::intent_policy::{
     IntentContext, IntentInput, TabularIntentPolicy,
 };
-use crate::widgets::tabular_view::intents::{ReorderIntent, ResizeIntent, TabularIntent};
+use crate::widgets::tabular_view::intents::{ReorderIntent, TabularIntent};
 use crate::widgets::tabular_view::row::RowId;
 #[cfg(test)]
 use crate::widgets::tabular_view::row::RowProjection;
@@ -1199,11 +1199,11 @@ impl<S: DataSource> ListView<S> {
         // Rollback widths if we were dragging.
         if let ResizeState::Dragging {
             column_id,
-            initial_width,
+            rollback_width,
             ..
         } = self.resize_state
         {
-            self.apply_column_width(column_id, initial_width);
+            self.apply_column_width(column_id, rollback_width);
         }
         self.finalize_resize();
     }
@@ -1215,16 +1215,32 @@ impl<S: DataSource> ListView<S> {
         !matches!(self.resize_state, ResizeState::Idle)
     }
 
-    /// Apply column width change via substrate intent.
+    /// Apply column width change via the substrate resize authority.
     ///
-    /// INV-RESIZE-OWNERSHIP: Width changes go through substrate intent pipeline.
+    /// INV-RESIZE-OWNERSHIP: Width changes go through the substrate.
     /// SPEC-HAL-169 INVARIANT-5: No clamping here — substrate decides.
-    fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
+    fn apply_column_width(&mut self, column_id: ColumnId, width: f32) -> Option<f32> {
         let mut core = self.core.borrow_mut();
-        core.dispatch_intent(&TabularIntent::Resize(ResizeIntent::Commit {
-            column_id,
-            proposed_width: width,
-        }));
+        core.commit_user_resize(column_id, width)
+    }
+
+    fn apply_resize_delta(
+        &mut self,
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+        pointer_x: f32,
+    ) -> (f32, f32) {
+        let proposed_width = initial_width + (pointer_x - start_x);
+        let Some(applied_width) = self.apply_column_width(column_id, proposed_width) else {
+            return (start_x, initial_width);
+        };
+
+        if (applied_width - proposed_width).abs() > 0.001 {
+            (pointer_x, applied_width)
+        } else {
+            (start_x, initial_width)
+        }
     }
 
     /// Compute auto-size width for a column based on visible content.
@@ -2644,13 +2660,21 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 column_id,
                                 start_x,
                                 initial_width,
+                                rollback_width,
                             } => {
                                 if phase == EventPhase::Capture || phase == EventPhase::Target {
-                                    // INV-RESIZE-DETERMINISTIC: Width delta from pointer movement.
-                                    let delta_x = pe.global_pos.0 - start_x;
-
-                                    // INV-MIN-WIDTH: apply_column_width handles all clamping.
-                                    self.apply_column_width(column_id, initial_width + delta_x);
+                                    let (start_x, initial_width) = self.apply_resize_delta(
+                                        column_id,
+                                        start_x,
+                                        initial_width,
+                                        pe.global_pos.0,
+                                    );
+                                    self.resize_state = ResizeState::Dragging {
+                                        column_id,
+                                        start_x,
+                                        initial_width,
+                                        rollback_width,
+                                    };
                                     cx.invalidate_layout();
 
                                     // Mark Body dirty so it re-resolves geometry with new column width.
@@ -2682,20 +2706,25 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 column_id,
                                 start_x,
                                 initial_width,
+                                rollback_width,
                             } => {
                                 // Transition to Dragging and capture pointer.
                                 // INV-RESIZE-CAPTURE: Capture only in Dragging state.
+                                cx.capture_pointer(PointerButton::Primary);
+
+                                // Apply initial delta (may be non-zero if mouse moved before capture).
+                                let (start_x, initial_width) = self.apply_resize_delta(
+                                    column_id,
+                                    start_x,
+                                    initial_width,
+                                    pe.global_pos.0,
+                                );
                                 self.resize_state = ResizeState::Dragging {
                                     column_id,
                                     start_x,
                                     initial_width,
+                                    rollback_width,
                                 };
-                                cx.capture_pointer(PointerButton::Primary);
-
-                                // Apply initial delta (may be non-zero if mouse moved before capture).
-                                // INV-MIN-WIDTH: apply_column_width handles all clamping.
-                                let delta_x = pe.global_pos.0 - start_x;
-                                self.apply_column_width(column_id, initial_width + delta_x);
                                 cx.invalidate_layout();
 
                                 // Mark Body dirty so it re-resolves geometry with new column width.
@@ -2855,6 +2884,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                         column_id: hit.column_id,
                                         start_x: pe.global_pos.0,
                                         initial_width,
+                                        rollback_width: initial_width,
                                     };
 
                                     // Set shared visual state for separator highlight.

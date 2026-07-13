@@ -46,19 +46,23 @@ pub enum ResizeState {
     Armed {
         /// Column whose trailing separator is being dragged.
         column_id: ColumnId,
-        /// Global X coordinate at arm.
+        /// Global X coordinate for the active drag baseline.
         start_x: f32,
-        /// Column width at arm.
+        /// Column width for the active drag baseline.
         initial_width: f32,
+        /// Original column width at arm, used for cancellation rollback.
+        rollback_width: f32,
     },
     /// Active resize drag with pointer capture.
     Dragging {
         /// Column whose trailing separator is being dragged.
         column_id: ColumnId,
-        /// Global X coordinate at drag start.
+        /// Global X coordinate for the active drag baseline.
         start_x: f32,
-        /// Column width at drag start.
+        /// Column width for the active drag baseline.
         initial_width: f32,
+        /// Original column width at arm, used for cancellation rollback.
+        rollback_width: f32,
     },
 }
 
@@ -625,6 +629,10 @@ impl<S: DataSource> ListViewCore<S> {
         self.cms.hts_mut().set_column_width(id, width);
     }
 
+    pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> Option<f32> {
+        self.cms.hts_mut().commit_user_resize(id, proposed_width)
+    }
+
     pub fn apply_column_configuration(&mut self, config: &ColumnConfigurationState) -> bool {
         let live_ids: Vec<ColumnId> = self
             .cms
@@ -768,9 +776,7 @@ impl<S: DataSource> ListViewCore<S> {
                 column_id,
                 proposed_width,
             }) => {
-                self.cms
-                    .hts_mut()
-                    .commit_user_resize(*column_id, *proposed_width);
+                self.commit_user_resize(*column_id, *proposed_width);
             }
             TabularIntent::Resize(ResizeIntent::Begin { .. })
             | TabularIntent::Resize(ResizeIntent::Update { .. })

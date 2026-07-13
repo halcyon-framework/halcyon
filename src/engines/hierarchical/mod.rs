@@ -290,14 +290,28 @@ impl HierarchicalTabularSubstrate {
     /// by `ColumnModel::commit_user_resize`; HTS snapshots frame-resolved
     /// elastic siblings before the target mutation so the drag cannot reflow
     /// unrelated columns through flex redistribution.
-    pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) {
+    pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> Option<f32> {
+        if !self
+            .column_model
+            .get(id)
+            .is_some_and(|column| column.resizable)
+        {
+            return None;
+        }
+
         let froze_elastic = self.freeze_elastic_widths_for_resize(id);
         let resized = self.column_model.commit_user_resize(id, proposed_width);
+        let applied_width = self
+            .column_model
+            .get(id)
+            .map(|column| column.preferred_width);
 
         if froze_elastic || resized {
             self.geometry.invalidate();
             self.revision_counter += 1;
         }
+
+        applied_width
     }
 
     fn freeze_elastic_widths_for_resize(&mut self, target_column_id: ColumnId) -> bool {
