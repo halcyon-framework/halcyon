@@ -287,13 +287,41 @@ impl HierarchicalTabularSubstrate {
     ///
     /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the substrate.
     /// The contract (clamp, clear elastic, set preferred_width) is enforced
-    /// by `ColumnModel::commit_user_resize`; HTS adds only the invalidation
-    /// glue.
+    /// by `ColumnModel::commit_user_resize`; HTS snapshots frame-resolved
+    /// elastic siblings before the target mutation so the drag cannot reflow
+    /// unrelated columns through flex redistribution.
     pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) {
-        if self.column_model.commit_user_resize(id, proposed_width) {
+        let froze_elastic = self.freeze_elastic_widths_for_resize(id);
+        let resized = self.column_model.commit_user_resize(id, proposed_width);
+
+        if froze_elastic || resized {
             self.geometry.invalidate();
             self.revision_counter += 1;
         }
+    }
+
+    fn freeze_elastic_widths_for_resize(&mut self, target_column_id: ColumnId) -> bool {
+        if !self.geometry.is_resolved_for_epoch(self.evaluation_epoch) {
+            return false;
+        }
+
+        let widths = self
+            .geometry
+            .header_slots(self.evaluation_epoch)
+            .filter_map(|slot| {
+                if slot.column_id == target_column_id {
+                    return None;
+                }
+                self.column_model.get(slot.column_id).and_then(|column| {
+                    column
+                        .flex
+                        .is_some()
+                        .then_some((slot.column_id, slot.width))
+                })
+            })
+            .collect::<Vec<_>>();
+
+        self.column_model.freeze_elastic_widths(widths)
     }
 
     /// Append a column to the column model.

@@ -305,6 +305,21 @@ impl ListViewResizeFixture {
         } else {
             Column::new(LIST_VIEW_RESIZE_COL_NAME_WIDTH)
         };
+        let description_width = if name_flex {
+            160.0
+        } else {
+            LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH
+        };
+        let status_width = if name_flex {
+            120.0
+        } else {
+            LIST_VIEW_RESIZE_COL_STATUS_WIDTH
+        };
+        let category_width = if name_flex {
+            120.0
+        } else {
+            LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH
+        };
 
         let columns = ListViewResizeFixtureColumns {
             index: list_view.add_column_raw(
@@ -313,10 +328,9 @@ impl ListViewResizeFixture {
                     .with_scroll_domain(ColumnScrollDomain::PinnedLeft),
             ),
             name: list_view.add_column_raw("Name", name_column),
-            description: list_view
-                .add_column("Description", LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH),
-            status: list_view.add_column("Status", LIST_VIEW_RESIZE_COL_STATUS_WIDTH),
-            category: list_view.add_column("Category", LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH),
+            description: list_view.add_column("Description", description_width),
+            status: list_view.add_column("Status", status_width),
+            category: list_view.add_column("Category", category_width),
         };
 
         list_view.adapter_mut().source_mut().set_columns(columns);
@@ -1544,6 +1558,8 @@ mod tests {
         let dx = 25.0;
         let elastic_width_before =
             list_view_column_width(&harness.tree, harness.root, columns.name);
+        let elastic_preferred_before =
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.name);
         let neighbor_x_before = harness.column_resolved_x(columns.category);
         let neighbor_width_before =
             list_view_preferred_column_width(&harness.tree, harness.root, columns.category);
@@ -1554,6 +1570,11 @@ mod tests {
         assert_eq!(transaction.width_after, transaction.width_before + dx);
         assert_eq!(
             list_view_column_width(&harness.tree, harness.root, columns.name),
+            elastic_width_before
+        );
+        assert_ne!(elastic_preferred_before, elastic_width_before);
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.name),
             elastic_width_before
         );
         assert_eq!(
