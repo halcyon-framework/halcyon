@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.5-beta] — 2026-07-13
+
+### Fixed
+- **SplitPane shared-edge idle seam** (`SPEC-HAL-267`, `src/widgets/split_pane.rs`) — stopped painting the idle SplitPane handle line so adjacent child-owned borders do not stack with an extra separator, while preserving the existing hover/drag/focus affordance, 3px layout gap, 9px hit band, and resize cursor behavior. Gate: `split_pane`; `grip:verify changed refresh check`.
+
 ## [0.159.4-beta] — 2026-07-13
 
 ### Fixed

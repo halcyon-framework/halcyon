@@ -587,15 +587,6 @@ impl Widget for SplitPane {
             ),
         };
 
-        // Pick color based on state — follows border color progression
-        let color = if self.drag_state.is_some() {
-            cx.theme.colors.accents.primary
-        } else if self.handle_hovered {
-            cx.theme.colors.borders.strong
-        } else {
-            cx.theme.colors.borders.default
-        };
-
         // Consume focus animation
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
@@ -608,9 +599,24 @@ impl Widget for SplitPane {
             }
         }
 
+        let focus_val = self.focus_t.get();
+        let active_or_discoverable =
+            self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
+        if !active_or_discoverable {
+            return;
+        }
+
+        // Pick color based on state — follows border color progression.
+        let color = if self.drag_state.is_some() {
+            cx.theme.colors.accents.primary
+        } else if self.handle_hovered {
+            cx.theme.colors.borders.strong
+        } else {
+            cx.theme.colors.borders.default
+        };
+
         // Build decoration stack
         let mut stack = DecorationStack::background(color, 0.0);
-        let focus_val = self.focus_t.get();
         if focus_val > 0.001 {
             let fr = &cx.theme.focus_ring;
             stack = stack.with_focus(FocusStyle::shadow_ring(

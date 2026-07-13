@@ -5,9 +5,12 @@ use crate::core::event::{
     PointerId, PointerType, WindowId,
 };
 use crate::core::event_router::EventRouter;
+use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::layout_transition::InterpolatedVisualRects;
 use crate::core::math::{Point, RectF, Size};
-use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
+use crate::core::scene::{SceneGraph, SceneNode};
 use crate::core::theme::Theme;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetTree};
@@ -15,6 +18,7 @@ use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::runtime::binding_registry::BindingRegistry;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::split_pane::SplitPane;
+use std::collections::HashMap;
 use std::time::Instant;
 
 const HANDLE_THICKNESS: f32 = 3.0;
@@ -139,6 +143,70 @@ fn layout_split(tree: &mut WidgetTree, root: NodeId) {
     );
 }
 
+fn paint_split_root(tree: &mut WidgetTree, root: NodeId) -> SceneGraph {
+    let root_rect = RectF::new(0.0, 0.0, WORKBENCH_REPRO_WIDTH, 240.0);
+    let (widget, children, stored_rect) = tree.take_widget(root).unwrap();
+
+    let mut scene = crate::core::scene::SceneBuilder::new();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icon_registry = builtin_registry();
+    let timeline = crate::core::animation::Timeline::new();
+    let interpolated_rects: InterpolatedVisualRects = HashMap::new();
+    let mut overlay_regions = Vec::new();
+    let mut tooltip_triggers = Vec::new();
+
+    {
+        let mut cx = PaintContext::new(
+            tree,
+            &mut scene,
+            &theme,
+            &mut text_engine,
+            &icon_registry,
+            0,
+            &timeline,
+            &interpolated_rects,
+            &mut overlay_regions,
+            &mut tooltip_triggers,
+            1.0,
+            None,
+            KeyboardAuthorityMode::Navigation,
+        );
+        let _paint = PaintAuthorityGuard::enter();
+        widget.paint(&mut cx, root_rect, &children);
+    }
+
+    let graph = scene.build();
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        tree.restore_widget(root, widget, stored_rect);
+    }
+    graph
+}
+
+fn route_split_pointer_event(tree: &mut WidgetTree, root: NodeId, event: Event) -> bool {
+    let root_widget_id = tree.node(root).unwrap().id;
+    let tree_ptr = tree as *mut WidgetTree;
+    let (mut widget, _children, rect) = tree.take_widget(root).unwrap();
+    let mut cx = EventContext::new(
+        root_widget_id,
+        tree_ptr,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    let handled = widget.handle_event(&mut cx, &event, EventPhase::Target);
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        tree.restore_widget(root, widget, rect);
+    }
+    handled
+}
+
 #[test]
 fn split_pane_proportionally_clamps_when_minimums_exceed_available() {
     let (mut tree, root, leading, trailing) = build_workbench_repro_split();
@@ -246,4 +314,39 @@ fn split_pane_hover_cursor_covers_expanded_hit_zone() {
     );
 
     assert_eq!(router.take_requested_cursor(), Some(CursorIcon::ColResize));
+}
+
+#[test]
+fn split_pane_idle_separator_is_hidden_until_hover_or_active_state() {
+    let (mut tree, root, leading, _trailing) = build_workbench_repro_split();
+
+    layout_split(&mut tree, root);
+
+    let idle_graph = paint_split_root(&mut tree, root);
+    assert_eq!(
+        idle_graph.root.len(),
+        0,
+        "idle SplitPane must not add a seam line over child-owned borders"
+    );
+
+    let leading_rect = tree.get_rect(leading).unwrap();
+    let hover = pointer_event(
+        PointerEventKind::Move,
+        (leading_rect.width + 1.0, leading_rect.y + 12.0),
+    );
+    assert!(route_split_pointer_event(&mut tree, root, hover));
+
+    let hover_graph = paint_split_root(&mut tree, root);
+    assert_eq!(
+        hover_graph.root.len(),
+        1,
+        "hovered SplitPane must still expose a visible handle affordance"
+    );
+    match &hover_graph.root[0] {
+        SceneNode::RoundedRect(rect) => {
+            assert_approx_eq(rect.rect.width, 1.0);
+            assert_approx_eq(rect.rect.height, 240.0);
+        }
+        other => panic!("expected hovered SplitPane handle to be a rounded rect, got {other:?}"),
+    }
 }
