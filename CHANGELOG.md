@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.7-beta] — 2026-07-13
+
+### Fixed
+- **ListView divider resize target** (`SPEC-HAL-180`, `src/widgets/list_view/list_view.rs`, `src/widgets/list_view/core.rs`) — stores resize gestures as adjacent-column divider pairs and transfers width from right to left as the pointer moves, so the grabbed boundary follows the cursor and late quote-table separators no longer appear to resize the wrong column. Gate: `routed_resize_transfers_width_between_adjacent_columns`; `routed_resize_transfers_late_separator_width_without_elastic_sibling_absorption`; `grip:verify changed refresh check`.
+
 ## [0.159.6-beta] — 2026-07-13
 
 ### Fixed

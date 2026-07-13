@@ -44,21 +44,29 @@ pub enum ResizeState {
     Idle,
     /// PointerDown detected on separator, waiting for first move.
     Armed {
-        /// Column whose right-edge separator is being dragged.
-        column_id: ColumnId,
+        /// Left column adjacent to the dragged divider.
+        left_column_id: ColumnId,
+        /// Right column adjacent to the dragged divider.
+        right_column_id: ColumnId,
         /// Global X coordinate at arm.
         start_x: f32,
-        /// Column width at arm.
-        initial_width: f32,
+        /// Left column width at arm.
+        initial_left_width: f32,
+        /// Right column width at arm.
+        initial_right_width: f32,
     },
     /// Active resize drag with pointer capture.
     Dragging {
-        /// Column whose right-edge separator is being dragged.
-        column_id: ColumnId,
+        /// Left column adjacent to the dragged divider.
+        left_column_id: ColumnId,
+        /// Right column adjacent to the dragged divider.
+        right_column_id: ColumnId,
         /// Global X coordinate at drag start.
         start_x: f32,
-        /// Column width at drag start.
-        initial_width: f32,
+        /// Left column width at drag start.
+        initial_left_width: f32,
+        /// Right column width at drag start.
+        initial_right_width: f32,
     },
 }
 

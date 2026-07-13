@@ -1492,7 +1492,7 @@ mod tests {
     }
 
     #[test]
-    fn routed_resize_shifts_right_neighbor_without_resizing_it() {
+    fn routed_resize_transfers_width_between_adjacent_columns() {
         let mut harness = RoutedResizeHarness::new(0.0);
         let columns = harness.columns;
         let dx = 25.0;
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(transaction.width_after, transaction.width_before + dx);
         assert_eq!(
             list_view_preferred_column_width(&harness.tree, harness.root, columns.name),
-            neighbor_width_before
+            neighbor_width_before - dx
         );
         assert_eq!(
             harness.column_resolved_x(columns.name),
@@ -1515,7 +1515,7 @@ mod tests {
     }
 
     #[test]
-    fn routed_resize_from_final_separator_shifts_last_column_without_resizing_it() {
+    fn routed_resize_from_late_separator_moves_divider_and_shrinks_right_column() {
         let mut harness = RoutedResizeHarness::new(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
         let columns = harness.columns;
         let dx = 25.0;
@@ -1529,7 +1529,7 @@ mod tests {
         assert_eq!(transaction.width_after, transaction.width_before + dx);
         assert_eq!(
             list_view_preferred_column_width(&harness.tree, harness.root, columns.category),
-            neighbor_width_before
+            neighbor_width_before - dx
         );
         assert_eq!(
             harness.column_resolved_x(columns.category),
@@ -1538,13 +1538,15 @@ mod tests {
     }
 
     #[test]
-    fn routed_resize_freezes_elastic_siblings_before_applying_target_width() {
+    fn routed_resize_transfers_late_separator_width_without_elastic_sibling_absorption() {
         let mut harness = RoutedResizeHarness::with_flex_name(0.0);
         let columns = harness.columns;
         let dx = 25.0;
         let elastic_width_before =
             list_view_column_width(&harness.tree, harness.root, columns.name);
         let neighbor_x_before = harness.column_resolved_x(columns.category);
+        let neighbor_width_before =
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.category);
 
         let transaction = harness.route_separator_resize(0, 3, columns.status, "Status", dx);
         harness.layout();
@@ -1553,6 +1555,10 @@ mod tests {
         assert_eq!(
             list_view_column_width(&harness.tree, harness.root, columns.name),
             elastic_width_before
+        );
+        assert_eq!(
+            list_view_preferred_column_width(&harness.tree, harness.root, columns.category),
+            neighbor_width_before - dx
         );
         assert_eq!(
             harness.column_resolved_x(columns.category),
