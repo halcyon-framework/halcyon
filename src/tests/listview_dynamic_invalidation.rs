@@ -188,6 +188,66 @@ fn hidden_listview_header_moves_owned_body_to_top_edge() {
 }
 
 #[test]
+fn listview_body_layout_size_stays_viewport_sized_after_hydration() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let (source, handle) = DynamicSource::new();
+    let rows: Vec<RowId> = (0..100).map(|_| RowId::new()).collect();
+    handle.replace_rows(rows);
+
+    let mut list_view = ListView::new(source);
+    list_view.add_column("Symbol", 160.0);
+    list_view.add_column("Venue", 160.0);
+    list_view.refresh_visible_cells();
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(120.0));
+    let scroll = tree.add_child(
+        list,
+        Box::new(
+            ScrollArea::new_unwired()
+                .enable_vertical_scrollbar(true)
+                .enable_horizontal_scrollbar(true),
+        ),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut tree,
+        root,
+        Constraints::tight(Size::new(320.0, 120.0)),
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let scroll_rect = tree.get_rect(scroll).unwrap();
+    let body_rect = tree.get_rect(body).unwrap();
+    let body_content = tree.get_content_size(body).unwrap();
+
+    assert_eq!(scroll_rect.y, 24.0);
+    assert_eq!(scroll_rect.height, 96.0);
+    assert_eq!(body_rect.height, 96.0);
+    assert_eq!(body_content.height, 2400.0);
+}
+
+#[test]
 fn listview_paints_fixed_header_chrome_above_hydrated_body() {
     let (source, handle) = DynamicSource::new();
     let rows = vec![RowId::new()];

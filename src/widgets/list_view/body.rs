@@ -553,7 +553,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         let total_width = self.core.borrow().content_width();
-        let size = Size::new(available_width, self.content_height);
+        let size = Size::new(available_width, available_height);
         let content_size = Size::new(total_width, self.content_height);
         LayoutResult::new(size, content_size)
     }

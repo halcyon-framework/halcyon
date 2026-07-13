@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.15-beta] — 2026-07-13
+
+### Fixed
+- **ListView hydrated body viewport extent** (`SPEC-HAL-186`, `SPEC-HAL-110`, `src/widgets/list_view/body.rs`) — returns the ListView body’s assigned viewport height as `LayoutResult.size` while preserving full row extent in `content_size`, matching the virtualized body contract used by TreeView and PropertyEditor so hydrated rows cannot expand the ScrollArea child rect under adjacent fixed chrome. Gate: `listview_body_layout_size_stays_viewport_sized_after_hydration`; `grip:verify changed refresh check`.
+
 ## [0.159.14-beta] — 2026-07-13
 
 ### Fixed
