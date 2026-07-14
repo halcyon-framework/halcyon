@@ -25,7 +25,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_OVERLAY, RoundedCorners, ZIndex};
+use crate::core::paint::{LAYER_OVERLAY, LAYER_SCROLLBAR, RoundedCorners, ZIndex};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -149,6 +149,10 @@ const DRAG_GHOST_SURFACE_LAYER: ZIndex = LAYER_OVERLAY - 3;
 const DRAG_GHOST_ROW_LAYER: ZIndex = LAYER_OVERLAY - 2;
 const DRAG_GHOST_CHROME_LAYER: ZIndex = LAYER_OVERLAY - 1;
 const DRAG_GHOST_BORDER_LAYER: ZIndex = LAYER_OVERLAY;
+const HEADER_CHROME_LAYER: ZIndex = LAYER_SCROLLBAR + 1;
+const HEADER_TEXT_LAYER: ZIndex = HEADER_CHROME_LAYER + 1;
+const HEADER_SEPARATOR_LAYER: ZIndex = HEADER_TEXT_LAYER + 1;
+const HEADER_INTERACTION_LAYER: ZIndex = HEADER_SEPARATOR_LAYER + 1;
 
 pub struct ListView<S: DataSource> {
     /// Widget internal ID.
@@ -1742,8 +1746,12 @@ impl<S: DataSource> ListView<S> {
 
         let header_y = rect.y;
         let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
-        cx.scene
-            .push_rect(header_rect, cx.theme.colors.list.header_background, 0, None);
+        cx.scene.push_rect(
+            header_rect,
+            cx.theme.colors.list.header_background,
+            HEADER_CHROME_LAYER,
+            None,
+        );
 
         let scroll_x = core
             .horizontal_scroll_link
@@ -1826,12 +1834,14 @@ impl<S: DataSource> ListView<S> {
                         cx.scene.begin_clip(clip, None);
                         let run = cx.text_engine.shape(title, font_size);
                         let text_y = header_y + (self.header_height - run.height) / 2.0;
-                        cx.text_engine.draw(
+                        cx.scene.push_text_with_backgrounds(
                             &run,
                             cell_rect.x + text_padding,
                             text_y,
                             cx.theme.colors.typography.secondary,
-                            cx.scene,
+                            Vec::new(),
+                            HEADER_TEXT_LAYER,
+                            None,
                         );
                         cx.scene.end_clip();
                     }
@@ -1854,8 +1864,12 @@ impl<S: DataSource> ListView<S> {
                     snap_to_physical(base_x + slot.x + slot.width, sf) - phys_px - scroll_x
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
-                cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.default, 1, None);
+                cx.scene.push_rect(
+                    sep_rect,
+                    cx.theme.colors.borders.default,
+                    HEADER_SEPARATOR_LAYER,
+                    None,
+                );
             }
 
             cx.scene.end_clip();
@@ -1864,8 +1878,12 @@ impl<S: DataSource> ListView<S> {
         {
             if pinned_width > 0.0 {
                 let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
-                cx.scene
-                    .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
+                cx.scene.push_rect(
+                    pinned_bg,
+                    cx.theme.colors.list.pinned_tint,
+                    HEADER_CHROME_LAYER,
+                    None,
+                );
             }
 
             for slot in pinned_slots {
@@ -1907,12 +1925,14 @@ impl<S: DataSource> ListView<S> {
                         cx.scene.begin_clip(clip, None);
                         let run = cx.text_engine.shape(title, font_size);
                         let text_y = header_y + (self.header_height - run.height) / 2.0;
-                        cx.text_engine.draw(
+                        cx.scene.push_text_with_backgrounds(
                             &run,
                             cell_rect.x + text_padding,
                             text_y,
                             cx.theme.colors.typography.secondary,
-                            cx.scene,
+                            Vec::new(),
+                            HEADER_TEXT_LAYER,
+                            None,
                         );
                         cx.scene.end_clip();
                     }
@@ -1942,7 +1962,8 @@ impl<S: DataSource> ListView<S> {
                     cx.theme.colors.borders.default
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, phys_px, self.header_height);
-                cx.scene.push_rect(sep_rect, sep_color, 1, None);
+                cx.scene
+                    .push_rect(sep_rect, sep_color, HEADER_SEPARATOR_LAYER, None);
             }
         }
 
@@ -1951,18 +1972,29 @@ impl<S: DataSource> ListView<S> {
             let btn_x = rect.x + rect.width - btn_size - 4.0;
             let btn_y = header_y + (self.header_height - btn_size) / 2.0;
             let btn_rect = RectF::new(btn_x, btn_y, btn_size, btn_size);
-            cx.scene
-                .push_rect(btn_rect, cx.theme.colors.surfaces.level3, 0, None);
-            cx.scene
-                .push_border_rect(btn_rect, cx.theme.colors.borders.default, 1.0, 0, None);
+            cx.scene.push_rect(
+                btn_rect,
+                cx.theme.colors.surfaces.level3,
+                HEADER_CHROME_LAYER,
+                None,
+            );
+            cx.scene.push_border_rect(
+                btn_rect,
+                cx.theme.colors.borders.default,
+                1.0,
+                HEADER_SEPARATOR_LAYER,
+                None,
+            );
             let icon_run = cx.text_engine.shape("\u{2699}", font_size);
             let icon_y = btn_y + (btn_size - icon_run.height) / 2.0;
-            cx.text_engine.draw(
+            cx.scene.push_text_with_backgrounds(
                 &icon_run,
                 btn_x + (btn_size - icon_run.width) / 2.0,
                 icon_y,
                 cx.theme.colors.typography.primary,
-                cx.scene,
+                Vec::new(),
+                HEADER_TEXT_LAYER,
+                None,
             );
         }
 
@@ -1972,8 +2004,12 @@ impl<S: DataSource> ListView<S> {
             rect.width,
             phys_px,
         );
-        cx.scene
-            .push_rect(header_border_rect, cx.theme.colors.borders.strong, 1, None);
+        cx.scene.push_rect(
+            header_border_rect,
+            cx.theme.colors.borders.strong,
+            HEADER_SEPARATOR_LAYER,
+            None,
+        );
 
         cx.scene.end_clip();
     }
@@ -2476,7 +2512,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     (2.0 * phys_px, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, sep_width, self.header_height);
-                cx.scene.push_rect(sep_rect, sep_color, 2, None);
+                cx.scene
+                    .push_rect(sep_rect, sep_color, HEADER_INTERACTION_LAYER, None);
             };
 
         // Scrollable overlay separators: clip to scrollable area.

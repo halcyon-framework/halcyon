@@ -8,8 +8,9 @@ use crate::core::event::KeyboardAuthorityMode;
 use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
+use crate::core::paint::LAYER_SCROLLBAR;
 use crate::core::rect_authority::LayoutAuthorityGuard;
-use crate::core::scene::{RectNode, SceneNode};
+use crate::core::scene::{RectNode, SceneNode, TextNode};
 use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -102,6 +103,18 @@ fn collect_rects<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a RectNode>) {
             SceneNode::Clip(clip) => collect_rects(&clip.children, out),
             SceneNode::Layer(layer) => collect_rects(&layer.children, out),
             SceneNode::Scroll(scroll) => collect_rects(&scroll.children, out),
+            _ => {}
+        }
+    }
+}
+
+fn collect_texts<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a TextNode>) {
+    for node in nodes {
+        match node {
+            SceneNode::Text(text) => out.push(text),
+            SceneNode::Clip(clip) => collect_texts(&clip.children, out),
+            SceneNode::Layer(layer) => collect_texts(&layer.children, out),
+            SceneNode::Scroll(scroll) => collect_texts(&scroll.children, out),
             _ => {}
         }
     }
@@ -387,7 +400,9 @@ fn listview_scrollable_cells_remain_inside_content_clip_after_scroll() {
 #[test]
 fn listview_paints_fixed_header_chrome_above_hydrated_body() {
     let (source, handle) = DynamicSource::new();
-    let rows = vec![RowId::new()];
+    let row_id = RowId::new();
+    let target_text = format!("Row {}", row_id.raw());
+    let rows = vec![row_id];
     handle.replace_rows(rows);
 
     let mut list_view = ListView::new(source);
@@ -453,6 +468,8 @@ fn listview_paints_fixed_header_chrome_above_hydrated_body() {
 
     let mut rects = Vec::new();
     collect_rects(&graph.root, &mut rects);
+    let mut texts = Vec::new();
+    collect_texts(&graph.root, &mut texts);
 
     let row_color = theme.colors.list.row_background.into();
     let row_index = rects.iter().position(|node| {
@@ -473,18 +490,29 @@ fn listview_paints_fixed_header_chrome_above_hydrated_body() {
     let boundary_color = theme.colors.borders.strong.into();
     let boundary_index = rects.iter().position(|node| {
         node.color == boundary_color
-            && node.z_index == 1
+            && node.z_index > LAYER_SCROLLBAR
             && approx_eq(node.rect.x, 0.0)
             && approx_eq(node.rect.y, 23.5)
             && approx_eq(node.rect.width, 320.0)
             && approx_eq(node.rect.height, 0.5)
     });
+    let header_text = texts
+        .iter()
+        .find(|node| node.text == "Symbol" && node.position.y < 24.0)
+        .expect("header text");
+    let row_text = texts
+        .iter()
+        .find(|node| node.text == target_text)
+        .expect("hydrated row text");
 
     assert!(row_index.is_some());
     assert!(header_index.is_some());
     assert!(boundary_index.is_some());
     assert!(header_index.unwrap() > row_index.unwrap());
     assert!(boundary_index.unwrap() > row_index.unwrap());
+    assert!(header_text.z_index > row_text.z_index);
+    assert!(rects[header_index.unwrap()].z_index > LAYER_SCROLLBAR);
+    assert!(rects[boundary_index.unwrap()].z_index > LAYER_SCROLLBAR);
 }
 
 #[test]
