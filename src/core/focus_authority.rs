@@ -203,21 +203,27 @@ pub struct PreparedFocusTargetSelection<'a> {
 
 #[derive(Debug)]
 pub struct PreparedFocusDomainGraphMutation<'a> {
+    preparation_identity: u64,
     state: PreparedFocusState<'a>,
     before_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
     after_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
     additions: Vec<FocusDomainId>,
     removals: Vec<FocusDomainId>,
+    before_active_focus_domain: Option<FocusDomainId>,
+    after_active_focus_domain: Option<FocusDomainId>,
 }
 
 impl PreparedFocusDomainGraphMutation<'_> {
     pub fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
         FocusDomainGraphMutationTestimony {
+            preparation_identity: self.preparation_identity,
             capability_binding: self.state.capability_binding,
             before_parents: &self.before_parents,
             after_parents: &self.after_parents,
             additions: &self.additions,
             removals: &self.removals,
+            before_active_focus_domain: self.before_active_focus_domain,
+            after_active_focus_domain: self.after_active_focus_domain,
         }
     }
 }
@@ -227,17 +233,30 @@ pub struct PreparedFocusDomainRetirement<'a> {
     graph: PreparedFocusDomainGraphMutation<'a>,
 }
 
+impl PreparedFocusDomainRetirement<'_> {
+    pub fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
+        self.graph.testimony()
+    }
+}
+
 /// Borrowed ancestry/membership testimony sealed to one prepared graph mutation.
 #[derive(Debug)]
 pub struct FocusDomainGraphMutationTestimony<'a> {
+    preparation_identity: u64,
     capability_binding: InteractionDomainTransitionBinding,
     before_parents: &'a HashMap<FocusDomainId, Option<FocusDomainId>>,
     after_parents: &'a HashMap<FocusDomainId, Option<FocusDomainId>>,
     additions: &'a [FocusDomainId],
     removals: &'a [FocusDomainId],
+    before_active_focus_domain: Option<FocusDomainId>,
+    after_active_focus_domain: Option<FocusDomainId>,
 }
 
 impl FocusDomainGraphMutationTestimony<'_> {
+    pub(crate) fn preparation_identity(&self) -> u64 {
+        self.preparation_identity
+    }
+
     pub fn interaction_domain_id(&self) -> InteractionDomainId {
         self.capability_binding.interaction_domain_id
     }
@@ -256,6 +275,22 @@ impl FocusDomainGraphMutationTestimony<'_> {
 
     pub fn removals(&self) -> &[FocusDomainId] {
         self.removals
+    }
+
+    pub(crate) fn parents_before(&self) -> &HashMap<FocusDomainId, Option<FocusDomainId>> {
+        self.before_parents
+    }
+
+    pub(crate) fn parents_after(&self) -> &HashMap<FocusDomainId, Option<FocusDomainId>> {
+        self.after_parents
+    }
+
+    pub(crate) fn active_focus_domain_before(&self) -> Option<FocusDomainId> {
+        self.before_active_focus_domain
+    }
+
+    pub(crate) fn active_focus_domain_after(&self) -> Option<FocusDomainId> {
+        self.after_active_focus_domain
     }
 }
 
@@ -721,6 +756,7 @@ impl FocusResolver {
         replacement: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainGraphMutation<'a>, FocusAuthorityError> {
         let before_parents = Self::parent_map(&manager.focus_domains);
+        let before_active_focus_domain = manager.active_focus_domain;
         let mut focus_domains = manager.focus_domains.clone();
         let removal_set = Self::validated_domain_set(removals)?;
         for domain_id in &removal_set {
@@ -821,7 +857,13 @@ impl FocusResolver {
             };
 
         let after_parents = Self::parent_map(&focus_domains);
+        let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| FocusAuthorityError::Exhausted)?;
         Ok(PreparedFocusDomainGraphMutation {
+            preparation_identity,
             state: Self::prepared_state(
                 manager,
                 binding,
@@ -838,6 +880,8 @@ impl FocusResolver {
                 .map(|addition| addition.domain_id)
                 .collect(),
             removals: removals.to_vec(),
+            before_active_focus_domain,
+            after_active_focus_domain: active_focus_domain,
         })
     }
 
@@ -1108,6 +1152,8 @@ impl FocusResolver {
         Ok(())
     }
 }
+
+static NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 struct MatchedRestorationFrames<'a> {
     remaining_len: usize,

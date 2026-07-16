@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.165.0-beta] — 2026-07-16
+
+### Added
+- **Navigation-domain router and exclusive root focus claims** (`SPEC-HAL-235`, `SPEC-HAL-236`, `SPEC-HAL-237`, `src/core/navigation_domain_router.rs`) — added the application-owned per-interaction-domain router with checked routing generations, stable/committing snapshot publication, explicit priming, coherent scoped/unscoped route candidates, exact coordinator-bound root focus-binding ports, disjoint ancestry/subtree-closed focus-domain claims, sealed atomic root association and batch membership updates, ordered root claim/routing/owner retirement, and leased router eligibility for overlay activation. Focus graph preparations now carry checked non-reused identities so router, port, and focus commits cannot be paired across transactions. Gates: `navigation_domain_router` 5/5; `focus_authority` 10/10; `overlay_domain_coordinator` 8/8; `grip:verify package halcyon refresh check`.
+
 ## [0.164.0-beta] — 2026-07-16
 
 ### Added

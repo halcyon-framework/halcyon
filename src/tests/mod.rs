@@ -71,6 +71,7 @@ mod listview_interaction_callbacks;
 mod listview_provider_sorting;
 mod mesh_cache;
 mod mesh_cache_integration;
+mod navigation_domain_router;
 mod navigation_projection_boundary_guard;
 mod overlay_domain_coordinator;
 // TODO: These tests call internal ListView methods that were removed during refactoring.

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1741,6 +1741,13 @@ impl OverlayDomainCoordinator {
             .ok_or(OverlayDomainError::UnknownOwner(owner_id))
     }
 
+    pub(crate) fn validate_transition_guard(
+        &self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<(), OverlayDomainError> {
+        self.validated_state(guard).map(|_| ())
+    }
+
     fn owner_domain(
         &self,
         owner_id: OverlayOwnerId,
@@ -1900,6 +1907,10 @@ impl DomainTransitionGuardToken {
         self.generation
     }
 
+    pub(crate) const fn coordinator_identity(&self) -> u64 {
+        self.coordinator_identity
+    }
+
     pub(crate) fn focus_capability(&self) -> &InteractionDomainTransitionCapability {
         &self.capability
     }
@@ -1923,9 +1934,22 @@ pub struct RouterEligibilityTestimony {
     router_generation: u64,
     root_binding_generation: u64,
     focus_domains: HashSet<FocusDomainId>,
+    _lease: Option<RouterGenerationLease>,
+}
+
+#[derive(Debug)]
+struct RouterGenerationLease {
+    live: Rc<Cell<bool>>,
+}
+
+impl Drop for RouterGenerationLease {
+    fn drop(&mut self) {
+        self.live.set(false);
+    }
 }
 
 impl RouterEligibilityTestimony {
+    #[cfg(test)]
     pub(crate) fn issue(
         coordinator: &OverlayDomainCoordinator,
         interaction_domain_id: InteractionDomainId,
@@ -1943,6 +1967,29 @@ impl RouterEligibilityTestimony {
             router_generation,
             root_binding_generation,
             focus_domains: focus_domains.into_iter().collect(),
+            _lease: None,
+        }
+    }
+
+    pub(crate) fn issue_leased(
+        coordinator: &OverlayDomainCoordinator,
+        interaction_domain_id: InteractionDomainId,
+        owner_id: OverlayOwnerId,
+        owner_registration_generation: u64,
+        router_generation: u64,
+        root_binding_generation: u64,
+        focus_domains: impl IntoIterator<Item = FocusDomainId>,
+        live: Rc<Cell<bool>>,
+    ) -> Self {
+        Self {
+            coordinator_identity: coordinator.inner.borrow().identity,
+            interaction_domain_id,
+            owner_id,
+            owner_registration_generation,
+            router_generation,
+            root_binding_generation,
+            focus_domains: focus_domains.into_iter().collect(),
+            _lease: Some(RouterGenerationLease { live }),
         }
     }
 
