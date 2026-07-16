@@ -44,7 +44,10 @@
 //! - Single-column projection (ListView has no column model exposure)
 //! - RowHost widget lifecycle (specific to ListView's rendering approach)
 
+use serde::{Deserialize, Serialize};
+
 use super::column::ColumnId;
+use super::intents::SortDirection;
 use super::row::RowId;
 
 // =============================================================================
@@ -122,6 +125,222 @@ pub enum UniverseMode {
     Live,
     /// Universe is frozen; no invalidations will be emitted.
     Snapshot,
+}
+
+/// Row-order transport used by a data source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderAccess {
+    /// Compatibility path backed by the complete `row_ids()` slice.
+    LegacySnapshot,
+    /// Canonical revision-scoped bounded-window path.
+    Windowed,
+}
+
+/// Stable provider baseline identity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BaselineOrderId(String);
+
+impl BaselineOrderId {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Stable provider-owned custom sort strategy identity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SortKeyId(String);
+
+impl SortKeyId {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Provider-recognized sort key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SortKey {
+    Column(ColumnId),
+    Custom(SortKeyId),
+}
+
+/// One ordered term in a provider sort specification.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SortTerm {
+    pub key: SortKey,
+    pub direction: SortDirection,
+    #[serde(default)]
+    pub parameters: serde_json::Value,
+}
+
+impl SortTerm {
+    pub fn new(key: SortKey, direction: SortDirection) -> Self {
+        Self {
+            key,
+            direction,
+            parameters: serde_json::Value::Null,
+        }
+    }
+}
+
+/// Complete requested or confirmed provider order specification.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SortSpec {
+    pub baseline: BaselineOrderId,
+    pub terms: Vec<SortTerm>,
+}
+
+impl SortSpec {
+    pub fn baseline(baseline: BaselineOrderId) -> Self {
+        Self {
+            baseline,
+            terms: Vec::new(),
+        }
+    }
+}
+
+/// Provider execution guarantee for the confirmed order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortExactness {
+    Exact,
+    Approximate { guarantee: String },
+}
+
+/// Monotonic identity of one confirmed provider order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OrderRevision(pub u64);
+
+/// Provider-confirmed applied sorting testimony.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppliedSortSnapshot {
+    pub spec: SortSpec,
+    pub exactness: SortExactness,
+    pub order_revision: OrderRevision,
+}
+
+/// Stable identity of a sort request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SortRequestId(pub u64);
+
+/// Semantic sort operation sent through the adapter.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SortOperation {
+    CycleReplace(SortKey),
+    CycleAdditive(SortKey),
+    SetDirection {
+        key: SortKey,
+        direction: SortDirection,
+        additive: bool,
+    },
+    RemoveTerm(SortKey),
+    ClearToBaseline(BaselineOrderId),
+    ApplySpec(SortSpec),
+    CancelPending(SortRequestId),
+}
+
+/// One adapter-assigned request delivered to the provider.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SortRequest {
+    pub request_id: SortRequestId,
+    pub operation: SortOperation,
+}
+
+/// Provider outcome for a semantic sort request.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SortRequestOutcome {
+    Applied {
+        request_id: SortRequestId,
+        snapshot: AppliedSortSnapshot,
+    },
+    Pending {
+        request_id: SortRequestId,
+        current_snapshot: Option<AppliedSortSnapshot>,
+    },
+    Rejected {
+        request_id: SortRequestId,
+        reason: String,
+        current_snapshot: Option<AppliedSortSnapshot>,
+    },
+    Unsupported {
+        request_id: SortRequestId,
+        current_snapshot: Option<AppliedSortSnapshot>,
+    },
+}
+
+impl SortRequestOutcome {
+    pub fn request_id(&self) -> SortRequestId {
+        match self {
+            Self::Applied { request_id, .. }
+            | Self::Pending { request_id, .. }
+            | Self::Rejected { request_id, .. }
+            | Self::Unsupported { request_id, .. } => *request_id,
+        }
+    }
+}
+
+/// Provider capability testimony for one sort key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SortCapability {
+    Unsupported,
+    Denied {
+        reason: Option<String>,
+    },
+    Allowed {
+        directions: Vec<SortDirection>,
+        exactness: SortExactness,
+    },
+}
+
+impl SortCapability {
+    pub fn exact() -> Self {
+        Self::Allowed {
+            directions: vec![SortDirection::Ascending, SortDirection::Descending],
+            exactness: SortExactness::Exact,
+        }
+    }
+
+    pub fn permits(&self, direction: SortDirection) -> bool {
+        matches!(self, Self::Allowed { directions, .. } if directions.contains(&direction))
+    }
+
+    pub fn is_allowed(&self) -> bool {
+        matches!(self, Self::Allowed { .. })
+    }
+}
+
+/// Bounded order request against one explicit revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrderWindowRequest {
+    pub revision: OrderRevision,
+    pub start: usize,
+    pub length: usize,
+}
+
+/// Bounded RowId projection returned by the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderWindow {
+    pub revision: OrderRevision,
+    pub start: usize,
+    pub row_ids: Vec<RowId>,
+}
+
+impl OrderWindow {
+    pub fn end(&self) -> usize {
+        self.start + self.row_ids.len()
+    }
+
+    pub fn row_at(&self, ordinal: usize) -> Option<RowId> {
+        ordinal
+            .checked_sub(self.start)
+            .and_then(|offset| self.row_ids.get(offset).copied())
+    }
 }
 
 /// Cell capabilities (SPEC-HAL-188 §8).
@@ -239,8 +458,78 @@ pub enum PolicyInvalidationScope {
 /// - No method may require full materialization.
 /// - No synchronous guarantees (Pending is a valid return).
 pub trait DataSource {
-    /// Get the current RowId sequence (base row order).
-    fn row_ids(&self) -> &[RowId];
+    /// Compatibility access to the complete RowId sequence.
+    ///
+    /// Windowed providers leave this default untouched and implement
+    /// `order_revision`, `order_window`, and `locate_row` instead.
+    fn row_ids(&self) -> &[RowId] {
+        &[]
+    }
+
+    /// Select the provider's row-order transport.
+    fn order_access(&self) -> OrderAccess {
+        OrderAccess::LegacySnapshot
+    }
+
+    /// Current confirmed provider order revision.
+    fn order_revision(&self) -> OrderRevision {
+        OrderRevision(1)
+    }
+
+    /// Read a bounded RowId window for one explicit order revision.
+    fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
+        if request.revision != self.order_revision() {
+            return ValueState::Error {
+                error: Some("stale order revision".to_string()),
+            };
+        }
+
+        let rows = self.row_ids();
+        let start = request.start.min(rows.len());
+        let end = start.saturating_add(request.length).min(rows.len());
+        ValueState::Ready(OrderWindow {
+            revision: request.revision,
+            start,
+            row_ids: rows[start..end].to_vec(),
+        })
+    }
+
+    /// Locate one RowId within an explicit order revision.
+    fn locate_row(&self, revision: OrderRevision, row_id: RowId) -> ValueState<Option<usize>> {
+        if revision != self.order_revision() {
+            return ValueState::Error {
+                error: Some("stale order revision".to_string()),
+            };
+        }
+        ValueState::Ready(
+            self.row_ids()
+                .iter()
+                .position(|candidate| *candidate == row_id),
+        )
+    }
+
+    /// Map one visible column to its provider-owned sort key.
+    fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
+        Some(SortKey::Column(column))
+    }
+
+    /// Query provider capability for one sort key.
+    fn sort_capability(&self, _key: &SortKey) -> SortCapability {
+        SortCapability::Unsupported
+    }
+
+    /// Read the provider-confirmed applied sorting snapshot.
+    fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
+        None
+    }
+
+    /// Submit one semantic sort request.
+    fn request_sort(&mut self, request: SortRequest) -> SortRequestOutcome {
+        SortRequestOutcome::Unsupported {
+            request_id: request.request_id,
+            current_snapshot: self.applied_sort(),
+        }
+    }
 
     /// Get the extent (row count semantics).
     fn extent(&self) -> Extent;
@@ -303,15 +592,28 @@ pub struct DataAdapter<S: DataSource> {
     /// This is a replace-only snapshot aligned to epochs.
     /// INV-ADAPTER-ROWID-SNAPSHOT: Only updated via fetch_row_ids().
     cached_row_ids: Vec<RowId>,
+
+    /// Current provider-confirmed order revision.
+    current_order_revision: OrderRevision,
+
+    /// Single bounded projection cache. Replaced, never accumulated.
+    cached_order_window: Option<OrderWindow>,
+
+    /// Next adapter-owned sort request identity.
+    next_sort_request_id: u64,
 }
 
 impl<S: DataSource> DataAdapter<S> {
     /// Create a new adapter wrapping a data source.
     pub fn new(source: S) -> Self {
+        let current_order_revision = source.order_revision();
         Self {
             source,
             last_fetch_epoch: 0,
             cached_row_ids: Vec::new(),
+            current_order_revision,
+            cached_order_window: None,
+            next_sort_request_id: 1,
         }
     }
 
@@ -323,6 +625,11 @@ impl<S: DataSource> DataAdapter<S> {
     /// Get mutable access to the underlying data source.
     pub fn source_mut(&mut self) -> &mut S {
         &mut self.source
+    }
+
+    /// Whether this provider uses canonical bounded order windows.
+    pub fn uses_windowed_order(&self) -> bool {
+        self.source.order_access() == OrderAccess::Windowed
     }
 
     // =========================================================================
@@ -348,6 +655,95 @@ impl<S: DataSource> DataAdapter<S> {
     /// Use fetch_row_ids() to update after BaseOrderReplaced.
     pub fn cached_row_ids(&self) -> &[RowId] {
         &self.cached_row_ids
+    }
+
+    /// Current confirmed provider order revision.
+    pub fn order_revision(&self) -> OrderRevision {
+        self.current_order_revision
+    }
+
+    /// Fetch and replace the single bounded order cache.
+    pub fn fetch_order_window(&mut self, start: usize, length: usize) -> ValueState<OrderWindow> {
+        let request = OrderWindowRequest {
+            revision: self.current_order_revision,
+            start,
+            length,
+        };
+        match self.source.order_window(request) {
+            ValueState::Ready(window)
+                if window.revision == self.current_order_revision
+                    && window.start == start
+                    && window.row_ids.len() <= length =>
+            {
+                self.cached_order_window = Some(window.clone());
+                ValueState::Ready(window)
+            }
+            ValueState::Ready(_) => ValueState::Error {
+                error: Some("provider returned a mismatched order window".to_string()),
+            },
+            ValueState::Pending => ValueState::Pending,
+            ValueState::Denied { reason } => ValueState::Denied { reason },
+            ValueState::Error { error } => ValueState::Error { error },
+            ValueState::Missing => ValueState::Missing,
+        }
+    }
+
+    /// Read the currently cached bounded order window.
+    pub fn cached_order_window(&self) -> Option<&OrderWindow> {
+        self.cached_order_window.as_ref()
+    }
+
+    /// Resolve one ordinal without materializing the full provider order.
+    pub fn row_id_at(&self, ordinal: usize) -> ValueState<Option<RowId>> {
+        if let Some(window) = &self.cached_order_window
+            && let Some(row_id) = window.row_at(ordinal)
+        {
+            return ValueState::Ready(Some(row_id));
+        }
+
+        match self.source.order_window(OrderWindowRequest {
+            revision: self.current_order_revision,
+            start: ordinal,
+            length: 1,
+        }) {
+            ValueState::Ready(window) if window.revision == self.current_order_revision => {
+                ValueState::Ready(window.row_at(ordinal))
+            }
+            ValueState::Ready(_) => ValueState::Error {
+                error: Some("provider returned a stale order window".to_string()),
+            },
+            ValueState::Pending => ValueState::Pending,
+            ValueState::Denied { reason } => ValueState::Denied { reason },
+            ValueState::Error { error } => ValueState::Error { error },
+            ValueState::Missing => ValueState::Missing,
+        }
+    }
+
+    /// Resolve a RowId to an ephemeral ordinal in the current revision.
+    pub fn locate_row(&self, row_id: RowId) -> ValueState<Option<usize>> {
+        self.source.locate_row(self.current_order_revision, row_id)
+    }
+
+    pub fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
+        self.source.sort_key_for_column(column)
+    }
+
+    pub fn sort_capability(&self, key: &SortKey) -> SortCapability {
+        self.source.sort_capability(key)
+    }
+
+    pub fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
+        self.source.applied_sort()
+    }
+
+    /// Submit one semantic operation with an adapter-owned request identity.
+    pub fn request_sort(&mut self, operation: SortOperation) -> SortRequestOutcome {
+        let request_id = SortRequestId(self.next_sort_request_id);
+        self.next_sort_request_id = self.next_sort_request_id.saturating_add(1);
+        self.source.request_sort(SortRequest {
+            request_id,
+            operation,
+        })
     }
 
     /// Get the extent from the data source.
@@ -418,21 +814,32 @@ impl<S: DataSource> DataAdapter<S> {
                 DataInvalidationEvent::BaseOrderReplaced => {
                     // SPEC-HAL-187 INV-ROW-BASE-REPLACE: Must trigger epoch bump
                     result.base_order_replaced = true;
-                    // Fetch new RowIds
-                    self.fetch_row_ids();
+                    self.current_order_revision = self.source.order_revision();
+                    self.cached_order_window = None;
+                    if !self.uses_windowed_order() {
+                        self.fetch_row_ids();
+                    }
                 }
                 DataInvalidationEvent::RowsAdded { rows } => {
                     // Can be treated as BaseOrderReplaced for simplicity
                     // (SPEC-HAL-188 §9.1: RowsAdded is an optimization)
                     result.base_order_replaced = true;
                     result.added_rows.extend(rows);
-                    self.fetch_row_ids();
+                    self.current_order_revision = self.source.order_revision();
+                    self.cached_order_window = None;
+                    if !self.uses_windowed_order() {
+                        self.fetch_row_ids();
+                    }
                 }
                 DataInvalidationEvent::RowsRemoved { rows } => {
                     // Can be treated as BaseOrderReplaced for simplicity
                     result.base_order_replaced = true;
                     result.removed_rows.extend(rows);
-                    self.fetch_row_ids();
+                    self.current_order_revision = self.source.order_revision();
+                    self.cached_order_window = None;
+                    if !self.uses_windowed_order() {
+                        self.fetch_row_ids();
+                    }
                 }
                 DataInvalidationEvent::CellsInvalidated { rows, columns } => {
                     result.cells_invalidated = true;

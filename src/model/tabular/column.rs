@@ -47,6 +47,11 @@ impl ColumnId {
         ColumnId(COUNTER.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// Reconstruct a stable column identifier from persisted or provider-owned identity.
+    pub const fn from_raw(raw: u64) -> Self {
+        ColumnId(raw)
+    }
+
     /// Get the raw u64 value (for debugging/serialization).
     pub const fn raw(&self) -> u64 {
         self.0
@@ -107,6 +112,9 @@ pub struct Column {
     /// Default: true. When false, reorder drag initiation is
     /// rejected for this column.
     pub reorderable: bool,
+    /// Whether this view exposes user sorting for the column.
+    /// Provider capability remains authoritative for whether a request is accepted.
+    pub sortable: bool,
 }
 
 impl Column {
@@ -123,6 +131,7 @@ impl Column {
             scroll_domain: ColumnScrollDomain::default(),
             resizable: true,
             reorderable: true,
+            sortable: true,
         }
     }
 
@@ -139,6 +148,7 @@ impl Column {
             scroll_domain: ColumnScrollDomain::default(),
             resizable: true,
             reorderable: true,
+            sortable: true,
         }
     }
 
@@ -188,6 +198,12 @@ impl Column {
     /// Set whether this column can be reordered by drag.
     pub fn with_reorderable(mut self, reorderable: bool) -> Self {
         self.reorderable = reorderable;
+        self
+    }
+
+    /// Set whether this view exposes user sorting for the column.
+    pub fn with_sortable(mut self, sortable: bool) -> Self {
+        self.sortable = sortable;
         self
     }
 }

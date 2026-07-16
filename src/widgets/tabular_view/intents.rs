@@ -9,6 +9,7 @@
 
 use super::column::ColumnId;
 use super::row::RowId;
+use serde::{Deserialize, Serialize};
 
 // =============================================================================
 // SPEC-HAL-169: Column Resize Intents
@@ -104,7 +105,7 @@ pub enum WidthIntent {
 // =============================================================================
 
 /// Sort direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortDirection {
     Ascending,
     Descending,

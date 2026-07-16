@@ -21,7 +21,10 @@ use crate::utils::id::TreeWidgetId;
 use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
-use crate::widgets::tabular_view::data_adapter::{CellValue, DataAdapter, DataSource, ValueState};
+use crate::widgets::tabular_view::data_adapter::{
+    AppliedSortSnapshot, CellValue, DataAdapter, DataSource, Extent, SortCapability, SortKey,
+    SortOperation, SortRequestOutcome, ValueState,
+};
 use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use crate::widgets::tabular_view::intents::{
     ActivationIntent, ExpansionIntent, FocusIntent, ReorderIntent, ResizeIntent, SelectionIntent,
@@ -29,7 +32,7 @@ use crate::widgets::tabular_view::intents::{
 };
 pub use crate::widgets::tabular_view::row::RowId;
 use crate::widgets::tabular_view::row::RowProjection;
-use crate::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
+use crate::widgets::tabular_view::view_config::{self, ViewConfigKey, ViewConfigStore};
 
 use super::cell_painter::{CellPainter, DefaultCellPainter};
 
@@ -72,19 +75,35 @@ impl Default for ResizeState {
     }
 }
 
-struct ListViewSelectionIndex<'a>(&'a [RowId]);
+struct ListViewSelectionIndex<'a, S: DataSource> {
+    row_ids: &'a [RowId],
+    adapter: &'a DataAdapter<S>,
+    row_count: usize,
+}
 
-impl OrderedIndex<RowId> for ListViewSelectionIndex<'_> {
+impl<S: DataSource> OrderedIndex<RowId> for ListViewSelectionIndex<'_, S> {
     fn len(&self) -> usize {
-        self.0.len()
+        self.row_count
     }
 
     fn key_at(&self, index: usize) -> RowId {
-        self.0[index]
+        if !self.row_ids.is_empty() {
+            return self.row_ids[index];
+        }
+        match self.adapter.row_id_at(index) {
+            ValueState::Ready(Some(row_id)) => row_id,
+            _ => panic!("order window unavailable for accepted selection range"),
+        }
     }
 
     fn index_of(&self, key: RowId) -> Option<usize> {
-        self.0.iter().position(|row_id| *row_id == key)
+        if !self.row_ids.is_empty() {
+            return self.row_ids.iter().position(|row_id| *row_id == key);
+        }
+        match self.adapter.locate_row(key) {
+            ValueState::Ready(index) => index,
+            _ => None,
+        }
     }
 }
 
@@ -103,7 +122,11 @@ pub struct ListViewCore<S: DataSource> {
     pub item_height: f32,
 
     /// Row IDs for index-to-RowId mapping.
+    /// Empty for canonical windowed providers.
     row_ids: Vec<RowId>,
+
+    /// Provider extent projected as the current scrollable row count.
+    row_count: usize,
 
     /// ListView-owned row-height oracle mirrored into HTS.
     row_heights: RowHeights,
@@ -199,16 +222,23 @@ pub struct ListViewCore<S: DataSource> {
 impl<S: DataSource> ListViewCore<S> {
     pub fn new(source: S) -> Self {
         let mut adapter = DataAdapter::new(source);
-        let row_ids = adapter.fetch_row_ids().to_vec();
+        let row_ids = if adapter.uses_windowed_order() {
+            Vec::new()
+        } else {
+            adapter.fetch_row_ids().to_vec()
+        };
+        let row_count = Self::row_count_from_extent(adapter.extent(), row_ids.len());
         let item_height = 24.0;
-        let row_heights = RowHeights::with_fixed_height_count(item_height, row_ids.len());
+        let row_heights = RowHeights::with_fixed_height_count(item_height, row_count);
         let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
             crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
         )));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         cms.hts_mut().set_row_heights(row_heights.clone());
-        cms.hts_mut()
-            .set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));
+        if !row_ids.is_empty() {
+            cms.hts_mut()
+                .set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));
+        }
 
         Self {
             cms,
@@ -216,6 +246,7 @@ impl<S: DataSource> ListViewCore<S> {
             column_titles: HashMap::new(),
             item_height,
             row_ids,
+            row_count,
             row_heights,
             selection: OrderedSelectionState::new(SelectionMode::Multi),
             focused_column: None,
@@ -246,6 +277,14 @@ impl<S: DataSource> ListViewCore<S> {
             scale_factor: 1.0,
             pointer_in_expansion_region: false,
             row_widget_factory: None,
+        }
+    }
+
+    fn row_count_from_extent(extent: Extent, legacy_len: usize) -> usize {
+        match extent {
+            Extent::Exact(count) | Extent::LowerBound(count) | Extent::UpperBound(count) => count,
+            Extent::Bounded { lower, .. } => lower,
+            Extent::Unknown | Extent::Streaming => legacy_len,
         }
     }
 
@@ -293,7 +332,7 @@ impl<S: DataSource> ListViewCore<S> {
 
     /// Get total row count.
     pub fn row_count(&self) -> usize {
-        self.row_ids.len()
+        self.row_count
     }
 
     /// Get selection mode.
@@ -320,11 +359,23 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn index_to_row_id(&self, index: usize) -> Option<RowId> {
-        self.row_ids.get(index).copied()
+        if !self.row_ids.is_empty() {
+            return self.row_ids.get(index).copied();
+        }
+        match self.adapter.row_id_at(index) {
+            ValueState::Ready(row_id) => row_id,
+            _ => None,
+        }
     }
 
     pub fn row_id_to_index(&self, row_id: RowId) -> Option<usize> {
-        self.row_ids.iter().position(|&id| id == row_id)
+        if !self.row_ids.is_empty() {
+            return self.row_ids.iter().position(|&id| id == row_id);
+        }
+        match self.adapter.locate_row(row_id) {
+            ValueState::Ready(index) => index,
+            _ => None,
+        }
     }
 
     pub fn first_column_id(&self) -> Option<ColumnId> {
@@ -665,9 +716,9 @@ impl<S: DataSource> ListViewCore<S> {
 
     pub fn content_height(&self) -> f32 {
         if let Some(h) = self.row_heights.fixed_height() {
-            h * self.row_ids.len() as f32
+            h * self.row_count as f32
         } else {
-            (0..self.row_ids.len())
+            (0..self.row_count)
                 .map(|index| self.row_heights.height_at(index))
                 .sum()
         }
@@ -715,8 +766,24 @@ impl<S: DataSource> ListViewCore<S> {
         // SPEC-PM-017: f32 shim — rung 2.
         let scroll_y = self.cms.hts().scroll_offset() as f32;
         let viewport_bottom = scroll_y + self.viewport_height;
-        let mut rows = Vec::new();
-        for (index, row_id) in self.row_ids.iter().copied().enumerate() {
+        let mut projections = Vec::new();
+        let candidates: Vec<(usize, RowId)> = if !self.row_ids.is_empty() {
+            self.row_ids.iter().copied().enumerate().collect()
+        } else {
+            self.adapter
+                .cached_order_window()
+                .map(|window| {
+                    window
+                        .row_ids
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .map(|(offset, row_id)| (window.start + offset, row_id))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        for (index, row_id) in candidates {
             let y_offset = self.row_top_at_index(index);
             let height = self.row_height_at_index(index);
             if y_offset + height < scroll_y {
@@ -725,9 +792,146 @@ impl<S: DataSource> ListViewCore<S> {
             if y_offset > viewport_bottom {
                 break;
             }
-            rows.push(RowProjection::new(row_id, index, y_offset, height));
+            projections.push(RowProjection::new(row_id, index, y_offset, height));
         }
-        rows
+        projections
+    }
+
+    /// Resolve the current viewport to provider identities without acquiring
+    /// row-order authority or materializing the complete universe.
+    pub fn visible_rows_for_viewport(&mut self, viewport_height: f32) -> Vec<VisibleRow> {
+        if !self.adapter.uses_windowed_order() {
+            let (visible, _, _) = self.cms.hts_mut().visible_rows_with_total();
+            return visible;
+        }
+
+        if self.row_count == 0 || viewport_height <= 0.0 {
+            return Vec::new();
+        }
+
+        let scroll_y = self.cms.hts().scroll_offset().max(0.0);
+        let (start, end) = if let Some(height) = self.row_heights.fixed_height() {
+            let first = (scroll_y / height as f64).floor() as usize;
+            let visible_count = (viewport_height / height).ceil() as usize;
+            let start = first.saturating_sub(2).min(self.row_count);
+            let end = first
+                .saturating_add(visible_count)
+                .saturating_add(3)
+                .min(self.row_count);
+            (start, end)
+        } else {
+            let mut y = 0.0f64;
+            let mut start = 0usize;
+            while start < self.row_count && y + self.row_heights.height_at(start) as f64 <= scroll_y
+            {
+                y += self.row_heights.height_at(start) as f64;
+                start += 1;
+            }
+            let mut end = start;
+            let viewport_bottom = scroll_y + viewport_height as f64;
+            while end < self.row_count && y < viewport_bottom {
+                y += self.row_heights.height_at(end) as f64;
+                end += 1;
+            }
+            (
+                start.saturating_sub(2),
+                end.saturating_add(2).min(self.row_count),
+            )
+        };
+
+        let length = end.saturating_sub(start);
+        let ValueState::Ready(window) = self.adapter.fetch_order_window(start, length) else {
+            return Vec::new();
+        };
+
+        window
+            .row_ids
+            .into_iter()
+            .enumerate()
+            .map(|(offset, row_id)| VisibleRow {
+                node_id: row_id.raw(),
+                row_index: window.start + offset,
+                depth: 0,
+                expanded: false,
+                has_children: false,
+                guide_mask: 0,
+                stem_down: false,
+                label: String::new(),
+            })
+            .collect()
+    }
+
+    pub fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
+        self.adapter.applied_sort()
+    }
+
+    pub fn sort_key_for_column(&self, column_id: ColumnId) -> Option<SortKey> {
+        self.adapter.sort_key_for_column(column_id)
+    }
+
+    pub fn sort_capability_for_column(&self, column_id: ColumnId) -> SortCapability {
+        let exposed = self
+            .column_model()
+            .get(column_id)
+            .map(|column| column.sortable)
+            .unwrap_or(false);
+        if !exposed {
+            return SortCapability::Unsupported;
+        }
+        self.adapter
+            .sort_key_for_column(column_id)
+            .map(|key| self.adapter.sort_capability(&key))
+            .unwrap_or(SortCapability::Unsupported)
+    }
+
+    pub fn request_sort_for_column(
+        &mut self,
+        column_id: ColumnId,
+        additive: bool,
+    ) -> Option<SortRequestOutcome> {
+        if !self.sort_capability_for_column(column_id).is_allowed() {
+            return None;
+        }
+        let key = self.adapter.sort_key_for_column(column_id)?;
+        let operation = if additive {
+            SortOperation::CycleAdditive(key)
+        } else {
+            SortOperation::CycleReplace(key)
+        };
+        Some(self.request_sort(operation))
+    }
+
+    pub fn request_sort(&mut self, operation: SortOperation) -> SortRequestOutcome {
+        let outcome = self.adapter.request_sort(operation);
+        self.sync_data_source();
+        if let SortRequestOutcome::Applied { snapshot, .. } = &outcome
+            && let Some(key) = self.view_config_key()
+            && let Some(store) = self.config_store.as_ref()
+        {
+            view_config::save_sort_preference(
+                &self.column_model(),
+                &snapshot.spec,
+                &key,
+                store.as_ref(),
+            );
+        }
+        outcome
+    }
+
+    /// Delete the durable preference and request the provider baseline without
+    /// converting that reset into a newly persisted empty preference.
+    pub fn reset_sort_preference(&mut self) -> Option<SortRequestOutcome> {
+        let baseline = self.applied_sort()?.spec.baseline;
+        if let Some(key) = self.view_config_key()
+            && let Some(store) = self.config_store.as_ref()
+        {
+            view_config::clear_sort_preference(&self.column_model(), &key, store.as_ref());
+        }
+        let outcome = self
+            .adapter
+            .request_sort(SortOperation::ClearToBaseline(baseline));
+        self.sync_data_source();
+        Some(outcome)
     }
 
     pub fn realize_visible_cells(&mut self, visible_rows: &[VisibleRow]) {
@@ -851,10 +1055,28 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         if result.base_order_replaced {
-            self.row_ids = self.adapter.cached_row_ids().to_vec();
+            if self.adapter.uses_windowed_order() {
+                self.row_ids.clear();
+            } else {
+                self.row_ids = self.adapter.cached_row_ids().to_vec();
+            }
+            self.row_count = Self::row_count_from_extent(self.adapter.extent(), self.row_ids.len());
             self.row_heights =
-                RowHeights::with_fixed_height_count(self.item_height, self.row_ids.len());
-            self.rebuild_flat_topology();
+                RowHeights::with_fixed_height_count(self.item_height, self.row_count);
+            self.cms.hts_mut().replace_base_order_revision();
+            if self.adapter.uses_windowed_order() {
+                self.cms.hts_mut().set_tree_data(Vec::new());
+                self.cms.hts_mut().set_row_heights(self.row_heights.clone());
+            } else {
+                self.rebuild_flat_topology();
+            }
+        }
+
+        if result.extent_changed && !result.base_order_replaced {
+            self.row_count = Self::row_count_from_extent(self.adapter.extent(), self.row_ids.len());
+            self.row_heights =
+                RowHeights::with_fixed_height_count(self.item_height, self.row_count);
+            self.cms.hts_mut().set_row_heights(self.row_heights.clone());
         }
 
         if result.row_heights_changed {
@@ -920,7 +1142,11 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     fn dispatch_selection_action(&mut self, action: OrderedSelectionAction<RowId>) {
-        let index = ListViewSelectionIndex(&self.row_ids);
+        let index = ListViewSelectionIndex {
+            row_ids: &self.row_ids,
+            adapter: &self.adapter,
+            row_count: self.row_count,
+        };
         let result = reduce_ordered_selection(&mut self.selection, action, &index);
         if let Some(row_id) = result.new_focus {
             if self.focused_column.is_none() {

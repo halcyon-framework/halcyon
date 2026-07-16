@@ -716,6 +716,17 @@ impl HierarchicalTabularSubstrate {
         self.revision_counter
     }
 
+    /// Publish one provider-confirmed replacement of the flat base order.
+    pub fn replace_base_order_revision(&mut self) {
+        self.topology.increment_base_epoch();
+        self.revision_counter += 1;
+    }
+
+    /// Current base-order epoch for revision-coherence probes.
+    pub fn base_row_order_epoch(&self) -> u64 {
+        self.topology.base_row_order_epoch()
+    }
+
     // =========================================================================
     // SPEC-HAL-313: Row Expansion Configuration
     // =========================================================================

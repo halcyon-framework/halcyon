@@ -393,10 +393,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let sf = core.scale_factor;
             core.cms.hts_mut().set_viewport_height(available_height);
             core.cms.hts_mut().resolve_geometry(available_width, sf);
-            // SPEC-PM-017: engine_first published but not yet consumed here —
-            // ListView adopts single-source first_sorted at rung 2.
-            let (visible, _total_count, _engine_first) =
-                core.cms.hts_mut().visible_rows_with_total();
+            let visible = core.visible_rows_for_viewport(available_height);
             core.realize_visible_cells(&visible);
 
             let body_slot_ids: Vec<ColumnId> = core

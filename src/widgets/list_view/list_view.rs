@@ -35,7 +35,9 @@ use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource, ValueState};
+use crate::widgets::tabular_view::data_adapter::{
+    CellValue, DataSource, SortOperation, ValueState,
+};
 use crate::widgets::tabular_view::intent_policy::{
     IntentContext, IntentInput, TabularIntentPolicy,
 };
@@ -131,6 +133,8 @@ enum ColumnDragState {
     Armed {
         column_id: ColumnId,
         start_global_x: f32,
+        reorderable: bool,
+        additive_sort: bool,
         /// Snapshot of column order at arm time for revert.
         order_snapshot: Vec<ColumnId>,
     },
@@ -142,6 +146,24 @@ enum ColumnDragState {
         /// Snapshot of column order at arm time for revert.
         order_snapshot: Vec<ColumnId>,
     },
+}
+
+struct HeaderCellVisualState {
+    hover_t: f32,
+    hover_anim: Option<TransitionHandle>,
+    pressed_t: f32,
+    pressed_anim: Option<TransitionHandle>,
+}
+
+impl Default for HeaderCellVisualState {
+    fn default() -> Self {
+        Self {
+            hover_t: 0.0,
+            hover_anim: None,
+            pressed_t: 0.0,
+            pressed_anim: None,
+        }
+    }
 }
 
 const DRAG_GHOST_SHADOW_LAYER: ZIndex = LAYER_OVERLAY - 4;
@@ -201,6 +223,12 @@ pub struct ListView<S: DataSource> {
     /// Column drag-reorder state (Idle, Armed, or Active).
     drag_state: ColumnDragState,
 
+    /// Header cell currently under the pointer.
+    header_hovered_column: Option<ColumnId>,
+
+    /// Per-column transient header interaction animation state.
+    header_cell_visuals: RefCell<HashMap<ColumnId, HeaderCellVisualState>>,
+
     /// Per-column drag slide animation handles (animation-system-driven).
     /// Started via cx.start_animation() during PointerMove, read via cx.get_animation() in paint.
     drag_slide_handles: RefCell<HashMap<ColumnId, TransitionHandle>>,
@@ -246,6 +274,8 @@ impl<S: DataSource> ListView<S> {
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
             drag_state: ColumnDragState::Idle,
+            header_hovered_column: None,
+            header_cell_visuals: RefCell::new(HashMap::new()),
             drag_slide_handles: RefCell::new(HashMap::new()),
             drag_slide_values: RefCell::new(HashMap::new()),
             drag_slide_targets: HashMap::new(),
@@ -315,6 +345,40 @@ impl<S: DataSource> ListView<S> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.adapter)
     }
 
+    /// Provider-confirmed applied sorting testimony.
+    pub fn applied_sort(
+        &self,
+    ) -> Option<crate::widgets::tabular_view::data_adapter::AppliedSortSnapshot> {
+        self.core.borrow().applied_sort()
+    }
+
+    /// Submit a host-authored semantic sort operation through the adapter.
+    pub fn request_sort(
+        &mut self,
+        operation: SortOperation,
+    ) -> crate::widgets::tabular_view::data_adapter::SortRequestOutcome {
+        self.core.borrow_mut().request_sort(operation)
+    }
+
+    /// Request the provider baseline; no startup RowId vector is restored.
+    pub fn clear_sort(
+        &mut self,
+    ) -> Option<crate::widgets::tabular_view::data_adapter::SortRequestOutcome> {
+        let baseline = self.applied_sort()?.spec.baseline;
+        Some(
+            self.core
+                .borrow_mut()
+                .request_sort(SortOperation::ClearToBaseline(baseline)),
+        )
+    }
+
+    /// Remove the durable requested preference and request provider baseline.
+    pub fn reset_sort_preference(
+        &mut self,
+    ) -> Option<crate::widgets::tabular_view::data_adapter::SortRequestOutcome> {
+        self.core.borrow_mut().reset_sort_preference()
+    }
+
     /// Refresh realized cell values after the data source reports cell invalidation.
     ///
     /// This keeps high-frequency value changes on the paint path when row order,
@@ -325,7 +389,8 @@ impl<S: DataSource> ListView<S> {
         if core.cms.hts().try_column_layout().is_none() {
             return;
         }
-        let (visible, _total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
+        let viewport_height = core.viewport_height;
+        let visible = core.visible_rows_for_viewport(viewport_height);
         core.realize_visible_cells(&visible);
     }
 
@@ -547,10 +612,16 @@ impl<S: DataSource> ListView<S> {
                 // here — an if-let scrutinee's temporaries live through the
                 // block and would hold `core` immutably across the mutable
                 // call below (E0502).
-                let config =
-                    view_config::column_config_from_raw_json(&key, raw, &*core.column_model());
+                let config = view_config::column_config_from_raw_json(
+                    &key,
+                    raw.clone(),
+                    &*core.column_model(),
+                );
                 if let Some(config) = config {
                     core.apply_column_configuration(&config);
+                }
+                if let Some(spec) = view_config::sort_preference_from_raw_json(&key, &raw) {
+                    core.request_sort(SortOperation::ApplySpec(spec));
                 }
             }
         }
@@ -1059,14 +1130,19 @@ impl<S: DataSource> ListView<S> {
             }
             ColumnConfigAction::ResetAll => {
                 let mut core = self.core.borrow_mut();
+                let baseline = core.applied_sort().map(|snapshot| snapshot.spec.baseline);
                 if let Some(default_config) = core.default_column_config.clone() {
                     core.apply_column_configuration(&default_config);
-                    // Clear persisted config.
-                    if let Some(key) = core.view_config_key() {
-                        if let Some(ref store) = core.config_store {
-                            store.clear(&key);
-                        }
+                }
+                if let Some(key) = core.view_config_key() {
+                    if let Some(ref store) = core.config_store {
+                        store.clear(&key);
                     }
+                }
+                if let Some(baseline) = baseline {
+                    core.adapter
+                        .request_sort(SortOperation::ClearToBaseline(baseline));
+                    core.sync_data_source();
                 }
                 if let Some(body_id) = core.body_widget_id {
                     drop(core);
@@ -1473,11 +1549,131 @@ impl<S: DataSource> ListView<S> {
     }
 
     fn finalize_drag_and_invalidate_body(&mut self, cx: &mut EventContext) {
+        if let Some(column_id) = match &self.drag_state {
+            ColumnDragState::Armed { column_id, .. }
+            | ColumnDragState::Active { column_id, .. } => Some(*column_id),
+            ColumnDragState::Idle => None,
+        } {
+            self.animate_header_pressed(cx, column_id, false);
+        }
         let body_id = self.core.borrow().body_widget_id;
         self.finalize_drag();
         if let Some(body_id) = body_id {
             cx.invalidate_layout_by_id(body_id);
         }
+    }
+
+    fn animate_header_hovered(&self, cx: &mut EventContext, column_id: ColumnId, hovered: bool) {
+        let mut visuals = self.header_cell_visuals.borrow_mut();
+        let visual = visuals.entry(column_id).or_default();
+        let target = if hovered { 1.0 } else { 0.0 };
+        let animation = Animation {
+            from: visual.hover_t,
+            to: target,
+            duration: if hovered { 0.12 } else { 0.08 },
+            easing: if hovered {
+                Easing::EaseOut
+            } else {
+                Easing::EaseIn
+            },
+        };
+        if let Some(handle) = cx.start_animation(animation) {
+            visual.hover_anim = Some(handle);
+        } else {
+            visual.hover_t = target;
+            visual.hover_anim = None;
+        }
+    }
+
+    fn animate_header_pressed(&self, cx: &mut EventContext, column_id: ColumnId, pressed: bool) {
+        let mut visuals = self.header_cell_visuals.borrow_mut();
+        let visual = visuals.entry(column_id).or_default();
+        let target = if pressed { 1.0 } else { 0.0 };
+        let animation = Animation {
+            from: visual.pressed_t,
+            to: target,
+            duration: if pressed { 0.035 } else { 0.08 },
+            easing: if pressed {
+                Easing::EaseOut
+            } else {
+                Easing::EaseIn
+            },
+        };
+        if let Some(handle) = cx.start_animation(animation) {
+            visual.pressed_anim = Some(handle);
+        } else {
+            visual.pressed_t = target;
+            visual.pressed_anim = None;
+        }
+    }
+
+    fn update_header_hover(&mut self, cx: &mut EventContext, global_pos: (f32, f32)) {
+        let next = cx.widget_global_rect().and_then(|rect| {
+            let in_header = global_pos.1 >= rect.y
+                && global_pos.1 < rect.y + self.header_height
+                && global_pos.0 >= rect.x
+                && global_pos.0 < rect.x + rect.width;
+            if !in_header {
+                return None;
+            }
+            let local_x = global_pos.0 - rect.x;
+            if self.hit_test_separator(local_x).is_some() {
+                return None;
+            }
+            let config_button_left = rect.width - 28.0;
+            if local_x >= config_button_left {
+                return None;
+            }
+            self.hit_test_column(local_x)
+        });
+
+        if next == self.header_hovered_column {
+            return;
+        }
+        if let Some(previous) = self.header_hovered_column {
+            self.animate_header_hovered(cx, previous, false);
+        }
+        if let Some(column_id) = next {
+            self.animate_header_hovered(cx, column_id, true);
+        }
+        self.header_hovered_column = next;
+    }
+
+    fn clear_header_hover(&mut self, cx: &mut EventContext) {
+        if let Some(column_id) = self.header_hovered_column.take() {
+            self.animate_header_hovered(cx, column_id, false);
+        }
+    }
+
+    fn header_visual_snapshot(&self, cx: &mut PaintContext) -> HashMap<ColumnId, (f32, f32)> {
+        let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+        let mut visuals = self.header_cell_visuals.borrow_mut();
+        for visual in visuals.values_mut() {
+            if let Some(handle) = visual.hover_anim {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    visual.hover_t = value;
+                } else {
+                    visual.hover_anim = None;
+                }
+            }
+            if let Some(handle) = visual.pressed_anim {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    visual.pressed_t = value;
+                } else {
+                    visual.pressed_anim = None;
+                }
+            }
+        }
+        visuals.retain(|_, visual| {
+            visual.hover_anim.is_some()
+                || visual.pressed_anim.is_some()
+                || visual.hover_t > 0.001
+                || visual.pressed_t > 0.001
+        });
+        visuals
+            .iter()
+            .map(|(column_id, visual)| (*column_id, (visual.hover_t, visual.pressed_t)))
+            .collect()
     }
 
     fn paint_combo_box_drag_proxy(cx: &mut PaintContext, rect: RectF, text: &str) {
@@ -1728,6 +1924,7 @@ impl<S: DataSource> ListView<S> {
     }
 
     fn paint_header_chrome(&self, cx: &mut PaintContext, rect: RectF, core: &ListViewCore<S>) {
+        let header_visuals = self.header_visual_snapshot(cx);
         let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
             let hts = core.cms.hts();
             let Some(column_layout) = hts.try_column_layout() else {
@@ -1743,15 +1940,13 @@ impl<S: DataSource> ListView<S> {
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
+        let header_background = cx.theme.colors.list.header_background;
+        let pinned_tint = cx.theme.colors.list.pinned_tint;
 
         let header_y = rect.y;
         let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
-        cx.scene.push_rect(
-            header_rect,
-            cx.theme.colors.list.header_background,
-            HEADER_CHROME_LAYER,
-            None,
-        );
+        cx.scene
+            .push_rect(header_rect, header_background, HEADER_CHROME_LAYER, None);
 
         let scroll_x = core
             .horizontal_scroll_link
@@ -1808,6 +2003,12 @@ impl<S: DataSource> ListView<S> {
                 };
                 let cell_x = base_x + visual_x - scroll_x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
+                self.paint_header_cell_feedback(
+                    cx,
+                    cell_rect,
+                    header_visuals.get(&slot.column_id).copied(),
+                    header_background,
+                );
 
                 let text_clip = if let Some((gs, ge)) = ghost_occlude {
                     let cs = visual_x;
@@ -1830,21 +2031,16 @@ impl<S: DataSource> ListView<S> {
                     Some(cell_rect)
                 };
                 if let Some(clip) = text_clip {
-                    if let Some(title) = core.column_titles.get(&slot.column_id) {
-                        cx.scene.begin_clip(clip, None);
-                        let run = cx.text_engine.shape(title, font_size);
-                        let text_y = header_y + (self.header_height - run.height) / 2.0;
-                        cx.scene.push_text_with_backgrounds(
-                            &run,
-                            cell_rect.x + text_padding,
-                            text_y,
-                            cx.theme.colors.typography.secondary,
-                            Vec::new(),
-                            HEADER_TEXT_LAYER,
-                            None,
-                        );
-                        cx.scene.end_clip();
-                    }
+                    self.paint_header_cell_content(
+                        cx,
+                        core,
+                        slot.column_id,
+                        cell_rect,
+                        clip,
+                        header_visuals.get(&slot.column_id).copied(),
+                        font_size,
+                        text_padding,
+                    );
                 }
             }
 
@@ -1878,12 +2074,8 @@ impl<S: DataSource> ListView<S> {
         {
             if pinned_width > 0.0 {
                 let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
-                cx.scene.push_rect(
-                    pinned_bg,
-                    cx.theme.colors.list.pinned_tint,
-                    HEADER_CHROME_LAYER,
-                    None,
-                );
+                cx.scene
+                    .push_rect(pinned_bg, pinned_tint, HEADER_CHROME_LAYER, None);
             }
 
             for slot in pinned_slots {
@@ -1899,6 +2091,12 @@ impl<S: DataSource> ListView<S> {
                 };
                 let cell_x = base_x + visual_x;
                 let cell_rect = RectF::new(cell_x, header_y, slot.width, self.header_height);
+                self.paint_header_cell_feedback(
+                    cx,
+                    cell_rect,
+                    header_visuals.get(&slot.column_id).copied(),
+                    pinned_tint,
+                );
 
                 let text_clip = if let Some((gs, ge)) = ghost_occlude {
                     let cs = visual_x;
@@ -1921,21 +2119,16 @@ impl<S: DataSource> ListView<S> {
                     Some(cell_rect)
                 };
                 if let Some(clip) = text_clip {
-                    if let Some(title) = core.column_titles.get(&slot.column_id) {
-                        cx.scene.begin_clip(clip, None);
-                        let run = cx.text_engine.shape(title, font_size);
-                        let text_y = header_y + (self.header_height - run.height) / 2.0;
-                        cx.scene.push_text_with_backgrounds(
-                            &run,
-                            cell_rect.x + text_padding,
-                            text_y,
-                            cx.theme.colors.typography.secondary,
-                            Vec::new(),
-                            HEADER_TEXT_LAYER,
-                            None,
-                        );
-                        cx.scene.end_clip();
-                    }
+                    self.paint_header_cell_content(
+                        cx,
+                        core,
+                        slot.column_id,
+                        cell_rect,
+                        clip,
+                        header_visuals.get(&slot.column_id).copied(),
+                        font_size,
+                        text_padding,
+                    );
                 }
             }
 
@@ -2012,6 +2205,142 @@ impl<S: DataSource> ListView<S> {
         );
 
         cx.scene.end_clip();
+    }
+
+    fn paint_header_cell_feedback(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        visual: Option<(f32, f32)>,
+        base: crate::core::paint::Color,
+    ) {
+        let Some((hover_t, pressed_t)) = visual else {
+            return;
+        };
+        if hover_t <= 0.001 && pressed_t <= 0.001 {
+            return;
+        }
+        let hovered = cx.theme.control_chrome(
+            ControlChromeCategory::RaisedClickable,
+            ControlChromeState::Hovered,
+            ControlValidationState::Neutral,
+        );
+        let pressed = cx.theme.control_chrome(
+            ControlChromeCategory::RaisedClickable,
+            ControlChromeState::Pressed,
+            ControlValidationState::Neutral,
+        );
+        let hover_fill = hovered.fill.unwrap_or(base);
+        let pressed_fill = pressed.fill.unwrap_or(hover_fill);
+        let fill = base
+            .lerp(hover_fill, hover_t.clamp(0.0, 1.0) * 0.55)
+            .lerp(pressed_fill, pressed_t.clamp(0.0, 1.0) * 0.8);
+        cx.scene.push_rect(rect, fill, HEADER_CHROME_LAYER, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_header_cell_content(
+        &self,
+        cx: &mut PaintContext,
+        core: &ListViewCore<S>,
+        column_id: ColumnId,
+        cell_rect: RectF,
+        clip: RectF,
+        visual: Option<(f32, f32)>,
+        font_size: f32,
+        text_padding: f32,
+    ) {
+        let Some(title) = self.projected_header_title(core, column_id) else {
+            return;
+        };
+        let indicator = self.projected_sort_indicator(core, column_id);
+        let indicator_run = indicator
+            .as_ref()
+            .map(|(text, _)| cx.text_engine.shape(text, font_size * 0.9));
+        let indicator_x = indicator_run
+            .as_ref()
+            .map(|run| cell_rect.x + cell_rect.width - text_padding - run.width);
+        let clip_right = clip.x + clip.width;
+        let title_right = indicator_x
+            .map(|x| x - text_padding)
+            .unwrap_or(clip_right)
+            .min(clip_right);
+        let title_clip = RectF::new(clip.x, clip.y, (title_right - clip.x).max(0.0), clip.height);
+
+        cx.scene.begin_clip(clip, None);
+        if title_clip.width > 0.0 {
+            cx.scene.begin_clip(title_clip, None);
+            let run = cx.text_engine.shape(&title, font_size);
+            let text_y = cell_rect.y + (self.header_height - run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                &run,
+                cell_rect.x + text_padding,
+                text_y,
+                cx.theme.colors.typography.secondary,
+                Vec::new(),
+                HEADER_TEXT_LAYER,
+                None,
+            );
+            cx.scene.end_clip();
+        }
+        if let (Some((_, active)), Some(run), Some(x)) =
+            (indicator, indicator_run.as_ref(), indicator_x)
+        {
+            let (hover_t, pressed_t) = visual.unwrap_or((0.0, 0.0));
+            let color = if active {
+                cx.theme.colors.typography.primary
+            } else {
+                let alpha = (0.32 + hover_t * 0.3 + pressed_t * 0.12).min(0.76);
+                cx.theme.colors.typography.muted.with_alpha(alpha)
+            };
+            let text_y = cell_rect.y + (self.header_height - run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                run,
+                x,
+                text_y,
+                color,
+                Vec::new(),
+                HEADER_TEXT_LAYER,
+                None,
+            );
+        }
+        cx.scene.end_clip();
+    }
+
+    fn projected_header_title(
+        &self,
+        core: &ListViewCore<S>,
+        column_id: ColumnId,
+    ) -> Option<String> {
+        core.column_titles.get(&column_id).cloned()
+    }
+
+    fn projected_sort_indicator(
+        &self,
+        core: &ListViewCore<S>,
+        column_id: ColumnId,
+    ) -> Option<(String, bool)> {
+        if !core.sort_capability_for_column(column_id).is_allowed() {
+            return None;
+        }
+        let key = core.sort_key_for_column(column_id)?;
+        let active = core.applied_sort().and_then(|snapshot| {
+            snapshot
+                .spec
+                .terms
+                .iter()
+                .enumerate()
+                .find(|(_, term)| term.key == key)
+                .map(|(priority, term)| (priority, term.direction))
+        });
+        if let Some((priority, direction)) = active {
+            let arrow = match direction {
+                crate::widgets::tabular_view::intents::SortDirection::Ascending => '↑',
+                crate::widgets::tabular_view::intents::SortDirection::Descending => '↓',
+            };
+            return Some((format!("{arrow}{}", priority + 1), true));
+        }
+        Some(("⇅".to_string(), false))
     }
 }
 
@@ -2571,6 +2900,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 self.handle_keyboard(cx, ke)
             }
             Event::Pointer(pe) => {
+                if matches!(pe.kind, PointerEventKind::Move)
+                    && matches!(self.drag_state, ColumnDragState::Idle)
+                    && matches!(self.resize_state, ResizeState::Idle)
+                {
+                    self.update_header_hover(cx, pe.global_pos);
+                }
                 // =========================================================================
                 // Column Resize State Machine
                 //
@@ -2615,10 +2950,18 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             ColumnDragState::Armed {
                                 column_id,
                                 start_global_x,
+                                reorderable,
                                 order_snapshot,
+                                ..
                             } => {
                                 let delta = (pe.global_pos.0 - start_global_x).abs();
                                 if delta >= 4.0 {
+                                    if !*reorderable {
+                                        self.animate_header_pressed(cx, *column_id, false);
+                                        cx.release_pointer();
+                                        self.drag_state = ColumnDragState::Idle;
+                                        return true;
+                                    }
                                     let col_id = *column_id;
                                     self.drag_state = ColumnDragState::Active {
                                         column_id: col_id,
@@ -2626,6 +2969,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                         current_global_x: pe.global_pos.0,
                                         order_snapshot: order_snapshot.clone(),
                                     };
+                                    self.animate_header_pressed(cx, col_id, false);
                                     // Set shared dragged column so body suppresses it during paint.
                                     {
                                         let mut core = self.core.borrow_mut();
@@ -2924,14 +3268,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                             super::actions::ListViewAction::BeginColumnReorder {
                                                 column_id,
                                             } => {
-                                                // Per-column reorderable guard.
-                                                let is_reorderable = self
+                                                let (is_reorderable, is_sortable) = self
                                                     .core
                                                     .borrow()
                                                     .column_model()
                                                     .get(column_id)
-                                                    .map_or(true, |c| c.reorderable);
-                                                if !is_reorderable {
+                                                    .map_or((true, true), |column| {
+                                                        (column.reorderable, column.sortable)
+                                                    });
+                                                let provider_sortable = self
+                                                    .core
+                                                    .borrow()
+                                                    .sort_capability_for_column(column_id)
+                                                    .is_allowed();
+                                                if !is_reorderable
+                                                    && !(is_sortable && provider_sortable)
+                                                {
                                                     return false;
                                                 }
                                                 let order_snapshot: Vec<ColumnId> = self
@@ -2945,8 +3297,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                 self.drag_state = ColumnDragState::Armed {
                                                     column_id,
                                                     start_global_x: pe.global_pos.0,
+                                                    reorderable: is_reorderable,
+                                                    additive_sort: pe.modifiers.shift,
                                                     order_snapshot,
                                                 };
+                                                self.animate_header_pressed(cx, column_id, true);
                                                 // Capture pointer immediately to prevent
                                                 // platform gesture interception (e.g. macOS
                                                 // title bar drag) from stealing the gesture.
@@ -3034,11 +3389,26 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 return true;
                             }
                         }
-                        if let ColumnDragState::Armed { .. } = &self.drag_state {
-                            // Up before threshold — cancel, no-op.
-                            // Release capture (acquired at arm time).
+                        if let ColumnDragState::Armed {
+                            column_id,
+                            additive_sort,
+                            ..
+                        } = &self.drag_state
+                        {
+                            let column_id = *column_id;
+                            let additive_sort = *additive_sort;
+                            self.animate_header_pressed(cx, column_id, false);
                             cx.release_pointer();
                             self.drag_state = ColumnDragState::Idle;
+                            let body_id = {
+                                let mut core = self.core.borrow_mut();
+                                core.request_sort_for_column(column_id, additive_sort);
+                                core.body_widget_id
+                            };
+                            if let Some(body_id) = body_id {
+                                cx.invalidate_layout_by_id(body_id);
+                            }
+                            cx.invalidate_layout();
                             return true;
                         }
 
@@ -3125,6 +3495,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             cx.release_pointer();
             self.cancel_drag_reorder(cx);
         }
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        self.clear_header_hover(cx);
     }
 
     fn capture_eligible(&self) -> bool {

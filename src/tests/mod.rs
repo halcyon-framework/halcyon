@@ -67,6 +67,7 @@ mod linked_scroll_engine;
 mod listview_closed_composite_lock;
 mod listview_dynamic_invalidation;
 mod listview_interaction_callbacks;
+mod listview_provider_sorting;
 mod mesh_cache;
 mod mesh_cache_integration;
 mod navigation_projection_boundary_guard;

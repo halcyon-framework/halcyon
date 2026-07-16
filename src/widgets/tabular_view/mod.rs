@@ -2795,14 +2795,18 @@ pub use tree_paint::{TreeGuideKind, TreeGuideSegment, TreeRenderData};
 pub use column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
 pub use view_config::{
     ViewConfigEnvelope, ViewConfigKey, ViewConfigSchema, ViewConfigStore, apply_raw_config_json,
-    compute_structure_hash, load_and_apply_column_config, normalize_json, reconcile_json,
-    reset_column_config, save_column_config,
+    clear_sort_preference, compute_structure_hash, load_and_apply_column_config, normalize_json,
+    reconcile_json, reset_column_config, save_column_config, save_sort_preference,
+    sort_preference_from_raw_json,
 };
 
 // SPEC-HAL-188 Data Adapter exports
 pub use data_adapter::{
-    AdapterInvalidationResult, CellCapabilities, CellValue, ColumnInvalidationScope, DataAdapter,
-    DataInvalidationEvent, DataSource, Extent, PolicyInvalidationScope, UniverseMode, ValueState,
+    AdapterInvalidationResult, AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue,
+    ColumnInvalidationScope, DataAdapter, DataInvalidationEvent, DataSource, Extent, OrderAccess,
+    OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope, SortCapability,
+    SortExactness, SortKey, SortKeyId, SortOperation, SortRequest, SortRequestId,
+    SortRequestOutcome, SortSpec, SortTerm, UniverseMode, ValueState,
 };
 
 /// Tree indentation step in pixels per depth level.

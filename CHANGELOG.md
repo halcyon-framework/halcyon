@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.160.0-beta] — 2026-07-16
+
+### Added
+- **Provider-authoritative ListView multi-column sorting** (`SPEC-HAL-353`, `src/widgets/tabular_view/data_adapter.rs`, `src/widgets/list_view/`, `examples/listview.rs`) — added revision-scoped bounded order windows, provider-declared column/custom sort capabilities, confirmed applied-sort testimony, baseline replacement, persisted requested preferences, and RowId-stable selection across order changes. ListView headers now provide quiet sortable affordances, provider-confirmed direction/priority labels, button-style hover/press feedback, plain-click replacement sorting, and Shift+click additive multi-sort without materializing large provider orders in memory. The one-million-row example proves bounded windows, custom and prohibited keys, multi-sort, clear/reset behavior, restart restoration, and the live click path. Gates: `listview_provider_sorting` 2/2; `listview_interaction_callbacks` 5/5; `cargo run --example listview -- --proof`; native `listview` runtime confirmation; `grip:verify changed refresh check`.
+
 ## [0.159.18-beta] — 2026-07-16
 
 ### Fixed
