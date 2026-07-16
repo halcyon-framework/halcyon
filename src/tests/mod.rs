@@ -50,6 +50,7 @@ mod binding_registry;
 mod checkbox;
 mod custom_render_pass;
 mod exclusion_flow;
+mod focus_authority;
 mod focus_scroll_neutrality;
 mod hierarchical_substrate;
 mod hts_f64_scroll_core;

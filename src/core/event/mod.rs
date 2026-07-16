@@ -2,6 +2,7 @@ mod forbidden;
 mod guard;
 
 use crate::core::drag_drop::DragDropState;
+use crate::core::focus_authority::{FocusDomainId, FocusDomainRecord, FocusRestorationFrame};
 use crate::core::math::{Point, RectF};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
@@ -468,8 +469,14 @@ pub struct HitTestResult {
 /// SPEC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
 /// SPEC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
 /// SPEC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
+#[derive(Debug)]
 pub struct FocusManager {
-    focused: Option<TreeWidgetId>,
+    pub(crate) focused: Option<TreeWidgetId>,
+    pub(crate) interaction_domain_id: InteractionDomainId,
+    pub(crate) focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
+    pub(crate) active_focus_domain: Option<FocusDomainId>,
+    pub(crate) restoration_stack: Vec<FocusRestorationFrame>,
+    pub(crate) next_restoration_generation: u64,
     /// SPEC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
     focus_chain: Vec<TreeWidgetId>,
     /// SPEC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
@@ -484,8 +491,17 @@ pub struct FocusManager {
 
 impl FocusManager {
     pub fn new() -> Self {
+        Self::new_for_domain(InteractionDomainId::PRIMARY)
+    }
+
+    pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId) -> Self {
         Self {
             focused: None,
+            interaction_domain_id,
+            focus_domains: HashMap::new(),
+            active_focus_domain: None,
+            restoration_stack: Vec::new(),
+            next_restoration_generation: 1,
             focus_chain: Vec::new(),
             focus_scope_stack: Vec::new(),
             last_focused_before_deactivate: None,
@@ -2422,8 +2438,12 @@ pub struct InteractionDomainState {
 impl InteractionDomainState {
     /// Create a new interaction domain state with default values.
     pub fn new() -> Self {
+        Self::new_for_domain(InteractionDomainId::PRIMARY)
+    }
+
+    pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId) -> Self {
         Self {
-            focus_manager: FocusManager::new(),
+            focus_manager: FocusManager::new_for_domain(interaction_domain_id),
             pointer_capture: PointerCapture::new(),
             pointer_capture_manager: PointerCaptureManager::new(),
             gesture_registry: GestureRegistry::new(),
@@ -2474,9 +2494,10 @@ impl InteractionDomains {
         domains
             .primary_by_window
             .insert(WindowId::PRIMARY, InteractionDomainId::PRIMARY);
-        domains
-            .state_by_domain
-            .insert(InteractionDomainId::PRIMARY, InteractionDomainState::new());
+        domains.state_by_domain.insert(
+            InteractionDomainId::PRIMARY,
+            InteractionDomainState::new_for_domain(InteractionDomainId::PRIMARY),
+        );
 
         domains
     }
@@ -2539,7 +2560,7 @@ impl InteractionDomains {
 
         self.primary_by_window.insert(window_id, domain_id);
         self.state_by_domain
-            .insert(domain_id, InteractionDomainState::new());
+            .insert(domain_id, InteractionDomainState::new_for_domain(domain_id));
 
         domain_id
     }

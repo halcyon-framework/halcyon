@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.163.0-beta] — 2026-07-16
+
+### Added
+- **Central prepared focus-domain authority** (`SPEC-HAL-235`, `src/core/focus_authority.rs`, `src/core/event/mod.rs`) — extended each live interaction domain's existing `FocusManager` with an explicit focus-domain forest, unique target-to-domain/surface claims, deterministic active-target selection, checked non-reused restoration generations, and an exact LIFO restoration stack. Added crate-sealed domain capabilities plus abortable prepared/non-fallible commit seams for target mutation and selection, domain activation, nested overlay activation/exit/restoration, atomic parent+child graph admission, complete subtree swaps, and peer-safe retirement. New `InteractionDomainState` instances bind focus to their actual allocated domain identity. Gates: `focus_authority` 10/10; `focus` 210/210; `interaction_domain_isolation`; `grip:verify changed refresh check`.
+
 ## [0.162.0-beta] — 2026-07-16
 
 ### Added

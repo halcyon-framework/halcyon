@@ -532,7 +532,29 @@ No persistent focus IDs across destroyed surfaces.
 
 ---
 
-## 12. Non-Goals
+## 12. Runtime Status (0.163.0-beta)
+
+The live per-interaction-domain `FocusManager` now owns `FocusDomainId` graph
+records, globally unique target membership, the active focus domain, exact
+target-to-surface testimony, the checked restoration-generation lane, and the
+LIFO restoration stack. `FocusResolver` exposes capability-bound prepared and
+non-fallible commit seams for target mutation/selection, domain activation,
+bottom-first overlay activation, top-first restoration, explicit overlay exit,
+batch parent-before-child graph mutation, complete subtree swap/removal, and the
+closed retirement convenience. Prepared graph testimony is borrow-bound to the
+exact plan. Retirement rejects peer-owned frames that reference a retiring
+domain instead of consuming or rewriting them. `InteractionDomainState`
+constructs its manager with the actual allocated `InteractionDomainId`.
+
+The `InteractionDomainTransitionCapability` issuer remains crate-sealed for the
+SPEC-HAL-236 coordinator. Until that coordinator and the SPEC-HAL-237 root
+binding/router transaction use these seams, legacy direct `FocusManager` and
+`NavigationSurfaceOrchestrator::focused_surface` paths remain compatibility
+boundaries and must not be treated as the compound navigation authority.
+
+---
+
+## 13. Non-Goals
 
 This SPEC does not cover:
 - accessibility APIs
@@ -542,7 +564,7 @@ This SPEC does not cover:
 
 ---
 
-## 13. Summary (Normative)
+## 14. Summary (Normative)
 
 - Focus is centralized
 - Resolver state, target-to-surface metadata, active-domain selection, and the LIFO restoration stack are fields of the live interaction domain's existing `FocusManager`
