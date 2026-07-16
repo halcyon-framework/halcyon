@@ -144,10 +144,13 @@ OrderWindow {
     row_ids: bounded RowId sequence
 }
 
-LocateRow(revision, RowId) -> ValueState<optional ephemeral ordinal>
+order_window(OrderWindowRequest) -> ValueState<OrderWindow>
+locate_row(revision, RowId) -> ValueState<optional ephemeral ordinal>
 ```
 
 Windows from different revisions must never be merged. A stale-window response is discarded.
+`Ready(OrderWindow)` may be shorter than requested or empty at a confirmed finite end. `Pending`, `Denied`, `Error`,
+and `Missing` do not testify to an empty order and never authorize retention of rows from another revision.
 `LocateRow` exists so identity-sticky focus, reveal, and range mechanics can find the current provider position without a
 complete RowId map.
 

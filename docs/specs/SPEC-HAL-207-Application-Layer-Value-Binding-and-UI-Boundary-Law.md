@@ -3,7 +3,7 @@
 **Status:** Binding
 **Layer:** Application / State Integration
 **Scope:** All widget → application data flows
-**Ground Truth:** SPEC-HAL-188A, SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-246, SPEC-HAL-247
+**Ground Truth:** SPEC-HAL-188A, SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-246, SPEC-HAL-247, SPEC-HAL-248
 
 ---
 
@@ -110,8 +110,8 @@ They do not:
 
 - store application state
 - store navigation state (owned by NavigationHost — SPEC-HAL-247)
-- store focus state (owned by NavigationSurfaceOrchestrator — SPEC-HAL-247)
-- store surface identity (owned by Compositor via Orchestrator — SPEC-HAL-247)
+- store authoritative focus state (owned by the interaction domain's Focus Resolver/FocusManager — SPEC-HAL-235/247)
+- store authoritative surface identity (owned by Compositor; navigation lifecycle references remain with NavigationSurfaceOrchestrator — SPEC-HAL-247)
 - synchronize models
 - manage ownership
 - coordinate async behavior
@@ -520,12 +520,12 @@ No binding in this SPEC crosses an authority boundary. FormBinder is the sole in
 | Application consumes value via .sync() | FormBinder | Legal | Single authority; snapshot semantics |
 | Application consumes value via .take() | FormBinder | Legal | Single authority; exactly-once |
 | Widget reads navigation path | NavigationHost | **Illegal** | Violates INV-207-B1; navigation state owned by NavigationHost (SPEC-HAL-247) |
-| Widget reads focused surface | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; focus state owned by Orchestrator (SPEC-HAL-247) |
+| Widget reads focused surface | Focus Resolver / `InteractionDomainState::focus_manager` | **Illegal** | Violates INV-207-B1; focus state is interaction-domain authority (SPEC-HAL-235/247) |
 | Widget reads compositor surface identity | Compositor | **Illegal** | Violates INV-207-B1; surface identity owned by Compositor (SPEC-HAL-247) |
-| Widget reads overlay stack | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; overlay state owned by Orchestrator (SPEC-HAL-247) |
+| Widget reads overlay stack | OverlayDomainCoordinator plus admitted owner | **Illegal** | Violates INV-207-B1; active-stack admission and contents have explicit non-widget authorities (SPEC-HAL-236/247) |
 | Binding spans two surfaces | None | **Illegal** | No single authority; violates root isolation (SPEC-HAL-237) |
-| FormBinder projects navigation state | NavigationHost | **Illegal** | FormBinder owns value binding only; navigation projection owned by Orchestrator (SPEC-HAL-246) |
-| FormBinder consumes NavigationProjection | NavigationSurfaceOrchestrator | **Illegal** | NavigationProjection is consumed by SurfaceStack, not FormBinder (SPEC-HAL-246) |
+| FormBinder projects navigation state | NavigationHost | **Illegal** | FormBinder owns value binding only; navigation control and runtime projections use their explicit non-FormBinder seams (SPEC-HAL-228/246/248) |
+| FormBinder consumes NavigationProjection | NavigationSurfaceOrchestrator | **Illegal** | Per-context projection is consumed only by SPEC-HAL-248 runtime composition, not FormBinder |
 
 ---
 
@@ -534,11 +534,11 @@ No binding in this SPEC crosses an authority boundary. FormBinder is the sole in
 The following bindings were previously unaddressed. They are now explicitly forbidden.
 
 - **Navigation path as a bindable value.** Navigation path is owned by NavigationHost. It is not a widget-emitted value. FormBinder must not consume it.
-- **Focus state as a bindable value.** Focused surface is owned by NavigationSurfaceOrchestrator. Widgets must not observe it via binding. SurfaceStack consumes it via NavigationProjection (SPEC-HAL-246).
-- **Surface identity as a bindable value.** CompositorSurfaceId is owned by Compositor via Orchestrator. It is not application state. FormBinder must not intern, store, or transfer it.
+- **Focus state as a bindable value.** Focus-domain/target state is owned by the Focus Resolver over the interaction domain's authoritative `FocusManager`. Widgets must not observe it through FormBinder. Runtime glue reads only its opaque `FocusProjection` under SPEC-HAL-248.
+- **Surface identity as a bindable value.** `CompositorSurfaceId` is allocated and owned by Compositor; lifecycle authorities may reference it without acquiring identity ownership. It is not application state. FormBinder must not intern, store, or transfer it.
 - **Cross-surface value binding.** A FormBinder instance operates within a single surface context. Binding a widget in surface A to application state via a FormBinder in surface B is forbidden. Each surface owns its own binding scope.
-- **Overlay state as a bindable value.** Overlay stack depth, overlay kind, and overlay surface identity are owned by NavigationSurfaceOrchestrator. They are not widget-emitted values.
-- **NavigationProjection fields as bindable values.** NavigationProjection (SPEC-HAL-246) is consumed by SurfaceStack. Its fields must not be re-routed through FormBinder.
+- **Overlay state as a bindable value.** Domain-wide active-stack admission is owned by `OverlayDomainCoordinator`; stack records and surface identities remain with the admitted owner. They are not widget-emitted values.
+- **Projection fields as bindable values.** `NavigationProjection`, `OverlayProjection`, `FocusProjection`, and `NavigationFrameProjection` are consumed only by SPEC-HAL-248 runtime composition. Their fields must not be re-routed through FormBinder.
 
 ---
 

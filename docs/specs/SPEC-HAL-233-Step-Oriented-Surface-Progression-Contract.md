@@ -3,7 +3,7 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Navigation Authority / UI Orchestration
 **Owner:** Core Architecture
-**Depends On:** SPEC-HAL-228, SPEC-HAL-229, SPEC-HAL-230, SPEC-HAL-231, SPEC-HAL-232
+**Depends On:** SPEC-HAL-228, SPEC-HAL-229, SPEC-HAL-230, SPEC-HAL-231, SPEC-HAL-232, SPEC-HAL-234
 **Applies To:** Wizard flows, multi-step surfaces, onboarding flows, guided progression systems
 
 ---
@@ -42,11 +42,11 @@ This SPEC does not define:
 
 ### Step
 
-A discrete, ordered stage in a progression flow, represented by a navigation node.
+A discrete, ordered stage in a progression flow, represented by one complete semantic `NavigationEntry` plus its canonical root-to-step `Vec<NavigationEntry>` under SPEC-HAL-228.
 
 ### Step Flow
 
-A navigation subtree representing an ordered progression of steps.
+A navigation subtree representing an ordered progression of steps. Every declared step path shares one immutable flow prefix and contains the unique step entries from the first step through that step in declared order.
 
 ### Step Controller
 
@@ -91,8 +91,11 @@ Widgets must not mutate step state directly.
 
 ### 4.3 Execution Authority
 
-Actual navigation changes resulting from step progression are executed by:
-- NavigationSurfaceOrchestrator
+Actual semantic navigation changes resulting from step progression are executed
+only by the owning `NavigationHost` through its ordinary candidate, guard, and
+commit pipeline. After a commit, `NavigationSurfaceOrchestrator` translates the
+new committed path into surface lifecycle mutations; it does not execute or
+reinterpret the step-navigation decision.
 
 Step logic never calls compositor APIs.
 
@@ -100,15 +103,37 @@ Step logic never calls compositor APIs.
 
 ## 5. Step Representation
 
-Each step corresponds to:
-- a unique NavigationNodeId
-- a stable position within an ordered sequence
+Each step corresponds to one declarative descriptor:
 
-The ordered list of steps is explicit, not inferred.
+```text
+StepDescriptor {
+    entry: NavigationEntry,
+    path: Vec<NavigationEntry>,
+    position: usize,
+}
+```
+
+The descriptor's `entry` is unique and restorable. Its `path` is non-empty,
+begins with the owning NavigationHost's immutable root, contains no duplicate
+entry, and ends in `entry`. For one flow prefix `P` and ordered unique step
+entries `S[0..N]`, every descriptor is canonical:
+
+```text
+step[N].path = P + S[0..=N]
+```
+
+`position` equals the descriptor's zero-based index in one dense ordered list.
+The active step is the unique descriptor whose complete path equals the owning
+NavigationHost's committed path. If no descriptor matches, that host is not
+currently on a step in this flow; focus, surface visibility, or a retained
+widget counter must not supply a different answer. The ordered list of steps is
+explicit, not inferred.
 
 ### INV-233-S1
 
-Step order must be defined declaratively.
+Step order and every canonical step path must be defined declaratively. The step
+controller must reject a flow whose descriptor paths do not satisfy the shared
+prefix and ordered-prefix rule before the flow can navigate.
 
 ---
 
@@ -118,7 +143,7 @@ Step order must be defined declaratively.
 
 A forward step transition:
 - moves from step N to step N+1
-- is represented as NavigateTo(step[N+1])
+- emits `NavigationIntent::NavigatePath(step[N+1].path)` to the owning NavigationHost
 
 ### INV-233-T1
 
@@ -130,9 +155,13 @@ Skipping steps implicitly is forbidden unless explicitly declared.
 
 Backward transition:
 - moves from step N to step N-1
-- uses standard navigation back semantics
+- emits `NavigationIntent::NavigatePath(step[N-1].path)` to the owning NavigationHost
 
-No special "step back" API exists.
+No special "step back" API exists. Step regression is progression within the
+declared sequence; it is not `HistoryBack`, because chronological history may
+contain entries outside the step flow, and it is not `NavigateUp` unless the
+application separately emits that structural intent. The complete-path intent
+prevents a non-ancestor step entry from being appended beneath the current step.
 
 ---
 
@@ -140,7 +169,9 @@ No special "step back" API exists.
 
 Explicit jumps:
 - must be declared by the step controller
-- must target a valid step node
+- must target a valid `StepDescriptor`
+- emit exactly one `NavigationIntent::NavigatePath(target.path)`
+- commit the descriptor's complete canonical path as one guard-gated history state; skipped steps are not committed as intermediate history entries
 
 ### INV-233-T2
 
@@ -170,7 +201,7 @@ Cancellation is modeled identically to completion but semantically distinct.
 
 Cancellation:
 - exits the step subtree
-- may return to a caller-defined node
+- may navigate to a caller-defined `NavigationEntry`
 
 ### INV-233-C2
 
@@ -184,7 +215,7 @@ Step progression:
 - creates surfaces for new steps
 - deactivates or terminates surfaces for exited steps
 
-All surface lifecycle effects are delegated to:
+All post-commit surface lifecycle effects are delegated to:
 - NavigationSurfaceOrchestrator
 - governed by SPEC-HAL-234
 
@@ -239,6 +270,6 @@ This SPEC does not define:
 
 - Step progression is navigation-driven
 - Order is explicit and declarative
-- Execution is centralized
+- NavigationHost executes semantic progression; NavigationSurfaceOrchestrator applies only committed surface effects
 - Widgets are request-only
 - Surfaces follow navigation, never lead it

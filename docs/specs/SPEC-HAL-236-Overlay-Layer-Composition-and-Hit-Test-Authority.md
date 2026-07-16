@@ -3,7 +3,7 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Overlay Composition / Input Routing / Hit-Test Authority
 **Owner:** Core Architecture
-**Depends On:** SPEC-HAL-002, SPEC-HAL-150, SPEC-HAL-228, SPEC-HAL-231, SPEC-HAL-232, SPEC-HAL-235
+**Depends On:** SPEC-HAL-002, SPEC-HAL-150, SPEC-HAL-151, SPEC-HAL-228, SPEC-HAL-231, SPEC-HAL-232, SPEC-HAL-235
 **Applies To:** Menus, popups, context menus, dropdowns, tooltips, transient overlays, modal layers
 
 ---
@@ -51,6 +51,103 @@ A logical grouping of overlays with a defined priority and scope.
 
 The component responsible for determining which entity receives input at a given point.
 
+### Overlay Owner
+
+The surface/context-local lifecycle owner of one overlay stack, identified by a stable `OverlayOwnerId`. It owns the actual overlay records and surfaces but has no authority to make its stack active across an interaction domain.
+
+### OverlayDomainCoordinator
+
+The application-owned domain-wide authority that admits, suspends, dismisses, and identifies the single active overlay stack for each live `InteractionDomainId`. It owns only active-stack bindings; it does not own overlay surfaces, navigation state, or focus targets.
+
+Conceptual shape:
+
+```text
+OverlayDomainCoordinator {
+    domains: HashMap<InteractionDomainId, OverlayDomainState>,
+    owners: HashMap<OverlayOwnerId, RegisteredOverlayOwner>,
+}
+
+OverlayDomainState {
+    active: Option<ActiveOverlayStackBinding>,
+    transition_guard: DomainTransitionGuardState,
+}
+
+ActiveOverlayStackBinding {
+    owner_id: OverlayOwnerId,
+    stack_id: OverlayStackId,
+}
+
+RegisteredOverlayOwner {
+    interaction_domain_id: InteractionDomainId,
+    lifecycle_port: OverlayOwnerLifecyclePort,
+}
+```
+
+`OverlayDomainCoordinator` owns exactly one transition guard per registered
+interaction domain. The guard has one explicit capability form:
+
+```text
+begin_domain_transition(domain_id) -> Result<DomainTransitionGuardToken>
+
+activate_guarded(token, owner_id, stack_id) -> Result<()>
+deactivate_guarded(token, owner_id, Suspend | Dismiss) -> Result<()>
+register_owner_guarded(token, owner_id, lifecycle_port) -> Result<()>
+unregister_owner_guarded(token, owner_id) -> Result<()>
+unregister_domain_guarded(token) -> Result<()> // consumes token and record
+```
+
+A token is single-owner, non-cloneable, and valid only for the domain and guard
+generation that issued it. The guarded operations verify the token and never
+acquire the guard again. `register_domain` is the bootstrap operation that
+atomically creates the domain record and its initially unlocked guard before the
+domain accepts overlay work. Ordinary standalone owner registration,
+`activate`, `deactivate`, and unregister operations acquire one token internally, call the matching guarded
+operation, and release it. Compound root/domain lifecycle transactions acquire
+one token explicitly and retain it across every coordinator, router, registry,
+focus, and projection-binding mutation in that transaction. There is no
+re-entrant or second guard acquisition path.
+
+The `Result` on a guarded operation represents validation/preparation before
+externally observed mutation. A compound lifecycle operation validates and
+reserves every later guarded unregister/finalization while it still can fail.
+After owner preparation commits or another authority is marked non-routable,
+the remaining prevalidated guarded operations are non-fallible; no error may be
+introduced after the transaction's first irreversible mutation.
+
+`OverlayOwnerLifecyclePort` is a coordinator-held command capability, not owner
+storage. It exposes four lifecycle phases and two read operations:
+
+```text
+prepare_activate(stack_id) -> Result<PreparedActivation>
+commit_activate(PreparedActivation) -> ()
+prepare_deactivate(stack_id, Suspend | Dismiss) -> Result<PreparedDeactivation>
+commit_deactivate(PreparedDeactivation) -> ()
+lifecycle_state() -> Inactive | Prepared(OverlayStackId) | Active(OverlayStackId)
+project_active(stack_id) -> OverlayProjection
+```
+
+Preparation is fallible and must leave externally observed owner state
+unchanged on failure. A successful preparation returns an owner-issued,
+single-use token for the exact stack and guarantees that its matching commit is
+non-fallible. `OverlayProjection` is a read-only ordered `SurfaceId` projection
+of that exact active stack. The port does not transfer ownership of stack
+records or surfaces to the coordinator.
+
+`PreparedDeactivation` also carries the opaque SPEC-HAL-235 focus-restoration
+tokens owned by every active overlay frame in that stack, ordered top-first.
+Preparation validates that the sequence is complete. Commit makes the whole
+stack externally inactive; while retaining the same domain transition guard,
+the coordinator then submits every carried focus token to `FocusResolver` in
+order before publishing binding removal. Token submission is deterministic and
+non-fallible: each token restores its lawful predecessor or resolves to no
+target. Neither `Suspend` nor `Dismiss` may leave an inactive overlay frame's
+focus token live. Reactivating suspended owner-local records allocates new focus
+restoration frames/generations.
+
+`Inactive` means externally inactive and may contain owner-local suspended
+records; those records have no coordinator binding, projection, hit tests, or
+focus. `project_active` is valid only for the exact stack reported as `Active`.
+
 ---
 
 ## 4. Authority Model
@@ -71,7 +168,45 @@ Widgets must not:
 
 ---
 
-### 4.2 Overlay Supremacy
+### 4.2 Domain-Wide Overlay Lifecycle Authority
+
+### INV-236-A3
+
+Every interaction domain that can host overlays has exactly one `OverlayDomainCoordinator` record. A root-local overlay owner must obtain coordinator admission before exposing its first active overlay. Nested overlays owned by the already-admitted stack do not create another binding.
+
+Coordinator operations are explicit and fallible. Deactivation carries one
+declared disposition, `Suspend` or `Dismiss`:
+
+- `register_domain(domain_id)` succeeds only for a live `InteractionDomainId` with no existing coordinator record,
+- `register_owner(domain_id, owner_id, lifecycle_port)` succeeds only when the domain record is live, the owner ID is absent, and the port confirms no prepared or externally active stack,
+- `activate(domain_id, owner_id, stack_id)` succeeds only when the owner is registered in that domain and no different stack is active; under its one acquired token it obtains `PreparedActivation`, stages the binding, commits owner activation, and publishes both atomically,
+- `deactivate(domain_id, owner_id, disposition)` succeeds only for the admitted owner; under its one acquired token it obtains `PreparedDeactivation`, stages binding removal, commits the requested owner disposition, submits the prepared focus-restoration sequence top-first, and publishes the inactive owner/binding/focus result atomically,
+- `active(domain_id)` returns the sole admitted binding or none for a registered domain and rejects an unknown domain,
+- `active_projection(domain_id)` returns the admitted owner's non-fallible `project_active(stack_id)` result or an empty projection when no binding exists,
+- `unregister_owner(domain_id, owner_id)` succeeds only when that owner has no admitted, prepared, or active stack,
+- `unregister_domain(domain_id)` succeeds only after the admitted binding and registered-owner set are empty and the corresponding `InteractionDomains` domain has entered teardown.
+
+Repeated activation of the already admitted `(owner_id, stack_id)` is an
+idempotent success only while the registered owner port confirms the stack
+active. All coordinator transitions execute under exactly one acquired domain
+transition guard token; guarded operations must not reacquire it.
+Hit-test, focus, and frame-projection readers observe either the complete old
+state or the complete new state, never the staged midpoint. Preparation failure
+leaves the previous binding and owner state authoritative. Once preparation
+succeeds, both owner commit and in-memory publication are non-fallible. A
+different owner must not activate until the prior owner is confirmed inactive.
+Per-owner overlay storage remains local; the coordinator is the cross-owner
+arbitration point consumed by hit-test, focus, and multiroot delegation
+orchestration.
+
+Prepared owner state is not externally active: it receives no hit-tests, focus,
+or visible active-surface publication. It is reachable only through the
+single-use token held by the coordinator operation. Activation and deactivation
+are atomic to event routing and frame projection.
+
+---
+
+### 4.3 Overlay Supremacy
 
 When an overlay is active, it has exclusive hit-test priority over underlying content within its bounds.
 
@@ -106,12 +241,17 @@ At any moment:
 
 Nested overlays are allowed but must belong to the same stack.
 
+The active stack is exactly the binding published by `OverlayDomainCoordinator`; per-owner stack contents or z-order cannot independently declare activity.
+
 ---
 
 ## 6. Hit-Test Resolution Process
 
+SPEC-HAL-151 pointer capture resolves before this process. Only an uncaptured
+pointer/touch event enters centralized hit testing.
+
 Hit-test resolution proceeds in this order:
-1. Active overlay stack (top-down)
+1. The `OverlayDomainCoordinator`-admitted active stack (top-down)
 2. Active surface (if no overlay consumes the event)
 3. No target (event ignored)
 
@@ -126,11 +266,19 @@ Hit-testing must stop at the first consuming overlay.
 Overlays establish their own focus domains.
 
 When an overlay becomes active:
-- focus is transferred into the overlay domain
+- the coordinator admits its stack before focus resolution,
+- the central focus resolver receives an explicit request for the overlay focus domain and returns the restoration token owned by that overlay activation frame,
 - underlying focus domains are suspended
 
 When an overlay is dismissed:
-- focus is restored according to SPEC-HAL-235 rules
+- the coordinator clears the binding only after the stack is inactive,
+- the prepared deactivation submits every dismissed frame's exact restoration token top-first according to SPEC-HAL-235 rules
+
+Nested overlays remain one overlay stack but create nested focus-restoration
+frames. Their tokens are consumed strictly top-first. Dismissing an inner frame
+must not invalidate the still-live outer frame's token. Deactivating the whole
+stack consumes the complete top-first token sequence before the guard is
+released.
 
 ---
 
@@ -151,7 +299,7 @@ Overlay hit-test resolution fully determines input routing.
 ### 9.1 Overlay During Navigation
 
 Navigation events may:
-- dismiss overlays
+- request coordinator-owned overlay dismissal/suspension
 - invalidate overlay targets
 - reassign hit-test authority
 
@@ -166,7 +314,7 @@ Overlays must not implicitly persist across navigation transitions.
 ### 9.2 Back Navigation
 
 Back navigation:
-- may dismiss the active overlay stack before affecting navigation state
+- may explicitly request dismissal of the coordinator-admitted active overlay stack before affecting navigation state
 
 Ordering must be deterministic and declared.
 
@@ -216,6 +364,10 @@ No implicit click-through overlays.
 
 No overlay persistence without declared ownership.
 
+### INV-236-F6
+
+No root-local owner may activate or publish an overlay stack without `OverlayDomainCoordinator` admission, and no coordinator may own the stack's surfaces or infer activity from z-order.
+
 ---
 
 ## 13. Non-Goals
@@ -231,6 +383,10 @@ This SPEC does not cover:
 ## 14. Summary (Normative)
 
 - Overlays have explicit authority
+- OverlayDomainCoordinator owns domain-wide active-stack admission
+- One coordinator-owned domain transition guard token serializes standalone and compound lifecycle operations without re-acquisition
+- Overlay owners retain root/surface-local stack lifecycle and storage
+- Registered lifecycle ports provide prepared/non-fallible atomic activation and deactivation
 - Hit-testing is centralized
 - Overlays supersede surfaces
 - Focus and input are strictly scoped

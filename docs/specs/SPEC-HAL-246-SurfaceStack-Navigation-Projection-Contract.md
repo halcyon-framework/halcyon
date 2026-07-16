@@ -1,26 +1,26 @@
-# SPEC-HAL-246: SurfaceStack → Navigation Projection Contract
+# SPEC-HAL-246: Navigation Context Projection Contract
 
 **Status:** Binding
 **Series:** SPEC-HAL (Navigation)
-**Depends On:** SPEC-HAL-233, SPEC-HAL-234, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237
-**Layer:** Core / Navigation → Rendering Boundary
-**Authority Owner:** NavigationSurfaceOrchestrator
+**Depends On:** SPEC-HAL-232, SPEC-HAL-233, SPEC-HAL-234, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237
+**Layer:** Core / Navigation → Runtime Projection Composition
+**Authority Owner:** NavigationSurfaceOrchestrator for one navigation context
 
 ---
 
 ## 1. Purpose
 
-Define the read-only projection that SurfaceStack consumes from NavigationSurfaceOrchestrator.
+Define the read-only navigation-only projection produced by one `NavigationSurfaceOrchestrator`.
 
-SurfaceStack is a passive consumer. It renders what is, never what it thinks should be. This SPEC specifies the exact shape of what SurfaceStack receives, how it receives it, and what it is forbidden from doing with it.
+The projection contains only state whose authority belongs to that navigation context. Focus and overlay testimony come from their own authorities and are composed with one or more context projections by the runtime contract in SPEC-HAL-248. `SurfaceStack` remains a passive mapping component and never receives authority from this projection.
 
 ---
 
 ## 2. Naming
 
-**NavigationProjection**
+**NavigationProjection** (one navigation context)
 
-Justification: The struct projects navigation orchestrator state into a rendering-consumable shape; the authority source is navigation, not the surface stack.
+Justification: The struct projects one orchestrator's committed navigation-surface state into a mechanically composable shape. It is not a complete frame projection.
 
 ---
 
@@ -36,19 +36,9 @@ pub struct NavigationProjection {
 
     /// Currently active (topmost visible) navigation surface.
     /// Directly sourced from orchestrator's active_surface field.
-    /// None only if orchestrator is torn down.
+    /// A live frame-bound context must provide Some and that ID must occur in
+    /// navigation_surfaces. None is lawful only outside a live frame binding.
     pub active_surface: Option<CompositorSurfaceId>,
-
-    /// Overlay surfaces in LIFO stack order (bottom to top).
-    /// Index 0 = first overlay opened. Index N-1 = topmost overlay.
-    /// Directly sourced from orchestrator's overlay_stack (ids only, no OverlayKind).
-    pub overlay_surfaces: Vec<CompositorSurfaceId>,
-
-    /// Currently focused surface.
-    /// Directly sourced from orchestrator's focused_surface field.
-    /// This is the output of focus routing (SPEC-HAL-235).
-    /// SurfaceStack must not derive this from other fields.
-    pub focused_surface: Option<CompositorSurfaceId>,
 }
 ```
 
@@ -56,12 +46,10 @@ pub struct NavigationProjection {
 
 | Field | Orchestrator Source | Transformation |
 |---|---|---|
-| `navigation_surfaces` | `nav_host.path()` → `node_surface_map` lookup per node | Order preserved, None entries skipped |
+| `navigation_surfaces` | `nav_host.path()` → `node_surface_map` lookup per node | Order preserved; any missing mapping fails the complete projection |
 | `active_surface` | `self.active_surface` | Direct copy |
-| `overlay_surfaces` | `self.overlay_stack` | Extract `CompositorSurfaceId`, discard `OverlayKind` |
-| `focused_surface` | `self.focused_surface` | Direct copy |
 
-Every field is directly sourced. No field is computed, inferred, or combined from multiple authorities.
+Every field is directly sourced from the same context-local navigation authority. `overlay_surfaces` and `focused_surface` are intentionally absent: overlay composition belongs to `OverlayDomainCoordinator` plus its admitted owner port under SPEC-HAL-236, and focus belongs to the central Focus Resolver under SPEC-HAL-235.
 
 ---
 
@@ -70,7 +58,7 @@ Every field is directly sourced. No field is computed, inferred, or combined fro
 Single pull-based accessor on `NavigationSurfaceOrchestrator`:
 
 ```rust
-pub fn project(&self) -> NavigationProjection
+pub fn project(&self) -> Result<NavigationProjection, ProjectionError>
 ```
 
 ### Access Rules
@@ -83,11 +71,12 @@ pub fn project(&self) -> NavigationProjection
 - No change detection.
 - Returns owned value. No lifetime coupling to orchestrator.
 - May be called zero or more times per frame.
-- Two consecutive calls with no intervening mutation return identical values.
+- Missing path-to-surface mapping or an invalid active-surface relation returns explicit `ProjectionError`; no partial context projection is returned.
+- Two consecutive calls with no intervening mutation return identical results.
 
 ### Multiroot Access
 
-For `NavigationRootRegistry` consumers: call `registry.root(id)?.project()`. No registry-level projection API. Each root projects independently.
+For `NavigationRootRegistry` consumers, call `registry.root(id)?.project()?` for every root explicitly named by the application-owned `FrameProjectionBinding` in SPEC-HAL-248. No registry-level API selects visible roots or their order. Each root projects independently; runtime glue mechanically preserves the binding's declared context order when it composes the frame projection.
 
 ---
 
@@ -96,32 +85,35 @@ For `NavigationRootRegistry` consumers: call `registry.root(id)?.project()`. No 
 **INV-246-01: Zero Authority**
 NavigationProjection has zero authority. It cannot cause any state change in NavigationHost, NavigationSurfaceOrchestrator, Compositor, or any other system.
 
-**INV-246-02: No Outlive**
-NavigationProjection must not outlive the orchestrator state it was derived from. It is a snapshot, not a reference. The returned struct is owned; the data it contains (CompositorSurfaceIds) may become stale if the orchestrator mutates after projection.
+**INV-246-02: Snapshot Validity**
+NavigationProjection is a snapshot, not a reference. The returned struct is owned; the data it contains (`CompositorSurfaceId` values) may become stale if the orchestrator mutates after projection and therefore must not be retained across frame-composition pulls.
 
 **INV-246-03: No Encoded Behavior**
 NavigationProjection must not encode behavior. It contains identifiers and ordering. It does not contain callbacks, closures, trait objects, channels, or any executable content.
 
 **INV-246-04: No Collapsed Authorities**
-Each field maps to exactly one authority source. `active_surface` is navigation authority. `focused_surface` is focus routing authority. `overlay_surfaces` is overlay composition authority. No field merges decisions from multiple authorities.
+Every field maps to the one context-local `NavigationSurfaceOrchestrator`. Focus and overlay fields are forbidden because adding them would transfer or duplicate authority owned by SPEC-HAL-235/236.
 
 **INV-246-05: Frame Reconstructibility**
-NavigationProjection can be reconstructed every frame by calling `project()`. No information is lost between frames. No accumulation is required. No prior projection is needed to compute the next one.
+NavigationProjection or the same explicit `ProjectionError` can be reconstructed every frame by calling `project()`. No information is lost between frames. No accumulation is required. No prior projection is needed to compute the next one.
 
 **INV-246-06: Idempotent Read**
 Calling `project()` has no side effects. It does not mutate the orchestrator. It does not allocate compositor resources. It does not change focus, z-index, visibility, or any other state.
+
+**INV-246-07: Context-Local Projection**
+One call returns exactly one navigation context. It does not inspect peer roots, choose which roots are visible, select an effective command root, or infer application layout. Multiroot frame composition is explicit under SPEC-HAL-248.
 
 ---
 
 ## 6. Forbidden Patterns
 
-SurfaceStack must NEVER:
+Runtime composition and `SurfaceStack` must NEVER:
 
 1. **Infer active surface.** Use `projection.active_surface` directly. Do not scan `navigation_surfaces` to guess which is active.
 
-2. **Infer focus.** Use `projection.focused_surface` directly. Do not derive focus from active surface, overlay presence, or any other field.
+2. **Infer focus or overlays.** A context projection contains neither. Runtime composition must obtain their independent projections from the owning authorities named by SPEC-HAL-248.
 
-3. **Infer z-order meaning.** The order of `navigation_surfaces` and `overlay_surfaces` is authoritative. Do not assign z-indices. Do not reorder. Do not interpret gaps.
+3. **Infer z-order meaning.** The order of `navigation_surfaces` is authoritative within its context. Do not assign z-indices, reorder, or interpret gaps. Context order and overlay order arrive separately under SPEC-HAL-248.
 
 4. **Infer navigation intent.** The projection contains current state only. Do not compare projections across frames to infer direction, transitions, or intent.
 
@@ -129,33 +121,39 @@ SurfaceStack must NEVER:
 
 6. **Cache projections across mutations.** A projection is valid only until the next orchestrator mutation. Do not store projections and assume they remain correct.
 
-7. **Reconstruct projection fields from other fields.** Each field is independently authoritative. Do not derive `focused_surface` from `overlay_surfaces.last()`. Do not derive `active_surface` from `navigation_surfaces.last()`. The orchestrator owns these decisions.
+7. **Reconstruct projection fields from other fields.** Do not derive `active_surface` from `navigation_surfaces.last()`, or derive focus/overlay state from any navigation field. Each authority must be read explicitly.
 
 8. **Filter, reorder, or transform projection contents.** Render what is given. Do not skip surfaces. Do not change their order. Do not apply local policy to projection data.
 
 ---
 
-## 7. What SurfaceStack Becomes
+## 7. Downstream Composition Boundary
 
-With this contract, SurfaceStack is a mechanical renderer of projection data:
+With this contract:
 
-- It receives `NavigationProjection`.
-- It iterates surfaces in the provided order.
-- It delegates to the compositor for actual rendering.
-- It uses `focused_surface` to apply focus indicators.
-- It holds no navigation state.
-- It makes no navigation decisions.
+- each `NavigationSurfaceOrchestrator` supplies one navigation-only projection,
+- SPEC-HAL-248 runtime glue reads every context explicitly named by its `FrameProjectionBinding`,
+- the same runtime operation reads overlay and focus testimony from their independent authorities,
+- the compositor mechanically resolves surface IDs in the resulting `NavigationFrameProjection`,
+- ScreenHost stores the one resolved frame view,
+- renderer input remains the separate compositor-native `SurfaceStackSnapshot` path.
 
-SurfaceStack is boring. That is correct.
+Neither runtime glue, `SurfaceStack`, the compositor, nor ScreenHost may infer missing authority testimony or select roots.
 
-**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping-only: `Compositor::apply_projection()` maps `SurfaceId` values to `SurfaceDescriptor` records, preserving the order received from the projection input. Resolution does not infer, reorder, filter, or interpret navigation semantics.
+**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping-only: target `Compositor::apply_frame_projection()` maps `SurfaceId` values to `SurfaceDescriptor` records, preserving context grouping and every declared order from the frame projection. Resolution does not infer, reorder, filter, silently skip, or interpret navigation semantics. The live compatibility method remains `apply_projection()` until migration.
 
 ---
 
 ## 8. Stability Declaration
 
-This SPEC defines a closed authority boundary. The projection data shape, access API, invariants, and forbidden patterns specified herein are permanent.
+This SPEC defines a closed navigation-authority boundary. The pull-only access API, context-local sourcing, and separation from focus/overlay authority are binding.
 
-Extension of this boundary requires a new SPEC. No new SPEC may alter the authority ownership defined in this document. No new SPEC may add fields to `NavigationProjection` that merge authorities. No new SPEC may introduce alternative access patterns (events, observers, subscriptions) to replace or supplement the pull-based `project()` API.
+Extension requires an explicit amendment or successor SPEC. No change may add fields to `NavigationProjection` that merge authorities or introduce events, observers, or subscriptions to replace or supplement the pull-based `project()` API. The sealed projection-versus-rendering boundary remains governed by SPEC-HAL-232/247/248.
 
-Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this SPEC.
+Existing guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce renderer/module isolation. Migration proof must extend them to reject focus/overlay fields on the per-context projection and to prove fallible no-partial projection.
+
+---
+
+## 9. Runtime Migration Note (0.160.0-beta)
+
+The live `NavigationProjection` still includes `overlay_surfaces` and `focused_surface` copied from root-local `NavigationSurfaceOrchestrator` state. Live `project()` is non-fallible and silently skips path nodes without a surface mapping, and the runtime pulls only one orchestrator. Those fields and the single-source/partial-skip path are compatibility testimony, not the target authority contract. Migration must make `project()` navigation-only and fallible, then implement SPEC-HAL-248 frame composition from explicit navigation-context, overlay, and focus sources before claiming multiroot projection or centralized focus/overlay authority.

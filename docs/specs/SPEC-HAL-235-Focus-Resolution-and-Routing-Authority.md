@@ -3,7 +3,7 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Input / Focus Authority / Navigation Coordination
 **Owner:** Core Architecture
-**Depends On:** SPEC-HAL-002, SPEC-HAL-038, SPEC-HAL-150, SPEC-HAL-228, SPEC-HAL-231, SPEC-HAL-232
+**Depends On:** SPEC-HAL-002, SPEC-HAL-038, SPEC-HAL-150, SPEC-HAL-151, SPEC-HAL-228, SPEC-HAL-231, SPEC-HAL-232
 **Applies To:** Keyboard focus, pointer focus, focus traversal, routed input, surface-local focus domains
 
 ---
@@ -46,7 +46,7 @@ A logical endpoint eligible to receive input.
 
 ### Focus Domain
 
-A bounded scope within which focus may move freely.
+A bounded scope, identified by a stable `FocusDomainId`, within which focus may move freely. Every focus domain belongs to exactly one live `InteractionDomainId`.
 
 ### Focus Resolver
 
@@ -54,7 +54,7 @@ The authority responsible for selecting the active focus target.
 
 ### Focus Route
 
-The path input events follow after focus resolution.
+The path keyboard, text, and explicit focus-directed actions follow after focus resolution. Pointer and touch routing are governed by capture and hit testing, not by the focus route.
 
 ---
 
@@ -64,9 +64,69 @@ The path input events follow after focus resolution.
 
 ### INV-235-A1
 
-At any moment, there is exactly one authoritative focus target per interaction domain.
+At any moment, there is at most one authoritative focus target per interaction domain. Zero targets is lawful when the domain has no eligible target, loses window focus, or resolution fails.
 
 There is no distributed or shared focus state.
+
+The central Focus Resolver is the authority over the existing `FocusManager` stored in each live `InteractionDomainState`; it must not create a second target store beside that manager. The target `FocusManager` extends its existing focused-target/traversal state with exactly these authority records:
+
+```text
+FocusManager {
+    focused: Option<TreeWidgetId>,
+    focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
+    active_focus_domain: Option<FocusDomainId>,
+    restoration_stack: Vec<FocusRestorationFrame>,
+    next_restoration_generation: u64,
+    ... existing focus-chain, scope, and lifecycle fields
+}
+
+FocusDomainRecord {
+    interaction_domain_id: InteractionDomainId,
+    parent: Option<FocusDomainId>,
+    targets: HashMap<TreeWidgetId, FocusTargetRecord>,
+}
+
+FocusTargetRecord {
+    surface_id: Option<SurfaceId>,
+    eligible: bool,
+}
+
+FocusRestorationFrame {
+    generation: u64,
+    activated_domain: FocusDomainId,
+    superseded_domain: Option<FocusDomainId>,
+}
+
+FocusRestorationToken {
+    interaction_domain_id: InteractionDomainId,
+    generation: u64,
+    activated_domain: FocusDomainId,
+    superseded_domain: Option<FocusDomainId>,
+}
+```
+
+These are fields of the existing per-interaction-domain `FocusManager`, not a
+resolver-global or application-owned store. Registration validates that every
+record names that manager's `InteractionDomainId`. One `TreeWidgetId` may be
+registered in at most one focus domain in that manager at a time, and the
+selected target must be an eligible member of `active_focus_domain`. The selected target, active
+focus domain, restoration frames, and surface projected from the selected
+target therefore come from one authoritative per-domain state.
+
+The resolver exposes one read-only frame projection seam:
+
+```text
+focus_projection(interaction_domain_id) -> Result<FocusProjection, UnknownInteractionDomain>
+
+FocusProjection {
+    focused_surface: Option<SurfaceId>,
+}
+```
+
+Every focus target eligible for a projected UI frame must register its owning
+surface. `focused_surface` is `Some` only when the authoritative selected target
+is live and surface-backed; zero selected targets yields `None`. The read never
+selects, repairs, or falls back to another target and cannot mutate focus state.
 
 ---
 
@@ -129,7 +189,7 @@ Cross-domain focus transitions require explicit authorization.
 
 ### 5.3 Active Domain
 
-Only one focus domain is active at a time per interaction channel.
+Only one focus domain is active at a time per `InteractionDomainId`. `Interaction channel` is not a second identity or storage scope.
 
 Inactive domains:
 - retain declarative structure
@@ -143,8 +203,8 @@ Focus resolution occurs in phases:
 1. Determine active focus domain
 2. Enumerate eligible focus targets
 3. Apply resolution rules (order, priority, constraints)
-4. Select a single focus target
-5. Route input to that target
+4. Select one focus target or none
+5. Route focus-directed input only when a target was selected
 
 This process is deterministic.
 
@@ -157,14 +217,16 @@ Given identical state, focus resolution must yield identical results.
 ## 7. Input Routing
 
 Once focus is resolved:
-- all input events are routed exclusively to the active focus target
-- bubbling or capture must respect domain boundaries
+- keyboard, text, IME-adjacent commands within this SPEC's scope, and explicit focus-directed actions are routed exclusively to the active focus target,
+- bubbling of those events must remain within the selected focus domain and its owning `InteractionDomainId`,
+- pointer and touch events first follow SPEC-HAL-151 pointer capture and otherwise SPEC-HAL-236 centralized hit-test resolution; focus must not redirect the event to a different target,
+- a pointer/touch target may submit a subsequent explicit focus request, but that request affects later focus-directed input only.
 
 There is no "broadcast" input.
 
 ### INV-235-R2
 
-Input routing follows focus resolution strictly.
+Focus-directed input routing follows focus resolution strictly. Pointer/touch routing follows capture or hit-test authority strictly.
 
 ---
 
@@ -198,7 +260,29 @@ Overlays (menus, dialogs, popups):
 - establish their own focus domains
 - may temporarily supersede underlying domains
 
-Overlay dismissal restores prior domain.
+Activating an overlay focus domain allocates the next non-reused generation,
+pushes one `FocusRestorationFrame`, makes that frame's `activated_domain`
+active, and returns the matching opaque `FocusRestorationToken`. Nested overlay
+activation pushes another frame; it does not rewrite or invalidate any older
+frame. Generation allocation is checked; exhaustion rejects activation without
+mutation rather than wrapping or reusing a generation.
+
+A restoration token is current only when it exactly matches the top frame and
+that frame's `activated_domain` is still the active focus domain. Dismissing the
+top overlay consumes that token once, pops exactly one frame, and restores its
+`superseded_domain` only if that domain still exists in the same interaction
+domain and has at least one lawful target. After an inner frame is popped, the
+unchanged outer frame becomes top/current again, so nested dismissal cannot
+invalidate the outer token. An out-of-order, replayed, wrong-domain, or
+generation-mismatched token performs no restoration. The resolver then selects
+another explicitly authorized target or none only according to the current
+domain constraints; it never treats the rejected token as fallback authority.
+
+Destroying a focus domain invalidates its targets and every restoration frame
+whose activated or superseded domain names it. If removal affects the active or
+top frame, the resolver performs one deterministic constrained resolution
+before further focus-directed input. Generations are never reused during the
+lifetime of the owning `InteractionDomainState`.
 
 Implicit focus leakage is forbidden.
 
@@ -208,7 +292,7 @@ Implicit focus leakage is forbidden.
 
 If focus resolution fails:
 - no focus is assigned
-- input is ignored or deferred
+- focus-directed input is ignored or deferred
 
 Silent fallback to arbitrary targets is forbidden.
 
@@ -251,7 +335,10 @@ This SPEC does not cover:
 ## 13. Summary (Normative)
 
 - Focus is centralized
+- Resolver state, target-to-surface metadata, active-domain selection, and the LIFO restoration stack are fields of the live interaction domain's existing `FocusManager`
 - Resolution is deterministic
 - Domains are explicit
 - Navigation constrains focus
+- Keyboard/text input follows focus; pointer/touch follows capture or hit testing
+- Overlay restoration tokens are validated and may resolve to no target
 - Widgets declare, never decide

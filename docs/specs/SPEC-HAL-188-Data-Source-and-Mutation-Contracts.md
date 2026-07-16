@@ -70,7 +70,7 @@ They MAY be implemented by a single type or split across layers.
 
 ## 4. ValueState Model (Normative)
 
-All cell reads return a `ValueState`, not a raw value.
+All fallible provider reads, including cell reads and bounded order-window reads, return a `ValueState`, not a raw value.
 
 ```rust
 enum ValueState<T> {
@@ -88,7 +88,7 @@ enum ValueState<T> {
 - `Pending` — Value is not yet available; may arrive later.
 - `Denied` — Value exists but access is forbidden. Reason is advisory.
 - `Error` — Read failed. Error is advisory.
-- `Missing` — Row exists but cell has no value (sparse data).
+- `Missing` — The requested value is absent. For a cell, the row exists but the cell has no value. For an order window, the requested revision/window is no longer available; this is not testimony that the current universe is empty.
 
 **Rules:**
 
@@ -112,19 +112,19 @@ Defines what rows exist, their stable identities, and universe characteristics.
 ```rust
 trait RowUniverse {
     fn order_revision(&self) -> OrderRevision;
-    fn row_ids(&self, request: RowWindowRequest) -> RowIdWindow;
+    fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow>;
     fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>>;
     fn extent(&self) -> Extent;
     fn mode(&self) -> UniverseMode;
 }
 
-struct RowWindowRequest {
+struct OrderWindowRequest {
     revision: OrderRevision,
     start: usize,
     length: usize,
 }
 
-struct RowIdWindow {
+struct OrderWindow {
     revision: OrderRevision,
     start: usize,
     row_ids: Vec<RowId>,
@@ -139,6 +139,7 @@ struct RowIdWindow {
 - Replacement of the RowId sequence is a base-order replacement (SPEC-HAL-187).
 - No partial reorders.
 - `start` and `length` are bounded enumeration coordinates within one revision, not row identity.
+- `Ready(OrderWindow)` may contain fewer rows than requested and may be empty at a confirmed finite end. `Pending`, `Denied`, `Error`, and `Missing` must not be interpreted as an empty universe or as permission to reuse rows from another revision.
 - `locate_row` resolves stable identity to an ephemeral ordinal in one revision without requiring full order
   materialization; `Pending` is lawful.
 - A response whose revision no longer matches the provider's confirmed revision is stale and MUST be discarded.
@@ -603,7 +604,7 @@ The following are architecturally illegal:
 - assuming `Exact` extent means materialized
 - mixed Live/Snapshot behavior
 
-`RowWindowRequest { revision, start, length }` and the ordinal returned by `locate_row(revision, RowId)` are the sole
+`OrderWindowRequest { revision, start, length }` and the ordinal returned by `locate_row(revision, RowId)` are the sole
 ordinal exceptions. They enumerate or locate within one order projection; neither identifies a row independently,
 authorizes cell access by index, or survives a revision change.
 

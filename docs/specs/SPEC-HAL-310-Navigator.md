@@ -6,8 +6,9 @@
 **Status:** Draft (v3)
 **Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-188 (DataSource),
 SPEC-HAL-086 (ScrollArea), SPEC-HAL-135 (Selection),
-SPEC-HAL-136 (Transactional Selection),
-SPEC-HAL-228 (NavigationHost), SPEC-HAL-231 (Navigation Guard)
+SPEC-HAL-136 (Transactional Selection), SPEC-HAL-228 (NavigationHost),
+SPEC-HAL-229 (Projection Binding), SPEC-HAL-231 (Navigation Guard),
+SPEC-HAL-237 (Multiroot Routing), SPEC-HAL-247 (NavigationRootRegistry)
 
 ---
 
@@ -25,7 +26,7 @@ not subclassing:
 |---|---|
 | Minimal | Items in a single view mode (e.g., icon grid) |
 | + view modes | Switch between Details / Icons / Tiles / etc. |
-| + navigation | Double-click drills in, back goes up |
+| + navigation | Double-click drills in, structural Up returns to the parent |
 | + integration | NavigationHost coordination with external controls |
 
 Navigator owns the **content projection**. Everything else —
@@ -38,7 +39,9 @@ composed AROUND Navigator by the consumer.
 
 ```
 NavigationHost (SPEC-HAL-228 — framework core)
-    ↕ NavigationIntent / NavigationState
+    ↕ application-owned projection + intent routing
+Application / DataLayer location resolver
+    └── NavigationEntry -> location-scoped NavigatorDataSource
 Navigator (this SPEC — content projection widget)
     ├── policy: NavigatorPolicy (struct — composable)
     ├── data: Rc<RefCell<dyn NavigatorDataSource>>
@@ -46,35 +49,41 @@ Navigator (this SPEC — content projection widget)
     ├── selection: OrderedSelectionState<RowId>
     └── navigation: Option<NavigatorNavigation>
 
-    ↕ NavigationIntent (same bus)
+    ↕ caller-provided intent sinks (same application routing seam)
 Consumer's sidebar / breadcrumbs / search (composed AROUND)
 ```
 
 **Two layers of navigation:**
 
-- **NavigationHost** — screen-level. Push/Pop screens.
+- **NavigationHost** — context-level. Owns committed path/history
+  and resolves context-local navigation intents.
   Framework infrastructure owned by App. Navigator does
   NOT own NavigationHost.
 - **Navigator** — content-level. Browse items, drill into
   containers, switch view modes. A widget that participates
-  on the NavigationHost bus.
+  through caller-provided navigation projection and intent sinks.
 
-Navigator emits `NavigationIntent::NavigateTo(node_id)` when
-the user drills in. NavigationHost resolves it (guard-gated).
-Navigator observes `NavigationState.current` and re-queries
-its DataSource for the new location's items.
+Navigator emits `NavigationIntent::NavigateTo(entry)` when
+the user drills in. The application drains the sink, routes the
+intent to the explicitly bound navigation context, and projects
+the resulting committed location and its DataLayer-resolved
+`NavigatorDataSource` back into Navigator. Navigator replaces its
+active content projection and requests bounded row-order windows
+from that source.
 
 External controls (tree sidebar, breadcrumbs) emit the same
-intents on the same bus. Navigator doesn't know or care who
-initiated the navigation.
+intents through their own caller-bound sinks. The application
+routes all of them through the same bound navigation root and its
+NavigationHost. Navigator doesn't know or care who initiated the
+navigation.
 
 ---
 
 # 3. What Navigator Is NOT
 
-- **Not NavigationHost.** Navigator is a participant on the
-  NavigationHost bus, not the bus itself. Navigator does not
-  own navigation state — NavigationHost does.
+- **Not NavigationHost.** Navigator holds projected location data
+  and emits intents. It never holds, discovers, or calls a
+  NavigationHost. NavigationHost owns navigation state.
 - **Not FlowGrid.** FlowGrid is a CSS flex-wrap layout
   primitive. No virtualization, no identity, no selection.
 - **Not a spreadsheet.** No cell editing. Details mode uses
@@ -83,8 +92,8 @@ initiated the navigation.
   delegate-painted, not widget children.
 - **Not a file manager.** Navigator doesn't know what
   "files" or "folders" are. The consumer's DataSource
-  defines what items exist at a location and which items
-  are navigable containers.
+  defines item data and navigable containers; the application/DataLayer
+  resolves each committed location to the source that owns its row universe.
 - **Not opinionated about visual style.** Navigator does not
   impose card chrome (backgrounds, borders, corner radii).
   Visual item styling is entirely the CardPainter's concern.
@@ -205,7 +214,7 @@ pub struct NavigatorPolicy {
 
     /// Whether hierarchical navigation is enabled.
     /// When true: double-click/Enter on navigable items drills
-    /// in, Escape with empty selection navigates back.
+    /// in, Escape with empty selection navigates up.
     /// When false: double-click/Enter only emits ItemActivated.
     pub navigation_enabled: bool,
 }
@@ -343,36 +352,50 @@ to render.
 # 7. NavigatorDataSource
 
 Extends the FROZEN `DataSource` trait with one concept: an
-item can be a navigable container.
+item can be a navigable container. Location-to-source resolution
+does not add a second row-universe API to this trait.
 
 ```rust
 pub trait NavigatorDataSource: DataSource {
     /// If this item is a navigable container, return its
-    /// NavigationNodeId. Items with children can be drilled
+    /// semantic NavigationEntry. Items with children can be drilled
     /// into via double-click or Enter.
     ///
     /// Default: None (flat collection, no hierarchy).
-    fn navigation_node(&self, row: RowId) -> Option<NavigationNodeId> {
+    fn navigation_entry(&self, row: RowId) -> Option<NavigationEntry> {
         None
     }
-
-    /// Return items at the given navigation location.
-    /// Called when NavigationHost's current node changes.
-    ///
-    /// Default: delegates to row_ids() (flat, ignores location).
-    fn items_at(&self, _location: NavigationNodeId) -> &[RowId] {
-        self.row_ids()
-    }
 }
+
+pub type NavigatorDataSourceHandle = Rc<RefCell<dyn NavigatorDataSource>>;
 ```
 
-**Flat usage:** Don't override either method. Navigator
-behaves as a flat item browser — no hierarchy.
+**Flat usage:** Do not override `navigation_entry`. Navigator
+behaves as a flat item browser over the source supplied at construction.
 
-**Hierarchical usage:** Override both. `navigation_node`
-maps items to locations. `items_at` returns the items
-visible at a location. Navigator calls `items_at(current)`
-when the location changes.
+**Hierarchical usage:** `navigation_entry` maps container items to
+semantic locations. After NavigationHost commits one of those locations,
+the application/DataLayer resolves that `NavigationEntry` to a
+location-scoped `NavigatorDataSourceHandle` and supplies both as one
+`NavigatorLocationProjection`. The source exposes its provider-authoritative
+order through SPEC-HAL-188 `order_revision`, bounded
+`order_window(OrderWindowRequest) -> ValueState<OrderWindow>`, `locate_row`,
+and `extent` operations. A source
+may be dedicated to one location or may represent a provider query whose
+location scope is managed by the DataLayer; Navigator does not decide that
+storage strategy.
+
+Source resolution is total for every committed `NavigationEntry`: it returns a
+handle immediately, while pending, denied, missing, and failed data remain
+ordinary source testimony under SPEC-HAL-188. If an application cannot map an
+entry to any source, that destination is not commit-ready and must be rejected
+by route/guard policy. After a commit, retaining the prior location's source as
+a fallback is forbidden.
+
+All view modes consume the same active source and order revision. Details
+and List use adapters over that source; grid-based modes use the same bounded
+row-window transport directly. No mode may treat the compatibility
+full-RowId snapshot path as canonical or accumulate a complete RowId universe.
 
 `DataSource` is FROZEN. `NavigatorDataSource` is a new trait
 that requires `DataSource`. Existing DataSource impls work
@@ -389,14 +412,124 @@ Optional. Navigator works without it (flat mode).
 Only active when `policy.navigation_enabled == true`.
 
 ```rust
+pub type NavigatorNavigationSink = Rc<RefCell<VecDeque<NavigationIntent>>>;
+
+#[derive(Clone)]
+pub struct NavigatorLocationProjection {
+    /// NavigationHost-committed semantic location.
+    current: NavigationEntry,
+    /// DataLayer-resolved row universe for that location.
+    source: NavigatorDataSourceHandle,
+}
+
+impl NavigatorLocationProjection {
+    pub fn new(current: NavigationEntry, source: NavigatorDataSourceHandle) -> Self {
+        Self { current, source }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NavigatorContentGate {
+    Open,
+    Closed,
+}
+
+/// Stable state shared by every Details, List, and grid adapter.
+struct NavigatorSharedSourceBinding {
+    active_source: NavigatorDataSourceHandle,
+    gate: NavigatorContentGate,
+}
+
+impl NavigatorSharedSourceBinding {
+    fn close(&mut self) {
+        self.gate = NavigatorContentGate::Closed;
+    }
+
+    fn replace_while_closed(&mut self, source: NavigatorDataSourceHandle) {
+        assert_eq!(self.gate, NavigatorContentGate::Closed);
+        self.active_source = source;
+    }
+
+    fn open(&mut self) {
+        self.gate = NavigatorContentGate::Open;
+    }
+
+    fn is_open(&self) -> bool {
+        self.gate == NavigatorContentGate::Open
+    }
+}
+
 pub struct NavigatorNavigation {
-    /// Reference to the shared NavigationHost.
-    pub host: Rc<RefCell<NavigationHost>>,
-    /// Observed location (last-seen NavigationState.current).
-    /// When host.state.current != observed, Navigator re-queries.
-    observed_location: NavigationNodeId,
+    /// Caller-projected committed location and its resolved row universe.
+    projection: NavigatorLocationProjection,
+    /// Caller-provided sink bound outside the widget to one navigation context.
+    intent_sink: NavigatorNavigationSink,
+    /// True until update() has installed this projection in every view mode.
+    /// While true, the shared content gate is closed to painting and input.
+    projection_pending: bool,
+}
+
+impl NavigatorNavigation {
+    pub fn new(
+        projection: NavigatorLocationProjection,
+        intent_sink: NavigatorNavigationSink,
+    ) -> Self {
+        Self {
+            projection,
+            intent_sink,
+            projection_pending: true,
+        }
+    }
+}
+
+pub fn navigator_navigation_sink() -> NavigatorNavigationSink {
+    Rc::new(RefCell::new(VecDeque::new()))
+}
+
+impl Navigator {
+    pub fn set_navigation_projection(&mut self, projection: NavigatorLocationProjection) {
+        if let Some(navigation) = self.navigation.as_ref() {
+            let changed = navigation.projection.current != projection.current
+                || !Rc::ptr_eq(&navigation.projection.source, &projection.source);
+            if changed {
+                self.shared_source.borrow_mut().close();
+                let navigation = self.navigation.as_mut().unwrap();
+                navigation.projection = projection;
+                navigation.projection_pending = true;
+            }
+        }
+    }
+
+    pub fn replace_navigation_binding(&mut self, mut binding: NavigatorNavigation) {
+        if let Some(old) = self.navigation.as_ref() {
+            old.intent_sink.borrow_mut().clear();
+        }
+        self.shared_source.borrow_mut().close();
+        binding.projection_pending = true;
+        self.navigation = Some(binding);
+    }
+
+    pub fn clear_navigation_binding(&mut self) {
+        if let Some(old) = self.navigation.take() {
+            old.intent_sink.borrow_mut().clear();
+        }
+        self.shared_source.borrow_mut().open();
+    }
 }
 ```
+
+`Navigator` owns exactly one `Rc<RefCell<NavigatorSharedSourceBinding>>`; every
+Details, List, and grid adapter holds that same handle. Construction installs the
+flat source with an open gate. No adapter may retain a source handle outside this
+binding or read rows while the gate is closed. `with_navigation(binding)`
+delegates to `replace_navigation_binding(binding)` before the Navigator is
+exposed, so initial pending state cannot exist with an open shared gate.
+
+Navigator receives only the committed semantic location, its DataLayer-resolved source, and an intent sink. The caller invokes `set_navigation_projection` only after the bound NavigationHost commits a different location or the DataLayer resolves a different source. Provider invalidation handles order changes within an unchanged projection. `set_navigation_projection` updates content within the existing context binding; it is not a context rebind. A context change must use `replace_navigation_binding`, which atomically replaces the projected location, source, and sink and forces hydration even when the new location and source identities equal the old values. `NavigatorNavigation::new` also starts pending, so initial installation cannot be skipped. Closing `shared_source.gate` occurs before the pending projection is stored and before the setter or binding replacement returns: every view mode stops painting prior-source rows and rejects row-targeted pointer, keyboard, selection, activation, and navigation-intent production until `update()` installs the new projection. `clear_navigation_binding` takes and discards the pending projection plus every undrained intent, then opens the gate on the last source that completed installation. If clear occurs while a new projection is pending, that never-installed source is discarded and the previously active source intentionally resumes as flat content; no adapter can observe the pending handle.
+
+Navigation commit delivery and `set_navigation_projection`/`replace_navigation_binding` execute in the same serialized UI mutation transaction. The application must resolve the total location-to-source projection and close Navigator's content gate before event routing, layout, paint, or another frame can observe the committed host location. A caller that cannot provide that immediate handle must reject the candidate through route/guard policy before commit; it must not commit first and defer quarantine to a later task.
+
+Each sink is dedicated to one Navigator binding instance and must not be shared with another control, binding, or context. Replacement/clear discards every undrained old intent so no stale command can reach the prior context. The sink binding identifies the target context outside the widget; Navigator holds no host, root registry, or location resolver reference.
 
 ### 8.2 Internal Navigation (double-click / Enter)
 
@@ -404,42 +537,60 @@ When the user double-clicks or presses Enter on a navigable
 item (and `policy.navigation_enabled == true`):
 
 ```rust
-if let Some(node_id) = data.navigation_node(row_id) {
-    host.borrow_mut().apply(NavigationIntent::NavigateTo(node_id));
-    // NavigationHost updates state
-    // Navigator observes change in update(), re-queries items_at()
+if let Some(entry) = data.navigation_entry(row_id) {
+    nav.intent_sink
+        .borrow_mut()
+        .push_back(NavigationIntent::NavigateTo(entry));
 }
 ```
 
 ### 8.3 External Navigation
 
-An external control (tree sidebar, breadcrumb) calls
-`host.borrow_mut().apply(NavigationIntent::NavigateTo(...))`.
-Navigator sees the state change in `update()` and re-queries.
-No coupling between Navigator and the external control.
+An external control emits `NavigationIntent::NavigateTo(...)`
+through its own caller-provided sink. The application drains the
+sink. A standalone single-root consumer may deliver the intent to
+its explicitly bound host/orchestrator directly. A multiroot consumer
+submits the bound interaction-domain/root identity plus intent through
+SPEC-HAL-237 routing validation, after which NavigationRootRegistry
+dispatches only the resulting explicit root target. After the owning
+NavigationHost commits, the caller updates Navigator's projected
+location/source pair and Navigator replaces its content projection. There
+is no coupling between Navigator and the external control.
 
-### 8.4 Back Navigation
+### 8.4 Structural Up Navigation
 
 Escape (when nothing is selected and navigation enabled)
-or a Back button emits `NavigationIntent::NavigateBack`.
-NavigationHost pops the path. Navigator re-queries.
+emits `NavigationIntent::NavigateUp`. NavigationHost resolves
+the structural parent as a new committed state. This is distinct
+from `HistoryBack`; Navigator does not reinterpret Up as history
+traversal. After the host commits, the caller resolves and supplies the new
+location/source projection.
 
-### 8.5 Location Change Detection
+### 8.5 Pending Projection Application
 
-In `update()`:
+During `update()`, Navigator consumes a pending projection exactly once and
+performs one atomic content-projection replacement:
 
-```rust
-if let Some(ref mut nav) = self.navigation {
-    let host = nav.host.borrow();
-    if host.current() != nav.observed_location {
-        nav.observed_location = host.current();
-        // Re-query data source for new location
-        let source = self.source.borrow();
-        let items = source.items_at(nav.observed_location);
-        self.state.borrow_mut().row_ids = items.to_vec();
-    }
-}
-```
+1. verify that `shared_source.gate` is closed and invalidate every prior-source realized row,
+2. call `replace_while_closed(projected_source)` so the shared binding names the projected `NavigatorDataSourceHandle` as the sole active source for every view mode while access remains closed,
+3. discard all bounded order-window and revision caches from the previous source,
+4. rebind the shared source indirection observed by the Details, List, and grid adapters so they all observe the new source and its current `order_revision`, without mutating widget-tree structure,
+5. clear selected RowIds, focus, persistent/range anchors, range-session state, and transactional working/committed selection while preserving configured selection policy,
+6. clear hover, press/double-click, drag, reveal, and other item-local transient state, then reset scroll to the start,
+7. request only the bounded SPEC-HAL-188 order windows needed by the active viewport and set `projection_pending = false`,
+8. call `shared_source.open()` only after steps 1–7 complete; pending, denied, error, or missing window testimony renders the new projection's normal non-row state, and the prior source is no longer reachable through the shared binding.
+
+No row window from the prior source or revision may survive the replacement.
+The semantic `NavigationEntry` is retained as projection testimony; it is never
+passed into a second `items_at`-style enumeration path. A failed or pending
+provider window leaves the new projection authoritative and renders the normal
+pending/empty state; Navigator must not fall back to the prior location's rows.
+
+### 8.6 Runtime Migration Note (0.160.0-beta)
+
+The live `NavigatorNavigation` still stores `Rc<RefCell<NavigationHost>>`, and Navigator reads and invokes that host directly. Live navigation locations are `NavigationNodeId`, and the runtime `NavigatorEvent::Navigated` is emitted only after direct host application. Live construction also snapshots the complete `source.row_ids()`, and layout/invalidation replace Navigator's complete `Vec<RowId>` from that compatibility path. The runtime therefore cannot represent a location-scoped, remote, unknown, streaming, or million-row provider through bounded order windows. An observed-location comparison initialized to the current value would also skip initial hydration; target construction and whole-binding replacement must explicitly set `projection_pending = true`.
+
+That implementation does not satisfy INV-310-7/8/14/15 or FORBID-310-4/5/7. Phase 11 must migrate locations end-to-end to semantic `NavigationEntry`, replace the retained host reference with caller-projected location/source data plus a caller-provided intent sink, remove `Navigated` as a second command/result seam, replace full RowId materialization with the SPEC-HAL-188 revisioned bounded-window path in every mode, and provide whole-binding replace/clear operations that discard stale undrained intents. Standalone single-root consumers retain SPEC-HAL-247's direct bound-host/orchestrator path; multiroot consumers route drained intents through the SPEC-HAL-237/247 domain/root seam before host execution.
 
 ---
 
@@ -503,8 +654,9 @@ Selection behavior is governed by `NavigatorPolicy`:
 
 Selection is shared across view modes via the same
 `OrderedSelectionState<RowId>`. Switching modes preserves
-selection. Location change (navigating to a different
-container) clears selection.
+selection. Applying a location/source projection clears selected and
+committed RowIds, focus, anchors, and any range/transaction session before
+the new source becomes interactive.
 
 For mode switching with an external widget (e.g., consumer
 has a separate ListView showing the same data), selection
@@ -522,12 +674,28 @@ can be shared via `Rc<RefCell<OrderedSelectionState>>`.
 | ↓ | Move cursor down (same column, next row) |
 | h/j/k/l | Vim: left/down/up/right (clamp, no wrap) |
 | Home | First item |
-| End | Last item |
+| End | Last item only when `Extent::Exact(n)` proves a non-empty finite end; otherwise unavailable |
 | PageUp/Down | Scroll by viewport height |
 | Enter | Activate item per policy. If navigable + navigation enabled → drill in |
 | Space | Toggle selection on cursor item |
-| Ctrl+A | Select all (Multi mode only) |
-| Escape | Clear selection. If navigation enabled and selection already clear → navigate back |
+| Ctrl+A | Select all when Multi mode has an explicit finite enumerable selection oracle; unavailable for windowed, unknown, or streaming sources without one |
+| Escape | Clear selection. If navigation enabled and selection already clear → navigate up |
+
+Home requests ordinal zero in the current `OrderRevision`; it moves only after
+that bounded order window is `Ready`. End is available only for
+`Extent::Exact(n)` with `n > 0`, in which case it requests the window containing
+ordinal `n - 1`. End is unavailable for `LowerBound`, `UpperBound`, `Bounded`,
+`Unknown`, and `Streaming` extents because none proves a last row. An exact
+empty extent has no movement target.
+
+Arrow, Vim, PageUp/PageDown, Home, End, auto-reveal, and range-extension
+operations may request `locate_row` and bounded order windows. If any required
+result is `Pending`, `Denied`, `Error`, `Missing`, stale, or otherwise not
+`Ready` for the current revision, the intent is not accepted: focus, selection,
+anchors, scroll target, and all corresponding versions remain unchanged. The
+intent may be retried after provider invalidation. PageDown may discover later
+windows for unknown or streaming extents, but it must not synthesize a final
+ordinal or retain a partial movement while discovery is pending.
 
 Cursor movement auto-reveals with breathing room
 (`reveal_margin = gap_y`).
@@ -549,13 +717,12 @@ pub enum NavigatorEvent {
     ItemActivated(RowId),
     /// Selection set changed.
     SelectionChanged,
-    /// User drilled into a navigable item (Enter or double-click).
-    /// Only emitted when policy.navigation_enabled == true.
-    Navigated(NavigationNodeId),
     /// View mode changed.
     ViewModeChanged(NavigatorViewMode),
 }
 ```
+
+Events are observations only; `NavigatorNavigationSink` is the sole navigation-command output. For one navigation-enabled Enter or double-click activation, Navigator emits exactly one `NavigationIntent` into the sink. It may also emit the ordinary `ItemActivated` or `ItemDoubleClicked` observation, but consumers must not translate that observation into a second navigation command.
 
 ---
 
@@ -563,6 +730,7 @@ pub enum NavigatorEvent {
 
 ```
 Navigator (container — owns config, policy, navigation, mode)
+  ├─ shared source binding + revision-scoped bounded-window adapters
   └─ ScrollArea (vertical only)
        └─ NavigatorBody (grid-based modes)
        └─ List (List mode — basic virtualizing list)
@@ -572,6 +740,12 @@ Navigator (container — owns config, policy, navigation, mode)
 Same Container + ScrollArea + Body pattern as OrderBook and
 the current implementation. `Rc<RefCell<NavigatorState>>`
 shared between container and body.
+
+The shared source binding and its content gate are stable widget state. Applying a navigation
+projection closes the gate, swaps the handle behind that binding while closed, invalidates adapter caches, and reopens only after atomic installation;
+it does not replace widget-tree structure. Details, List, and NavigatorBody
+therefore cannot retain different location sources. View-mode changes remain
+the only reason this SPEC rebuilds the body subtree.
 
 NavigatorBody handles grid-based modes directly (SmallIcon,
 Icon, LargeIcon, ExtraLargeIcon, Tile, Content). For Details
@@ -587,8 +761,9 @@ List mode, Navigator swaps for a List child. The ScrollArea
 Drag-to-reorder is architecturally designed but deferred from
 initial implementation. DataSource owns item order. Reorder
 requires a round-trip: Navigator emits reorder intent →
-consumer mutates DataSource → DataSource emits invalidation
-→ Navigator re-queries. The interaction model and event
+consumer requests a DataLayer mutation → the provider publishes a new order
+revision → Navigator invalidates old windows and requests bounded windows
+for that revision. The interaction model and event
 definitions will be specified when this feature is
 implemented.
 
@@ -629,12 +804,19 @@ during paint. No mutation. Constitution §4.7.
 Details mode delegates to ListView which uses it.
 
 **INV-310-7:** Navigator does NOT own NavigationHost.
-Navigator participates on the bus. NavigationHost is owned
-by the consumer (Screen, App, or shared context).
+Navigator receives projected location data and emits navigation
+intents through a caller-provided sink. The consumer (Screen, App,
+or shared context) owns context binding, interaction-domain routing,
+and committed-state projection.
 
-**INV-310-8:** Location changes are detected in `update()`.
-Navigator re-queries DataSource for the new location.
-No data mutation during paint or layout.
+**INV-310-8:** Initial, changed-location, changed-source, and whole-context
+projections are applied in `update()` through an explicit pending flag.
+Projection installation clears all location-local selection, focus, anchor,
+range, transaction, hover, drag, reveal, and scroll state before new rows are
+made interactive. The setter closes the one gate stored in `NavigatorSharedSourceBinding` synchronously before recording the pending projection,
+so rows from the prior committed location can neither paint nor receive input
+between host commit and projection installation. No data mutation occurs during
+paint or layout.
 
 **INV-310-9:** View mode changes rebuild the body subtree
 during rebuild phase (Phase 3). Selection persists.
@@ -668,6 +850,24 @@ remains to align). When content width is narrower than two
 minimum-width items, one item fills the row. Item height is
 unaffected.
 
+**INV-310-14:** Every view mode consumes the same location-scoped
+`NavigatorDataSource` and provider-confirmed `OrderRevision`. Row enumeration
+uses `ValueState<OrderWindow>` from bounded SPEC-HAL-188 `order_window`
+requests, and identity-to-position recovery uses `locate_row`; total
+presentation memory must not scale with total provider extent. A movement or
+range intent whose required locate/window testimony is not ready accepts no
+partial state change.
+
+**INV-310-15:** `NavigatorNavigation::new` and
+`replace_navigation_binding` always force one pending projection application.
+An equal semantic location must not suppress initial hydration or context
+rebinding.
+
+**INV-310-16:** `clear_navigation_binding` discards the pending projection and
+its sink before reopening the shared gate on the last completely installed
+source. It never installs the pending handle, leaves the gate closed, or permits
+different adapters to retain different sources.
+
 ---
 
 # 16. Forbidden Behaviors
@@ -685,15 +885,21 @@ Column count adapts to width.
 Consumer controls row order via DataSource.
 
 **FORBID-310-4:** Navigator must NOT own or create a
-NavigationHost. It receives an optional reference.
+NavigationHost. It must not receive or retain a host reference.
 
-**FORBID-310-5:** Navigator must NOT directly mutate
-NavigationHost state outside of `apply()`. All navigation
-goes through the intent mechanism.
+**FORBID-310-5:** Navigator must NOT call NavigationHost.
+All navigation leaves the widget through `NavigatorNavigationSink`;
+the consumer owns context binding, routing submission, and projection.
 
 **FORBID-310-6:** Navigator must NOT paint item chrome
 (backgrounds, borders, corner radii). This is the
 CardPainter's responsibility.
+
+**FORBID-310-7:** Navigator must NOT add a location-specific full-row
+enumeration API such as `items_at`, call the compatibility no-window
+`row_ids()` path as canonical behavior, or accumulate a complete RowId
+universe. Navigation location resolution must not bypass the provider's
+revisioned bounded order contract.
 
 ---
 
@@ -720,11 +926,19 @@ nav.set_view_mode(NavigatorViewMode::Icon);
 ### 17.3 Asset picker with transactional selection
 
 ```rust
+let navigation_sink = navigator_navigation_sink();
+let current = host.borrow().control_projection().current.clone();
+let projection = NavigatorLocationProjection::new(current, source.clone());
 let nav = Navigator::new(source, painter)
     .with_policy(NavigatorPolicy::asset_picker())
-    .with_navigation(host.clone());
+    .with_navigation(NavigatorNavigation::new(
+        projection,
+        navigation_sink.clone(),
+    ));
 
 // User browses and selects items.
+// Consumer routes navigation_sink through the bound domain/root,
+// resolves the committed location to a source, then projects both.
 // Consumer commits selection via OK button:
 // let selected = nav.committed_selection();
 ```
@@ -734,13 +948,19 @@ let nav = Navigator::new(source, painter)
 ```rust
 // Consumer's Screen::build():
 let split = SplitPane::horizontal();
-    // Left: TreeView wired to same NavigationHost
+    // Left: TreeView projection/sink bound to the same navigation context
     // Right: Navigator
 let breadcrumbs = Breadcrumbs::from_nav_path(host.borrow().path());
 let mode_switcher = SegmentedControl::new(["Details", "Icons", "Tiles"]);
+let navigation_sink = navigator_navigation_sink();
+let current = host.borrow().control_projection().current.clone();
+let projection = NavigatorLocationProjection::new(current, source.clone());
 let navigator = Navigator::new(source, painter)
     .with_policy(NavigatorPolicy::file_browser())
-    .with_navigation(host.clone());
+    .with_navigation(NavigatorNavigation::new(
+        projection,
+        navigation_sink.clone(),
+    ));
 ```
 
 Navigator owns the content projection. Everything around
@@ -782,14 +1002,18 @@ internally. List mode creates List internally. Grid-based
 modes use NavigatorBody with different dimensions. Remove
 card chrome from NavigatorConfig.
 
-**Phase 10:** `NavigatorDataSource` trait. Default impls
-return flat behavior. Add `NavigatorNavigation` struct.
-Wire location change detection in `update()`.
+**Phase 10:** `NavigatorDataSource` trait. Its default
+`navigation_entry` returns flat behavior. Add `NavigatorNavigation`,
+`NavigatorLocationProjection`, and the location-scoped source binding.
+Wire forced pending projection installation in `update()`.
 
-**Phase 11:** NavigationHost integration. Double-click on
-navigable item emits `NavigateTo` (when navigation_enabled).
-Escape with empty selection emits `NavigateBack`. Location
-change re-queries data.
+**Phase 11:** NavigationHost integration through caller-owned
+projection and intent sinks. Double-click on a navigable item
+emits `NavigateTo` (when navigation_enabled). Escape with empty
+selection emits `NavigateUp`. Caller-projected location changes
+replace the active DataLayer-resolved source, reset location-local state,
+and consume only revisioned bounded order windows in every view mode.
+Navigator retains no NavigationHost or resolver reference.
 
 ---
 
@@ -804,10 +1028,10 @@ remain valid, plus:
 17. SelectionInteractionModel::Transactional requires explicit commit
 18. View mode switching preserves selection
 19. NavigatorDataSource with flat defaults = flat browser
-20. Double-click on navigable item drills in via NavigationHost
-21. External navigation (tree sidebar) updates Navigator content
-22. Escape with no selection navigates back (if navigation enabled)
-23. Location change clears selection
+20. Double-click on navigable item emits NavigateTo; caller routes it through the explicit navigation-context binding
+21. External navigation (tree sidebar) updates Navigator content through a caller-resolved location/source projection
+22. Escape with no selection navigates up to the structural parent (if navigation enabled)
+23. Location/source projection replacement clears selection, focus, all anchors/range and transactional selection state, item-local transient state, and scroll
 24. Config presets produce correct item sizes
 25. Navigator paints NO item chrome — painter owns visuals
 26. Details mode uses ListView with column headers
@@ -815,6 +1039,12 @@ remain valid, plus:
 28. Fluid fill is opt-in (`fill_width`), disabled by default;
     when enabled, item width fills the row with no residual
     gutter and never renders below `item_width`
+29. Navigation locations use semantic `NavigationEntry` values end-to-end
+30. Context rebinding atomically replaces projected location and its dedicated sink, discarding undrained old intents
+31. One navigation-enabled activation emits exactly one navigation intent; observational events are not a second command seam
+32. Initial binding and whole-context rebinding hydrate exactly once even when location/source identity compares equal
+33. Details, List, and grid modes consume one provider order revision through bounded row windows; a million-row source requires no million-RowId widget snapshot
+34. The one shared content gate closes synchronously for every pending projection; clearing a pending binding discards it and reopens only the last completely installed flat source
 
 ---
 
@@ -824,7 +1054,7 @@ remain valid, plus:
 |--------|--------|
 | A — Retained-Mode Ownership | Preserved. Navigator in tree. Items delegate-painted. |
 | B — Phase Separation | Preserved. Navigation in update(). Mode change in rebuild. Paint pure. |
-| C — ID-based Identity | Preserved. Items by RowId. Locations by NavigationNodeId. |
+| C — ID-based Identity | Preserved. Items by RowId. Locations by semantic NavigationEntry identity. |
 | D — Pure Data | Preserved. DataSource is pure. CardPainter is pure rendering. |
 | E — GPU-First | Preserved. Standard scene graph primitives. SDF borders (SPEC-R-022). |
 | F — Sovereignty | Preserved. NavigationHost is Halcyon-owned, not OS. |
@@ -835,9 +1065,10 @@ remain valid, plus:
 
 | Component | Relationship |
 |-----------|-------------|
-| `DataSource` (SPEC-188) | **Extended.** `NavigatorDataSource` adds hierarchy. FROZEN contract unchanged. |
-| `NavigationHost` (SPEC-228) | **Integrated.** Navigator participates on the bus. Does not own it. |
-| `NavigationGuard` (SPEC-231) | **Respected.** All navigation goes through guard-gated `apply()`. |
+| `DataSource` (SPEC-188) | **Extended.** `NavigatorDataSource` adds only row-to-navigation-entry mapping. The application/DataLayer resolves locations to sources; the FROZEN revisioned bounded-order contract remains canonical. |
+| `NavigationHost` (SPEC-228) | **Integrated through caller-owned projection and intent routing.** Navigator neither owns nor references it. |
+| `NavigationGuard` (SPEC-231) | **Respected.** Explicit single-root binding or validated multiroot dispatch reaches guard-gated NavigationHost execution. |
+| `Multiroot routing` (SPEC-237/247) | **Respected when present.** The consumer supplies the domain/root binding; Navigator never selects or dispatches a root. |
 | `OrderedSelectionState` (SPEC-135) | **Reused.** Governed by policy. Shared across view modes. |
 | `SelectionInteractionModel` (SPEC-136) | **Reused.** Policy selects Immediate vs Transactional. |
 | `TabularIntentPolicy` (SPEC-200) | **Pattern reference.** Navigator policy follows same composable struct pattern. |
@@ -848,5 +1079,5 @@ remain valid, plus:
 | `FlowGrid` | **NOT related.** Layout primitive, not a data browser. |
 | `RoundedRect rendering` (SPEC-R-022) | **Used.** SDF pipeline for selection/focus borders. |
 | `Breadcrumbs` (SPEC-220) | **Consumer composes.** Projects NavigationHost path. |
-| `TreeView` (SPEC-262) | **Consumer composes.** Sidebar that shares NavigationHost. |
+| `TreeView` (SPEC-262) | **Consumer composes.** Sidebar projection/sink bound to the same navigation context. |
 | `SegmentedControl` (SPEC-274) | **Consumer composes.** View mode switcher. |
