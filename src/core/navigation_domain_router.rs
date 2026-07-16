@@ -1346,6 +1346,39 @@ impl NavigationDomainRouter {
         })
     }
 
+    pub fn validate_projection_root_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        root_id: NavigationRootId,
+    ) -> Result<(), NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let domains = self.inner.domains.borrow();
+        let state = domains.get(&guard.interaction_domain_id()).ok_or(
+            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
+        )?;
+        if state.snapshot_phase != NavigationRoutingSnapshotPhase::Stable
+            || state.pending_preparation.is_some()
+            || state
+                .eligibility_lease
+                .as_ref()
+                .is_some_and(|lease| lease.get())
+        {
+            return Err(NavigationDomainRouterError::Busy);
+        }
+        let binding = state
+            .roots
+            .get(&root_id)
+            .ok_or(NavigationDomainRouterError::UnknownRoot(root_id))?;
+        if !binding.routable {
+            return Err(NavigationDomainRouterError::RoutingUnavailable);
+        }
+        let port_state = binding.focus_binding_port.inner.state.borrow();
+        if port_state.retired || port_state.owned_focus_domains.is_empty() {
+            return Err(NavigationDomainRouterError::RoutingUnavailable);
+        }
+        Ok(())
+    }
+
     pub(crate) fn focus_binding_port_for_routed_snapshot_guarded(
         &self,
         guard: &DomainTransitionGuardToken,

@@ -7,7 +7,7 @@
 // where AppRoot rebuilds the active view subtree each frame.
 //
 // SPEC-HAL-248: ScreenHost also holds the current ProjectedSurfaceView, which is
-// the sole render-visible output of the navigation projection pipeline.
+// the sole terminal output of the navigation projection pipeline.
 // The runtime glue pulls NavigationProjection, applies it via Compositor, and
 // stores the result here. ScreenHost does not import or depend on any navigation
 // types — only compositor-native ProjectedSurfaceView.
@@ -26,7 +26,8 @@ use crate::utils::id::WidgetInternalId;
 /// - Occupies the app's root area (fills available space)
 /// - Hosts one "content subtree" created from the active base screen + modals
 /// - Does NOT know about AppRoot, ScreenStack, or ModalStack
-/// - Holds the current `ProjectedSurfaceView` for render consumption (SPEC-HAL-248)
+/// - Holds the current `ProjectedSurfaceView` for root-host coordination and
+///   runtime verification (SPEC-HAL-248)
 ///
 /// Model A1 rule: Screens own their widgets and state.
 /// ScreenHost is just a mount point where AppRoot rebuilds subtrees each frame.
@@ -36,7 +37,7 @@ use crate::utils::id::WidgetInternalId;
 /// - ScreenHost does NOT cache projection across frames (each pull replaces the previous)
 /// - ScreenHost does NOT infer navigation, focus, or overlays
 /// - ScreenHost does NOT store surface identity as retained state
-/// - Rendering code reads `projected_view()` for navigation_surfaces + focused_surface
+/// - Renderer code never reads `projected_view()`; rendering uses SurfaceStackSnapshot
 ///
 /// Layout: Fills available space. If a menu-bar child is registered
 /// (SPEC-HAL-333 INV-G2), it claims the top strip — full width, its own
@@ -74,7 +75,12 @@ impl ScreenHost {
         self.projected_view = Some(view);
     }
 
-    /// SPEC-HAL-248: Read the projected surface view for rendering.
+    /// SPEC-HAL-248: Remove all resolved projection testimony synchronously.
+    pub fn clear_projected_view(&mut self) {
+        self.projected_view = None;
+    }
+
+    /// SPEC-HAL-248: Read the projected surface view for coordination or verification.
     /// Returns None before the first projection pull.
     pub fn projected_view(&self) -> Option<&ProjectedSurfaceView> {
         self.projected_view.as_ref()

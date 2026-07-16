@@ -550,9 +550,26 @@ The projection and rendering flows remain separate. No feedback loop or inferred
 
 ---
 
-## 12. Runtime Migration Note (0.160.0-beta)
+## 12. Runtime Migration Note (0.170.0-beta)
 
-The live runtime still pulls exactly one `NavigationSurfaceOrchestrator::project()` containing navigation, overlay, and focus fields; `Compositor::apply_projection()` and `ProjectedSurfaceView` also retain the single-context shape. It therefore cannot satisfy centralized focus/overlay sourcing or simultaneously project multiple navigation roots through one ScreenHost. Migration must introduce `FrameProjectionBindingRegistry` with epoch and reverse-reference handling, make the per-context projection navigation-only, add coordinator/focus read projections, resolve one atomic `NavigationFrameProjection`, clear stale ScreenHost views on replacement/failure, and preserve the existing separate renderer path. Existing single-orchestrator tests prove compatibility behavior only; they are not multiroot or cross-authority proof.
+The application-owned `FrameProjectionBindingRegistry` is now live with checked
+epochs, exact root/domain reverse indexes, coordinator-bound guarded access,
+registered-root and standalone source validation, synchronous ScreenHost clearing,
+orphan invalidation, and per-consumer prepared removal/replacement. Multiple root
+consumers can be prepared together without changing any binding, index, or stored
+view, providing the projection-lifecycle seam required by root retirement.
+
+The remaining runtime migration is the frame pull itself: the live compatibility
+path still pulls one `NavigationSurfaceOrchestrator::project()` whose projection,
+`Compositor::apply_projection()`, and `ProjectedSurfaceView` retain the old
+single-context shape. It cannot yet satisfy centralized focus/overlay sourcing or
+simultaneously resolve multiple navigation contexts through one ScreenHost. The
+next implementation must make the per-context projection navigation-only, add the
+coordinator/focus guarded read projections, resolve one atomic
+`NavigationFrameProjection`, publish or clear it through the live binding epoch,
+and preserve the existing separate renderer path. Existing single-orchestrator
+tests remain compatibility proof only; they are not full frame-pull or
+cross-authority proof.
 
 ---
 

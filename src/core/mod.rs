@@ -12,6 +12,7 @@ pub mod editing;
 pub mod editing_history;
 pub mod event;
 pub mod event_router;
+pub mod frame_projection_binding_registry;
 pub mod focus_authority;
 pub mod glyph_quad;
 pub mod hit_test;

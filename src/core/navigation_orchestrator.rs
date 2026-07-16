@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::compositor::{
@@ -268,10 +268,51 @@ pub(crate) struct CommittedNavigationSurfaceTransition {
 pub struct NavigationSurfaceOrchestrator {
     nav_host: NavigationHost,
     mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    liveness: Rc<()>,
     compositor_identity: u64,
     z_base: i32,
     scene_key_allocator: Box<dyn SceneKeyAllocator>,
     viewport: RectF,
+}
+
+#[derive(Clone)]
+pub struct NavigationSurfaceOrchestratorHandle {
+    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    liveness: Weak<()>,
+    compositor_identity: u64,
+}
+
+impl std::fmt::Debug for NavigationSurfaceOrchestratorHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NavigationSurfaceOrchestratorHandle")
+            .field("identity", &(Rc::as_ptr(&self.mechanics) as usize))
+            .field("compositor_identity", &self.compositor_identity)
+            .finish()
+    }
+}
+
+impl PartialEq for NavigationSurfaceOrchestratorHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.compositor_identity == other.compositor_identity
+            && Rc::ptr_eq(&self.mechanics, &other.mechanics)
+    }
+}
+
+impl Eq for NavigationSurfaceOrchestratorHandle {}
+
+impl NavigationSurfaceOrchestratorHandle {
+    pub const fn compositor_identity(&self) -> u64 {
+        self.compositor_identity
+    }
+
+    pub(crate) fn is_live(&self) -> bool {
+        if self.liveness.upgrade().is_none() {
+            return false;
+        }
+        let mechanics = self.mechanics.borrow();
+        !mechanics.entry_surface_map.is_empty() && mechanics.active_surface.is_some()
+    }
 }
 
 static NEXT_SURFACE_TRANSITION_IDENTITY: AtomicU64 = AtomicU64::new(1);
@@ -285,6 +326,18 @@ fn allocate_surface_transition_identity() -> Option<u64> {
 }
 
 impl NavigationSurfaceOrchestrator {
+    pub fn projection_handle(&self) -> NavigationSurfaceOrchestratorHandle {
+        NavigationSurfaceOrchestratorHandle {
+            mechanics: Rc::clone(&self.mechanics),
+            liveness: Rc::downgrade(&self.liveness),
+            compositor_identity: self.compositor_identity,
+        }
+    }
+
+    pub const fn compositor_identity(&self) -> u64 {
+        self.compositor_identity
+    }
+
     /// Create an orchestrator and its initially active root surface.
     pub fn new(
         nav_host: NavigationHost,
@@ -349,6 +402,7 @@ impl NavigationSurfaceOrchestrator {
                 generation: NavigationOrchestrationGeneration(1),
                 live_preparation: None,
             })),
+            liveness: Rc::new(()),
             compositor_identity: compositor.identity(),
             z_base: 0,
             scene_key_allocator,
@@ -399,6 +453,7 @@ impl NavigationSurfaceOrchestrator {
                 generation: NavigationOrchestrationGeneration(1),
                 live_preparation: None,
             })),
+            liveness: Rc::new(()),
             compositor_identity: compositor.identity(),
             z_base,
             scene_key_allocator,
@@ -442,6 +497,7 @@ impl NavigationSurfaceOrchestrator {
                     generation: NavigationOrchestrationGeneration(1),
                     live_preparation: None,
                 })),
+                liveness: Rc::new(()),
                 compositor_identity: compositor.identity(),
                 z_base,
                 scene_key_allocator,
@@ -1561,6 +1617,10 @@ impl NavigationRootRegistry {
             next_band_index: 0,
             free_band_indices: Vec::new(),
         }
+    }
+
+    pub const fn compositor_identity(&self) -> Option<u64> {
+        self.compositor_identity
     }
 
     fn allocate_band(&mut self) -> Result<i32, NavigationRootPreparationError> {

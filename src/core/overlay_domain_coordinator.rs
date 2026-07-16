@@ -913,6 +913,10 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    pub(crate) fn identity(&self) -> u64 {
+        self.inner.borrow().identity
+    }
+
     pub fn prepare_domain_registration(
         &self,
         interaction_domains: &InteractionDomains,

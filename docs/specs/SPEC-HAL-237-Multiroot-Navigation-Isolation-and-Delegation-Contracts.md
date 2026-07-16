@@ -848,7 +848,7 @@ current surface association is guarded testimony from the registered
 
 ---
 
-## 14. Runtime Migration Note (0.169.0-beta)
+## 14. Runtime Migration Note (0.170.0-beta)
 
 The live `InteractionDomainId` and `InteractionDomains` authority provides
 per-window/domain identity and lifecycle without adding navigation members to the
@@ -875,13 +875,16 @@ surface exit testimony. Routed `Suspend` and `Dismiss` operations now commit the
 owner/focus/binding result before the same SPEC-HAL-234 compositor batch hides or
 destroys those overlay surfaces.
 
-The remaining migration surface is application-level delegation/return,
-SPEC-HAL-248 frame-projection mutation inside those transactions, and full
-root/domain retirement. `NavigationRootRegistry` already has explicit prepared
-whole-root surface teardown mechanics, but the compatibility standalone
-orchestrator and teardown entry points still self-issue crate-sealed publication
-proof. Applications must not claim complete multiroot delegation or externally
-detached root/domain teardown until those remaining compound paths are
+The live `FrameProjectionBindingRegistry` now supplies versioned ScreenHost
+bindings, exact root/domain consumer enumeration, and guarded per-consumer
+prepared removal/replacement with synchronous stale-view clearing. The remaining
+migration surface is application-level delegation/return, composition of those
+prepared projection mutations into routed transactions, the SPEC-HAL-248 frame
+pull, and full root/domain retirement. `NavigationRootRegistry` already has
+explicit prepared whole-root surface teardown mechanics, but the compatibility
+standalone orchestrator and teardown entry points still self-issue crate-sealed
+publication proof. Applications must not claim complete multiroot delegation or
+externally detached root/domain teardown until those remaining compound paths are
 implemented and proven.
 
 Migration proof must exercise delegation and return as one-token compound

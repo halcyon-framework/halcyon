@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.170.0-beta] — 2026-07-16
+
+### Added
+- **Guarded frame-projection binding authority** (`SPEC-HAL-237`, `SPEC-HAL-248`, `src/core/frame_projection_binding_registry.rs`) — added the application-owned, coordinator-bound registry for versioned per-ScreenHost projection-source bindings, exact root/domain reverse indexes, registered-root and standalone-orchestrator source validation, synchronous stale-view clearing, guarded orphan invalidation, and per-consumer prepared remove/replace operations that allow a root retirement to prepare every affected binding before any commit. ScreenHost projection testimony is explicitly coordination/verification data and remains separate from renderer input. Gates: `frame_projection_binding_registry` 3/3 including simultaneous preparation of two root consumers; `navigation_domain_router`; `navigation_root_admission`; `navigation_projection_boundary_guard`; `screen_host_projection`; `navigation_surface_lifecycle`; `grip:verify package halcyon refresh check`.
+
 ## [0.169.0-beta] — 2026-07-16
 
 ### Added
