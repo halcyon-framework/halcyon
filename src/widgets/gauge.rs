@@ -7,6 +7,8 @@ use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, Wi
 use crate::utils::id::WidgetInternalId;
 use std::sync::Arc;
 
+const DEFAULT_GAUGE_SIZE: f32 = 160.0;
+
 /// SPEC-HAL-307: Gauge configuration.
 pub struct GaugeConfig {
     /// Minimum value. Default: 0.0.
@@ -202,7 +204,17 @@ impl Widget for Gauge {
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
         // INV-307-4: Square layout. Use min dimension.
-        let size = constraints.max_width.min(constraints.max_height);
+        let max_size = match (
+            constraints.max_width.is_finite(),
+            constraints.max_height.is_finite(),
+        ) {
+            (true, true) => constraints.max_width.min(constraints.max_height),
+            (true, false) => constraints.max_width,
+            (false, true) => constraints.max_height,
+            (false, false) => DEFAULT_GAUGE_SIZE,
+        };
+        let min_size = constraints.min_width.max(constraints.min_height);
+        let size = DEFAULT_GAUGE_SIZE.min(max_size).max(min_size.min(max_size));
         LayoutResult::fit(Size::new(size, size))
     }
 

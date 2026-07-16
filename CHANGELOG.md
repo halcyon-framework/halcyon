@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.159.18-beta] — 2026-07-16
+
+### Fixed
+- **Gauge example blank window** (`SPEC-HAL-307`, `SPEC-HAL-163`, `src/widgets/gauge.rs`, `examples/gauge.rs`) — gives `Gauge` a finite square intrinsic size under unbounded layout probes and mounts the demo content under an explicit background surface, so the gauge example renders its gauges instead of collapsing or violating text/background scene coherence. Gate: `gauge_layout`; `cargo check --example gauge`; `cargo run --example gauge`; `grip:verify changed refresh check`.
+
 ## [0.159.17-beta] — 2026-07-14
 
 ### Fixed

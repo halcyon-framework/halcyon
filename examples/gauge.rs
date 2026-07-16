@@ -146,8 +146,18 @@ impl Screen for GaugeScreen {
         let v4 = self.springs[3].step(dt);
         let v5 = self.springs[4].step(dt);
 
-        let col = Flex::column().with_spacing(16.0);
-        let col_id = cx.mount_child(Box::new(col));
+        let bg_node = cx.mount_child(Box::new(Label::new("")));
+        let col_id = cx.tree.add_child(
+            bg_node,
+            Box::new(Flex::column().with_spacing(16.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            bg_node,
+            Container::new(col_id, 16.0).with_background(cx.app.theme.colors.surfaces.base0)
+        );
 
         // ─── Row 1: RPM, TEMP, PROGRESS ─────────────────
 
