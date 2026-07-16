@@ -8,6 +8,9 @@
 - SPEC-HAL-257 (Virtualization Strategy Layer)
 - SPEC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
 
+**Amended by:** SPEC-HAL-353 for SPEC-HAL-188-backed consumers: provider order revisions/windows replace local
+comparator, complete `sorted_indices`, and full-row topology as the ordering/virtualization input
+
 ---
 
 ## 1. Purpose
@@ -27,6 +30,11 @@ It defines:
 
 This SPEC is not about behavior change.
 It is about permanent structural boundaries.
+
+For ListView and every SPEC-HAL-188-backed consumer, SPEC-HAL-353 supersedes §§2.1, 2.2, 2.4, 4, 5, and 6 wherever
+they require `SortState`, `Comparator`, complete `sorted_indices`, or a local sort closure as the order path. Those
+consumers use provider-confirmed `OrderRevision`, bounded RowId windows, and identity-to-ordinal lookup. Geometry
+ownership, phase isolation, and the prohibition on cross-engine mutation remain binding.
 
 ---
 
@@ -200,6 +208,9 @@ Realization must consume sorted_indices provided by topology engine.
 ---
 
 ## 5. Closure-Based Sorting Contract
+
+This section is a legacy/materialized TabularSubstrate contract. It is not a lawful sorting path for a
+SPEC-HAL-188-backed consumer under SPEC-HAL-353.
 
 Sorting logic is provided by substrate as:
 

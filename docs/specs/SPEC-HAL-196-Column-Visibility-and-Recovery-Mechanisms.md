@@ -6,6 +6,7 @@
 **Audience:** Engine, Widget, Interaction, Layout, Demo/Examples
 **Scope:** ListView, TreeView projection over TabularSubstrate, Grid-like views consuming TabularSubstrate
 **Depends On:** SPEC-HAL-179A, SPEC-HAL-195 (Authority), TabularSubstrate geometry/column model
+**Amended by:** SPEC-HAL-353 (hidden active-sort policy for provider-authoritative consumers)
 **Non-Goals:** Multi-level headers, spanning, column groups, banded headers, pivot-style projections
 
 ---
@@ -207,12 +208,15 @@ Visibility is orthogonal, but interactions must be defined.
 
 If a hidden column is the current sort key:
 
-Policy must be chosen and made consistent:
+For ListView and every SPEC-HAL-353 consumer, the binding policy is:
 
-- **Policy A (Recommended):** Keep sort active. Sorting remains, indicators are absent because column is hidden. When column is shown again, indicator returns.
-- **Policy B:** Clear sort. Hiding a sorted column clears sorting state.
+- Keep the provider-confirmed sort term active.
+- Render no indicator while the column is hidden.
+- Restore its direction and priority indicator when the column is shown again.
+- Do not emit a sort request as a side effect of hide/show.
 
-This SPEC allows either, but requires it be documented in the consumer's SPEC or implementation notes. No silent flip-flopping.
+Legacy consumers outside SPEC-HAL-353 may retain an explicitly documented alternative, but clearing sort on hide is not
+lawful for provider-authoritative ListView.
 
 ### 7.2 Column Selection
 
@@ -273,7 +277,7 @@ This SPEC intentionally limits scope. Future SPECs may build on it:
 
 - Column pinning over scroll domains (SPEC-HAL-197)
 - Column selection model (SPEC-HAL-198)
-- Sorting semantics (future)
+- Provider-authoritative sorting semantics (SPEC-HAL-353)
 - Column reordering (future)
 
 They must treat visibility as an orthogonal axis and preserve INV-COLVIS-* invariants.

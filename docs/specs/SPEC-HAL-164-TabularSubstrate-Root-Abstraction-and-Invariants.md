@@ -7,6 +7,7 @@
 SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-079, SPEC-HAL-086, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-145,
 SPEC-HAL-146, SPEC-HAL-158, SPEC-HAL-159  
 **Supersedes:** SPEC-HAL-117, SPEC-HAL-118*, SPEC-HAL-114 (as substrate)
+**Extended by:** SPEC-HAL-353 for the data-layer/substrate order-authority split in SPEC-HAL-188-backed consumers
 
 ---
 
@@ -43,20 +44,27 @@ TabularSubstrate fixes this by making **columns structural**, not decorative.
 
 ## 3. Semantic Engine Authority
 
-TabularSubstrate, as defined by the SPEC series HAL-164 through HAL-178, is the **authoritative semantic engine** for row-based tabular interaction.
+TabularSubstrate, as defined by the SPEC series HAL-164 through HAL-178, is the **authoritative mechanics engine** for
+row-based tabular interaction over its current RowId projection. For SPEC-HAL-188-backed consumers, the data layer owns
+row-universe identity testimony, sort semantics, and confirmed applied order under SPEC-HAL-353.
 
 **INVARIANT-A1:**
 TabularSubstrate owns the following semantic authorities, distributed across its component SPECs:
 
-* **Row identity and effective row order** — including tree-visible order, sort projection, and natural model order (SPEC-HAL-172, SPEC-HAL-171)
+* **RowId projection mechanics and effective traversal order** — including tree-visible traversal over the confirmed
+  provider projection. For SPEC-HAL-188-backed consumers, the data layer owns base/applied order and the substrate must
+  not compute a second sort projection (SPEC-HAL-172, SPEC-HAL-171, SPEC-HAL-188, SPEC-HAL-353)
 * **Column identity and resolved horizontal geometry** — including header/body alignment, single-resolution-per-frame enforcement (SPEC-HAL-165, SPEC-HAL-168)
 * **Selection semantics** — row-based, reducer-driven, identity-stable selection with anchor and range computation (SPEC-HAL-178)
 * **Cell focus and navigation semantics** — virtualization-safe, identity-based focus with navigation rules (SPEC-HAL-175)
 * **Inline edit arbitration** — exclusive edit authority, destabilization rules, cancellation semantics (SPEC-HAL-174, SPEC-HAL-174A)
-* **Intent execution authority** — `handle_intent` entry point and internal deferral infrastructure (SPEC-HAL-177)
+* **Intent execution authority** — `handle_intent` entry point and internal deferral infrastructure for substrate-owned
+  mechanics. Data-backed sort operations cross the adapter to the data layer for execution (SPEC-HAL-177,
+  SPEC-HAL-353)
 
 **INVARIANT-A2:**
-No embedding component (ListView, TreeView, PropertyView, or future tabular constructs) may redefine, shadow, or duplicate these authorities.
+No embedding component (ListView, TreeView, PropertyView, or future tabular constructs) may redefine, shadow, or
+duplicate substrate mechanics authority or data-layer order authority.
 
 Violations of semantic engine authority are architectural failures.
 
@@ -68,17 +76,18 @@ Embedding components (ListView, TreeView, PropertyView) integrate TabularSubstra
 
 **Permitted:**
 
-* **Intent mapping** — Translate raw gestures, keyboard input, and interaction events into TabularSubstrate intents. This is policy, not authority.
+* **Intent mapping** — Translate raw gestures, keyboard input, and interaction events into semantic intents. Substrate-owned intents enter TabularSubstrate; data-backed sort operations cross DataAdapter to the data layer. This is policy, not authority.
 * **Column configuration inputs** — Provide column definitions (min/max/preferred/flex/visibility) as inputs to the Column Model. Embedding components do not own or mutate the Column Model directly.
-* **Data/provider wiring** — Connect external data sources and providers to the substrate's row model. Data ownership and mutation authority remain external.
-* **Persistence** — Manage column width persistence, selection persistence, scroll restoration, etc. Persistence is external storage, not semantic authority.
+* **Data/provider wiring** — Connect external data sources and providers through the adapter to the substrate's confirmed RowId projection. Data ownership, order semantics, and mutation authority remain external.
+* **Persistence** — Manage lawful column presentation and requested query preferences under SPEC-HAL-185/353. Persistence is external input, not semantic authority; selection, focus, applied order, and scroll are not restored by ListView.
 * **Visual presentation** — Define styling, theming, and rendering behavior. Presentation must not alter semantics.
 
 **Forbidden:**
 
-* Duplicating or shadowing selection, focus, edit, row-order, or column-geometry authority
+* Duplicating or shadowing selection, focus, edit, data-layer order, or column-geometry authority
 * Maintaining parallel state for any substrate-owned semantic
-* Applying sorting, resizing, or reorder mutations directly during input dispatch (intent-only mutation path required)
+* Applying sorting, resizing, or reorder mutations directly during input dispatch (intent/request-only path required;
+  data-backed sorting executes in the data layer)
 * Defining navigation, selection mode, or edit arbitration rules that contradict substrate SPECs
 * Claiming ownership of "column interaction policy" or "row ordering contract" beyond intent mapping
 
@@ -208,7 +217,7 @@ It exposes **geometry and hit regions** for projections to bind against.
 This SPEC (HAL-164) does **not** define:
 
 * selection semantics (see SPEC-HAL-178)
-* sorting semantics (see SPEC-HAL-171)
+* sorting semantics (see SPEC-HAL-171 for header intent and SPEC-HAL-353 for data-backed execution/order authority)
 * resize interaction (see SPEC-HAL-169)
 * focus/navigation (see SPEC-HAL-175)
 * edit arbitration (see SPEC-HAL-174)
@@ -225,12 +234,12 @@ Those belong to child SPECs within the TabularSubstrate series.
 The TabularSubstrate series (SPEC-HAL-164 through SPEC-HAL-178) explicitly excludes ownership of:
 
 * **Data fetching/mutation** — The substrate does not fetch, store, or mutate business data. Data ownership is external.
-* **Permission interpretation** — Access control, authorization, and permission checks are embedding component concerns.
+* **Permission interpretation** — Access control, authorization, and permission checks belong to the external data/policy layer; embedding components project capability testimony only.
 * **Persistence formats** — Storage formats, serialization, and external state management belong to embedding components.
-* **Gesture decoding** — Raw input interpretation (mouse vs touch, modifier keys, gesture recognition) belongs to embedding components. The substrate consumes already-decoded intents.
+* **Gesture decoding** — Raw input interpretation (mouse vs touch, modifier keys, gesture recognition) belongs to embedding components. Already-decoded intents enter the owning substrate or data-adapter request boundary.
 * **Theming/styling** — Visual appearance, colors, fonts, and decorative elements are presentation concerns.
 
-These responsibilities belong to embedding components (ListView, TreeView, PropertyView), not the substrate engine.
+These responsibilities belong to the explicitly owning external data/policy layer or embedding component, not the substrate engine.
 
 ---
 

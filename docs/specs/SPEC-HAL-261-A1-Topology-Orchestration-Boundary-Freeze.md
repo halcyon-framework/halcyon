@@ -3,6 +3,8 @@
 **Status:** Binding
 **Layer:** TabularSubstrate / RowTopologyEngine Boundary Law
 **Amends:** SPEC-HAL-255, SPEC-HAL-256, SPEC-HAL-257, SPEC-HAL-258, SPEC-HAL-261
+**Amended by:** SPEC-HAL-353 for SPEC-HAL-188-backed consumers: provider-authoritative order windows replace local
+comparator/sorted-index topology fulfillment
 
 ---
 
@@ -17,6 +19,12 @@ The objective is to:
 - Stabilize the closure-based sorting boundary until sort types are extracted from widgets.
 
 This is a structural freeze. No behavioral changes.
+
+For ListView and every SPEC-HAL-188-backed consumer, SPEC-HAL-353 supersedes §§2–5 wherever they require local
+`sorted_indices`, comparator state, an index-sorting closure, or complete-row topology as the sorting fulfillment path.
+Those consumers receive already ordered, revision-scoped RowId windows from the data layer. This freeze remains binding
+for legacy/materialized TabularSubstrate paths outside SPEC-HAL-353 and does not authorize retaining the incompatible
+path in data-backed ListView.
 
 ---
 
@@ -93,6 +101,9 @@ No mirrors. No shadow fields. No duplication.
 ---
 
 ## 5. Closure Injection Boundary
+
+This closure boundary is not a lawful sort path for a SPEC-HAL-188-backed consumer. Under SPEC-HAL-353, provider RowId
+windows already carry the confirmed order and no comparator/sort closure may permute them.
 
 **INVARIANT-261-A1-4 — Sort Injection Contract**
 

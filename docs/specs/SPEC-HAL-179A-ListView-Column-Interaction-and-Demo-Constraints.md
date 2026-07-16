@@ -4,6 +4,7 @@
 **Layer:** Core Widget / Interaction Component
 **Scope:** Column interaction intent mapping and demo constraints
 **Amends:** SPEC-HAL-179 (Canonical ListView Component)
+**Amended by:** SPEC-HAL-353 (provider-authoritative sorting and ordered projection)
 **Parent:** SPEC-HAL-164 (TabularSubstrate — semantic engine authority)
 **Non-Goals:** TreeView, editing lifecycle, column grouping, permission/provider
 
@@ -38,10 +39,11 @@ This is policy and gesture decoding, not semantic authority.
 TabularSubstrate (SPEC-HAL-164–178) owns:
 
 * Column Model and resolved horizontal geometry (SPEC-HAL-165, SPEC-HAL-168)
-* Sort projection and effective row order (SPEC-HAL-171)
-* Intent execution and deferral (SPEC-HAL-177)
+* navigation, focus, selection, and virtualization mechanics over the confirmed provider projection
+* non-sort intent execution and deferral (SPEC-HAL-177)
 
-ListView emits intents; TabularSubstrate owns semantic meaning, validation, and execution.
+For sorting, ListView emits semantic operations through DataAdapter; the data layer owns meaning, validation, execution,
+and confirmed order under SPEC-HAL-353. The substrate consumes that order without recomputing it.
 
 ---
 
@@ -78,33 +80,26 @@ Column resizing must not:
 
 ### 4.1 Sorting Is Intent-Only
 
-* Header interaction may emit:
-    * `ColumnSortIntent { column_id, direction }`
+* Header interaction may emit semantic sort operations governed by SPEC-HAL-353
 * ListView never sorts data
 * ListView never mutates row order directly
+* ListView renders only provider-confirmed applied sort state
 
 ### 4.2 Sorting Flow (Canonical)
 
-Two lawful fulfillment modes exist:
+Exactly one lawful fulfillment mode exists for ListView and every SPEC-HAL-188-backed consumer:
 
-**Mode 1: Provider-Driven Reorder**
+1. User or host emits a semantic sort operation.
+2. ListView forwards it through the DataAdapter request boundary.
+3. The data layer accepts, rejects, reports pending, or reports unsupported.
+4. On acceptance, the data layer publishes the confirmed applied `SortSpec` and a new order revision.
+5. The adapter invalidates prior revision windows and the substrate bumps its base-order epoch exactly once.
+6. The substrate consumes bounded RowId projection windows for navigation, selection, and virtualization.
+7. ListView renders the provider-confirmed direction and multi-sort priority.
 
-1. User interacts with column header
-2. ListView emits sort intent
-3. External provider reorders rows
-4. ListView receives new ordered RowId set
-5. Identity stability is preserved
-
-**Mode 2: Comparator-Driven Reorder**
-
-1. User interacts with column header
-2. ListView emits sort intent
-3. TabularSubstrate applies comparator to stable row set
-4. Comparator application is gated by deferred comparator rules during edit (SPEC-HAL-174A)
-5. Intent deferral rules apply (SPEC-HAL-177)
-6. Identity stability is preserved
-
-Mixing modes within a single ListView instance is forbidden.
+Comparator-driven ListView reorder is forbidden. Existing `RowComparator` machinery is not a ListView fulfillment mode
+and must not be wired into a SPEC-HAL-188-backed consumer. Multi-column interaction, baseline reset, cancellation,
+capability policy, custom sorting, large-data order windows, and persistence are governed by SPEC-HAL-353.
 
 ---
 
@@ -164,7 +159,7 @@ The following are explicitly forbidden and constitute regression:
 
 * Treating columns as independent lists
 * Treating cells as identity carriers
-* ListView applying sorting directly (must emit intent to TabularSubstrate)
+* ListView applying sorting directly (must emit a semantic request through DataAdapter to the data layer)
 * ListView mutating column geometry directly (must provide configuration inputs to TabularSubstrate)
 * ListView maintaining parallel column geometry or selection state
 * Header implemented as a separate widget tree with independent geometry authority
@@ -183,14 +178,15 @@ This amendment intentionally leaves space for:
 * Column grouping SPEC
 * Permission/provider SPEC
 
-Intent mapping rules defined here must not contradict TabularSubstrate semantic authority (SPEC-HAL-164–178).
+Intent mapping rules defined here must not contradict TabularSubstrate mechanics authority (SPEC-HAL-164–178) or the
+data-layer sort authority established by SPEC-HAL-188 and SPEC-HAL-353.
 
 ---
 
 ## 9. Amendment Summary (Non-Negotiable)
 
 * Columns are projections, not containers
-* ListView maps gestures to intents; TabularSubstrate owns semantic authority
+* ListView maps gestures to intents; the data layer owns sort semantics and the substrate owns projection mechanics
 * Sorting and resizing are intent-only from ListView's perspective
-* TabularSubstrate owns geometry resolution, sort projection, and intent execution
+* TabularSubstrate owns geometry and mechanics over the confirmed projection; the data layer owns sort execution and applied order
 * Demo scope is now locked and enforceable

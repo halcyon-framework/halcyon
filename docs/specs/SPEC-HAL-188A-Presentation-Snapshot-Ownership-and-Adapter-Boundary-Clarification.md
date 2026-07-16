@@ -3,6 +3,7 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Presentation / Data Boundary (Clarification Addendum)
 **Parent:** SPEC-HAL-188, SPEC-HAL-002
+**Extended by:** SPEC-HAL-353 for revision-scoped bounded RowId order-window snapshots
 **Scope:** All widgets and presentation-layer consumers of adapter-provided data (including ComboBox, menus, palettes, pickers, inspectors)
 **Non-Goals:** New data contracts, new engine APIs, borrowed-props plumbing, modal/popup infrastructure
 
@@ -102,6 +103,16 @@ This includes (non-exhaustive):
 - Applying normalization/heuristics to interpret user actions
 
 This reinforces SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution).
+
+### 4.4 Revision-Scoped Order Windows
+
+Under SPEC-HAL-353, each bounded RowId order window is a distinct presentation snapshot keyed by
+`(OrderRevision, ordinal range)`.
+
+- Inserting or replacing one complete returned window in an adapter cache is lawful snapshot replacement.
+- A stale-revision window MUST be discarded.
+- The adapter MUST NOT stitch windows into an unbounded complete order and treat that accumulation as authority.
+- Widgets consume adapter-projected RowIds for realized rows; they do not manage the window cache or infer missing order.
 
 ---
 

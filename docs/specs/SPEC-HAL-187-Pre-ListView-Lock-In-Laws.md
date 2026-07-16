@@ -8,6 +8,8 @@
 **Non-Goals:** Implementation details, rendering, animation, UX polish
 
 **Amended by:** SPEC-HAL-347 for current ListView selection/focus delegation. ListView hosts one shared-engine `OrderedSelectionState<RowId>` in `ListViewCore` and delegates semantics to `reduce_ordered_selection`; data-authoritative `RowId` order supplies the reducer oracle. This is the SPEC-HAL-262 architecture, not duplicated widget semantics.
+**Amended by:** SPEC-HAL-353 for provider order revisions and bounded revision-scoped RowId windows. A base-order
+replacement invalidates the prior revision; it does not require a complete RowId vector at the presentation boundary.
 
 ---
 
@@ -24,6 +26,11 @@ These are not suggestions. They are architectural invariants derived from histor
 Any operation that reorders or replaces the provider-supplied RowId sequence MUST be treated as a base order replacement and MUST bump `base_row_order_epoch` exactly once.
 
 Partial, in-place, or incremental reorder of the base RowId sequence is forbidden.
+
+For a windowed provider under SPEC-HAL-353, the provider-supplied sequence is represented by an `OrderRevision` plus
+bounded RowId windows. Publishing a new revision is the replacement operation. The adapter invalidates all prior-revision
+windows and maps that revision transition to exactly one epoch bump; it does not patch windows into a synthetic stable
+sequence.
 
 **Rationale:**
 Prevents "fast reorder", "swap two rows", "adjust indices" shortcuts that bypass epoch invalidation.
@@ -42,6 +49,12 @@ Row indices (`usize`, render index, visible index) are frame-local artifacts.
 They MUST NOT be stored, cached, or persisted across frames, epochs, or intents.
 
 Any persisted reference to a row MUST use `RowId`.
+
+A bounded order-window request or identity-to-ordinal lookup may use an ordinal only as an ephemeral transport coordinate
+tied to one explicit `OrderRevision`. That ordinal is not identity, must not escape adapter/virtualization mechanics, and
+becomes invalid when the revision changes. An adapter may retain a window range as bounded cache metadata across frames
+only while that revision remains current; it must not expose the ordinal as semantic state or grow the cache into a
+complete order.
 
 **Explicitly applies to:**
 - ListView
@@ -70,7 +83,8 @@ Prevents the silent reintroduction of PM-001 via convenience code.
 
 ### 4.2 ListView MUST:
 
-- Delegate ordering, navigation, selection, focus to TabularSubstrate
+- Delegate data-backed ordering requests to the data layer through DataAdapter
+- Delegate navigation, selection, focus, and virtualization mechanics over the confirmed order projection to the substrate
 - Render rows based on substrate projections
 - Forward intents only
 - Host row widgets only
@@ -101,6 +115,9 @@ The following API patterns are architecturally illegal:
 **Rule:**
 If an API forces the caller to reason in indices, it is forbidden.
 
+Revision-scoped provider window enumeration is not a public index-based row API. Cell reads, mutations, focus,
+selection, scrolling targets, and host callbacks remain RowId-based.
+
 **Rationale:**
 This single ban eliminates ~70% of historical ListView bugs.
 
@@ -112,7 +129,8 @@ SPEC-HAL-187 is satisfied when:
 
 - Base order replacement bumps epoch exactly once (INV-ROW-BASE-REPLACE)
 - No code persists row indices across frames (INV-ROW-INDEX-EPHEMERAL)
-- ListView delegates all semantic authority to TabularSubstrate (§4)
+- Any order-window ordinal is bounded, revision-scoped, adapter-local, and discarded on revision change
+- ListView delegates order semantics to the data layer and row mechanics to the substrate (§4; SPEC-HAL-353)
 - No index-based public APIs exist (§5)
 
 ---

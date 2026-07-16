@@ -7,6 +7,8 @@
 SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-145, SPEC-HAL-146, SPEC-HAL-158  
 **Parent:** SPEC-HAL-164  
 **Consumes:** SPEC-HAL-165, SPEC-HAL-167, SPEC-HAL-168
+**Extended by:** SPEC-HAL-353 for provider-authoritative order in SPEC-HAL-188-backed consumers; tree sibling-order
+semantics remain a separate required authority
 
 ---
 
@@ -161,7 +163,10 @@ Enforcement:
 - **INVARIANT-TREE-4:** Expand/collapse mark dirty flag; RowModel identity never mutated.
 - **INVARIANT-TREE-5:** `set_metadata()` replaces node array wholesale; no in-place row reordering.
 - **INVARIANT-TREE-GUIDE-1 through 6:** Guide masks and stems computed in O(n) three-pass algorithm from node metadata only.
-- **Sort composition:** `compute_sorted_indices()` consumes `visible_indices` as base set, applies sort within that subset.
+- **Legacy/materialized sort composition:** `compute_sorted_indices()` consumes `visible_indices` as base set and applies
+  sort within that subset only outside SPEC-HAL-353. A SPEC-HAL-188-backed tree must not use local comparator sorting;
+  SPEC-HAL-353 does not define parent/child or sibling sort semantics, so those require a separate governing SPEC before
+  data-backed TreeView sorting is implemented.
 - **Hit-testing:** Tree control zones use indented cell rects; no new event routing.
 
 45 integration tests across `tree_projection.rs`, `tree_intents.rs`, `sort_tree_composition.rs`.

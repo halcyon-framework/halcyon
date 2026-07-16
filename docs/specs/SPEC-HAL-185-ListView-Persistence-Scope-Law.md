@@ -4,6 +4,7 @@
 **Layer:** State / Temporal Consistency Law
 **Scope:** ListView, TreeView projection, any TabularView-backed row-centric component
 **Depends on:** SPEC-HAL-179, SPEC-HAL-180, SPEC-HAL-181, SPEC-HAL-182, SPEC-HAL-183, SPEC-HAL-184, SPEC-HAL-158
+**Amended by:** SPEC-HAL-353 (requested SortSpec persistence and provider-applied-state authority)
 **Non-Goals:** Storage backend, serialization format, user profiles, sync, migration
 
 ---
@@ -40,10 +41,14 @@ Persistence is:
 
 **INV-PERSIST-AUTH-1 — ListView Boundary Ownership**
 
-Persistence MAY be owned by ListView at the component boundary.
+Column-presentation persistence MAY be owned by ListView at the component boundary.
 
 * TabularSubstrate MUST NOT persist user state.
 * Persistence is externalized or injected into ListView as configuration input.
+* A requested sort preference MAY be retained in app-owned session/view state or injected through the ListView
+  configuration boundary.
+* The data layer exclusively owns the confirmed applied `SortSpec` and `OrderRevision` under SPEC-HAL-353.
+* Restoring a sort preference MUST submit a data-layer request; it MUST NOT restore applied order directly.
 
 Persistence is policy, not substrate mechanics.
 
@@ -58,10 +63,13 @@ ListView MAY persist only:
 * column order (by ColumnId)
 * preferred column widths (not resolved widths)
 * column visibility
-* sort mode selection (provider-driven vs comparator-driven)
-* active sort key (by ColumnId)
+* requested `SortSpec`, including its provider `BaselineOrderId`, ordered stable sort keys, directions, and serializable
+  custom parameters (SPEC-HAL-353)
 
 All persisted values MUST be identity-based.
+
+Comparator/provider mode selection is no longer lawful ListView state. Provider-authoritative fulfillment is the only
+mode for a SPEC-HAL-188-backed consumer.
 
 ---
 
@@ -77,6 +85,9 @@ ListView MUST NOT persist:
 * inline edit state
 * widget identity
 * virtualization realization state
+* confirmed applied sort outcome
+* `OrderRevision` or pending `SortRequestId`
+* RowId order, order windows, or comparator/callback identity
 
 These states are ephemeral or substrate-governed.
 
@@ -99,6 +110,16 @@ Persistence MUST NOT be applied:
 * during scroll dispatch
 * mid-frame
 
+For sort preference specifically:
+
+* the requested `SortSpec` MUST be submitted to the data/query controller before ListView consumes its initial ordered
+  projection;
+* provider validation and execution MAY remain pending after submission;
+* later completion changes order only through the normal confirmed order-revision invalidation path;
+* persistence code MUST NOT apply a RowId order when the provider response arrives.
+
+An asynchronous first provider projection is data arrival, not permission to apply persistence mid-interaction.
+
 ---
 
 **INV-PERSIST-TIME-2 — Persistence Is Input, Not Mutation**
@@ -109,6 +130,7 @@ Examples:
 
 * preferred widths → input to column model
 * column order → input permutation before resolution
+* requested `SortSpec` → input to the provider query controller before initial order projection
 
 Direct writes to resolved geometry are forbidden.
 
@@ -124,8 +146,12 @@ Persisted values MUST be clamped or rejected if they violate:
 * fixed row height model (SPEC-HAL-183)
 * column count or identity changes
 * forbidden reorder modes
+* unavailable `BaselineOrderId`, sort keys, directions, custom strategy IDs, parameters, or current provider policy
 
 Invalid persisted state MUST be ignored, not "best-effort applied".
+
+A persisted multi-column `SortSpec` is validated as one unit. If any term is invalid, the whole requested spec is
+rejected and the provider baseline remains authoritative.
 
 ---
 
@@ -140,6 +166,10 @@ Persistence MUST NOT:
 * override geometry computed by SPEC-HAL-168
 
 If persistence causes visible movement post-layout, the implementation is wrong.
+
+This law concerns direct application of persisted presentation state. A provider-confirmed order revision arriving
+after an asynchronous request is ordinary data invalidation, but the restored request still must have been submitted
+before the initial ordered projection was consumed.
 
 ---
 
@@ -185,6 +215,10 @@ The following are architecturally illegal:
 * applying persistence mid-interaction
 * persisting by index instead of identity
 * silently coercing illegal persisted values
+* persisting comparator/provider mode selection
+* treating requested sorting as confirmed applied sorting
+* restoring an applied RowId sequence or order revision
+* using `NavigationHost` as a general ListView preference store
 
 Any occurrence is an SPEC violation.
 
@@ -195,10 +229,12 @@ Any occurrence is an SPEC violation.
 SPEC-HAL-185 is satisfied when:
 
 * only the allowed state set is persisted
-* persistence is applied before first layout only
+* persistence is applied before first layout or during the explicitly lawful full structural reconfiguration boundary
 * geometry resolution remains authoritative
 * focus/selection are never restored
 * invalid persisted data is safely ignored
+* restored sorting is submitted as one provider-validated `SortSpec` request before the initial ordered projection
+* no applied sort outcome, order revision, RowId order, or comparator identity is persisted
 
 ---
 

@@ -9,6 +9,8 @@
 **Non-Goals:** Mechanics, APIs, rendering contracts, TreeView, Grid, editing lifecycle
 
 **Amended by:** SPEC-HAL-348, which admits an absent presentation header for redundant single-column and dense surfaces while preserving the closed composite and all owner-authored body geometry.
+**Amended by:** SPEC-HAL-353, which assigns sort meaning, execution, applied state, and provider order to the data layer
+while retaining substrate authority over mechanics on the confirmed projection.
 
 ---
 
@@ -46,10 +48,10 @@ ListView is a row-centric interaction surface that presents an ordered set of ro
 
 ListView:
 
-* provides row identity as a composition input to TabularSubstrate (substrate owns authoritative row identity and effective row order per SPEC-HAL-164)
+* consumes provider-authoritative bounded RowId projections through DataAdapter and TabularSubstrate (the data layer owns row-universe and order semantics; the substrate owns mechanics over the confirmed projection per SPEC-HAL-188/353)
 * provides column configuration inputs (min/max/preferred/flex/visibility) to TabularSubstrate (substrate owns Column Model and resolved geometry per SPEC-HAL-165/168)
 * exposes selection at component boundary (selection semantics are owned by TabularSubstrate per SPEC-HAL-178)
-* maps gestures and input events to TabularSubstrate intents (selection, sort, resize, navigation)
+* maps gestures and input events to semantic intents; sort operations cross DataAdapter to the data layer under SPEC-HAL-353
 * coordinates horizontal and vertical scrolling
 * defines visual presentation and styling
 
@@ -102,7 +104,8 @@ There is no cell-centric ListView variant.
 * Header does not scroll vertically with the body.
 * Header participates in horizontal scrolling alignment.
 
-Header interaction (sorting, resizing, affordances) is implemented via intent mapping in ListView; semantic authority for these operations belongs to TabularSubstrate (SPEC-HAL-164–178).
+Header interaction (sorting, resizing, affordances) is implemented via intent mapping in ListView. TabularSubstrate owns
+column/interaction mechanics; the data layer owns sort meaning, execution, and confirmed order under SPEC-HAL-188/353.
 
 ---
 
@@ -113,8 +116,8 @@ Header interaction (sorting, resizing, affordances) is implemented via intent ma
 ListView is responsible for:
 
 * Structural composition (header + body [+ footer]) over TabularSubstrate
-* Providing row identity and column configuration as inputs to the substrate
-* Mapping raw input (gestures, keyboard) to TabularSubstrate intents
+* Wiring DataAdapter-projected RowIds and column configuration into the substrate without taking data/order authority
+* Mapping raw input (gestures, keyboard) to semantic intents and routing sort operations through DataAdapter
 * Exposing selection state at component boundary (substrate-owned, ListView-exposed)
 * Scroll coordination (horizontal + vertical)
 * Visual presentation and styling
@@ -136,18 +139,22 @@ Those are provided externally via a presentation / provider layer.
 
 ### 4.3 Semantic Authority Boundary
 
-ListView MUST NOT duplicate or shadow TabularSubstrate semantic authority.
+ListView MUST NOT duplicate or shadow TabularSubstrate mechanics authority or data-layer semantic authority.
 
-ListView MUST NOT maintain parallel state for any substrate-owned semantic.
+ListView MUST NOT maintain parallel state for any substrate-owned mechanic or data-layer-owned semantic.
 
-TabularSubstrate (SPEC-HAL-164–178) is the authoritative semantic engine. It owns:
+TabularSubstrate (SPEC-HAL-164–178) is the authoritative mechanics engine over the confirmed provider projection. It owns:
 
-* Row identity and effective row order (SPEC-HAL-164, SPEC-HAL-171, SPEC-HAL-172)
+* Row navigation, focus, selection, virtualization, and projection mechanics by RowId
 * Column Model and resolved horizontal geometry (SPEC-HAL-165, SPEC-HAL-168)
 * Selection semantics (SPEC-HAL-178)
 * Focus and navigation semantics (SPEC-HAL-175)
 * Edit arbitration (SPEC-HAL-174)
-* Intent execution (SPEC-HAL-177)
+* Non-sort intent execution (SPEC-HAL-177)
+
+For every SPEC-HAL-188-backed consumer, the data layer owns row-universe identity testimony, baseline and applied order,
+sort capabilities, sort execution, and order revision (SPEC-HAL-353). ListView and TabularSubstrate MUST NOT duplicate or
+shadow that authority.
 
 ListView provides policy, intent mapping, and composition above the substrate. These are responsibilities, not authorities.
 

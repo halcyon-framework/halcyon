@@ -4,6 +4,7 @@
 **Layer:** Presentation / Data Boundary
 **Scope:** TabularSubstrate consumers (ListView, TreeView, Grid, PropertyEditor)
 **Parent:** SPEC-HAL-164, SPEC-HAL-187
+**Amended by:** SPEC-HAL-353 (provider-authoritative sorting, order revisions, and bounded RowId windows)
 **Non-Goals:** Storage model, transport, caching strategy, backend architecture
 
 ---
@@ -21,6 +22,7 @@ This SPEC establishes orthogonal contracts for:
 - mutating data
 - capabilities (visibility, edit, commit)
 - invalidation
+- provider query/order control and bounded order projection
 
 All contracts are designed to co-exist with virtualization and RowId-based identity.
 
@@ -32,7 +34,9 @@ All contracts are designed to co-exist with virtualization and RowId-based ident
    UI components never own domain data.
 
 2. **Identity over position**
-   All data access is keyed by RowId (+ ColumnId), never by index.
+   Semantic data access is keyed by RowId (+ ColumnId), never by index. Provider order enumeration may use bounded
+   ordinal windows only when tied to one explicit `OrderRevision`; those ordinals are transport coordinates, not
+   identity.
 
 3. **Lazy by default**
    Data may be remote, paged, partial, delayed, or denied.
@@ -50,7 +54,7 @@ All contracts are designed to co-exist with virtualization and RowId-based ident
 
 ## 3. Contract Set Overview
 
-This SPEC defines six logically independent contracts:
+This SPEC defines seven logically independent contracts:
 
 1. **RowUniverse** — what rows exist (Required)
 2. **CellReader** — how cell values are resolved (Required)
@@ -58,6 +62,7 @@ This SPEC defines six logically independent contracts:
 4. **CellCapabilities** — what operations are permitted (Optional)
 5. **DataInvalidation** — how UI learns data changed (Required)
 6. **EditSession** — lifecycle for inline editing (Optional)
+7. **OrderControl** — baseline, sort capabilities/requests, and confirmed applied sort (Required for sortable universes)
 
 They MAY be implemented by a single type or split across layers.
 
@@ -106,9 +111,23 @@ Defines what rows exist, their stable identities, and universe characteristics.
 
 ```rust
 trait RowUniverse {
-    fn row_ids(&self) -> RowIdStream;
+    fn order_revision(&self) -> OrderRevision;
+    fn row_ids(&self, request: RowWindowRequest) -> RowIdWindow;
+    fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>>;
     fn extent(&self) -> Extent;
     fn mode(&self) -> UniverseMode;
+}
+
+struct RowWindowRequest {
+    revision: OrderRevision,
+    start: usize,
+    length: usize,
+}
+
+struct RowIdWindow {
+    revision: OrderRevision,
+    start: usize,
+    row_ids: Vec<RowId>,
 }
 ```
 
@@ -119,9 +138,14 @@ trait RowUniverse {
 - Order is provider-defined.
 - Replacement of the RowId sequence is a base-order replacement (SPEC-HAL-187).
 - No partial reorders.
+- `start` and `length` are bounded enumeration coordinates within one revision, not row identity.
+- `locate_row` resolves stable identity to an ephemeral ordinal in one revision without requiring full order
+  materialization; `Pending` is lawful.
+- A response whose revision no longer matches the provider's confirmed revision is stale and MUST be discarded.
+- Consumers MUST NOT require or accumulate a complete RowId sequence as the canonical path.
 
 **Virtualization note:**
-The stream may be infinite, paged, or windowed.
+The universe may be infinite, paged, or windowed. Exact extent does not authorize full RowId materialization.
 
 ### 5.2 Extent Model (Normative)
 
@@ -163,11 +187,13 @@ enum UniverseMode {
 **Semantic definitions:**
 
 - `Live` — Universe may change; emits invalidations.
-- `Snapshot` — Universe is frozen; no invalidations will be emitted.
+- `Snapshot` — Universe membership and values are frozen; no external data-origin invalidations will be emitted.
 
 **Rules:**
 
-- A `Snapshot` universe MUST NOT emit any invalidation events.
+- A `Snapshot` universe MUST NOT emit data-origin invalidation events. It MAY emit one order-replacement event in
+  response to an explicit accepted sort/filter request because the frozen universe and its query projection are
+  distinct authorities.
 - A `Live` universe MUST emit invalidations for any change.
 - Mixed behavior (sometimes emits, sometimes doesn't) is forbidden.
 - Mode is fixed for the lifetime of the universe instance.
@@ -337,6 +363,7 @@ trait DataInvalidation {
 
 ```rust
 enum InvalidationEvent {
+    OrderProjectionReplaced { revision: OrderRevision },
     BaseOrderReplaced,
     RowsAdded { rows: Vec<RowId> },
     RowsRemoved { rows: Vec<RowId> },
@@ -360,66 +387,113 @@ enum PolicyScope {
 
 **Semantic definitions:**
 
+- `OrderProjectionReplaced` — The provider-confirmed RowId order revision changed. This is the revision-bearing canonical
+  event for SPEC-HAL-353 consumers and MUST trigger one epoch bump.
 - `BaseOrderReplaced` — The RowId sequence has been replaced. MUST trigger epoch bump (SPEC-HAL-187 INV-ROW-BASE-REPLACE).
-- `RowsAdded` — New rows exist. Optional; backend may emit `BaseOrderReplaced` instead.
-- `RowsRemoved` — Rows no longer exist. Optional; backend may emit `BaseOrderReplaced` instead.
+  This variant is retained as compatibility testimony; the consumer re-queries `order_revision`.
+- `RowsAdded` — New rows exist. Optional membership detail; if confirmed order changes, an order-replacement event is
+  still required.
+- `RowsRemoved` — Rows no longer exist. Optional membership detail; if confirmed order changes, an order-replacement
+  event is still required.
 - `CellsInvalidated` — Specific cell values have changed. UI must re-read.
 - `PolicyInvalidated` — Capabilities have changed. UI must re-query.
-- `ExtentChanged` — Row count has changed without base-order replacement.
+- `ExtentChanged` — Extent testimony changed without a known membership/order change, such as a bound or estimate
+  refinement. An exact membership change still requires order replacement.
 
 **Rules:**
 
 - Consumers MUST treat invalidation as advisory.
 - Consumers MUST re-resolve by RowId after any invalidation.
-- Any event that changes base order MUST be representable as `BaseOrderReplaced`.
-- `RowsAdded` / `RowsRemoved` are optimizations; if unsure, emit `BaseOrderReplaced`.
+- Any event that changes provider-confirmed order MUST be represented by exactly one of
+  `OrderProjectionReplaced { revision }` or compatibility `BaseOrderReplaced`.
+- A provider MUST NOT emit both variants for the same order transition.
+- `RowsAdded` / `RowsRemoved` may accompany, but never replace, the one required order-replacement event when membership
+  changes the confirmed ordered projection.
 - `CellsInvalidated` with empty rows means "all rows" for specified columns.
-- `Snapshot` universes MUST NOT emit any events.
+- `Snapshot` universes MUST NOT emit data-origin events. They MAY emit an order-replacement event only for an explicit
+  accepted query request as defined in §5.3.
 
 **Epoch binding:**
 
-- `BaseOrderReplaced` MUST cause TabularSubstrate to bump `base_row_order_epoch`.
-- All cached RowId → index mappings MUST be invalidated on epoch bump.
+- Every new confirmed `OrderRevision` MUST cause TabularSubstrate to bump `base_row_order_epoch` exactly once.
+- Compatibility `BaseOrderReplaced` MUST re-query the current revision and produce that same one-bump transition.
+- All cached RowId windows and RowId → ordinal mappings from prior revisions MUST be invalidated on epoch bump.
 
 ---
 
 ## 10. Sort/Filter Authority Boundary (Normative)
 
-Defines who owns ordering semantics.
+Defines who owns ordering semantics. Sorting is fully governed by SPEC-HAL-353; filtering requires separate semantic
+authority but follows the same no-local-order and revision-replacement laws.
 
-**TabularSubstrate authority:**
+### 10.1 OrderControl contract
 
-- Owns effective order for navigation and selection.
-- Owns visible projection (which rows are rendered, in what order).
-- Owns focus and anchor management.
+A sortable universe exposes the conceptual capabilities below through the adapter-owned data contract boundary:
 
-**Data layer authority:**
+```text
+OrderControl {
+    baseline() -> BaselineOrderId
+    sort_capability(SortKey) -> SortCapability
+    applied_sort() -> AppliedSortSnapshot
+    request_sort(SortOperation) -> SortRequestOutcome
+    cancel_sort(SortRequestId) -> CancelOutcome
+}
+```
 
-- Owns base universe: what rows exist.
-- Owns base order: provider-defined RowId sequence.
-- Owns query semantics: how sort/filter requests are interpreted.
+Exact signatures and sync/async transport are implementation-defined. The semantic surface is not optional for a
+sortable provider. `RowUniverse` supplies the confirmed `OrderRevision` and bounded RowId windows under §5; §9 supplies
+revision replacement notification.
 
-**Request flow:**
+### 10.2 Data-layer authority
 
-1. UI/TabularSubstrate may request sort/filter via data layer API.
-2. Data layer decides whether to accept, reject, or partially apply.
-3. If accepted and base order changes, data layer emits `BaseOrderReplaced`.
-4. TabularSubstrate receives event, bumps epoch, re-queries.
+The data layer owns:
 
-**Rules:**
+- base universe: what rows exist;
+- named provider baseline and its deterministic tie-break order;
+- interpretation and validation of standard/custom sort keys;
+- current capability and policy testimony;
+- request sequencing, acceptance, rejection, pending state, cancellation, and approximation;
+- confirmed applied `SortSpec` and `OrderRevision`;
+- bounded RowId windows for that revision.
+
+### 10.3 Substrate authority
+
+The substrate owns mechanics over the confirmed provider projection:
+
+- navigation and focus by RowId;
+- selection mechanics by RowId;
+- realized/visible window consumption;
+- base-row-order epoch invalidation;
+- geometry and virtualization state.
+
+It does not own sort execution or a second effective order.
+
+### 10.4 Request flow
+
+1. ListView maps raw input or host commands to a semantic sort operation.
+2. DataAdapter forwards the operation to `OrderControl`.
+3. The data layer reports applied, pending, rejected, or unsupported with the current confirmed snapshot.
+4. If a confirmed order changes, the data layer publishes a new revision and one order-replacement invalidation.
+5. The adapter invalidates old windows; the substrate bumps epoch once and requests needed windows for the new revision.
+6. ListView renders only the confirmed applied snapshot and separately projected pending state.
+
+### 10.5 Rules
 
 - Sort/filter requests are requests, not commands.
-- Data layer may apply server-side, client-side, or hybrid.
-- Data layer may reject requests it cannot fulfill.
-- Data layer may reinterpret requests (e.g., approximate sort for streaming).
-- Any accepted change affecting base order MUST emit `BaseOrderReplaced`.
-- TabularSubstrate MUST NOT assume sort/filter was applied; it re-queries.
+- The data layer may execute server-side, client-side, or hybrid without changing UI authority.
+- Approximation is lawful only when declared by capability and confirmed applied testimony.
+- Reinterpretation or partial application MUST return the actual applied state; requested state is never assumed.
+- An invalid persisted multi-column sort request is rejected as a unit under SPEC-HAL-353.
+- Any accepted change affecting confirmed order MUST publish a new `OrderRevision` and exactly one replacement event.
+- Neither ListView nor the substrate may assume a request applied before provider confirmation.
 
-**Forbidden:**
+### 10.6 Forbidden
 
-- TabularSubstrate reordering rows without data layer involvement.
-- UI caching "sorted indices" across epochs.
-- Dual authority (two systems both believing they own order).
+- TabularSubstrate or ListView reordering provider rows through `RowComparator` or another local algorithm.
+- UI caching sorted indices across revisions.
+- Rebuilding a full RowId universe as the required response to an order revision.
+- Dual authority: provider order plus independently computed local order.
+- Persisting confirmed order, order revision, or RowId windows as a sort preference.
 
 ---
 
@@ -477,17 +551,20 @@ When `commit` returns `Rejected`:
 
 - consumes projections only
 - never touches data contracts directly
+- emits semantic sort operations to the adapter boundary and renders confirmed sort testimony
 
 **TabularSubstrate:**
 
-- owns ordering, navigation, selection
+- consumes provider-confirmed order windows
+- owns navigation and selection mechanics over that projection
 - bridges RowId → visible projections
 - handles invalidation events
 - manages epoch
 
 **Data contracts:**
 
-- never see indices
+- never receive indices as row identity or cell-access keys
+- may receive bounded order-window ordinals tied to one explicit revision
 - never see geometry
 - never see viewport
 
@@ -500,9 +577,13 @@ All contracts in this SPEC are virtualization-compatible by design.
 **Virtualization:**
 
 - operates on visible RowId windows
-- never persists RowId ↔ index mappings
+- requests bounded windows by `OrderRevision` and ephemeral ordinal range
+- resolves a focused/anchored RowId to a revision-scoped ordinal through `locate_row` when neighbor/range access requires
+  it
+- never persists RowId ↔ ordinal mappings across revisions
 - re-queries data lazily per frame
 - handles `Unknown` and `Streaming` extents
+- does not require a full RowId universe for exact extent, sorting, or replacement invalidation
 
 Any implementation that violates this is non-conforming.
 
@@ -515,10 +596,16 @@ The following are architecturally illegal:
 - `get_row(i)`
 - `read_cell_at_index(i, j)`
 - `mutate_row_at(i)`
-- storing row indices in adapters
+- storing row indices in adapters as row identity or semantic mappings
 - caching visible index lists across epochs
+- caching or reconstructing a complete ordered RowId universe as the canonical windowing mechanism
+- using a window ordinal without its `OrderRevision`
 - assuming `Exact` extent means materialized
 - mixed Live/Snapshot behavior
+
+`RowWindowRequest { revision, start, length }` and the ordinal returned by `locate_row(revision, RowId)` are the sole
+ordinal exceptions. They enumerate or locate within one order projection; neither identifies a row independently,
+authorizes cell access by index, or survives a revision change.
 
 These violations reintroduce PM-001.
 
@@ -567,6 +654,8 @@ This SPEC is satisfied when it contains explicit normative definitions for:
 
 - ValueState model (§4)
 - Invalidation event taxonomy including BaseOrderReplaced → epoch (§9)
+- OrderControl contract including baseline, sort request/outcome, and confirmed snapshot (§10), composed with
+  RowUniverse revision/window/identity-location access (§5)
 - Capability model: visibility, readability, editability, committability, redaction (§8)
 - Edit lifecycle: begin_edit, propose, commit, cancel (§7.2)
 - Sort/filter authority boundary (§10)
@@ -578,6 +667,7 @@ This SPEC is satisfied when it contains explicit normative definitions for:
 And when:
 
 - All data access is RowId-based
+- Order enumeration ordinals are bounded and revision-scoped; all semantic row access remains RowId-based
 - Read, write, capability, invalidation are separable
 - No API requires full materialization
 - ListView remains a pure consumer

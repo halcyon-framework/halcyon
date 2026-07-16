@@ -8,6 +8,8 @@
 **Depends on:** SPEC-HAL-174 (Edit Authority), SPEC-HAL-175 (Focus Semantics)
 
 **Amended by:** SPEC-HAL-347 for current ListView storage only. ListView stores its single `OrderedSelectionState<RowId>` in `ListViewCore`, as recorded by SPEC-HAL-262, and mutates it only through the shared reducer. The selection semantics and single-authority laws in this SPEC remain binding; obsolete `substrate.ordered_selection()` storage/accessor wording does not require a second selection state in current ListView.
+**Extended by:** SPEC-HAL-353 for range/ordered selection over provider-confirmed revision-scoped order windows in
+SPEC-HAL-188-backed consumers
 
 ---
 
@@ -137,6 +139,11 @@ Which is defined as:
 * natural model order (when neither active)
 
 `effective_row_order()` ensures fresh tree indices before computing order.
+
+For a SPEC-HAL-188-backed consumer, `effective_row_order()` means the provider-confirmed `OrderRevision`. The selection
+oracle resolves anchor/target RowIds through `LocateRow` and enumerates only the bounded windows needed for the inclusive
+range. It MUST NOT compute local sorted indices or require a complete RowId order snapshot. If required lookup/window
+testimony is pending, the selection intent is not accepted and selection/version remain unchanged.
 
 Range is **semantic**, not positional.
 
@@ -292,8 +299,9 @@ Transactional mode is configured via `set_interaction_model()` and locked after 
 For ordered iteration, consumers must:
 
 1. Collect selected RowIds
-2. Resolve each to an index via `sorted_indices`
-3. Sort by index
+2. Resolve each to an ordinal in the current confirmed order (`sorted_indices` only for legacy/materialized paths;
+   `LocateRow` under SPEC-HAL-353)
+3. Sort by that revision-scoped ordinal and discard the ordering if the revision changes
 
 There are no "first selected" or "last selected" helpers.
 
@@ -353,11 +361,13 @@ Anything else is upstream policy.
 
 ### 8.1 ExtendToRow — Normal Case
 
-When anchor exists and **both** anchor and target are found in `effective_row_order()`:
+When anchor exists and **both** anchor and target are found in the current effective order oracle:
 
 * Select the inclusive range from anchor to target in effective order
 * Anchor is unchanged
 * Direction is irrelevant (min..=max)
+* For a SPEC-HAL-188-backed consumer, enumerate the inclusive range through bounded current-revision windows; pending
+  testimony leaves selection unchanged and is not treated as a missing-row fallback
 
 ### 8.2 ExtendToRow — Anchor Missing (None)
 
@@ -402,7 +412,7 @@ In all fallback cases, the target row is selected unconditionally. This preserve
 
 ### Sort
 
-* Reorders effective order
+* Provider-confirmed sorting replaces the effective order revision for SPEC-HAL-188-backed consumers
 * Does not alter selection set
 
 ### Tree
@@ -472,7 +482,8 @@ Enforcement:
 - **INV-178-4:** Anchor assignment per intent follows the table exactly.
 - **INV-178-5:** `handle_edit_intent(RequestBeginEdit)` clears selection unconditionally.
 - **INV-178-6:** Version incremented only when state actually changes.
-- **INV-178-7:** Range computation via `effective_row_order()` with fallback semantics.
+- **INV-178-7:** Range computation uses the authoritative effective-order oracle with fallback semantics; data-backed
+  consumers use provider revision/window testimony under SPEC-HAL-353, never local sorted indices.
 - **INV-178-8:** Selection logic does not mutate RowModel, ColumnModel, geometry, layout, scroll, or FocusState.
 - **INV-178-9:** All mutations flow through the reducer. No other mutation path is permitted.
 

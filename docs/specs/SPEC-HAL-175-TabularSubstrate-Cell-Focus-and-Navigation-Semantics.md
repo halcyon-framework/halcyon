@@ -9,6 +9,8 @@ SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-038, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-1
 **Consumes:** SPEC-HAL-167, SPEC-HAL-173, SPEC-HAL-174
 
 **Clarified by:** SPEC-HAL-347. `OrderedSelectionState::focus_key` is a row-axis navigation cursor; it is distinct from the cell `FocusState` defined here and from framework widget focus.
+**Extended by:** SPEC-HAL-353 for navigation over provider-confirmed revision-scoped order windows in
+SPEC-HAL-188-backed consumers
 
 ---
 
@@ -26,7 +28,9 @@ SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-038, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-1
 
 **INV-175-6:** Tree projection is honored: when active, navigation operates over `TreeProjection.visible_indices()` as the row set.
 
-**INV-175-7:** Sort is honored: navigation operates over `effective_row_order()` which applies `compute_sorted_order()` to the visible row set.
+**INV-175-7:** Sort is honored. Legacy/materialized substrate paths may use `effective_row_order()` and
+`compute_sorted_order()`. A SPEC-HAL-188-backed consumer instead navigates the provider-confirmed order revision through
+`LocateRow` and bounded RowId windows; it MUST NOT apply a local sort.
 
 **INV-175-8:** While editing (SPEC-HAL-174), any focus/navigation intent triggers `cancel_edit_for_destabilization()` first, then proceeds normally.
 
@@ -151,13 +155,21 @@ Navigation must not implicitly commit edits. Commit/cancel is explicit via SPEC-
 
 ## 10. Effective Row Order
 
-`effective_row_order()` computes the navigation row sequence:
+For legacy/materialized substrate paths, `effective_row_order()` computes the navigation row sequence:
 
 1. Tree active → `visible_indices()` (collapsed rows excluded)
 2. Sort active on visible set → apply `compute_sorted_order()` or `sort_visible_indices()`
 3. Neither → natural order `0..row_count`
 
 Navigation never operates on raw model indices when tree or sort is active.
+
+For a SPEC-HAL-188-backed consumer, the effective order oracle is the provider's confirmed `OrderRevision`:
+
+1. Resolve the current `RowId` through `LocateRow` when its ordinal is not already present in a current bounded window.
+2. Request only the neighboring/page window required by the navigation operation.
+3. If lookup/window testimony is pending, do not accept the navigation intent or change focus/version; retry is lawful
+   after provider invalidation.
+4. Never construct or locally sort a complete effective-order vector.
 
 ---
 
@@ -203,7 +215,9 @@ Enforcement:
 - **INV-175-4:** `visible_columns()` excludes hidden columns. `effective_row_order()` uses `visible_indices()` when tree active.
 - **INV-175-5:** `resolve_navigation` operates on full logical row model (or tree-visible subset). Does not check viewport realization. Focus is logical.
 - **INV-175-6:** `effective_row_order()` → `tree_projection.visible_indices()` when `is_active()`.
-- **INV-175-7:** `effective_row_order()` → `compute_sorted_order()` or `sort_visible_indices()` when `sort_state.is_active()`.
+- **INV-175-7:** Legacy/materialized `effective_row_order()` may use `compute_sorted_order()` or
+  `sort_visible_indices()`. SPEC-HAL-188-backed consumers use provider-confirmed revision/window order under
+  SPEC-HAL-353 and perform no local sort.
 - **INV-175-8:** `handle_intent` for `Focus` variant: `if self.is_editing() { self.cancel_edit_for_destabilization(); }` before dispatch.
 - **INV-175-9:** `resolve_navigation` takes `&mut self` for tree dirty-flag housekeeping via `effective_row_order()`. No RowModel/ColumnModel/geometry writes occur — the `&mut` is limited to `TreeProjection::compute_visible_indices()` refresh.
 

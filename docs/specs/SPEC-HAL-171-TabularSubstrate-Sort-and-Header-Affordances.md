@@ -7,6 +7,7 @@
 SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-144, SPEC-HAL-158  
 **Parent:** SPEC-HAL-164  
 **Consumes:** SPEC-HAL-165, SPEC-HAL-166
+**Extended by:** SPEC-HAL-353 for provider-authoritative multi-column sorting in ListView and other SPEC-HAL-188-backed consumers
 
 ---
 
@@ -47,6 +48,10 @@ Every sort intent must reference exactly one `column_id`.
 
 Derived or inferred targets are forbidden.
 
+Under SPEC-HAL-353, this remains binding for a column-header activation. Host/programmatic custom-key operations,
+clear-to-baseline, cancellation, and restored `SortSpec` requests are not column-header intents and use their explicit
+`SortKey`, `BaselineOrderId`, or `SortRequestId` target instead.
+
 **INVARIANT-2:**  
 Hidden columns must not emit sort intents.
 
@@ -67,6 +72,9 @@ Upstream resolution decides:
 - multi-column behavior
 - data reordering
 - persistence
+
+SPEC-HAL-353 extends this directive set with explicit multi-column, baseline, cancellation, custom-key, and restored-spec
+operations at the DataAdapter request boundary. Header widgets remain intent-only.
 
 ---
 
@@ -139,6 +147,9 @@ Explicitly illegal:
 Comparator changes are **configuration**, not intents.
 They do not flow through `handle_intent` or `emit_intent`.
 
+This comparator-specific section applies only to legacy/non-SPEC-HAL-188 TabularSubstrate fulfillment. SPEC-HAL-353
+supersedes comparator fulfillment for ListView and defines the active-edit boundary for provider-authoritative sorting.
+
 During an active edit session:
 
 - Sort order is frozen. No sort dirtiness or version change may occur.
@@ -194,3 +205,6 @@ No further work remains under this SPEC.
 
 Future changes to sort semantics, sort intent routing, or sort-related identity
 guarantees require a new SPEC.
+
+SPEC-HAL-353 is that new SPEC for ListView and other SPEC-HAL-188-backed consumers. The intent-only header invariants in
+this closed SPEC remain binding; its comparator-specific fulfillment does not apply to those consumers.
