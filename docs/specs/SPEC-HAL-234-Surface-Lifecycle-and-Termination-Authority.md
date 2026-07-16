@@ -374,7 +374,26 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ---
 
-## 10. Non-Goals
+## 10. Runtime Status (0.162.0-beta)
+
+The live compositor now provides exact prevalidated mechanical surface batches
+with exclusive prepare, non-fallible commit, and zero-mutation abort. The live
+`NavigationSurfaceOrchestrator` owns complete-entry lifecycle records and lowers
+ordinary navigation through hidden surface staging, generation revalidation,
+prepared termination ordering, and guarded publication. `NavigationRootRegistry`
+also exposes duplicate-safe hidden prepared admission and the separate explicit
+prepared whole-root teardown path. Each orchestrator and registry rejects a
+compositor other than the mechanical store to which it is bound.
+
+These are the surface-lifecycle portions of the compound transaction. The
+compatibility dispatch/admission/teardown entry points still self-issue their
+crate-sealed publication capability; SPEC-HAL-235/236/237 focus, overlay,
+binding, router, and projection preparation must replace that compatibility
+boundary before the runtime may claim the full compound navigation commit.
+
+---
+
+## 11. Non-Goals
 
 This SPEC does not define:
 - animation
@@ -385,7 +404,7 @@ This SPEC does not define:
 
 ---
 
-## 11. Summary (Normative)
+## 12. Summary (Normative)
 
 - NavigationSurfaceOrchestrator is the sole execution authority
 - NavigationHost is semantic only

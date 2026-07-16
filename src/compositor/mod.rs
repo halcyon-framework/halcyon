@@ -83,6 +83,74 @@ pub(crate) use stack::SurfaceStack;
 pub use surface_role::{SurfaceProvenance, SurfaceRoleKind};
 
 use crate::core::math::RectF;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_COMPOSITOR_IDENTITY: AtomicU64 = AtomicU64::new(1);
+
+fn allocate_compositor_identity() -> u64 {
+    NEXT_COMPOSITOR_IDENTITY
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        })
+        .expect("compositor identity space exhausted")
+}
+
+/// One prevalidated mechanical surface mutation batch.
+///
+/// The batch contains no navigation or lifecycle meaning. Its operation order is
+/// supplied entirely by the semantic owner above the compositor.
+#[derive(Debug, Default)]
+pub struct SurfaceMutationBatch {
+    operations: Vec<SurfaceMutation>,
+}
+
+#[derive(Debug)]
+enum SurfaceMutation {
+    SetZIndex(SurfaceId, i32),
+    SetBounds(SurfaceId, RectF),
+    SetVisibility(SurfaceId, SurfaceVisibility),
+    Destroy(SurfaceId),
+}
+
+impl SurfaceMutationBatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_z_index(&mut self, surface: SurfaceId, z_index: i32) {
+        self.operations
+            .push(SurfaceMutation::SetZIndex(surface, z_index));
+    }
+
+    pub fn set_bounds(&mut self, surface: SurfaceId, bounds: RectF) {
+        self.operations
+            .push(SurfaceMutation::SetBounds(surface, bounds));
+    }
+
+    pub fn set_visibility(&mut self, surface: SurfaceId, visibility: SurfaceVisibility) {
+        self.operations
+            .push(SurfaceMutation::SetVisibility(surface, visibility));
+    }
+
+    pub fn destroy(&mut self, surface: SurfaceId) {
+        self.operations.push(SurfaceMutation::Destroy(surface));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.operations.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceBatchPreparationError {
+    MissingSurface(SurfaceId),
+    OperationAfterDestroy(SurfaceId),
+    ImplicitOverlayDestruction {
+        parent: SurfaceId,
+        overlay: SurfaceId,
+    },
+}
 
 /// Compositor state for a single window.
 ///
@@ -97,6 +165,7 @@ use crate::core::math::RectF;
 /// - Surfaces are identified by opaque SurfaceId handles
 #[derive(Debug)]
 pub struct Compositor {
+    identity: u64,
     /// Ordered surface stack (lowest z-index first)
     stack: SurfaceStack,
     /// Viewport bounds for the compositor's window
@@ -111,9 +180,16 @@ impl Compositor {
     /// * `viewport` - The window's viewport bounds in logical coordinates
     pub fn new(viewport: RectF) -> Self {
         Self {
+            identity: allocate_compositor_identity(),
             stack: SurfaceStack::new(),
             viewport,
         }
+    }
+
+    /// Stable process-local identity used by semantic owners to reject a
+    /// mechanical store other than the one they were prepared against.
+    pub(crate) fn identity(&self) -> u64 {
+        self.identity
     }
 
     /// Update the viewport bounds.
@@ -144,6 +220,21 @@ impl Compositor {
         scene_key: SceneKey,
     ) -> SurfaceId {
         self.stack.create_surface(z_index, bounds, scene_key.get())
+    }
+
+    /// Allocate a surface that is hidden before the call returns.
+    ///
+    /// This is the mechanical staging seam used by prepared semantic owners.
+    pub fn create_hidden_surface(
+        &mut self,
+        z_index: i32,
+        bounds: RectF,
+        scene_key: SceneKey,
+    ) -> SurfaceId {
+        let surface = self.stack.create_surface(z_index, bounds, scene_key.get());
+        self.stack
+            .set_visibility(surface, SurfaceVisibility::Hidden);
+        surface
     }
 
     /// Remove a surface from the stack.
@@ -198,6 +289,61 @@ impl Compositor {
     /// SceneGraph nodes. Ownership remains with the scene producer.
     pub fn set_surface_scene_key(&mut self, id: SurfaceId, scene_key: SceneKey) {
         self.stack.set_scene_key(id, scene_key);
+    }
+
+    /// Prepare an exact mechanical batch under an exclusive compositor borrow.
+    ///
+    /// Validation is fallible. Once returned, the prepared value reserves the
+    /// compositor mutation/snapshot lane until commit, abort, or drop, so commit
+    /// performs no existence checks and cannot partially fail.
+    pub fn prepare_surface_batch(
+        &mut self,
+        batch: SurfaceMutationBatch,
+    ) -> Result<PreparedSurfaceBatch<'_>, SurfaceBatchPreparationError> {
+        self.validate_surface_batch(&batch)?;
+
+        Ok(PreparedSurfaceBatch {
+            compositor: self,
+            operations: batch.operations,
+        })
+    }
+
+    /// Validate a mechanical batch without reserving or mutating the compositor.
+    pub fn validate_surface_batch(
+        &self,
+        batch: &SurfaceMutationBatch,
+    ) -> Result<(), SurfaceBatchPreparationError> {
+        let mut destroyed = HashSet::new();
+
+        for operation in &batch.operations {
+            let surface = match operation {
+                SurfaceMutation::SetZIndex(surface, _)
+                | SurfaceMutation::SetBounds(surface, _)
+                | SurfaceMutation::SetVisibility(surface, _)
+                | SurfaceMutation::Destroy(surface) => *surface,
+            };
+
+            if destroyed.contains(&surface) {
+                return Err(SurfaceBatchPreparationError::OperationAfterDestroy(surface));
+            }
+            if !self.stack.contains(surface) {
+                return Err(SurfaceBatchPreparationError::MissingSurface(surface));
+            }
+
+            if matches!(operation, SurfaceMutation::Destroy(_)) {
+                for overlay in self.stack.overlays_of(surface) {
+                    if !destroyed.contains(&overlay) {
+                        return Err(SurfaceBatchPreparationError::ImplicitOverlayDestruction {
+                            parent: surface,
+                            overlay,
+                        });
+                    }
+                }
+                destroyed.insert(surface);
+            }
+        }
+
+        Ok(())
     }
 
     /// Apply navigation projection data and produce a projected surface view.
@@ -272,6 +418,11 @@ impl Compositor {
     /// Check if a surface exists.
     pub fn has_surface(&self, id: SurfaceId) -> bool {
         self.stack.contains(id)
+    }
+
+    /// Read a surface's mechanical visibility without assigning lifecycle meaning.
+    pub fn surface_visibility(&self, id: SurfaceId) -> Option<SurfaceVisibility> {
+        self.stack.get_state(id).map(|surface| surface.visibility)
     }
 
     /// Get a surface descriptor by ID.
@@ -367,6 +518,58 @@ impl Compositor {
     /// overlay-aware decisions.
     pub fn overlays_of(&self, parent: SurfaceId) -> Vec<SurfaceId> {
         self.stack.overlays_of(parent)
+    }
+}
+
+/// Exclusive reservation for one prevalidated mechanical surface batch.
+#[derive(Debug)]
+pub struct PreparedSurfaceBatch<'a> {
+    compositor: &'a mut Compositor,
+    operations: Vec<SurfaceMutation>,
+}
+
+impl<'a> PreparedSurfaceBatch<'a> {
+    /// Diagnostic existence read while the batch reservation is live.
+    pub fn has_surface(&self, surface: SurfaceId) -> bool {
+        self.compositor.has_surface(surface)
+    }
+
+    /// Diagnostic visibility read while the batch reservation is live.
+    pub fn surface_visibility(&self, surface: SurfaceId) -> Option<SurfaceVisibility> {
+        self.compositor.surface_visibility(surface)
+    }
+
+    /// Execute the prevalidated operations without a fallible branch.
+    pub fn commit(self) -> &'a mut Compositor {
+        let Self {
+            compositor,
+            operations,
+        } = self;
+
+        for operation in operations {
+            match operation {
+                SurfaceMutation::SetZIndex(surface, z_index) => {
+                    compositor.stack.set_z_index(surface, z_index);
+                }
+                SurfaceMutation::SetBounds(surface, bounds) => {
+                    compositor.stack.set_bounds(surface, bounds);
+                }
+                SurfaceMutation::SetVisibility(surface, visibility) => {
+                    compositor.stack.set_visibility(surface, visibility);
+                }
+                SurfaceMutation::Destroy(surface) => {
+                    let removed = compositor.stack.destroy_surface(surface);
+                    debug_assert!(removed, "prepared surface disappeared before batch commit");
+                }
+            }
+        }
+
+        compositor
+    }
+
+    /// Release the exclusive reservation without executing any operation.
+    pub fn abort(self) -> &'a mut Compositor {
+        self.compositor
     }
 }
 

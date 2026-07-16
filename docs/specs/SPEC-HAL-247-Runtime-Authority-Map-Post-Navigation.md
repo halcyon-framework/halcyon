@@ -309,18 +309,21 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 ---
 
-## 8. Runtime Migration Note (0.160.0-beta)
+## 8. Runtime Migration Note (0.162.0-beta)
 
-The live `NavigationRootRegistry::create_root` returns `()` and can silently replace a duplicate root ID through `HashMap::insert`; its orchestrator construction also creates an initially visible surface before coordinator/router association exists. It therefore does not yet satisfy duplicate-safe, render-atomic admission. The target path is hidden `PreparedRegistryRoot` plus prepared coordinator, root-focus association, and router records with non-fallible registry/coordinator/focus-binding/router/routability/visibility publication under one guard. The live `NavigationSurfaceOrchestrator` also retains and derives `focused_surface`, which must migrate to the central Focus Resolver authority under SPEC-HAL-235. `NavigationDomainRouter`, registered `NavigationRootFocusBindingPort` capabilities, `OverlayDomainCoordinator`, `FrameProjectionBindingRegistry` with per-ScreenHost epochs/reverse references, and multiroot `NavigationFrameProjection` are target authorities/contracts and are not yet implemented.
+The live `NavigationRootRegistry` now exposes duplicate-safe hidden `PreparedRegistryRoot` admission and separate prepared whole-root surface teardown. Admission keeps initial surfaces `Created` and invisible until guarded visibility plus registry publication; abort destroys only staged hidden surfaces. Both the registry and each orchestrator reject a compositor other than the mechanical store to which they are bound. These are the registry/orchestrator surface portions of render-atomic admission and retirement, not the complete compound transaction: prepared coordinator ownership, root-focus association, unique binding/router claims, projection binding, and routability publication remain required. The live `NavigationSurfaceOrchestrator` also retains and derives `focused_surface`, which must migrate to the central Focus Resolver authority under SPEC-HAL-235. `NavigationDomainRouter`, registered `NavigationRootFocusBindingPort` capabilities, `OverlayDomainCoordinator`, `FrameProjectionBindingRegistry` with per-ScreenHost epochs/reverse references, and multiroot `NavigationFrameProjection` are target authorities/contracts and are not yet implemented.
 
-The live `NavigationHost` now provides versioned candidates, candidate-bound
-guard authorization, and an exclusive prepared non-fallible history commit. The
-surface orchestrator still enters through its direct compatibility façade, and
-the live navigation path still lacks router/focus-claim generations, prepared
-ordinary surface batches, and the full non-fallible compound commit. Migration
-must keep application guard callbacks outside the future domain token and must
-replace that compatibility entry with the prepared host seam rather than reuse
-direct `apply()` as if it were the compound commit.
+The live `NavigationHost` provides versioned candidates, candidate-bound guard
+authorization, and an exclusive prepared non-fallible history commit. The live
+surface orchestrator now provides generation-checked prepared ordinary surface
+batches, complete-entry surface ownership, hidden staging, exact ordered
+termination, abort cleanup, and guarded non-fallible publication. Its direct
+compatibility façade lowers through both prepared seams but still self-issues
+the crate-sealed surface publication proof. The live path still lacks
+router/focus-claim/binding generations and the full non-fallible compound
+commit. Migration must keep application guard callbacks outside the future
+domain token and replace compatibility-issued proof with the owner-correct
+prepared focus/overlay/binding/router/projection publication sequence.
 
 Live `NavigationSurfaceOrchestrator` instances each own an independent root-local `overlay_stack`, and `NavigationRootRegistry::root_mut` can expose more than one such stack in a shared interaction domain. `OverlayDomainCoordinator` is not yet implemented, so the runtime cannot yet claim cross-root active-stack arbitration or overlay-safe multiroot delegation.
 

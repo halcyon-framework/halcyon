@@ -2,14 +2,18 @@
 // Integration tests proving all navigation-driven surface destruction is
 // centralized, reasoned, and test-covered.
 
-use halcyon::compositor::Compositor;
+use halcyon::compositor::{
+    Compositor, SceneKey, SurfaceBatchPreparationError, SurfaceMutationBatch, SurfaceVisibility,
+};
 use halcyon::core::math::RectF;
 use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SurfaceTerminationReason,
+    IncrementalSceneKeyAllocator, NavigationSurfaceLifecycle, NavigationSurfaceOrchestrator,
+    NavigationSurfacePreparationError, OverlayKind, SurfaceTerminationReason,
 };
 use halcyon::model::navigation_host::{
-    GuardDecision, NavigationDecision, NavigationGuard, NavigationHost, NavigationIntent,
-    NavigationNodeId, NavigationState,
+    GuardDecision, NavigationAuthorizationResult, NavigationDecision, NavigationEntry,
+    NavigationGuard, NavigationHost, NavigationIntent, NavigationNodeId, NavigationState,
+    PreparedNavigationCommit,
 };
 use std::any::Any;
 
@@ -137,7 +141,7 @@ fn noop_causes_zero_termination() {
     // NavigateTo(current) resolves to same path — no-op
     let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
-    assert_eq!(result.decision, NavigationDecision::Allow);
+    assert_eq!(result.decision, NavigationDecision::NoOp);
     assert!(result.terminated_surfaces.is_empty());
     assert_eq!(compositor.surface_count(), 2);
 }
@@ -202,4 +206,223 @@ fn root_reset_leaves_one_surface_alive() {
     assert!(!compositor.has_surface(surface_2));
     assert!(!compositor.has_surface(surface_3));
     assert_eq!(compositor.surface_count(), 1);
+}
+
+fn prepare_host_commit(
+    orchestrator: &NavigationSurfaceOrchestrator,
+    intent: NavigationIntent,
+) -> PreparedNavigationCommit {
+    let snapshot = orchestrator.nav_host().snapshot().unwrap();
+    let authorization = match orchestrator
+        .nav_host()
+        .authorize(&snapshot, intent, None, None)
+    {
+        NavigationAuthorizationResult::Authorized(authorization) => authorization,
+        outcome => panic!("expected authorization, got {outcome:?}"),
+    };
+    orchestrator
+        .nav_host()
+        .prepare_commit(authorization, snapshot.generation(), None)
+        .unwrap()
+}
+
+#[test]
+fn prepared_surface_abort_destroys_only_hidden_staging_and_preserves_live_state() {
+    let mut compositor = Compositor::new(test_viewport());
+    let host = NavigationHost::new(nid(1));
+    let mut orchestrator = NavigationSurfaceOrchestrator::new(
+        host,
+        test_viewport(),
+        &mut compositor,
+        default_allocator(),
+    );
+    let root_surface = orchestrator.surface_for_node(nid(1)).unwrap();
+    let generation = orchestrator.orchestration_generation();
+    let prepared_host =
+        prepare_host_commit(&orchestrator, NavigationIntent::NavigateTo(nid(2).into()));
+    let prepared_surfaces = orchestrator
+        .prepare_navigation_surface_transition(&prepared_host, generation, &mut compositor)
+        .unwrap();
+    let staged = prepared_surfaces.staged_surfaces()[0];
+
+    assert_eq!(
+        prepared_surfaces.staged_surface_visibility(staged),
+        Some(SurfaceVisibility::Hidden)
+    );
+    assert_eq!(orchestrator.current_node(), nid(1));
+    assert_eq!(
+        orchestrator.project().navigation_surfaces,
+        vec![root_surface]
+    );
+    assert_eq!(orchestrator.orchestration_generation(), generation);
+
+    let mut unrelated_compositor = Compositor::new(test_viewport());
+    assert_eq!(
+        orchestrator.try_open_overlay(OverlayKind::Modal, &mut unrelated_compositor),
+        Err(NavigationSurfacePreparationError::Busy)
+    );
+
+    prepared_surfaces.abort();
+    drop(prepared_host);
+    assert!(!compositor.has_surface(staged));
+    assert!(compositor.has_surface(root_surface));
+    assert_eq!(compositor.surface_count(), 1);
+    assert_eq!(orchestrator.current_node(), nid(1));
+    assert_eq!(orchestrator.orchestration_generation(), generation);
+}
+
+#[test]
+fn stale_orchestration_generation_rejects_before_surface_staging() {
+    let mut compositor = Compositor::new(test_viewport());
+    let host = NavigationHost::new(nid(1));
+    let mut orchestrator = NavigationSurfaceOrchestrator::new(
+        host,
+        test_viewport(),
+        &mut compositor,
+        default_allocator(),
+    );
+    let stale_generation = orchestrator.orchestration_generation();
+    let prepared_host =
+        prepare_host_commit(&orchestrator, NavigationIntent::NavigateTo(nid(2).into()));
+    orchestrator.open_overlay(OverlayKind::Modal, &mut compositor);
+    let count_before = compositor.surface_count();
+
+    assert!(matches!(
+        orchestrator.prepare_navigation_surface_transition(
+            &prepared_host,
+            stale_generation,
+            &mut compositor,
+        ),
+        Err(NavigationSurfacePreparationError::StaleGeneration)
+    ));
+    drop(prepared_host);
+    assert_eq!(compositor.surface_count(), count_before);
+    assert_eq!(orchestrator.current_node(), nid(1));
+}
+
+#[test]
+fn navigation_surface_owner_rejects_a_different_compositor_without_mutation() {
+    let mut compositor = Compositor::new(test_viewport());
+    let host = NavigationHost::new(nid(1));
+    let mut orchestrator = NavigationSurfaceOrchestrator::new(
+        host,
+        test_viewport(),
+        &mut compositor,
+        default_allocator(),
+    );
+    let root_surface = orchestrator.surface_for_node(nid(1)).unwrap();
+    let generation = orchestrator.orchestration_generation();
+    let prepared_host =
+        prepare_host_commit(&orchestrator, NavigationIntent::NavigateTo(nid(2).into()));
+    let mut other_compositor = Compositor::new(test_viewport());
+
+    assert_eq!(
+        orchestrator.try_open_overlay(OverlayKind::Modal, &mut other_compositor),
+        Err(NavigationSurfacePreparationError::WrongCompositor)
+    );
+    assert!(matches!(
+        orchestrator.prepare_navigation_surface_transition(
+            &prepared_host,
+            generation,
+            &mut other_compositor,
+        ),
+        Err(NavigationSurfacePreparationError::WrongCompositor)
+    ));
+    drop(prepared_host);
+
+    assert_eq!(compositor.surface_count(), 1);
+    assert!(compositor.has_surface(root_surface));
+    assert_eq!(other_compositor.surface_count(), 0);
+    assert_eq!(orchestrator.current_node(), nid(1));
+    assert_eq!(orchestrator.orchestration_generation(), generation);
+}
+
+#[test]
+fn complete_navigation_entries_own_distinct_surfaces_for_the_same_node_id() {
+    let root = NavigationEntry::new(nid(1));
+    let account_a = NavigationEntry::new(nid(2)).with_parameter("account", "a");
+    let account_b = NavigationEntry::new(nid(2)).with_parameter("account", "b");
+    let mut compositor = Compositor::new(test_viewport());
+    let host = NavigationHost::new(root.clone());
+    let mut orchestrator = NavigationSurfaceOrchestrator::new(
+        host,
+        test_viewport(),
+        &mut compositor,
+        default_allocator(),
+    );
+
+    let result = orchestrator.dispatch(
+        NavigationIntent::NavigatePath(vec![root, account_a.clone(), account_b.clone()]),
+        &mut compositor,
+    );
+
+    assert_eq!(result.decision, NavigationDecision::Allow);
+    let surface_a = orchestrator.surface_for_entry(&account_a).unwrap();
+    let surface_b = orchestrator.surface_for_entry(&account_b).unwrap();
+    assert_ne!(surface_a, surface_b);
+    assert_eq!(orchestrator.surface_for_node(nid(2)), Some(surface_b));
+    assert_eq!(
+        orchestrator.surface_lifecycle(surface_a),
+        Some(NavigationSurfaceLifecycle::Inactive)
+    );
+    assert_eq!(
+        orchestrator.surface_lifecycle(surface_b),
+        Some(NavigationSurfaceLifecycle::Active)
+    );
+    assert_eq!(compositor.surface_count(), 3);
+}
+
+#[test]
+fn mechanical_surface_batch_is_abortable_and_commits_exactly_once() {
+    let mut compositor = Compositor::new(test_viewport());
+    let surface = compositor.create_surface(0, test_viewport(), SceneKey::BASE);
+    let mut batch = SurfaceMutationBatch::new();
+    batch.set_visibility(surface, SurfaceVisibility::Hidden);
+
+    let prepared = compositor.prepare_surface_batch(batch).unwrap();
+    assert_eq!(
+        prepared.surface_visibility(surface),
+        Some(SurfaceVisibility::Visible)
+    );
+    let _ = prepared.abort();
+    assert_eq!(
+        compositor.surface_visibility(surface),
+        Some(SurfaceVisibility::Visible)
+    );
+
+    let mut batch = SurfaceMutationBatch::new();
+    batch.set_visibility(surface, SurfaceVisibility::Hidden);
+    let prepared = compositor.prepare_surface_batch(batch).unwrap();
+    let _ = prepared.commit();
+    assert_eq!(
+        compositor.surface_visibility(surface),
+        Some(SurfaceVisibility::Hidden)
+    );
+}
+
+#[test]
+fn mechanical_batch_forbids_implicit_overlay_cascade() {
+    let mut compositor = Compositor::new(test_viewport());
+    let base = compositor.create_surface(0, test_viewport(), SceneKey::BASE);
+    let overlay = compositor
+        .create_overlay_surface(base, 10, test_viewport(), SceneKey::new(2))
+        .unwrap();
+    let mut invalid = SurfaceMutationBatch::new();
+    invalid.destroy(base);
+
+    assert_eq!(
+        compositor.validate_surface_batch(&invalid),
+        Err(SurfaceBatchPreparationError::ImplicitOverlayDestruction {
+            parent: base,
+            overlay,
+        })
+    );
+
+    let mut exact = SurfaceMutationBatch::new();
+    exact.destroy(overlay);
+    exact.destroy(base);
+    let prepared = compositor.prepare_surface_batch(exact).unwrap();
+    let _ = prepared.commit();
+    assert!(!compositor.has_surface(overlay));
+    assert!(!compositor.has_surface(base));
 }

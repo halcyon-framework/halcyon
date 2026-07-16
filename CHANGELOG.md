@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.162.0-beta] — 2026-07-16
+
+### Added
+- **Prepared navigation surface lifecycle transactions** (`SPEC-HAL-234`, `SPEC-HAL-237`, `SPEC-HAL-247`, `src/compositor/mod.rs`, `src/core/navigation_orchestrator.rs`) — added semantic-free exact compositor mutation batches, hidden and abortable ordinary surface staging, complete-entry surface identity, generation-checked guarded lifecycle publication, explicit overlay-first/deepest-first termination, compositor binding rejection, duplicate-safe hidden prepared root admission, and separate prepared whole-root teardown. Legacy dispatch now lowers through the prepared host and surface seams while central focus/overlay/binding/router publication remains explicitly pending. Gates: `navigation` 64/64; prepared abort, stale generation, full-entry identity, compositor binding, duplicate admission, and whole-root teardown proofs; `grip:verify changed refresh check`.
+
 ## [0.161.0-beta] — 2026-07-16
 
 ### Added
