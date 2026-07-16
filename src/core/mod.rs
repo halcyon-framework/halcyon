@@ -28,6 +28,7 @@ pub mod lifecycle;
 pub mod math;
 pub mod navigation_orchestrator;
 pub mod ordered_selection;
+pub mod overlay_domain_coordinator;
 pub mod overlay_root;
 pub mod paint;
 pub mod paragraph;

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.164.0-beta] — 2026-07-16
+
+### Added
+- **Guarded overlay-domain coordinator** (`SPEC-HAL-236`, `src/core/overlay_domain_coordinator.rs`) — added the application-level single-stack authority for each live interaction domain: non-blocking generation-bound transition guards, concrete sealed owner lifecycle ports, two-phase domain/owner registration and retirement, exact router-managed eligibility testimony, prepared activation/deactivation, nested frame push/pop, compound exit-to-domain restoration, abort-safe focus-token custody, and guarded active-stack projection. Focus preparation now accepts borrowed owner-held restoration tokens so failed downstream preparation cannot consume owner capability. Gates: `overlay_domain_coordinator` 8/8; `grip:verify package halcyon refresh check`.
+
 ## [0.163.0-beta] — 2026-07-16
 
 ### Added

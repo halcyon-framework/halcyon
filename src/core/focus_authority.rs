@@ -397,11 +397,26 @@ impl FocusResolver {
         top_first_restoration_tokens: Vec<FocusRestorationToken>,
         next_focus_domain: FocusDomainId,
     ) -> Result<PreparedOverlayFocusExit<'a>, FocusAuthorityError> {
+        self.prepare_overlay_focus_exit_to_domain_refs(
+            capability,
+            manager,
+            &top_first_restoration_tokens,
+            next_focus_domain,
+        )
+    }
+
+    pub(crate) fn prepare_overlay_focus_exit_to_domain_refs<'a>(
+        &self,
+        capability: &InteractionDomainTransitionCapability,
+        manager: &'a mut FocusManager,
+        top_first_restoration_tokens: &[FocusRestorationToken],
+        next_focus_domain: FocusDomainId,
+    ) -> Result<PreparedOverlayFocusExit<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
         if !manager.focus_domains.contains_key(&next_focus_domain) {
             return Err(FocusAuthorityError::UnknownFocusDomain(next_focus_domain));
         }
-        let matched = Self::validate_top_tokens(manager, &top_first_restoration_tokens)?;
+        let matched = Self::validate_top_tokens(manager, top_first_restoration_tokens)?;
         for frame in &matched.frames_top_first {
             if next_focus_domain == frame.activated_domain
                 || Self::is_descendant(
@@ -445,8 +460,17 @@ impl FocusResolver {
         manager: &'a mut FocusManager,
         top_first_tokens: Vec<FocusRestorationToken>,
     ) -> Result<PreparedFocusRestoration<'a>, FocusAuthorityError> {
+        self.prepare_restoration_token_refs(capability, manager, &top_first_tokens)
+    }
+
+    pub(crate) fn prepare_restoration_token_refs<'a>(
+        &self,
+        capability: &InteractionDomainTransitionCapability,
+        manager: &'a mut FocusManager,
+        top_first_tokens: &[FocusRestorationToken],
+    ) -> Result<PreparedFocusRestoration<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
-        let matched = Self::validate_top_tokens(manager, &top_first_tokens)?;
+        let matched = Self::validate_top_tokens(manager, top_first_tokens)?;
         let mut restoration_stack = manager.restoration_stack.clone();
         restoration_stack.truncate(matched.remaining_len);
         let (active_domain, focused) = match matched.frames_top_first.last() {
@@ -605,6 +629,25 @@ impl FocusResolver {
         top_first_overlay_restoration_tokens: Vec<FocusRestorationToken>,
         optional_replacement_active_domain: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainGraphMutation<'a>, FocusAuthorityError> {
+        self.prepare_focus_domain_graph_mutation_refs(
+            capability,
+            manager,
+            parent_before_child_additions,
+            complete_subtree_removals,
+            &top_first_overlay_restoration_tokens,
+            optional_replacement_active_domain,
+        )
+    }
+
+    pub(crate) fn prepare_focus_domain_graph_mutation_refs<'a>(
+        &self,
+        capability: &InteractionDomainTransitionCapability,
+        manager: &'a mut FocusManager,
+        parent_before_child_additions: &[FocusDomainAddition],
+        complete_subtree_removals: &[FocusDomainId],
+        top_first_overlay_restoration_tokens: &[FocusRestorationToken],
+        optional_replacement_active_domain: Option<FocusDomainId>,
+    ) -> Result<PreparedFocusDomainGraphMutation<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
         Self::prepare_graph_mutation(
             manager,
@@ -632,6 +675,23 @@ impl FocusResolver {
         top_first_overlay_restoration_tokens: Vec<FocusRestorationToken>,
         optional_replacement_focus_domain: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainRetirement<'a>, FocusAuthorityError> {
+        self.prepare_focus_domain_retirement_refs(
+            capability,
+            manager,
+            retiring_focus_domains,
+            &top_first_overlay_restoration_tokens,
+            optional_replacement_focus_domain,
+        )
+    }
+
+    pub(crate) fn prepare_focus_domain_retirement_refs<'a>(
+        &self,
+        capability: &InteractionDomainTransitionCapability,
+        manager: &'a mut FocusManager,
+        retiring_focus_domains: &[FocusDomainId],
+        top_first_overlay_restoration_tokens: &[FocusRestorationToken],
+        optional_replacement_focus_domain: Option<FocusDomainId>,
+    ) -> Result<PreparedFocusDomainRetirement<'a>, FocusAuthorityError> {
         let binding = Self::validate_capability(capability, manager)?;
         let graph = Self::prepare_graph_mutation(
             manager,
@@ -657,7 +717,7 @@ impl FocusResolver {
         binding: InteractionDomainTransitionBinding,
         additions: &[FocusDomainAddition],
         removals: &[FocusDomainId],
-        restoration_tokens: Vec<FocusRestorationToken>,
+        restoration_tokens: &[FocusRestorationToken],
         replacement: Option<FocusDomainId>,
     ) -> Result<PreparedFocusDomainGraphMutation<'a>, FocusAuthorityError> {
         let before_parents = Self::parent_map(&manager.focus_domains);
@@ -712,7 +772,7 @@ impl FocusResolver {
         let affected_frame_start = Self::validate_graph_restoration_disposition(
             manager,
             &removal_set,
-            &restoration_tokens,
+            restoration_tokens,
         )?;
         let mut restoration_stack = manager.restoration_stack.clone();
         restoration_stack.truncate(affected_frame_start);
