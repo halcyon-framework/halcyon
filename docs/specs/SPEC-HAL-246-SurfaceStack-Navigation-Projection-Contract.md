@@ -140,7 +140,7 @@ With this contract:
 
 Neither runtime glue, `SurfaceStack`, the compositor, nor ScreenHost may infer missing authority testimony or select roots.
 
-**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping-only: target `Compositor::apply_frame_projection()` maps `SurfaceId` values to `SurfaceDescriptor` records, preserving context grouping and every declared order from the frame projection. Resolution does not infer, reorder, filter, silently skip, or interpret navigation semantics. The live compatibility method remains `apply_projection()` until migration.
+**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping/validation only: target `Compositor::apply_frame_projection()` maps each navigation-surface `SurfaceId` to a `SurfaceDescriptor`, while active-navigation, overlay, and focus IDs are existence-validated and retained as IDs in `ProjectedSurfaceView`. It preserves context grouping and every declared order. Resolution does not infer, reorder, filter, silently skip, convert overlay/focus testimony into descriptors, or interpret navigation semantics. The live compatibility method remains `apply_projection()` until migration.
 
 ---
 

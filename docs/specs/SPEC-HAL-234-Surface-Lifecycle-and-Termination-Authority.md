@@ -3,7 +3,7 @@
 **Status:** Draft (Binding upon adoption)
 **Layer:** Navigation / Surface Orchestration Authority
 **Owner:** Core Architecture
-**Depends On:** SPEC-HAL-150, SPEC-HAL-163, SPEC-HAL-228
+**Depends On:** SPEC-HAL-150, SPEC-HAL-163, SPEC-HAL-228, SPEC-HAL-231
 **Enables:** SPEC-HAL-233, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237
 
 ---
@@ -80,7 +80,17 @@ A request to terminate a surface does not imply execution.
 
 Each navigation-managed surface is in exactly one lifecycle state:
 
-Created -> Active -> Inactive -> Terminating -> Destroyed
+```text
+Created -> Active
+Active <-> Inactive
+Created | Active | Inactive -> Terminating -> Destroyed
+```
+
+`Created -> Terminating` is legal only for abort of a hidden prepared surface.
+`Active -> Terminating` is legal only inside a prepared transition that first
+publishes another exact current surface in the same non-fallible batch, or during
+prepared whole-root teardown after external detachments. Ordinary retained
+ancestors may move `Inactive -> Active` when they become current again.
 
 ### State Semantics
 
@@ -94,11 +104,124 @@ Created -> Active -> Inactive -> Terminating -> Destroyed
 
 A destroyed surface must never re-enter any other state.
 
+### 4.1 Prepared Root Admission
+
+Multiroot admission under SPEC-HAL-237 uses an orchestrator/registry-owned
+`PreparedRegistryRoot` inside a prepared compound admission, not a publicly
+resident root:
+
+```text
+prepare_create_root(root_id, navigation_host)
+    -> Result<PreparedRegistryRoot>
+
+commit_create_root_guarded(
+    PreparedRegistryRoot,
+    RootAdmissionPublicationCapability,
+)
+    -> NavigationRootId // non-fallible under the held domain guard
+
+abort_create_root(PreparedRegistryRoot)
+    -> () // destroys staged resources
+```
+
+Preparation rejects duplicate IDs and reserves the root z-band before creating
+its initial navigation surface. Every prepared surface remains `Created`: it is
+hidden, non-interactive, absent from public registry lookup/projection, and
+cannot be published by compositor visibility inference. The prepared value may
+expose only sealed owner/lifecycle capabilities needed by the same root-admission
+transaction; it is not a routable root handle.
+
+`RootAdmissionPublicationCapability` is sealed call-scoped proof, supplied by
+higher-layer application orchestration, that every external owner/association
+precondition—including the initial current-surface/focus-domain association—has
+entered its non-fallible commit sequence under the same domain guard. This SPEC
+neither defines nor depends on those external authorities.
+`commit_create_root_guarded` consumes that proof, inserts the registry root, and
+transitions the initial surface from `Created` to `Active` as the final
+publication step. Until that final
+visibility transition, renderer snapshots may observe at most a hidden
+mechanical surface, never a visible half-admitted root. Guard release occurs only
+after the higher-layer compound commit has made the root resident, associated,
+routable, and visible as one complete state.
+
+Failure before commit aborts the prepared root, destroys every hidden staged
+surface through the orchestrator, releases the z-band reservation, and leaves no
+registry, coordinator, router, new root-attributable focus association,
+projection, or visible-rendering testimony. Pre-existing independent focus
+domains are not owned or destroyed by this registry cleanup. Rollback of an
+already visible root is not a conforming admission mechanism.
+
+Prepared-root abort is an explicit admission cleanup path. Because the root was
+never resident and every staged surface is hidden in `Created`, abort may destroy
+its initial/root surface and any other staged surface. The ordinary live-path
+termination restrictions in Section 5 do not apply to this cleanup.
+
+### 4.2 Prepared Navigation-Surface Transition
+
+An ordinary committed navigation change uses an orchestrator-owned prepared
+transition rather than fallible mutation after NavigationHost commit:
+
+```text
+prepare_navigation_surface_transition(
+    final_resolved_candidate,
+    expected_orchestration_generation,
+) -> Result<PreparedNavigationSurfaceTransition>
+
+commit_navigation_surface_transition(
+    PreparedNavigationSurfaceTransition,
+    SurfaceTransitionPublicationCapability,
+) -> () // non-fallible
+
+abort_navigation_surface_transition(
+    PreparedNavigationSurfaceTransition,
+) -> () // destroys only hidden staged resources
+```
+
+Preparation verifies that the orchestrator's active surface, path-to-surface
+mapping, and checked non-reused orchestration generation still match the
+candidate's `from` state. It computes the complete retained/created/activated/
+inactivated/destroyed surface delta, allocates every new surface hidden in
+`Created`, validates every lifecycle precondition, checks the next generation,
+and prepares one mechanical compositor mutation batch. A surface that would be
+removed while an external owner still targets it is reported as a required
+detach precondition; preparation may not infer or perform that external
+deactivation.
+
+A successful ordinary transition or whole-root teardown preparation holds one
+non-cloneable exclusive lease on the orchestrator lifecycle/mapping generation
+and its mechanical batch reservation until commit, explicit abort, or drop.
+While that lease is live, a second lifecycle preparation or direct orchestrator
+mutation returns `Busy/Retry` without mutation. This lease is what makes the
+prepared commit non-fallible after its generation check; the domain guard alone
+is not treated as hidden ownership inside the orchestrator. Prepared-root
+admission has the same exclusive lane inside its not-yet-public orchestrator.
+
+`SurfaceTransitionPublicationCapability` is sealed call-scoped proof from the
+higher-layer transaction that every required overlay/focus/binding association
+has entered its matching non-fallible detach/replacement sequence under the same
+domain guard. This SPEC defines only the proof requirement, not those external
+owners. Commit validates and consumes the proof without calling them.
+
+No live surface visibility, lifecycle state, mapping, or active-surface testimony
+changes during preparation. Failure, explicit abort, or drop destroys only the
+transition's new hidden surfaces, releases the lease/reservations, and leaves the
+pre-transition root exact. After every other
+participant has prepared, commit applies the prevalidated orchestrator mapping
+and lifecycle result and asks Compositor to execute the prepared mechanical batch
+as one non-fallible snapshot-atomic operation. Public projection and
+renderer-visible surface snapshots therefore see the complete old visible result
+or the complete new result, not a partially applied batch. A low-level diagnostic
+existence read may observe a newly allocated hidden `Created` surface during
+preparation, but that surface has no mapping, active/visible state, input, or
+projection authority. The orchestrator remains the semantic lifecycle and
+execution owner; Compositor only allocates storage and executes the exact batch.
+
 ---
 
-## 5. Legal Termination Conditions
+## 5. Ordinary Live-Path Termination Conditions
 
-Termination is legal only if all conditions hold:
+For a path shrink or replacement inside a still-resident navigation root,
+termination is legal only if all conditions hold:
 1. Surface is not the root surface
 2. Surface is not present in the new navigation path
 3. Surface is not hosting an active overlay
@@ -106,7 +229,60 @@ Termination is legal only if all conditions hold:
 
 ### INV-234-T1
 
-If any condition fails, termination is forbidden.
+If any condition fails, ordinary live-path termination is forbidden. This rule
+does not govern prepared-root abort or explicit whole-root teardown, which have
+their own closed preconditions below.
+
+For a prepared ordinary transition, conditions 2–4 are evaluated against the
+complete planned post-transition authority state. A surface that was current in
+the `from` state may be removed only when the same non-fallible batch first makes
+the exact surviving/new surface authoritative and transitions the former current
+through `Inactive -> Terminating`; it is never destroyed while it remains the
+authoritative current surface. This does not permit removal of the live root
+surface.
+
+### 5.1 Prepared Whole-Root Teardown
+
+Whole-root teardown is the only live-root path allowed to destroy the root
+surface and the formerly current surface. Before the first irreversible external
+authority mutation, the registry/orchestrator prepares one complete
+`PreparedRootSurfaceTeardown` covering every surface in the root, deepest first
+and root last, plus z-band release. Preparation is fallible, changes no live
+surface, and reserves every mechanical operation needed for non-fallible commit.
+
+```text
+prepare_root_surface_teardown(root_id, expected_orchestration_generation)
+    -> Result<PreparedRootSurfaceTeardown>
+
+commit_root_surface_teardown(
+    PreparedRootSurfaceTeardown,
+    RootSurfaceTeardownPublicationCapability,
+) -> () // non-fallible
+```
+
+Commit is lawful only after the same higher-layer transaction has:
+
+1. dismissed the root-owned active overlay stack or proved none is admitted;
+2. retired every root-owned focus domain and target;
+3. removed or replaced every frame-projection reference and cleared its sink;
+4. marked the root non-routable and removed/replaced priming and delegation
+   references; and
+5. retired the root focus-binding and overlay-owner registrations.
+
+After those steps, higher-layer orchestration issues the sealed
+`RootSurfaceTeardownPublicationCapability` bound to the prepared root identity,
+surface set, and domain-guard generation. The orchestrator consumes it without
+querying or invoking any external owner.
+
+After those external detachments, the root's surfaces are non-interactive and no
+authority can lawfully publish or target them. The orchestrator then executes the
+prepared whole-root teardown, atomically hides/removes the complete surface set,
+destroys deepest-to-root, and releases the z-band. The registry then consumes its
+prepared root-removal record. Both are non-fallible finalization steps, but only
+the orchestrator calls the mechanical destruction API. Ordinary path-shrink conditions 1 and 4 are
+intentionally inapplicable; no root/current surface survives successful
+whole-root teardown. Any attempted whole-root destruction before the listed
+detachments is forbidden.
 
 ---
 
@@ -132,7 +308,11 @@ When a redirect replaces a target node:
 
 `NavigateTo(X) -> RedirectTo(Y)`
 
-Any surface created for X must not survive.
+SPEC-HAL-231 completes the replacement chain before the domain token and
+surface-transition preparation, so no surface is normally allocated for replaced
+candidate X. If a standalone integration had already staged a hidden `Created`
+surface for X, dropping/aborting that preparation must destroy it before Y can
+commit. No visible or mapped surface for X may survive.
 
 ### INV-234-T2
 
@@ -209,6 +389,9 @@ This SPEC does not define:
 
 - NavigationSurfaceOrchestrator is the sole execution authority
 - NavigationHost is semantic only
-- Termination is explicit, ordered, and constrained
+- Ordinary path termination, prepared-root abort, and whole-root teardown are
+  distinct explicit paths with distinct preconditions
+- Prepared ordinary transitions and whole-root teardown complete through
+  non-fallible compositor batches after all fallible work succeeds
 - Compositor remains purely mechanical
 - Lifecycle leaks are structurally forbidden

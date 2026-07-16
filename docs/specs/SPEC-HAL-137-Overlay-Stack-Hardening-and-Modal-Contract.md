@@ -4,6 +4,7 @@
 **Layer:** Engine coordination (event routing, focus, capture, overlay stacking)
 **Scope:** Overlays: modal dialogs, popovers, menus, tooltips, transient panels
 **Depends on:** SPEC-HAL-018, SPEC-HAL-122, SPEC-HAL-123, SPEC-HAL-127, SPEC-HAL-128
+**Refined by:** SPEC-HAL-235 (central focus/restoration authority), SPEC-HAL-236 (domain overlay admission)
 **Constrains:** Engine event pipeline, focus manager, overlay stack owner, widget event routing
 
 ---
@@ -194,8 +195,16 @@ No focus move may land on a widget outside the active modal boundary while the m
 **INV-OVL-FOCUS-RESTORE-1**
 Engine stores `previous_focused_widget` on overlay open if it takes focus.
 
+In a SPEC-HAL-235 focus domain this testimony is stored exactly once as
+`FocusRestorationFrame::superseded_target` inside the authoritative per-domain
+`FocusManager`. Overlay owners retain only opaque restoration tokens and must not
+duplicate or reinterpret the previous target.
+
 **INV-OVL-FOCUS-RESTORE-2**
-On close, focus restores to `previous_focused_widget` if it still exists; otherwise engine selects a deterministic fallback (nearest ancestor or none).
+On close, focus restores to `previous_focused_widget` if it remains registered,
+eligible, and inside the surviving superseded focus domain; otherwise the central
+resolver selects the deterministic lawful fallback (nearest ancestor when
+available, or none). A fallback may not cross an exiting overlay-domain subtree.
 
 ---
 

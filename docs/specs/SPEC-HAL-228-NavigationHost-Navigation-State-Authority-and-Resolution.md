@@ -156,7 +156,11 @@ NavigationState:
 
 NavigationHost:
 - root-local navigation history and cursor
-- apply(intent) -> Committed { redirected } | Denied | Unavailable | NoOp
+- checked, non-reused mechanics generation covering history entries/cursor
+- snapshot() -> owned NavigationMechanicsSnapshot | Retry
+- resolve(snapshot, intent) -> ResolvedNavigationCandidate | Unavailable | NoOp
+- prepare_commit(authorized_candidate, expected_generation) -> Result<PreparedNavigationCommit>
+- commit_prepared(PreparedNavigationCommit) -> Committed { redirected } // non-fallible
 - control_projection() -> immutable NavigationControlProjection
 
 No widgets.
@@ -185,6 +189,46 @@ Navigation outcomes are distinct:
 
 `Unavailable` and `NoOp` are resolved before guard invocation because neither represents an executable transition.
 
+### INV-228-H0: Candidate Resolution Is Versioned and Commit Is Prepared
+
+`NavigationHost::snapshot()` returns an owned, immutable mechanics snapshot
+containing the complete cursor-selected state/history required for resolution and
+the host's checked, non-reused `NavigationMechanicsGeneration`. Snapshot creation
+is a linearizable bounded read of the host record; a commit-in-progress marker or
+changed generation causes an internal retry, and exhaustion of the bounded read
+attempts returns `Retry` without a snapshot. It cannot combine entries, cursor,
+and generation from different commits, and it holds no lock or live reference
+after the owned copy is complete. Resolving an intent or a SPEC-HAL-231
+replacement against that snapshot performs no mutation.
+Every executable result is an opaque `ResolvedNavigationCandidate` bound to the
+host identity, snapshot generation, requested/evaluated intents, exact `from` and
+`to` states, and the complete prospective history/cursor mutation. Candidate
+values are neither committed state nor authority to commit.
+
+After SPEC-HAL-231 returns a one-shot authorization for the final candidate,
+`prepare_commit` validates that candidate and authorization identities match and
+that the current host generation still equals the candidate generation. It also
+checks the next generation before mutation and returns a single-use
+`PreparedNavigationCommit` containing the complete final history/cursor write.
+The prepared value holds a non-cloneable exclusive lease on that host's mechanics
+mutation lane and generation until commit or drop. A second preparation or any
+direct mechanics mutation while the lease is live returns `Busy/Retry` without
+mutation; ordinary immutable snapshots may still copy the pre-commit state, but
+their old generation cannot later pass preparation after this lease commits.
+A stale generation, busy lane, exhausted generation lane, wrong host, wrong
+candidate, or consumed authorization rejects preparation without mutation.
+Commit consumes the lease and prepared value, applies exactly that write, and
+advances the generation once as a non-fallible step. Dropping a candidate or
+authorization changes nothing; dropping a prepared commit releases only its
+lease and changes no history/cursor state.
+
+Guard callbacks, application failure policy, routing, surface preparation, and
+focus work are outside NavigationHost mechanics. A compound caller may hold the
+prepared host commit while it prepares those other authorities, but it must not
+commit the host until every fallible participant has prepared successfully.
+`Denied`, `Unavailable`, `NoOp`, failed guard execution, stale revalidation, and
+dropped preparation leave history, cursor, and mechanics generation unchanged.
+
 ### INV-228-H1: History Contains Committed States Only
 
 History entries contain only fully resolved, guard-accepted navigation state. Candidate, denied, loading, animated, focused, rendered, partially mounted, or otherwise transitional state must never enter navigation history.
@@ -199,6 +243,7 @@ Conceptual shape:
 NavigationHistory {
     entries: Vec<HistoryEntry>,
     cursor: usize,
+    mechanics_generation: NavigationMechanicsGeneration,
 }
 
 HistoryEntry {
@@ -234,11 +279,11 @@ These rules resolve only the candidate path. They do not mutate committed histor
 
 An accepted `NavigateTo`, `NavigatePath`, or `NavigateUp` that changes the resolved state:
 
-1. resolves a candidate from the current committed state,
-2. passes through the application guard,
-3. truncates entries after the current history cursor,
-4. appends exactly one final committed state,
-5. advances the cursor to that state.
+1. resolves a versioned candidate from one immutable current mechanics snapshot,
+2. passes that exact candidate through the application guard/replacement chain,
+3. revalidates its generation and prepares the final history/cursor write,
+4. on non-fallible prepared commit, truncates entries after the current history cursor,
+5. appends exactly one final committed state and advances the cursor to it.
 
 Denied, unavailable, and no-op intents do not alter the entries or cursor. If a guard replaces the intent, history mutation follows only the final accepted replacement intent; replaced intermediate candidates never enter history.
 
@@ -268,6 +313,9 @@ The live implementation does not yet satisfy the history contract above:
 - Legacy `NavigateBack` pops and discards one path element; it is structural retreat, not history traversal.
 - `NavigationHost` stores one `NavigationState` with no history entries/cursor or retained forward branch.
 - `NavigationState` separately stores `current` and `path`; the target contract derives current from the cursor-selected path.
+- The live host has no checked mechanics generation, immutable candidate token,
+  or prepared/non-fallible commit seam; `apply()` resolves, calls the guard, and
+  mutates through one unversioned operation.
 - Paths contain `NavigationNodeId` values; the target `NavigationEntry` restorable semantic identity does not exist yet.
 - The live host exposes state/current/path accessors but no canonical availability-bearing `NavigationControlProjection` snapshot.
 - `NavigationDecision` exposes only Allow/Deny/Redirect. Allow and Redirect both represent committed changes, but it does not distinguish Unavailable and NoOp from those executable outcomes.
@@ -305,3 +353,8 @@ Those are future layers.
 - NavigatePath validates and commits one complete same-root path without splicing it into the prior path
 - Denied, unavailable, no-op, and transitional states never enter history
 - Initial binding and every committed change expose one coherent availability-bearing `NavigationControlProjection`
+- Stale candidate generations and failed/dropped preparations mutate neither
+  history nor cursor; an authorized prepared commit advances the mechanics
+  generation exactly once and cannot fail
+- A live prepared commit exclusively leases the host mechanics mutation lane;
+  competing preparation/mutation returns busy and cannot invalidate its commit

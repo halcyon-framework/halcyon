@@ -80,6 +80,7 @@ ActiveOverlayStackBinding {
 RegisteredOverlayOwner {
     interaction_domain_id: InteractionDomainId,
     lifecycle_port: OverlayOwnerLifecyclePort,
+    activation_admission: DomainLocal | RouterEligibilityRequired,
 }
 ```
 
@@ -89,11 +90,52 @@ interaction domain. The guard has one explicit capability form:
 ```text
 begin_domain_transition(domain_id) -> Result<DomainTransitionGuardToken>
 
-activate_guarded(token, owner_id, stack_id) -> Result<()>
+activate_guarded(token, owner_id, stack_id, optional_eligibility) -> Result<()>
 deactivate_guarded(token, owner_id, Suspend | Dismiss) -> Result<()>
-register_owner_guarded(token, owner_id, lifecycle_port) -> Result<()>
+prepare_deactivate_to_focus_domain_guarded(
+    token,
+    owner_id,
+    Suspend | Dismiss,
+    next_focus_domain,
+) -> Result<PreparedOverlayExitTransition>
+commit_deactivate_to_focus_domain_guarded(token, PreparedOverlayExitTransition) -> ()
+prepare_deactivate_for_focus_graph_mutation_guarded(
+    token,
+    owner_id,
+    Suspend | Dismiss,
+    parent_before_child_additions,
+    complete_subtree_removals,
+    optional_replacement_active_domain,
+) -> Result<PreparedOverlayFocusGraphTransition>
+commit_deactivate_for_focus_graph_mutation_guarded(token, PreparedOverlayFocusGraphTransition) -> ()
+prepare_deactivate_for_focus_retirement_guarded(
+    token,
+    owner_id,
+    retiring_focus_domains,
+    optional_replacement_focus_domain,
+) -> Result<PreparedOverlayFocusRetirement>
+commit_deactivate_for_focus_retirement_guarded(token, PreparedOverlayFocusRetirement) -> ()
+push_frame_guarded(token, owner_id, stack_id, frame_id, optional_eligibility) -> Result<()>
+pop_frame_guarded(token, owner_id, stack_id, frame_id) -> Result<()>
+register_owner_guarded(token, owner_id, lifecycle_port, activation_admission) -> Result<()>
+prepare_register_owner_guarded(token, owner_id, lifecycle_port, activation_admission)
+    -> Result<PreparedOwnerRegistration>
+commit_register_owner_guarded(token, PreparedOwnerRegistration) -> ()
 unregister_owner_guarded(token, owner_id) -> Result<()>
+prepare_unregister_owner_guarded(
+    token,
+    owner_id,
+    optional_prepared_owner_deactivation,
+) -> Result<PreparedOwnerUnregistration>
+commit_unregister_owner_guarded(token, PreparedOwnerUnregistration) -> ()
 unregister_domain_guarded(token) -> Result<()> // consumes token and record
+prepare_unregister_domain_guarded(
+    token,
+    complete_owner_unregistration_reservations,
+) -> Result<PreparedDomainUnregistration>
+commit_unregister_domain_guarded(token, PreparedDomainUnregistration) -> () // consumes token and record
+active_guarded(token) -> Result<Option<ActiveOverlayStackBinding>>
+active_projection_guarded(token) -> Result<OverlayProjection>
 ```
 
 A token is single-owner, non-cloneable, and valid only for the domain and guard
@@ -101,27 +143,95 @@ generation that issued it. The guarded operations verify the token and never
 acquire the guard again. `register_domain` is the bootstrap operation that
 atomically creates the domain record and its initially unlocked guard before the
 domain accepts overlay work. Ordinary standalone owner registration,
-`activate`, `deactivate`, and unregister operations acquire one token internally, call the matching guarded
-operation, and release it. Compound root/domain lifecycle transactions acquire
+`activate`, `deactivate`, owner-local frame push/pop, ordinary active/projection reads, and unregister operations acquire one token internally, call the matching guarded
+operation, and release it. The convenience `activate` wrapper is available only
+to `DomainLocal` owners. A router-managed activation is necessarily
+application-orchestrated: acquire one token, obtain eligibility
+from the router, call the guarded activation, and release that token. Compound root/domain lifecycle transactions acquire
 one token explicitly and retain it across every coordinator, router, registry,
 focus, and projection-binding mutation in that transaction. There is no
 re-entrant or second guard acquisition path.
 
+`RouterEligibilityRequired` owners are navigation-root owners managed by
+SPEC-HAL-237. Their activation must carry a sealed, call-scoped,
+non-cloneable `OverlayActivationEligibility` issued by
+`NavigationDomainRouter::overlay_activation_eligibility_guarded` under the same
+domain token. The capability names exactly one interaction domain, owner, and
+router-state generation plus the registered root-focus binding generation and
+owned-focus-domain set; it is constructible only by the router. The coordinator
+validates its identity binding and requires every prepared overlay focus domain
+to belong to that sealed set, but does not inspect or depend on router/port storage.
+The router issues it only while that owner maps to a resident, non-terminated,
+non-suspended root in the same domain. `DomainLocal` owners require no external
+eligibility; coordinator registration/lifecycle state is their complete
+admission source. Eligibility is consumed by the activation attempt and is
+never stored. While live, it holds an exclusive guard-scoped lease on the named
+router and focus-binding generations, so no router or root-focus association
+mutation can advance either before coordinator activation consumes or drops the
+capability. A router-managed inner-frame push obtains fresh eligibility to prove
+that its new focus domain is in the current root-owned set; pop requires no new
+eligibility because it removes an already admitted frame.
+
+`register_owner_guarded` is the ordinary atomic convenience wrapper around
+`prepare_register_owner_guarded` plus non-fallible commit. Compound root
+admission uses the two-phase forms directly. Preparation reserves only the owner
+ID/port/admission record under the held token and does not make the owner
+registered or activatable. Dropping the prepared value has zero externally
+observable mutation. `commit_register_owner_guarded` is valid only under the
+same token and publishes the prevalidated registration without failure.
+
+`unregister_owner_guarded` and `unregister_domain_guarded` are ordinary
+prepare-plus-commit conveniences. Compound lifecycle transactions use the
+explicit forms. Owner-unregistration preparation requires no active/prepared
+stack, unless it is bound to the exact already-prepared deactivation owned by the
+same transaction; in that case commit is lawful only after that deactivation
+commits. Domain-unregistration preparation accepts the complete set of current
+owner-unregistration reservations, verifies that committing exactly those plans
+will empty the owner set and that the active binding is absent or covered by the
+bound deactivation plan, and reserves record removal without mutation. Owner
+commits and final domain commit are then non-fallible under the unchanged token;
+the domain commit is last and consumes the token/record. Dropping any preparation
+before the first irreversible mutation changes nothing.
+
+The guard is a non-blocking logical mutation-exclusion capability, not a
+`Mutex`, `RwLock`, or permission to block a UI-visible boundary. Acquisition
+while another transition owns the domain returns an explicit busy/unavailable
+result; the caller retries through normal scheduling. Holding the capability
+prevents participating authority entry points from admitting another mutation,
+but it never waits on user code or a platform lock.
+In particular, a SPEC-HAL-231 navigation guard and its application-owned failure
+handling run before this token is acquired. No callback, future, service request,
+or other application/user code may execute while the token is held; guarded
+navigation work is limited to generation revalidation, authority preparation,
+and non-fallible commits.
+Registered lifecycle/focus-binding ports used in that interval are sealed,
+in-process authority records with bounded non-blocking prepare/commit methods;
+they are not user-implemented callback or trait-object dispatch seams. Mechanical
+surface preparation likewise may not wait on a platform callback or external
+service under the token.
+
 The `Result` on a guarded operation represents validation/preparation before
 externally observed mutation. A compound lifecycle operation validates and
-reserves every later guarded unregister/finalization while it still can fail.
+reserves every later guarded unregister/finalization through the explicit
+preparations above while it still can fail.
 After owner preparation commits or another authority is marked non-routable,
 the remaining prevalidated guarded operations are non-fallible; no error may be
 introduced after the transaction's first irreversible mutation.
 
 `OverlayOwnerLifecyclePort` is a coordinator-held command capability, not owner
-storage. It exposes four lifecycle phases and two read operations:
+storage. It is a sealed in-process authority record, not a user callback or
+open implementation trait. It exposes bounded, non-blocking whole-stack and admitted-frame lifecycle phases plus two read
+operations:
 
 ```text
 prepare_activate(stack_id) -> Result<PreparedActivation>
-commit_activate(PreparedActivation) -> ()
+commit_activate(PreparedActivation, bottom_first_focus_tokens) -> ()
 prepare_deactivate(stack_id, Suspend | Dismiss) -> Result<PreparedDeactivation>
 commit_deactivate(PreparedDeactivation) -> ()
+prepare_push_frame(stack_id, frame_id) -> Result<PreparedFramePush>
+commit_push_frame(PreparedFramePush, focus_restoration_token) -> ()
+prepare_pop_frame(stack_id, frame_id) -> Result<PreparedFramePop>
+commit_pop_frame(PreparedFramePop) -> ()
 lifecycle_state() -> Inactive | Prepared(OverlayStackId) | Active(OverlayStackId)
 project_active(stack_id) -> OverlayProjection
 ```
@@ -133,6 +243,16 @@ non-fallible. `OverlayProjection` is a read-only ordered `SurfaceId` projection
 of that exact active stack. The port does not transfer ownership of stack
 records or surfaces to the coordinator.
 
+`PreparedActivation` carries the complete ordered overlay-frame identity and
+focus-domain sequence bottom-first. Before any owner or binding publication, the
+coordinator verifies required activation eligibility, including membership of
+every router-managed focus domain in the sealed root-owned set, and submits that sequence to SPEC-HAL-235
+`prepare_overlay_focus_activation` under the same domain token. Focus preparation
+checks but does not issue restoration generations. After both preparations succeed, focus commit returns the corresponding opaque tokens
+bottom-first and `commit_activate` stores each token against its exact frame while
+making the stack externally active. No activation path may publish owner or
+binding state before focus commit has issued the checked generations and tokens.
+
 `PreparedDeactivation` also carries the opaque SPEC-HAL-235 focus-restoration
 tokens owned by every active overlay frame in that stack, ordered top-first.
 Preparation validates that the sequence is complete. Commit makes the whole
@@ -143,6 +263,64 @@ non-fallible: each token restores its lawful predecessor or resolves to no
 target. Neither `Suspend` nor `Dismiss` may leave an inactive overlay frame's
 focus token live. Reactivating suspended owner-local records allocates new focus
 restoration frames/generations.
+
+`prepare_deactivate_to_focus_domain_guarded` is the compound form used when
+deactivation and an explicit next focus-domain activation must commit together,
+including SPEC-HAL-237 delegation and return. It obtains `PreparedDeactivation`,
+then passes that exact top-first token sequence plus the caller-supplied next
+focus domain to SPEC-HAL-235 `prepare_overlay_focus_exit_to_domain`; neither
+owner nor focus state changes. The resulting `PreparedOverlayExitTransition`
+owns both single-use preparations. Its non-fallible commit makes the overlay
+owner inactive, consumes every restoration token through the prepared focus
+exit, publishes the final next-domain target or none, and then removes the
+active binding. It must not call ordinary token submission or prepare another
+focus plan. Dropping it before commit has zero externally observable mutation.
+
+`prepare_deactivate_for_focus_graph_mutation_guarded` is the generalized compound
+form used when the overlay exit and a SPEC-HAL-235 root-owned focus graph change
+must be one transaction. It obtains `PreparedDeactivation`, passes that exact
+owner's top-first tokens plus the requested additions/removals/replacement to
+`prepare_focus_domain_graph_mutation`, and exposes only the resulting sealed
+graph testimony needed for the same transaction's SPEC-HAL-237 claim/binding
+preparation. Commit makes the owner inactive, commits the prepared focus graph
+and final target or none, and removes the active binding without publishing an
+intermediate restoration target. The caller then commits the already prepared
+root claim/binding result under the unchanged token. Dropping the compound value
+changes neither owner nor focus graph.
+
+`prepare_deactivate_for_focus_retirement_guarded` is the permanent-lifecycle
+compound form used by navigation-root termination. It obtains an owner
+`PreparedDeactivation` with `Dismiss`, then passes its exact top-first token
+sequence, the caller's complete root-owned focus-domain set, and the optional
+explicit replacement domain to SPEC-HAL-235
+`prepare_focus_domain_retirement`. The focus resolver rejects any incomplete
+domain subtree or replacement equal to/below the retiring set. Commit dismisses
+the owner, consumes the overlay tokens, retires the root focus domains/targets,
+publishes only the replacement target or none, and removes the active binding as
+one non-fallible sequence. It does not perform ordinary restoration first and
+cannot expose focus in the root being destroyed.
+It is the closed no-additions, complete-retirement convenience over the same
+generalized focus-graph compound machinery, not a second algorithm.
+This compound form may carry only restoration tokens owned by that exact
+deactivated owner. It cannot consume or rewrite a live peer owner's frame. When
+another owner is active, root retirement uses the direct SPEC-HAL-235 preparation
+with no peer tokens; if a peer frame references the retiring root, preparation
+fails unchanged until that peer owner explicitly deactivates in its own
+transaction.
+
+`PreparedFramePush` names exactly one not-yet-active inner frame and its focus
+domain. For a `RouterEligibilityRequired` owner, `push_frame_guarded` first
+consumes fresh same-token eligibility and validates that domain against its
+sealed root-owned set. It then prepares both owner and focus state, commits one new
+focus restoration frame, passes its token to the non-fallible owner commit, and
+publishes the expanded active projection before releasing the token.
+`PreparedFramePop` names exactly the current top inner frame and carries its exact
+focus-restoration token. `pop_frame_guarded` commits owner removal, submits that
+token to `FocusResolver`, and publishes the contracted active projection under
+the same token. Preparation failure leaves the stack, focus, and projection
+unchanged. Push/pop of a non-top, wrong-stack, or non-admitted frame is rejected
+before mutation. These operations mutate the already-admitted stack; they never
+create a second coordinator binding.
 
 `Inactive` means externally inactive and may contain owner-local suspended
 records; those records have no coordinator binding, projection, hit tests, or
@@ -172,23 +350,45 @@ Widgets must not:
 
 ### INV-236-A3
 
-Every interaction domain that can host overlays has exactly one `OverlayDomainCoordinator` record. A root-local overlay owner must obtain coordinator admission before exposing its first active overlay. Nested overlays owned by the already-admitted stack do not create another binding.
+Every interaction domain that can host overlays, participates in multiroot
+delegation, or owns a SPEC-HAL-248 frame-projection binding has exactly one
+`OverlayDomainCoordinator` record. A record may have zero overlay owners and no
+active binding; in that shape it still owns the domain transition guard used for
+cross-authority serialization. A root-local overlay owner must obtain coordinator
+admission before exposing its first active overlay. Nested overlays owned by the
+already-admitted stack do not create another binding.
 
 Coordinator operations are explicit and fallible. Deactivation carries one
 declared disposition, `Suspend` or `Dismiss`:
 
 - `register_domain(domain_id)` succeeds only for a live `InteractionDomainId` with no existing coordinator record,
-- `register_owner(domain_id, owner_id, lifecycle_port)` succeeds only when the domain record is live, the owner ID is absent, and the port confirms no prepared or externally active stack,
-- `activate(domain_id, owner_id, stack_id)` succeeds only when the owner is registered in that domain and no different stack is active; under its one acquired token it obtains `PreparedActivation`, stages the binding, commits owner activation, and publishes both atomically,
-- `deactivate(domain_id, owner_id, disposition)` succeeds only for the admitted owner; under its one acquired token it obtains `PreparedDeactivation`, stages binding removal, commits the requested owner disposition, submits the prepared focus-restoration sequence top-first, and publishes the inactive owner/binding/focus result atomically,
+- `register_owner(domain_id, owner_id, lifecycle_port, activation_admission)` succeeds only when the domain record is live, the owner ID is absent, and the port confirms no prepared or externally active stack; a SPEC-HAL-237 root owner must use `RouterEligibilityRequired`,
+- `activate(domain_id, owner_id, stack_id, optional_eligibility)` succeeds only when the owner is registered in that domain, any required sealed router eligibility matches that owner/domain under the same token, and no different stack is active; under its one acquired token it obtains `PreparedActivation`, prepares the complete bottom-first focus activation, stages the binding, commits focus and obtains the exact restoration-token sequence, commits owner activation with those tokens, and publishes owner/binding/focus state atomically,
+- `deactivate(domain_id, owner_id, disposition)` succeeds only for the admitted owner; under its one acquired token it obtains `PreparedDeactivation`, stages binding removal, commits the requested owner disposition, submits the prepared focus-restoration sequence top-first, and publishes the inactive owner/binding/focus result atomically; a caller that also needs an explicit next focus domain must use the prepared compound form instead,
+- guarded navigation that changes the focus-domain graph uses `prepare_deactivate_for_focus_graph_mutation_guarded`, so owner deactivation, exact token consumption, batch graph mutation, and final focus are one preparation/commit path whose sealed testimony can be paired with SPEC-HAL-237 claims,
+- guarded root teardown uses `prepare_deactivate_for_focus_retirement_guarded` rather than ordinary deactivation, so overlay dismissal and complete root-owned focus retirement share one focus plan and publish no doomed restoration target,
+- `push_frame(domain_id, owner_id, stack_id, frame_id, optional_eligibility)` and `pop_frame(...)` succeed only for the admitted stack and perform the guarded prepared/non-fallible frame transaction defined above; router-managed pushes require fresh eligibility,
 - `active(domain_id)` returns the sole admitted binding or none for a registered domain and rejects an unknown domain,
 - `active_projection(domain_id)` returns the admitted owner's non-fallible `project_active(stack_id)` result or an empty projection when no binding exists,
-- `unregister_owner(domain_id, owner_id)` succeeds only when that owner has no admitted, prepared, or active stack,
-- `unregister_domain(domain_id)` succeeds only after the admitted binding and registered-owner set are empty and the corresponding `InteractionDomains` domain has entered teardown.
+- ordinary `unregister_owner(domain_id, owner_id)` succeeds only when that owner
+  has no admitted, prepared, or active stack; compound teardown instead prepares
+  owner unregistration against its exact prepared deactivation and commits it
+  only after that deactivation,
+- ordinary `unregister_domain(domain_id)` succeeds only after the admitted
+  binding and registered-owner set are empty and the corresponding
+  `InteractionDomains` domain has entered teardown; compound domain teardown
+  prepares against the complete owner-unregistration reservation set and commits
+  the domain record last.
+
+The guarded forms `active_guarded` and `active_projection_guarded` are mandatory
+when the caller already owns a domain token; they validate that token and never
+reacquire the guard. The ordinary read wrappers acquire and release one token
+internally.
 
 Repeated activation of the already admitted `(owner_id, stack_id)` is an
 idempotent success only while the registered owner port confirms the stack
-active. All coordinator transitions execute under exactly one acquired domain
+active. It cannot be used to re-admit a suspended/inactive router-managed owner;
+that path requires a fresh eligibility capability. All coordinator transitions execute under exactly one acquired domain
 transition guard token; guarded operations must not reacquire it.
 Hit-test, focus, and frame-projection readers observe either the complete old
 state or the complete new state, never the staged midpoint. Preparation failure
@@ -247,8 +447,27 @@ The active stack is exactly the binding published by `OverlayDomainCoordinator`;
 
 ## 6. Hit-Test Resolution Process
 
-SPEC-HAL-151 pointer capture resolves before this process. Only an uncaptured
-pointer/touch event enters centralized hit testing.
+Input routing first makes one non-blocking
+`begin_domain_transition(interaction_domain_id)` admission attempt. During a
+successful guarded attempt, SPEC-HAL-151 pointer capture has precedence. Only an
+uncaptured pointer/touch event then enters centralized hit testing. The token is
+held through target resolution and dispatch admission, then released before
+invoking user/widget code; synchronous event-loop dispatch preserves that
+admitted target for the event while allowing the handler to request a later
+navigation/focus/overlay transaction without re-entrant guard ownership.
+
+A busy acquisition defers the entire original event unchanged to the normal
+next scheduling turn. No capture target, overlay, base target, focus target,
+dispatch phase, or focus mutation is partially accepted; there is no
+fallthrough and no duplicate delivery. Retry performs fresh authority
+resolution against current state. If the input lifecycle declares the event no
+longer retryable, it terminates as no-target/ignored. This same disposition
+applies to captured, uncaptured, and focus-directed input in a guard-bearing
+domain; capture precedence does not authorize an unguarded dispatch.
+
+The deferred event retains its existing same-domain input-queue order. Another
+busy result keeps that one record pending; it does not enqueue a duplicate or
+allow later same-domain input to overtake it.
 
 Hit-test resolution proceeds in this order:
 1. The `OverlayDomainCoordinator`-admitted active stack (top-down)
@@ -266,9 +485,10 @@ Hit-testing must stop at the first consuming overlay.
 Overlays establish their own focus domains.
 
 When an overlay becomes active:
-- the coordinator admits its stack before focus resolution,
-- the central focus resolver receives an explicit request for the overlay focus domain and returns the restoration token owned by that overlay activation frame,
-- underlying focus domains are suspended
+- owner preparation supplies the complete bottom-first frame/focus-domain sequence,
+- the central focus resolver checks the complete candidate-generation range before any owner or binding publication without advancing its counter,
+- under the same domain token, focus commit atomically issues the exact restoration-token sequence, owner commit stores those tokens, and the coordinator publishes the active binding atomically,
+- underlying focus domains are suspended as part of that same non-fallible commit
 
 When an overlay is dismissed:
 - the coordinator clears the binding only after the stack is inactive,
@@ -278,7 +498,8 @@ Nested overlays remain one overlay stack but create nested focus-restoration
 frames. Their tokens are consumed strictly top-first. Dismissing an inner frame
 must not invalidate the still-live outer frame's token. Deactivating the whole
 stack consumes the complete top-first token sequence before the guard is
-released.
+released. Inner-frame push/pop uses only the guarded admitted-frame protocol in
+Section 3; direct owner-local mutation of an active stack is forbidden.
 
 ---
 
@@ -328,7 +549,12 @@ Overlays are surface-scoped.
 
 An overlay must not receive hit-tests if its owning surface is inactive or terminated.
 
-Surface destruction immediately invalidates all associated overlays.
+Planned surface destruction requires the owning overlay stack/frame to be
+deactivated or retired through the appropriate prepared coordinator transaction
+before the surface batch commits. Surface destruction is not an authority to
+consume restoration tokens or repair owner state afterward. Detection of an
+unexpected destroyed owner surface fail-closes hit testing and reports a
+lifecycle violation, but does not make that ordering conforming.
 
 ---
 
@@ -343,6 +569,36 @@ Silent rerouting is forbidden.
 ### INV-236-F1
 
 Hit-test failure must be explicit and terminal.
+
+Implementation proof for the guarded lifecycle contract must cover:
+- whole-stack activation failure during owner preparation and focus
+  candidate-range checking, with owner, binding, focus, and projection state unchanged;
+- focus preparation holding exclusive generation-lane access, so a second
+  preparation/mutation cannot obtain the same unissued candidate range;
+- compound overlay exit plus next-domain focus activation consuming the exact
+  top-first tokens, rejecting every descendant of the exiting domains, and
+  exposing no intermediate restoration target or second focus plan;
+- compound overlay exit plus batch focus-graph mutation exposing sealed claim
+  testimony before non-fallible owner/focus/claim commit, including atomic
+  parent+child addition and current-domain swap;
+- compound overlay dismissal plus root-focus retirement consuming the same token
+  sequence and removing every root-owned focus domain before root destruction,
+  with only an explicit surviving replacement target or none;
+- a peer-owned active restoration frame referencing the retiring root rejecting
+  retirement unchanged until owner-correct peer deactivation, with no token
+  consumption or frame rewrite;
+- owner/domain teardown preparing the complete owner-deactivation and owner/domain
+  unregistration set before the first irreversible focus or lifecycle mutation,
+  with each injected preparation failure dropping every reservation and leaving
+  owner, binding, focus, projection, and coordinator state unchanged;
+- owner/domain teardown commits remaining non-fallible after focus retirement,
+  including exact prepared-owner binding to any required deactivation and domain
+  unregistration only after every prepared owner unregistration has committed;
+- nested frame push/pop plus whole-stack deactivation, proving exact bottom-first token installation and top-first restoration without invalidating a still-live outer frame;
+- busy guard acquisition as an immediate non-mutating result, with no blocking or guarded-operation re-acquisition;
+- busy input admission deferring one complete event, with no partial dispatch,
+  fallback, duplication, reordering, or focus mutation before each fresh retry;
+- one compound caller retaining the same token across coordinator, focus, and publication work so no reader can observe a prepared midpoint.
 
 ---
 
@@ -386,8 +642,13 @@ This SPEC does not cover:
 - OverlayDomainCoordinator owns domain-wide active-stack admission
 - One coordinator-owned domain transition guard token serializes standalone and compound lifecycle operations without re-acquisition
 - Overlay owners retain root/surface-local stack lifecycle and storage
-- Registered lifecycle ports provide prepared/non-fallible atomic activation and deactivation
+- Registered lifecycle ports provide prepared/non-fallible atomic whole-stack and nested-frame activation/deactivation with focus-token installation
+- Router-managed root owners require same-token sealed activation/frame-push
+  eligibility carrying current root-owned focus-domain testimony; suspended
+  sources and unregistered overlay focus domains cannot activate
+- Root teardown uses one compound overlay-dismissal/focus-retirement plan
 - Hit-testing is centralized
+- Busy guarded input is deferred in-order as one unchanged event
 - Overlays supersede surfaces
 - Focus and input are strictly scoped
 - Implicit behavior is forbidden

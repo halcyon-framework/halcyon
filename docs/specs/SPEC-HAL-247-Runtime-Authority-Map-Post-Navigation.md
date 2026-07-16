@@ -32,27 +32,39 @@
 
 ## 2. Authority Statements
 
-**NavigationHost** is the sole semantic authority for navigation path resolution and guard evaluation.
+**NavigationHost** is the sole semantic authority for versioned navigation
+candidate resolution and committed history/cursor mechanics. The application
+guard owns scenario permission under SPEC-HAL-231; it evaluates candidates
+outside the interaction-domain token and yields candidate-bound authorization,
+not navigation mutation authority.
 
 **NavigationSurfaceOrchestrator** is the sole semantic authority for translating navigation decisions into compositor surface lifecycle mutations.
 
-**NavigationRootRegistry** is the sole semantic authority for isolating multiple navigation roots within a shared compositor.
+**NavigationRootRegistry** is the sole semantic authority for navigation-root
+identity, residency, isolation, and prepared public admission/removal within a
+shared compositor. It delegates every surface lifecycle preparation and
+execution to the root's `NavigationSurfaceOrchestrator` under SPEC-HAL-234/237.
 
-**NavigationDomainRouter** is the optional, application-owned authority for interaction-domain root membership, root-to-overlay-owner routing metadata, priming, delegation stacks, and scoped/unscoped target validation in multiroot compositions.
+**NavigationDomainRouter** is the optional, application-owned authority for interaction-domain root membership, registered root-to-overlay-owner and root-focus-binding-port routing metadata, globally unique root claims over focus-binding-port identities and complete focus-domain trees, priming, delegation stacks, scoped/unscoped target validation, and sealed overlay-activation eligibility for non-suspended roots in multiroot compositions. A root-focus binding port owns association testimony only; FocusResolver remains the sole focus authority.
 
 **FrameProjectionBindingRegistry** is the application-owned authority for per-ScreenHost projection-testimony bindings, binding epochs, and root/domain reverse references. It does not control compositor surface presence or visual order.
 
-**OverlayDomainCoordinator** is the application-owned authority for the sole active overlay-stack binding in each overlay-capable interaction domain. Root-local overlay owners retain their stack contents and surface lifecycle.
+**OverlayDomainCoordinator** is the application-owned authority for the sole active overlay-stack binding and the cross-authority transition guard in each registered overlay-capable, multiroot-routed, or frame-projected interaction domain. Root-local overlay owners retain their stack contents and surface lifecycle.
 
 **FocusResolver** is the engine-owned authority over the existing `FocusManager` in each live `InteractionDomainState`. It owns active focus-domain/target selection for that `InteractionDomainId`; no application or navigation subsystem owns a parallel focus store.
 
 **HitTestAuthority** is the engine-owned per-interaction-domain authority that resolves uncaptured pointer/touch targets from declared geometry and the coordinator-admitted overlay stack. Pointer capture under SPEC-HAL-151 precedes hit testing.
 
-**SurfaceStack** is the sole semantic authority for z-ordered surface storage and snapshot production.
+**SurfaceStack** is the sole mechanical storage authority for z-ordered surfaces
+and snapshot production. It owns no navigation lifecycle meaning.
 
 **ScreenHost** is the sole semantic authority for root-level widget tree hosting and layout delegation.
 
-**Compositor** is the sole semantic authority for surface creation, destruction, and property mutation as exposed to external callers.
+**Compositor** is the mechanical surface store and API executor for creation,
+destruction, property mutation, prepared surface batches, and identity
+resolution. It owns no navigation lifecycle semantics. For navigation-managed
+surfaces, `NavigationSurfaceOrchestrator` alone decides and executes the semantic
+lifecycle plan; Compositor performs exactly that prevalidated mechanical plan.
 
 ---
 
@@ -84,7 +96,7 @@
 - **Destroyed by:** Application code.
 
 ### OverlayDomainCoordinator
-- **Created:** Once by application code before registering the first overlay-capable interaction domain. It owns one active-binding record per such live domain.
+- **Created:** Once by application code before registering the first overlay-capable, multiroot-routed, or frame-projected interaction domain. It owns one guard-bearing record per such live domain and at most one active overlay binding in each record.
 - **Destroyed:** After every admitted stack is confirmed inactive and every per-domain record is removed during application/window teardown.
 - **Destroyed by:** Application code.
 
@@ -121,9 +133,9 @@
 NavigationHost         → (nothing)
 NavigationSurfaceOrchestrator → NavigationHost, Compositor
 NavigationRootRegistry → NavigationSurfaceOrchestrator, Compositor
-NavigationDomainRouter → NavigationRootRegistry, InteractionDomains, OverlayDomainCoordinator
-FrameProjectionBindingRegistry → NavigationRootRegistry, NavigationDomainRouter, InteractionDomains, OverlayDomainCoordinator guard capabilities, call-scoped WidgetTree/ScreenHost projection access
-OverlayDomainCoordinator → InteractionDomains, registered OverlayOwnerLifecyclePort capabilities, FocusResolver restoration seam
+NavigationDomainRouter → NavigationRootRegistry, InteractionDomains, OverlayDomainCoordinator, registered NavigationRootFocusBindingPort capabilities
+FrameProjectionBindingRegistry → NavigationRootRegistry, NavigationDomainRouter, InteractionDomains, OverlayDomainCoordinator guard capabilities, call-scoped window Compositor and WidgetTree/ScreenHost projection access
+OverlayDomainCoordinator → InteractionDomains, registered OverlayOwnerLifecyclePort capabilities, FocusResolver guarded activation/restoration/retirement seams
 FocusResolver          → InteractionDomains, FocusManager
 HitTestAuthority       → InteractionDomains, OverlayDomainCoordinator
 SurfaceStack           → (nothing)
@@ -158,33 +170,63 @@ DAG verified. No cycles.
 - Must not dispatch to a root other than the one specified.
 - Must not share state between roots.
 - Must reject duplicate root creation before z-band allocation or surface mutation; implicit root replacement is forbidden.
+- Must keep every prepared root surface hidden and absent from public lookup/projection until coordinator registration, initial root-focus association, router association, registry insertion, routability, and final visibility can commit non-fallibly under one domain guard.
 - Must not impose cross-root z-ordering policy beyond band allocation.
 - Must not intercept or modify navigation decisions.
 
 ### NavigationDomainRouter
 - Must not own NavigationHost state, guards, surfaces, overlays, focus, or registry storage.
+- May retain one registered `NavigationRootFocusBindingPort` per root and validate
+  its current surface/domain snapshot, but must not select a target, mutate
+  FocusManager state, or infer an association.
 - Must not infer priming or delegation from focus, visibility, hover, ancestry, z-order, or compositor state.
 - Must not dispatch an unscoped command until it has resolved one explicit registered root in the supplied live interaction domain.
 - May coordinate delegation preconditions through OverlayDomainCoordinator, but must not mutate a root-local overlay stack directly.
+- Is the sole issuer of sealed overlay-activation eligibility for router-managed
+  owners and must deny suspended, terminated, wrong-domain, or non-resident
+  roots before coordinator activation.
+- Must maintain one unique claim per registered root focus-binding-port identity
+  and per root-owned focus domain, rejecting overlap, reused ports, partial
+  subtrees, and ancestor/descendant crossings across roots.
 
 ### FrameProjectionBindingRegistry
 - Must store only per-ScreenHost bindings, monotonically assigned epochs, and root/domain reverse-reference indexes.
 - Must not store `NavigationProjection`, `NavigationFrameProjection`, `ProjectedSurfaceView`, compositor descriptors, focus state, or overlay-stack contents.
 - Must not infer a binding from focus, priming, delegation, visibility, z-order, hover, ancestry, or recent mutation.
 - Must not show, hide, reorder, or otherwise mutate compositor surfaces; `SurfaceStack` remains the sole rendered presence/order authority.
-- Must clear an affected ScreenHost view when a binding epoch changes or a current-epoch pull fails, and must remove every reverse reference before root/domain teardown makes its source non-resident.
+- Must clear an affected ScreenHost view when a binding epoch changes or a
+  current-epoch pull fails. Compound root/domain teardown must prepare the
+  complete removal/replacement set under the domain guard before its first
+  irreversible authority change, then clear views and remove/replace every
+  reverse reference through non-fallible commits before the source becomes
+  non-resident.
 
 ### OverlayDomainCoordinator
 - Must not own overlay surfaces or stack contents.
 - Must not own navigation state, delegation, focus, hit-test geometry, or root registry storage.
 - May retain registered `OverlayOwnerLifecyclePort` command capabilities and owner-to-domain identity bindings; these are lifecycle seams, not root or overlay storage.
-- May carry owner-prepared opaque focus-restoration tokens only for the duration of one guarded deactivation and submit them top-first to FocusResolver; it must not inspect, persist, reorder, or reinterpret them.
+- May carry prepared focus activation plans and opaque restoration tokens only for the duration of one guarded whole-stack or nested-frame transaction, install/submit them in the order declared by SPEC-HAL-235/236, and then discard them; it must not inspect, persist, reorder, or reinterpret them.
 - Must not infer an active stack from z-order, visibility, focus, hover, or compositor state.
 - Must retain at most one explicitly admitted active-stack binding per live interaction domain.
+- May consume a sealed router-issued activation eligibility capability for a
+  `RouterEligibilityRequired` owner, but must not query or retain router state.
+- Must prepare any owner/domain unregistration required by compound teardown
+  before focus retirement, including exact binding to a prepared owner
+  deactivation; commits after retirement are non-fallible and domain
+  unregistration is last.
 
 ### FocusResolver
 - Must use the authoritative `FocusManager` belonging to the supplied live `InteractionDomainId`; it must not create global or application-owned duplicate target state.
+- May validate a sealed `InteractionDomainTransitionCapability` supplied by higher-layer orchestration, but must not issue, retain, or use that capability to acquire overlay or navigation authority.
 - Must not infer a focus domain from navigation priming, visibility, hover, z-order, or compositor state.
+- Owns exact previous-target restoration and guarded focus-domain retirement;
+  root teardown may supply explicit association/retirement testimony but cannot
+  remove or retarget focus itself.
+- Owns guarded prepared parent/child addition, subtree removal, restoration
+  disposition, and active-domain replacement through one batch graph mutation;
+  root-owned membership changes pair
+  its sealed ancestry testimony with the exact root-focus binding-port/router
+  claim change under one domain guard.
 - Must not route pointer/touch input around SPEC-HAL-151 capture or SPEC-HAL-236 hit-test authority.
 
 ### HitTestAuthority
@@ -209,6 +251,8 @@ DAG verified. No cycles.
 - Must not import from navigation, widget, event, layout, or style modules.
 - Must not interpret surface semantics (navigation, overlay, focus).
 - Must not initiate navigation decisions.
+- Must not decide navigation-surface lifecycle eligibility or ordering; it may
+  execute only the exact orchestrator-prepared mechanical mutation batch.
 - Must not know NavigationHost, NavigationSurfaceOrchestrator, or NavigationRootRegistry exist.
 
 ### Renderer
@@ -227,17 +271,24 @@ The frame-projection and rendering paths are separate. Every semantic input has 
 
 | Stage | Authority Owner | Scope |
 |---|---|---|
-| Navigation | NavigationHost | Path resolution, guard evaluation, structural decisions |
-| Navigation orchestration | NavigationSurfaceOrchestrator per context | Translating navigation decisions into compositor surface lifecycle mutations and projecting navigation-only surface testimony |
+| Navigation mechanics | NavigationHost | Versioned candidate resolution plus prepared/non-fallible history and cursor commit |
+| Navigation permission | Application guard (SPEC-HAL-231) | Scenario-owned allow/deny/replacement evaluation outside the domain transition token; candidate-bound authorization only |
+| Navigation orchestration | NavigationSurfaceOrchestrator per context | Semantic ownership and execution of prepared navigation-surface lifecycle plans plus navigation-only surface testimony |
 | Projection-testimony binding/epoch | Application `FrameProjectionBindingRegistry` | Explicitly naming every context represented in one ScreenHost view, maintaining root/domain reverse references, and clearing stale epochs; no inferred root selection or visual-order authority |
 | Overlay projection | OverlayDomainCoordinator plus admitted owner port | Projecting only the coordinator-admitted stack for the bound interaction domain |
 | Focus projection | FocusResolver / authoritative FocusManager | Projecting the selected surface-backed focus target or none for the bound interaction domain |
 | Frame composition | Runtime glue | Mechanically assembling `NavigationFrameProjection`; no selection, inference, fallback, or retained cache |
-| Resolution | Compositor (`apply_frame_projection`) | Mapping `SurfaceId` to `SurfaceDescriptor`. Context grouping and all declared order preserved. No semantic inference, reordering, filtering, or silent skipping. |
+| Surface batch execution / resolution | Compositor | Mechanically executing orchestrator-prepared non-fallible surface batches; mapping navigation-surface `SurfaceId` values to `SurfaceDescriptor`; existence-validating active/overlay/focus IDs; retaining testimony IDs. No lifecycle decision or semantic inference. |
 | Storage | ScreenHost | Storing one current resolved `ProjectedSurfaceView`, or no view after epoch change/failure. No interpretation, comparison, accumulation, or projection history. |
 | Rendering | Renderer | Consuming compositor-native `SurfaceStackSnapshot` via `Compositor::snapshot()`. No access to projection types. No navigation semantics. Execution-only. |
 
-**Resolution** is defined as mapping-only: the compositor resolves `SurfaceId` values to `SurfaceDescriptor` records, preserving context grouping plus within-context, context, and overlay order received from the frame projection. Resolution does not infer, reorder, filter, silently skip, or interpret. It is a mechanical identity lookup.
+**Resolution** is defined as mapping/validation-only: the compositor resolves
+navigation-surface `SurfaceId` values to `SurfaceDescriptor` records and
+existence-validates active-navigation, overlay, and focus IDs while retaining
+those fields as IDs. It preserves context grouping plus within-context, context,
+and overlay order received from the frame projection. Resolution does not infer,
+reorder, filter, silently skip, reinterpret, or convert overlay/focus testimony
+to descriptors. It is a mechanical identity lookup and validation boundary.
 
 **Rendering** is defined as execution-only: the renderer reads `SurfaceStackSnapshot` from the compositor, iterates surfaces in compositor-provided order, and delegates to GPU pipelines. The renderer has no knowledge that projection, navigation, or orchestration exist.
 
@@ -260,7 +311,13 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 ## 8. Runtime Migration Note (0.160.0-beta)
 
-The live `NavigationRootRegistry::create_root` returns `()` and can silently replace a duplicate root ID through `HashMap::insert`; it therefore does not yet satisfy duplicate-safe atomic admission. The live `NavigationSurfaceOrchestrator` also retains and derives `focused_surface`, which must migrate to the central Focus Resolver authority under SPEC-HAL-235. `NavigationDomainRouter`, `OverlayDomainCoordinator`, `FrameProjectionBindingRegistry` with per-ScreenHost epochs/reverse references, and multiroot `NavigationFrameProjection` are target authorities/contracts and are not yet implemented.
+The live `NavigationRootRegistry::create_root` returns `()` and can silently replace a duplicate root ID through `HashMap::insert`; its orchestrator construction also creates an initially visible surface before coordinator/router association exists. It therefore does not yet satisfy duplicate-safe, render-atomic admission. The target path is hidden `PreparedRegistryRoot` plus prepared coordinator, root-focus association, and router records with non-fallible registry/coordinator/focus-binding/router/routability/visibility publication under one guard. The live `NavigationSurfaceOrchestrator` also retains and derives `focused_surface`, which must migrate to the central Focus Resolver authority under SPEC-HAL-235. `NavigationDomainRouter`, registered `NavigationRootFocusBindingPort` capabilities, `OverlayDomainCoordinator`, `FrameProjectionBindingRegistry` with per-ScreenHost epochs/reverse references, and multiroot `NavigationFrameProjection` are target authorities/contracts and are not yet implemented.
+
+The live navigation path also lacks versioned NavigationHost candidates,
+candidate-bound guard authorization, router/focus-claim generations, prepared
+ordinary surface batches, and non-fallible compound commit. Migration must not
+hold the future domain token across current application guard callbacks or reuse
+current `apply()` as if it were a prepared commit.
 
 Live `NavigationSurfaceOrchestrator` instances each own an independent root-local `overlay_stack`, and `NavigationRootRegistry::root_mut` can expose more than one such stack in a shared interaction domain. `OverlayDomainCoordinator` is not yet implemented, so the runtime cannot yet claim cross-root active-stack arbitration or overlay-safe multiroot delegation.
 

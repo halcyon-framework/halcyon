@@ -69,16 +69,233 @@ NavigationDomainRouter {
 
 InteractionDomainNavigationState {
     roots: HashMap<NavigationRootId, NavigationRootBinding>,
+    focus_binding_port_claims: HashMap<NavigationRootFocusBindingPortId, NavigationRootId>,
+    focus_domain_claims: HashMap<FocusDomainId, NavigationRootId>,
     primed_root: Option<NavigationRootId>,
     delegation_stack: Vec<DelegationFrame>,
+    state_generation: NavigationRoutingGeneration, // checked, never reused
+    snapshot_phase: Stable | Committing,
 }
 
 NavigationRootBinding {
     overlay_owner_id: OverlayOwnerId,
+    focus_binding_port_id: NavigationRootFocusBindingPortId,
+    focus_binding_port: NavigationRootFocusBindingPort,
+}
+
+NavigationRootFocusBindingSnapshot {
+    focus_binding_port_id: NavigationRootFocusBindingPortId,
+    navigation_surface_id: SurfaceId,
+    focus_domain_id: FocusDomainId,
+    owned_focus_domains: Set<FocusDomainId>,
+    generation: checked non-reused value,
+}
+
+NavigationRootFocusBindingCandidateIdentity {
+    focus_binding_port_id: NavigationRootFocusBindingPortId,
+    generation: checked non-reused value,
 }
 ```
 
 The application explicitly registers and unregisters each router record in synchronization with `InteractionDomains` and the separate `OverlayDomainCoordinator` record required by SPEC-HAL-236. The router record survives focus changes, screen-to-screen navigation, and ordinary root-local navigation while its interaction domain/window lives. It is destroyed with that domain and is not cross-restart persistence.
+
+For a root owner registered with SPEC-HAL-236
+`RouterEligibilityRequired`, the router exposes one guarded read-capability seam:
+
+```text
+overlay_activation_eligibility_guarded(domain_token, overlay_owner_id)
+    -> Result<OverlayActivationEligibility>
+
+prepare_root_association_guarded(
+    domain_token,
+    prepared_root_id,
+    overlay_owner_id,
+    prepared_focus_binding_port_admission_testimony,
+    prepared_initial_focus_graph_testimony,
+) -> Result<PreparedRootAssociation>
+
+commit_root_association_guarded(
+    domain_token,
+    PreparedRootAssociation,
+    newly_committed_focus_binding_port,
+) -> ()
+
+prepare_root_focus_membership_change_guarded(
+    domain_token,
+    root_id,
+    expected_router_generation,
+    prepared_root_owned_focus_domain_change,
+    prepared_focus_domain_graph_mutation_testimony,
+) -> Result<PreparedRootFocusMembershipChange>
+
+commit_root_focus_membership_change_guarded(
+    domain_token,
+    PreparedRootFocusMembershipChange,
+) -> () // non-fallible port/claim publication after focus graph commit
+```
+
+`OverlayActivationEligibility` is sealed call-scoped testimony naming the domain,
+owner, current checked router
+`state_generation`, and the root-focus binding port's current checked generation
+plus complete owned-focus-domain set. It is issued only when the owner maps to a resident,
+non-terminated root that is not suspended anywhere in the active delegation
+chain. It is consumed by coordinator activation under the same domain token and
+is never stored. The live capability exclusively leases that guarded router
+generation and focus-binding generation; no root, focus-domain membership,
+current-surface association, priming, delegation, suspension, or membership mutation may
+advance either until the capability is consumed or dropped. Every root
+admission/membership/current-association change, priming change, delegation
+push/pop, suspension change, committed routed navigation, or termination
+advances the checked non-reusing router generation exactly once for its complete
+transaction; exhaustion rejects preparation before mutation. The coordinator validates the
+sealed identity binding and verifies that every prepared overlay focus domain is
+inside the capability's root-owned set without reading router or port state,
+preserving authority direction.
+
+Root-association preparation validates domain membership, root/owner absence,
+the prepared focus-binding port's sealed admission testimony and globally
+unclaimed port ID, its exact prepared-root/initial-surface association, the
+sealed parent-before-child initial focus-graph testimony, the resulting complete
+top-level-tree owned set, absence of every domain claim collision, and the
+checked next router generation without publishing membership or routability.
+Its commit accepts only the newly committed port produced from that exact sealed
+preparation, is non-fallible under the same token, and writes the prepared
+association only while the enclosing router phase is `Committing`; the
+preparation's reserved next router generation is published once with the
+complete compound transaction's final `Stable` phase. Dropping an uncommitted
+preparation has zero externally observable mutation.
+
+Membership-change preparation validates that the port preparation and focus
+graph testimony describe the same exact before/after set, that every current
+claim belongs to the named root, that every new claim is absent, and that the
+result remains disjoint and ancestry/subtree closed. It reserves the complete
+claim-index and the compound transaction's single next-router-generation update.
+Commit is valid only after the bound
+focus graph mutation commits; it publishes the port set and claim indexes
+non-fallibly as one router operation while phase is `Committing`; it does not
+advance the router generation a second time.
+
+`NavigationRootFocusBindingPort` is a registered root-local/application-owned
+association capability, not focus authority. It owns only the explicit mapping
+between that root's current navigation surface and its corresponding registered
+SPEC-HAL-235 focus domain, plus the complete set of focus domains owned by the
+root for lifecycle retirement. Every port has an immutable, opaque
+`NavigationRootFocusBindingPortId`; capability copies identify the same port and
+do not create another claim. The port is a sealed in-process authority record,
+not a user callback; every guarded method is bounded and non-blocking. Its
+conceptual seam is:
+
+```text
+prepare_create_guarded(
+    domain_token,
+    prepared_root_id,
+    focus_binding_port_id,
+    initial_navigation_surface_id,
+    initial_focus_domain_id,
+    prepared_initial_focus_graph_testimony,
+) -> Result<PreparedRootFocusBindingPortAdmission>
+commit_create_guarded(
+    domain_token,
+    PreparedRootFocusBindingPortAdmission,
+) -> NavigationRootFocusBindingPort // non-fallible
+candidate_identity() -> NavigationRootFocusBindingCandidateIdentity | Retry
+snapshot_guarded(domain_token) -> Result<NavigationRootFocusBindingSnapshot>
+prepare_replace_guarded(domain_token, expected_surface, next_surface, next_focus_domain)
+    -> Result<PreparedRootFocusBindingReplacement>
+commit_replace_guarded(domain_token, PreparedRootFocusBindingReplacement) -> ()
+prepare_owned_domain_change_guarded(
+    domain_token,
+    expected_generation,
+    prepared_focus_domain_graph_mutation_testimony,
+    optional_current_binding_replacement,
+) -> Result<PreparedRootOwnedFocusDomainChange>
+commit_owned_domain_change_guarded(domain_token, PreparedRootOwnedFocusDomainChange) -> ()
+prepare_retire_guarded(domain_token) -> Result<PreparedRootFocusBindingRetirement>
+commit_retire_guarded(domain_token, PreparedRootFocusBindingRetirement) -> ()
+```
+
+The port never selects a target and never stores FocusManager state. Preparation
+validates root/domain membership, the expected current surface, the registered
+focus domain, the complete owned-domain set, and a checked next binding
+generation without publishing a new association. Commit is non-fallible under
+the same token. Every valid snapshot's `focus_domain_id` is a member of its
+`owned_focus_domains`; an empty set is lawful only for a prepared/retiring port
+that is not routable or snapshot-readable. The router stores the stable port
+capability as routing metadata and validates its owned snapshot; it does not
+infer association from focus, visibility, widget ancestry, or compositor state.
+
+`candidate_identity()` is the port's sole unguarded observation. It is a bounded
+atomic read of only the immutable port ID and current checked generation; it
+returns neither surface/domain association nor owned-domain membership. A
+port-commit-in-progress marker or torn generation observation returns `Retry`.
+It exists only so the outside-token routed candidate snapshot can bind later
+guarded revalidation to a concrete port generation without performing an
+ambient focus association lookup. Full association testimony remains available
+only through `snapshot_guarded`.
+
+`prepare_create_guarded` is the only root-admission constructor. It binds an
+immutable port ID, the prepared root identity and initial surface, the initial
+current domain, and the complete owned-domain set from the same sealed focus
+graph testimony. The current domain must occur in that set. It publishes no live
+port and exposes only sealed `PreparedRootFocusBindingPortAdmissionTestimony` to
+router association preparation. After all compound admission preparations
+succeed, `commit_create_guarded` consumes the prepared value and creates the
+non-snapshot-readable live port non-fallibly while router phase is `Committing`;
+the matching router association commit then makes it routable. Dropping the
+prepared value creates no port and changes no association.
+
+`prepare_retire_guarded` similarly exposes sealed
+`PreparedRootFocusBindingRetirementTestimony` containing the exact port ID,
+generation, current surface/domain, and complete owned-domain set. Router claim
+and association-removal preparation accepts only that testimony, so retirement
+cannot omit a claimed domain, substitute a port, or invent ancestry. The port
+commit consumes the prepared retirement before the matching non-fallible router
+claim removal; drop changes neither port nor router state.
+
+`prepare_owned_domain_change_guarded` is the sole mutation seam for the
+root-owned set after admission. It accepts only the sealed before/after ancestry
+and membership testimony of one SPEC-HAL-235
+`PreparedFocusDomainGraphMutation`; it does not accept caller-invented add/remove
+sets. The expected generation must match, every added/removed domain must belong
+to the same interaction domain, and the computed next set must contain the
+binding's post-commit focus domain. Without
+`optional_current_binding_replacement`, the old current domain remains the
+post-commit domain and therefore cannot be removed. With a replacement, the
+preparation validates the expected current surface/domain and next
+surface/domain and requires the next domain in the prepared graph and computed
+owned set. When the removed old current domain is active, the graph mutation's
+explicit replacement-active domain must equal that same next domain.
+
+The port preparation alone is not cross-root ownership admission. Application
+orchestration presents it and the same sealed graph testimony to
+`NavigationDomainRouter::prepare_root_focus_membership_change_guarded`, which
+reserves the router's unique claim-index delta and checked router generation.
+After both preparations succeed, focus graph commit occurs first, followed by
+the compound non-fallible port/claim commit; the held guard makes neither
+midpoint observable. A
+root-owned overlay-domain registration commits this port change before the
+router can issue activation eligibility; removal occurs only after the overlay
+frame/token and focus domain have been lawfully retired. The port advances its
+checked generation once for the complete change and never accepts an
+unattributed domain ID.
+
+`NavigationDomainRouter` is the unique claim authority. A port ID may be claimed
+by exactly one resident root, and a focus domain may occur in exactly one
+resident root's owned set. Each root-owned set is a union of complete top-level
+focus-domain trees: for every owned domain, its entire parent chain to a
+parentless domain and every registered descendant are owned by the same root.
+Two root-owned sets are therefore disjoint and cannot have ancestor/descendant
+crossings. Admission, graph change, retirement, and domain teardown validate and
+reserve the complete claim-map result before mutation; unknown ancestry,
+overlapping claims, partial subtrees, reused port identity, and a surviving
+unclaimed descendant all reject unchanged.
+
+Every registration or removal attributable to a root, including a root-owned
+overlay domain, uses one SPEC-HAL-235 batch graph mutation plus the matching
+prepared port/claim update under the same token and commits both non-fallibly.
+Therefore `owned_focus_domains` is exact, exclusive, ancestry/subtree-closed
+retirement testimony, not a best-effort cache. A root-owned overlay cannot
+activate with a focus domain absent from the port snapshot.
 
 ### Primed Root
 
@@ -125,19 +342,35 @@ Each navigation root must have:
 - a stable root identifier
 - a stable `InteractionDomainId`
 - a stable `OverlayOwnerId` for its root-local overlay stack
+- a uniquely claimed stable `NavigationRootFocusBindingPortId` and port for current-surface association and
+  root-owned focus-domain retirement
 - a well-defined ownership boundary
 
-Root identity, interaction-domain membership, and root-to-overlay-owner binding must be explicitly registered and durable for the lifetime of the root. `NavigationDomainRouter` stores the `OverlayOwnerId` as routing metadata only; ownership of the overlay stack and its lifecycle port remains root-local under SPEC-HAL-236. A live root belongs to exactly one per-window interaction domain. Moving a context to another window/domain creates a new root registration; live roots are not silently rehomed. Sharing semantic application data across roots does not make those roots one navigation authority.
+Root identity, interaction-domain membership, root-to-overlay-owner binding, and
+the root-focus association port must be explicitly registered and durable for
+the lifetime of the root. `NavigationDomainRouter` stores those capabilities as
+routing metadata only; overlay ownership remains root-local under SPEC-HAL-236
+and focus target/domain authority remains in SPEC-HAL-235. A live root belongs to
+exactly one per-window interaction domain. Moving a context to another
+window/domain creates a new root registration; live roots are not silently
+rehomed. Sharing semantic application data across roots does not make those
+roots one navigation authority.
 
 In a multiroot composition, application lifecycle orchestration treats registry creation and router association as one root-admission transaction:
 
 1. call `OverlayDomainCoordinator::begin_domain_transition(interaction_domain_id)` exactly once; failure returns without mutation,
-2. under that token validate that `InteractionDomains` and the coordinator record are live and that the root ID is absent from both `NavigationDomainRouter` and `NavigationRootRegistry`, then call a fallible `NavigationRootRegistry::create_root` that rejects duplicate IDs before z-band allocation or surface creation and exposes the created root's stable `OverlayOwnerId` plus `OverlayOwnerLifecyclePort`,
-3. call `register_owner_guarded(token, owner_id, lifecycle_port)` for the validated domain,
-4. associate the created root and its stable `OverlayOwnerId` with the same domain in `NavigationDomainRouter`,
-5. if validation, root creation, owner registration, or router association fails, call `unregister_owner_guarded` for any coordinator owner registration already made, destroy any newly created registry root, and release the token before returning failure; otherwise publish the resident/routable root and then release the token.
+2. under that token validate that `InteractionDomains` and the coordinator record are live and that the root ID is absent from both `NavigationDomainRouter` and `NavigationRootRegistry`, then call SPEC-HAL-234 `NavigationRootRegistry::prepare_create_root`; duplicate rejection precedes z-band/surface allocation and any created initial surface remains hidden in `Created`, absent from public registry lookup,
+3. using only sealed capabilities from that prepared root, prepare coordinator owner registration with `RouterEligibilityRequired`; prepare one SPEC-HAL-235 focus-domain graph mutation that creates the root's complete initial parent-before-child top-level tree; use its sealed testimony to prepare `NavigationRootFocusBindingPort::prepare_create_guarded` for the prepared initial surface/current domain and to prepare the exclusive router port/domain claims and router association from the port admission testimony. None of those preparations publishes an owner, focus domain, claim, focus association, routable root, projection source, or visible surface,
+4. after every fallible preparation succeeds, application orchestration invokes its `commit_root_admission` as one non-fallible sequence under the token: mark router phase `Committing`, commit coordinator registration, commit the prepared focus graph, commit the new focus-binding port, pass that exact port to the prepared router claim/association commit, mark the root resident/routable/projectable, issue SPEC-HAL-234 `RootAdmissionPublicationCapability`, and call `commit_create_root_guarded` to insert the public registry root and transition its initial surface from `Created` to `Active` as the final publication substep; publish the one reserved router generation with phase `Stable`, then release the token,
+5. if any preparation fails, abort the prepared root, destroying its hidden surfaces and z-band reservation, discard the uncommitted coordinator/focus-graph/focus-binding/claim/router preparations, and release the token. No rollback of a visible or publicly resident root is permitted.
 
-No public creation path may silently replace an existing root. The root becomes resident/routable only after registry creation, coordinator owner registration, and router association all succeed. Removal follows the single termination transaction in Section 11; no earlier rule may detach routing references before overlay deactivation succeeds. No command may observe a half-registered or half-removed root.
+No public creation path may silently replace an existing root. The root becomes
+resident, routable, projectable, and visible only after registry creation,
+coordinator owner registration, initial root-focus association, and router
+association all succeed. A compositor
+snapshot may see a staged surface only as hidden mechanical state; it cannot
+render a half-admitted root. Removal follows the single termination transaction
+in Section 11; no earlier rule may detach routing references before overlay deactivation succeeds. No command may observe a half-registered or half-removed root.
 
 Multiple roots may be resident and rendered in the same window or screen. Visual containment, overlap, z-order, or layout nesting does not establish navigation ancestry or delegation.
 
@@ -152,6 +385,8 @@ Simultaneous projection testimony is governed by the ScreenHost's explicit recor
 For multiroot navigation, the application-owned `NavigationDomainRouter` owns exactly one navigation routing record per registered `InteractionDomainId`. The record owns:
 
 - the map of root identities explicitly associated with that domain to their stable root-local `OverlayOwnerId` values,
+- each root's uniquely claimed `NavigationRootFocusBindingPortId` and the
+  disjoint, ancestry/subtree-closed focus-domain claim indexes,
 - zero or one `primed_root`,
 - an ordered delegation stack.
 
@@ -185,6 +420,128 @@ Every application navigation command in a multiroot composition passes through i
 
 Successful `NavigationDomainRouter` routing produces one explicit `root_id`. NavigationRootRegistry receives only that explicit target and remains an isolation/dispatch authority under SPEC-HAL-247. It does not own priming/delegation state and does not select a target for an unscoped command.
 
+Application orchestration owns the bounded transaction wrapper, with this
+conceptual seam:
+
+```text
+route_snapshot(command) -> RoutedNavigationSnapshot | RoutingUnavailable | Retry
+
+prepare_routed_navigation_guarded(
+    domain_token,
+    routed_snapshot,
+    navigation_guard_authorization,
+) -> Result<PreparedRoutedNavigationTransaction>
+
+commit_routed_navigation_guarded(
+    domain_token,
+    PreparedRoutedNavigationTransaction,
+) -> NavigationOutcome // non-fallible
+```
+
+The prepared transaction contains owner-issued prepared values; it is not a new
+authority store and does not reinterpret them.
+
+`route_snapshot` is a coherent optimistic read, not an unlocked collection of
+map lookups. Every guarded compound writer that can change a registered root's
+routing, residency, host mechanics, current surface/focus association, or
+suspension atomically marks `snapshot_phase = Committing` before its first
+participant commit and retains that phase through the complete already prepared
+non-fallible commit. Preparation reserves exactly one checked next
+`state_generation` for the whole compound transaction. After its final
+participant commit, the router publishes that one generation and
+`snapshot_phase = Stable`; no subcommit advances it independently. Domain
+removal instead removes the record as its final state. Pure router mutations use
+the same phase and one generation advance. Thus root admission,
+ordinary navigation, delegation/return, root termination, and domain teardown
+cannot expose a stable router snapshot from a compound midpoint.
+
+The optimistic reader returns one owned immutable record only when phase is
+stable and the same router generation/phase plus root-focus-binding
+`candidate_identity()` are observed before and after copying the relevant
+domain, root binding, claim, priming/delegation, registry residency/suspension,
+and that root's owned SPEC-HAL-228 mechanics snapshot. Any busy/torn port read or
+changed router/port generation returns `Retry`. It holds no live reference and
+pins no state. The phase marker is snapshot coordination, not a second routing
+authority or a routable intermediate state. Guarded revalidation remains
+mandatory even after a coherent snapshot.
+
+Ordinary scoped/unscoped routing uses an optimistic versioned candidate followed
+by one guarded prepared transaction. It never executes the application guard
+while holding the domain token:
+
+1. application orchestration obtains one owned
+   `RoutedNavigationSnapshot` containing the interaction domain, explicit target
+   root, checked router `state_generation`, root-focus-binding generation,
+   residency, suspension testimony, and the root's coherent owned SPEC-HAL-228
+   mechanics snapshot. It resolves the intent from that embedded host snapshot.
+   Routing-unavailable, host `Unavailable`, and host `NoOp` return without guard
+   execution or mutation;
+2. outside every `DomainTransitionGuardToken`, it evaluates the complete
+   SPEC-HAL-231 guard/replacement chain against those immutable versioned
+   candidates. Guard failure follows application policy and releases no token
+   because none has been acquired. `Deny` terminates unchanged. `Allow` yields
+   one candidate-bound `NavigationGuardAuthorization`;
+3. it then makes one non-blocking
+   `OverlayDomainCoordinator::begin_domain_transition` attempt. Busy drops no
+   state and retries the complete route/resolve/guard sequence on a later
+   scheduling turn; an old authorization is never queued for blind commit;
+4. under the token, `prepare_routed_navigation_guarded` revalidates the domain,
+   explicit root, router/root-focus-binding generations, residency, suspension,
+   NavigationHost mechanics generation, candidate/authorization identity, and
+   any SPEC-HAL-231 guard-context generation. A mismatch releases the token,
+   drops the authorization, and restarts from step 1 without invoking the guard
+   under the token;
+5. after revalidation, application orchestration prepares every fallible
+   participant: SPEC-HAL-228 `PreparedNavigationCommit`, SPEC-HAL-234
+   `PreparedNavigationSurfaceTransition`, any required coordinator overlay exit,
+   and the exact root focus result. If the target focus domain is already
+   registered and claimed by the root, that result uses
+   `NavigationRootFocusBindingPort::prepare_replace_guarded` plus ordinary focus
+   activation. If navigation adds/removes a focus subtree or swaps the current
+   domain, it instead prepares one SPEC-HAL-235 batch graph mutation and the
+   matching `PreparedRootFocusMembershipChange`, including the binding
+   replacement and final focus result. An overlay exit accompanying that graph
+   change uses SPEC-HAL-236
+   `prepare_deactivate_for_focus_graph_mutation_guarded` rather than a second
+   focus plan. New
+   surfaces remain hidden in `Created`.
+   Any preparation failure aborts only hidden staged resources, drops every
+   prepared value, releases the token, and leaves host, history, router,
+   orchestrator, compositor-visible surfaces, binding, overlay, focus, and frame
+   testimony unchanged;
+6. once every preparation succeeds, one
+   `PreparedRoutedNavigationTransaction` owns those single-use values. Its commit
+   contains no fallible call. It first marks the router snapshot phase
+   `Committing`, then commits exactly one prepared focus path. An
+   overlay-plus-graph path commits
+   `PreparedOverlayFocusGraphTransition` and then its root claim/membership
+   result; a graph-only path commits the focus graph and then its root
+   claim/membership result; an overlay exit to an existing domain commits only
+   `PreparedOverlayExitTransition`; and an existing-domain/no-overlay path commits
+   its prepared activation. It next commits the root current-surface binding when
+   that replacement was not already included in the membership change. At this
+   point no authoritative focus target or binding names a surface scheduled for
+   destruction. Application orchestration then issues the SPEC-HAL-234
+   `SurfaceTransitionPublicationCapability` from that committed external detach/
+   replacement result, commits the NavigationHost history/cursor write, and
+   commits the orchestrator/compositor surface batch as the final surface
+   publication. No prepared focus value is consumed twice and no destroyed
+   surface survives in focus or binding testimony. It advances every non-router
+   participant generation exactly as prepared, publishes the compound's single
+   reserved next router `state_generation` with snapshot phase `Stable`, and
+   exposes the complete result before releasing the token.
+
+The wrapper does not transfer navigation authority to
+`OverlayDomainCoordinator`; that coordinator supplies only domain-wide exclusion
+and overlay lifecycle preparation. No current surface may be published without
+its exact current focus binding, no pruned surface may be destroyed with a live
+overlay, and no reader admitted by the domain protocol can observe a prepared
+midpoint. A SPEC-HAL-248 frame binding does not change during ordinary
+navigation; its guarded pull observes the complete pre-commit or post-commit
+authority state. A frame-bound standalone orchestrator uses the same
+resolve/guard-outside-token, host/orchestrator-generation revalidation, prepared
+commit sequence without router-generation steps.
+
 ---
 
 ## 7. Delegation Contracts
@@ -212,16 +569,46 @@ Widgets must not directly delegate navigation authority.
 
 ### 7.3 Delegation Semantics
 
-Before any overlay mutation, the explicit `NavigationDomainRouter` delegation operation validates the interaction domain, source, target, residency, suspension, and active-chain constraints listed below. It then resolves the source and target roots' registered `OverlayOwnerId` values and coordinates through `OverlayDomainCoordinator::active(interaction_domain_id)` under SPEC-HAL-236:
+Delegation is one compound interaction-domain transaction, not a sequence of
+ordinary coordinator calls. Application orchestration performs it in this exact
+order:
 
-- no active binding satisfies the precondition,
-- a source-owned active binding must be deactivated through `OverlayDomainCoordinator::deactivate` with an explicit `Suspend` or `Dismiss` disposition; the operation must confirm that the source stack is inactive,
-- a target-owned active binding may remain active because the target is about to become the effective navigation context,
-- a binding owned by any other root rejects delegation.
+1. acquire exactly one `DomainTransitionGuardToken` from
+   `OverlayDomainCoordinator`; acquisition failure returns without mutation,
+2. under that token validate the interaction domain, source, target, residency,
+   suspension, active-chain constraints, both roots' registered
+   `OverlayOwnerId` values, the target root's guarded
+   `NavigationRootFocusBindingSnapshot`, its exact current-surface match, and the
+   complete router push; query overlay state only through
+   `active_guarded(token)`,
+3. if no overlay binding is active, prepare the target root focus-domain
+   activation through SPEC-HAL-235; if the binding is source-owned, call
+   SPEC-HAL-236 `prepare_deactivate_to_focus_domain_guarded` with that owner,
+   disposition, and target focus domain so overlay exit, exact restoration-token
+   consumption, and final target focus are one mutation-free preparation; if a
+   target-owned overlay binding is already active, preserve its overlay focus
+   domain and prepare no root-focus replacement; any other owner rejects before
+   mutation,
+4. an invalid/wrong-domain/stale-surface focus binding, a binding whose focus
+   domain is equal to or below an exiting source-overlay domain, or failed
+   owner/focus preparation
+   releases the token without mutation, while a lawful prepared result that
+   selects no target remains valid,
+5. after every fallible preparation succeeds, non-fallibly commit either the
+   ordinary target-focus plan or the compound source-overlay-exit plan, perform
+   the reserved router push, and retain any target-owned overlay focus authority,
+6. publish the complete overlay/router/focus result and release the one token.
 
-Validation or coordinator failure leaves the coordinator binding, delegation stack, and both roots' navigation state unchanged. A coordinator deactivation may dismiss or suspend root-local stack contents, but it never transfers them to the target. After a required deactivation succeeds, pushing the already-validated frame is the non-fallible final step of the delegation operation.
+Validation, focus preparation, or coordinator preparation failure releases the
+token and leaves the coordinator binding, delegation stack, focus, and both
+roots' navigation state unchanged. A coordinator deactivation may dismiss or
+suspend root-local stack contents, but it never transfers them to the target.
+The compound exit consumes source-overlay restoration tokens without publishing
+an intermediate restoration target. No ordinary `active` or `deactivate` call
+may reacquire the guard or run beside a prepared focus plan inside this
+operation.
 
-Only after that overlay precondition succeeds, `NavigationDomainRouter` commits the already-validated delegation:
+The reserved `NavigationDomainRouter` commit applies the already-validated delegation:
 - an explicit `(source_root, target_root)` frame is pushed in one interaction domain
 - `source_root` is the domain's current effective root
 - `target_root` is a registered resident root in the same domain and is neither `source_root` nor any root already present in that domain's active delegation chain
@@ -231,7 +618,22 @@ Only after that overlay precondition succeeds, `NavigationDomainRouter` commits 
 
 Delegation is not inheritance.
 
-Nested delegation is represented by additional frames, not by merging hosts or constructing an implicit navigation tree. Returning first validates that a top frame exists and resolves its registered source/target owner bindings before any overlay mutation, then queries `OverlayDomainCoordinator::active(interaction_domain_id)`. No binding satisfies the return precondition; a target-owned binding must be successfully deactivated with an explicit `Suspend` or `Dismiss` disposition; and a binding owned by any other root rejects the return. Only after that precondition succeeds does `NavigationDomainRouter` perform the non-fallible final step of popping exactly one validated frame and restoring its source as the effective context. The domain's base primed root is retained beneath the stack. Any source overlay restoration is a separate explicit `OverlayDomainCoordinator::activate` operation after the pop and is never implied by delegation return.
+Nested delegation is represented by additional frames, not by merging hosts or
+constructing an implicit navigation tree. Return is the symmetric one-token
+transaction: acquire one guard; validate and reserve the top-frame pop, source
+and target owner bindings, obtain the restored source root's current guarded
+focus-binding snapshot and exact active-surface match, and reserve its focus-domain activation; query
+`active_guarded(token)`; with no binding, prepare ordinary source focus; with a
+target-owned binding, prepare
+`prepare_deactivate_to_focus_domain_guarded(..., source_focus_domain)`; reject
+any other binding or any source focus domain equal to/below an exiting target
+overlay domain before mutation; then non-fallibly commit the selected focus
+or compound-exit plan, pop exactly one frame, publish the complete result, and
+release the token. No binding is also a valid precondition. The domain's base primed root is
+retained beneath the stack. Any source overlay restoration is a separate
+later operation that obtains fresh router eligibility and calls guarded
+coordinator activation after the return; it is never implied by the pop. Failure before the first irreversible step leaves overlay,
+router, and focus state unchanged.
 
 ### INV-237-D2: Return From Context Is Explicit
 
@@ -268,17 +670,30 @@ Returning from a delegated context is a separate explicit operation.
 
 ## 9. Focus and Input Interaction
 
-Navigation routing constrains focus; it does not own focus. Every projected navigation context must have an explicit application binding from its current navigation surface to the corresponding focus domain. Focus, visibility, or widget ancestry must never be used to discover the primed/effective root.
+Navigation routing constrains focus; it does not own focus. Every projected
+navigation context has exactly one current guarded association supplied by its
+registered `NavigationRootFocusBindingPort`. The snapshot's navigation surface
+must equal `Some(snapshot.navigation_surface_id)` in the root projection's
+optional active-surface field, and its focus domain must be a live member of the
+same interaction domain. Binding replacement is prepared and
+committed with the corresponding navigation/focus transaction; no ambient or
+post-hoc lookup is lawful. Focus, visibility, or widget ancestry must never be
+used to discover either the association or the primed/effective root.
 
 When delegation occurs:
 
-1. `NavigationDomainRouter` validates the interaction domain, source, target, residency, suspension, active chain, and both registered overlay-owner bindings without mutation,
-2. application orchestration satisfies the already-validated overlay precondition through the atomic `OverlayDomainCoordinator` protocol in SPEC-HAL-236,
-3. `NavigationDomainRouter` performs the non-fallible final push of that already-validated delegation frame,
-4. application orchestration submits an explicit activation request naming the target root's bound focus domain to the central focus resolver,
-5. the focus resolver remains the sole authority that selects a focus target or none under SPEC-HAL-235.
+1. application orchestration acquires the one domain transition guard,
+2. router and overlay-owner validation plus either ordinary target-root focus
+   preparation or compound source-overlay-exit-to-target-focus preparation
+   completes without mutation; a retained target-owned overlay preserves overlay focus,
+3. the selected focus/compound-exit commit and router push execute as
+   non-fallible finalization under that token,
+4. the complete new effective-root, overlay, and focus state is published before the guard is released.
 
-If focus resolution fails, no focus is assigned. The delegation remains committed, the source remains suspended, and there is no fallback to source focus or another root. Returning from delegation submits the equivalent explicit activation request for the restored source; failure again yields no focus rather than routing leakage.
+An eligible-target search that resolves to none commits the delegation with no
+focused target; it is not a post-commit failure and never falls back to source
+focus or another root. Invalid focus-domain authority fails preparation before
+the delegation commits. Return follows the symmetric prepared source-focus rule.
 
 Peer roots may remain visible with retained declarative focus structure, but only the focus domain selected by the focus resolver receives routed keyboard input. Context-local pointer actions still carry explicit root identity and, when the interaction domain has no delegated override, may explicitly prime a peer before routing subsequent unscoped navigation commands.
 
@@ -294,7 +709,7 @@ Overlays are scoped to their owning root-local `OverlayOwnerId`, while the appli
 
 An overlay must not outlive its navigation root. Root-local ownership does not permit peer roots in one interaction domain to expose active overlay stacks concurrently.
 
-Delegation never rebinds an overlay across roots. Source-root overlays remain source-owned and must be explicitly dismissed or suspended through `OverlayDomainCoordinator::deactivate` before the source is suspended. Target-root overlays remain target-owned and may become active only after the source stack is inactive and `OverlayDomainCoordinator::activate` admits them. Retained inactive overlay state receives no hit-tests or focus. Returning from delegation first deactivates a target-owned active binding and does not implicitly recreate or reactivate a dismissed source overlay.
+Delegation never rebinds an overlay across roots. Source-root overlays remain source-owned and must be explicitly dismissed or suspended through `OverlayDomainCoordinator::deactivate_guarded` inside the one-token delegation transaction before the source is suspended. Target-root overlays remain target-owned and may become active only after the source stack is inactive, the router issues `OverlayActivationEligibility` for that non-suspended target under the held domain token, and `OverlayDomainCoordinator::activate_guarded` consumes it. Retained inactive overlay state receives no hit-tests or focus. A suspended source cannot obtain eligibility, so direct, ordinary, or stale-callback activation fails before owner/focus/binding mutation. Returning from delegation deactivates a target-owned active binding through the symmetric guarded transaction and does not implicitly recreate or reactivate a dismissed source overlay. A returned source may reactivate later only through a new eligibility check after the delegation pop commits.
 
 ---
 
@@ -311,14 +726,65 @@ Root termination is final.
 Root termination is one application lifecycle transaction with this exact order:
 
 1. acquire exactly one `DomainTransitionGuardToken` from `OverlayDomainCoordinator`; acquisition failure returns without mutation,
-2. under that token validate and reserve the root's registry residency, router association, owner-port registration, every reverse reference returned by SPEC-HAL-248 `FrameProjectionBindingRegistry::root_consumers`, priming replacement if required, and every delegation-frame unwind required by this section without mutating any of them; validation failure releases the token and leaves the root unchanged,
-3. if that root owns the admitted binding, call `deactivate_guarded(token, owner_id, Dismiss)`; preparation failure releases the token and leaves the root resident, routable, fully associated, and non-terminated,
-4. after overlay deactivation succeeds, atomically remove/replace every registry-reported frame-projection reference (which advances affected epochs and clears affected ScreenHost views), mark the root non-routable, remove or replace its priming/delegation references, call `unregister_owner_guarded(token, owner_id)`, destroy root-local overlay storage and the registry root, and remove its router association as reserved non-fallible finalization steps,
-5. publish termination only after every finalization step completes, then release the one token.
+2. under that token validate the root's registry residency, router association,
+   owner-port registration, priming replacement if required, and every
+   delegation-frame unwind required by this section. Read the complete reverse
+   reference set from SPEC-HAL-248
+   `FrameProjectionBindingRegistry::root_consumers` and obtain one
+   `PreparedFrameProjectionBindingMutation` for every reference, naming its exact
+   removal or replacement. Obtain `prepare_retire_guarded` from the root's
+   focus-binding port, including the complete root-owned focus-domain set and
+   current surface/domain testimony; prepare the router's removal of that exact
+   port claim and every domain claim; and prepare SPEC-HAL-234
+   `PreparedRootSurfaceTeardown` for the complete deepest-to-root surface set.
+   If the operation explicitly names a
+   surviving effective replacement root, validate that root's current guarded
+   focus binding as the optional replacement; no state changes yet,
+3. query `active_guarded(token)`. If the retiring root owns the admitted overlay binding, call SPEC-HAL-236 `prepare_deactivate_for_focus_retirement_guarded` with the complete retirement set and optional replacement domain. If no binding is active, call SPEC-HAL-235 `prepare_focus_domain_retirement` directly with an empty overlay-token sequence. A binding owned by another root is lawful only when the retiring root's focus domains are inactive and no peer restoration frame names a retiring domain; prepare retirement with no replacement and preserve that peer's active focus exactly. A peer frame with a retiring `activated_domain` or `superseded_domain` rejects unchanged until its owner explicitly deactivates in a separate owner-correct transaction; the retiring-root transaction never consumes or rewrites peer tokens. Then obtain `prepare_unregister_owner_guarded`, binding it to the exact prepared owner deactivation when one exists. Any owner/focus/binding/claim/projection/surface-teardown preparation failure releases the token and leaves the root resident, routable, fully associated, focused exactly as before, and non-terminated,
+4. after every fallible preparation succeeds, commit the compound overlay/focus retirement or direct focus retirement, then commit the root-focus binding retirement and router port/domain-claim removal. These steps consume every root-owned restoration frame, remove all root-owned focus targets/domains, and publish only the explicit surviving replacement target, the unchanged peer target, or none; focus may not name the retiring root after this point,
+5. commit every prepared frame-projection mutation (advancing replacement epochs
+   and clearing affected ScreenHost views), mark the root non-routable, remove or
+   replace its priming/delegation references, call
+   `commit_unregister_owner_guarded`, and remove its router association. With
+   overlay, focus, binding, claim, projection, routing, and owner references now
+   detached, issue SPEC-HAL-234 `RootSurfaceTeardownPublicationCapability` and
+   commit whole-root teardown to hide/destroy every
+   navigation surface deepest-to-root, release the z-band, destroy root-local
+   overlay storage, and remove the registry root as reserved non-fallible
+   finalization steps,
+6. publish termination only after every finalization step completes, then release the one token.
 
-No command may enter after the token is acquired and before step 5. Implementations must validate and reserve every resource needed for non-fallible finalization in step 2; they must not expose a resident-but-detached failure state or reacquire the domain guard inside a coordinator operation.
+No command may enter after the token is acquired and before step 6. Implementations must validate and reserve every resource needed for non-fallible finalization in steps 2–3; they must not expose a resident-but-detached or dead-root-focused failure state, run ordinary overlay restoration before root-focus retirement, or reacquire the domain guard inside a coordinator operation.
 
-Destroying an interaction domain requires one explicit application lifecycle operation. It first calls `OverlayDomainCoordinator::begin_domain_transition` exactly once; acquisition failure returns without mutation. Under that token it validates and reserves the complete unwind without mutation, including every binding returned by `FrameProjectionBindingRegistry::domain_consumers`; validation failure releases the token and leaves the domain routable and unchanged. It then deactivates the admitted overlay stack with `deactivate_guarded(token, owner_id, Dismiss)`; preparation failure likewise releases the token and leaves the domain unchanged. After successful deactivation it marks the router record non-routable, unwinds the delegation stack in top-down order, removes/replaces all domain projection bindings and clears their ScreenHost views, destroys every associated root through the guarded non-fallible finalization portion of the transaction above (including each `unregister_owner_guarded`), verifies that no coordinator owner registration remains, removes the router record, enters `InteractionDomains` teardown, and calls the prevalidated `unregister_domain_guarded(token)` to consume the token and coordinator record before finally unregistering the domain from `InteractionDomains`. No coordinator operation in this sequence reacquires the guard. No command may enter after the token is acquired, and no root association, priming identity, delegation frame, frame-projection reference, owner port, or active overlay binding may survive successful teardown.
+Destroying an interaction domain requires one explicit application lifecycle
+operation. It first calls
+`OverlayDomainCoordinator::begin_domain_transition` exactly once; acquisition
+failure returns without mutation. Under that token it validates and reserves the
+complete unwind without mutation, including every binding returned by
+`FrameProjectionBindingRegistry::domain_consumers`, every root-focus binding-port
+retirement, every router port/domain-claim removal, every prepared whole-root
+surface teardown, and one complete set containing every focus domain in the interaction
+domain. It obtains one prepared frame-projection removal/replacement for every
+consumer. It prepares one SPEC-HAL-235 focus-domain retirement with no replacement;
+when an overlay is active, SPEC-HAL-236 combines its owner deactivation/tokens
+with that same retirement plan. It also prepares every owner unregistration,
+binding the active owner's plan to that deactivation, then prepares domain
+unregistration against that complete reservation set. Preparation failure releases the token and leaves
+the domain routable, focused, and unchanged. Non-fallible finalization commits
+the compound overlay/focus retirement, commits every root-focus binding
+retirement and clears every port/domain claim, marks the router record non-routable, unwinds the delegation stack in
+top-down order, commits all prepared domain projection mutations and clears their
+ScreenHost views, commits every prepared owner unregistration, removes the router
+associations, executes each prepared whole-root surface teardown, destroys every
+associated root's remaining registry/overlay storage, removes the router
+record, enters `InteractionDomains` teardown, and calls
+`commit_unregister_domain_guarded(token, prepared_domain_unregistration)` to consume the token and
+coordinator record before finally unregistering the domain from
+`InteractionDomains`. No coordinator operation in this sequence reacquires the
+guard. No command may enter after the token is acquired, and no focus target or
+domain, focus-domain/port claim, root association, priming identity, delegation
+frame, frame-projection reference, owner port, navigation surface, or active
+overlay binding may survive successful teardown.
 
 Destroying a domain's primed root clears priming unless the same application operation explicitly names a replacement. After the overlay preparation required by Section 7.3 succeeds, returning from the top delegated target pops its explicit delegation frame and restores that frame's source. Destroying a delegated target is valid only as an explicit compound lifecycle operation that first performs that overlay preparation and unwinds the affected top frame; termination alone must not silently pop delegation. A root that is a non-top member of an active delegation chain must not be destroyed without explicitly unwinding the dependent frames.
 
@@ -371,17 +837,59 @@ No NavigationRootRegistry-owned priming, delegation, effective-root selection, o
 
 No duplicate root-ID replacement, half-admitted root, or routing record without a live `InteractionDomainId`.
 
+### INV-237-F10
+
+No ambient, inferred, or post-navigation root-to-focus-domain lookup. Every
+current surface association is guarded testimony from the registered
+`NavigationRootFocusBindingPort`.
+
 ---
 
 ## 14. Runtime Migration Note (0.160.0-beta)
 
 The live `InteractionDomainId` and `InteractionDomains` authority already provide per-window/domain identity and lifecycle. The target does not add navigation members to the closed engine-owned `InteractionDomainState`; the application-owned `NavigationDomainRouter` defined here does not yet exist. Application-global navigation commands are not yet lowered through its per-domain routing records.
 
-The live `NavigationRootRegistry` already dispatches only to an explicit root ID, but its admission path is not sufficient: `create_root` returns `()` and inserts into a `HashMap` in a way that silently replaces a duplicate root ID without first tearing down the displaced orchestrator. The target API must be fallible and reject duplicates before any allocation or surface mutation. Current applications may use root-scoped dispatch, but must not claim atomic root admission, priming, nested delegation, suspended-source rejection, or unscoped interaction-domain Back/Forward routing until the router contract is implemented and proven.
+The live `NavigationRootRegistry` already dispatches only to an explicit root ID, but its admission path is not sufficient: `create_root` returns `()` and inserts into a `HashMap` in a way that silently replaces a duplicate root ID without first tearing down the displaced orchestrator. The target API must use SPEC-HAL-234 hidden prepared admission: reject duplicates before allocation, keep the initial surface `Created` and invisible while coordinator/router association is prepared, then publish registry/routing/visibility non-fallibly under one token. Current applications may use root-scoped dispatch, but must not claim atomic root admission, priming, nested delegation, suspended-source rejection, or unscoped interaction-domain Back/Forward routing until the router contract is implemented and proven.
 
 The live `NavigationSurfaceOrchestrator` also stores `focused_surface` and derives it from active/overlay surface state in `src/core/navigation_orchestrator.rs`. That is not the target focus authority: focus-domain and target selection must migrate to the central resolver under SPEC-HAL-235.
 
 Each live `NavigationSurfaceOrchestrator` owns an independent root-local `overlay_stack`, and `NavigationRootRegistry::root_mut` can expose multiple such stacks in one interaction domain. No live `OverlayDomainCoordinator` currently arbitrates which root-local stack is active across that domain. Until that authority and its root-to-`OverlayOwnerId` bindings exist, multiroot applications must not claim domain-wide overlay exclusivity, overlay-safe delegation, or overlay-safe root teardown.
+
+Migration proof must exercise delegation and return as one-token compound
+transactions: preparation failure with no authority mutation, source-owned overlay
+deactivation, target-owned overlay retention without root-focus replacement,
+target-overlay deactivation on return, empty eligible focus resolution, and
+rejection of any ordinary coordinator call that would reacquire the held guard.
+It must prove that a suspended source cannot obtain overlay activation
+eligibility and that the denied activation changes no owner, focus, binding, or
+projection state. Root-admission proof must show hidden prepared-surface cleanup
+on every fallible branch, batch creation of the initial focus tree, unique
+port/domain claims, an initial current-surface/focus-domain association before
+routability, and no visible/public root before final commit.
+It must also prove that an ordinary routed navigation command evaluates every
+guard/replacement and guard failure outside the domain token; rejects stale
+router, host/history, binding, and guard-context generations without mutation;
+prepares every fallible host/orchestrator/surface/overlay/binding/focus operation
+under one acquired token; and then commits only non-fallible operations, with
+focus/binding detach or replacement complete before surface publication.
+Root/domain teardown proof must cover retirement
+of every root-owned focus domain and restoration frame, preservation of a
+surviving peer's active focus, explicit replacement focus or none for a retiring
+active root, rejection while a peer-owned restoration frame references the
+retiring root, and zero focus testimony naming a destroyed root. Focus-domain
+membership proof must pair every prepared batch graph mutation with the
+exact prepared `NavigationRootFocusBindingPort` and router claim change under one token,
+prove globally unique port/domain claims plus ancestry/subtree closure,
+including removal of the old current domain only when the same transaction
+installs a lawful replacement current domain and, if that old domain is active,
+selects that same replacement through focus retirement. It must cover atomic
+parent+child admission and old-tree/new-tree swap. Root/domain teardown
+proof must prepare every SPEC-HAL-248 projection removal/replacement, every
+required overlay deactivation, every claim removal, every whole-root surface
+teardown, every owner unregistration, and domain
+unregistration before focus retirement. Failure injection at each preparation
+point must leave every authority unchanged; after focus retirement begins, the
+remaining prepared commits contain zero fallible calls.
 
 ---
 
@@ -402,13 +910,26 @@ This SPEC does not address:
 - Authority does not bleed across roots
 - The application-owned NavigationDomainRouter owns priming and delegation routing state keyed by live interaction domains
 - NavigationRootRegistry receives explicit root identities only
-- Root admission is duplicate-safe and atomic across registry creation and router association
+- Root admission is duplicate-safe and atomic across hidden surface preparation,
+  registry insertion, coordinator owner registration, initial root-focus
+  association, router association, routability, and final visibility publication
 - Priming explicitly selects the base target of unscoped commands
 - Delegation is explicit and constrained
 - A delegation stack temporarily overrides and later restores priming
 - OverlayDomainCoordinator establishes domain-wide overlay exclusivity before delegation or return commits
+- NavigationDomainRouter is the sole issuer of same-token overlay activation
+  eligibility for resident, non-suspended root owners
+- NavigationDomainRouter uniquely claims every root focus-binding port and focus
+  domain; root-owned sets are disjoint and ancestry/subtree closed
 - The central focus resolver, not navigation routing or surface orchestration, owns focus selection
+- A registered root-focus binding port supplies guarded current-surface/domain
+  association and complete root-owned focus retirement without owning focus
 - Structural/history navigation is root-local and never falls through across roots
+- Ordinary navigation executes guards outside the domain token, revalidates
+  checked generations, prepares every fallible authority, and commits
+  non-fallibly under one token
 - Leaving a delegated context is separate from navigation-history traversal
 - Lifecycle boundaries are strict
-- Root/domain teardown deactivates overlays before atomically removing projection/routing references and entering non-fallible finalization
+- Root/domain teardown deactivates owner-correct overlays before atomically
+  removing focus claims, projection/routing references, and every surface in
+  prepared non-fallible finalization

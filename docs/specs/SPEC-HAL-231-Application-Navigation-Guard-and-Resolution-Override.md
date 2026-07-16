@@ -59,7 +59,10 @@ All restrictions like "Back is not allowed here" are application rules and MUST 
 
 ### INV-NG-231-03: Guard Is Consultative, Not Executing
 
-The guard MUST NOT execute navigation or mutate NavigationHost directly. It returns a decision; NavigationHost performs execution.
+The guard MUST NOT execute navigation or mutate NavigationHost directly. It
+returns a decision; NavigationHost performs only its authorized mechanics
+commit, while any surface/focus/binding effects execute through their owning
+authorities in the prepared transaction defined by SPEC-HAL-237.
 
 ---
 
@@ -109,9 +112,32 @@ ReplaceWith MUST:
 - otherwise re-invoke the guard with the invariant `requested_intent` and the replacement as `evaluated_intent`,
 - terminate with Committed (marked redirected), Denied, Unavailable, or NoOp.
 
-One apply operation permits at most eight total guard evaluations, matching the existing runtime safety cap. If the eighth evaluation returns `ReplaceWith`, the operation terminates as `Denied` with no committed-state, history-entry, or cursor mutation. This bound is recursion protection against a non-terminating guard, not application navigation policy.
+One candidate-authorization attempt permits at most eight total guard evaluations, matching the existing runtime safety cap. If the eighth evaluation returns `ReplaceWith`, the attempt terminates as `Denied` with no authorization, committed-state, history-entry, or cursor mutation. This bound is recursion protection against a non-terminating guard, not application navigation policy.
 
 History mutation follows only the final accepted replacement intent. Replaced intermediate candidates never enter history or move the cursor.
+
+### INV-NG-231-14: Guard Evaluation Produces One-Shot Authorization
+
+Guard evaluation runs against the immutable, versioned
+`ResolvedNavigationCandidate` defined by SPEC-HAL-228. `Allow` produces a sealed,
+single-use `NavigationGuardAuthorization` bound to that exact host, mechanics
+generation, candidate identity, requested intent, and final evaluated intent.
+`ReplaceWith` resolves a new candidate from the same immutable host snapshot and
+re-enters the guard; it does not authorize the replaced candidate. `Deny`, an
+unhandled or fail-closed guard execution failure, and exhaustion of the
+replacement bound produce no authorization. If the application integration's
+explicit failure policy is fail-open, that outside-token policy converts the
+failure to `Allow` for this exact candidate and produces the same sealed one-shot
+authorization; the engine never performs that conversion by default.
+
+The authorization is permission for that exact candidate, not durable policy
+state and not authority to mutate the host. If guard-relevant application state
+may change independently before commit, the application integration must also
+bind a checked `NavigationGuardContextGeneration` to the authorization and expose
+a non-blocking generation read for guarded revalidation. An integration may omit
+that generation only when issuance itself is the application's irrevocable
+one-shot permission for the candidate. Revalidation never invokes the guard or
+other application/user code.
 
 ---
 
@@ -126,11 +152,23 @@ The guard MUST be consulted for every navigation execution, including:
 
 No execution path may bypass the guard.
 
+The guard and its application failure policy execute before any SPEC-HAL-236
+`DomainTransitionGuardToken` is acquired. After authorization, application
+orchestration may acquire that token and revalidate only immutable identities and
+checked host/routing/guard-context generations. A mismatch drops the
+authorization, releases the token without mutation, and restarts candidate
+resolution and guard evaluation on a later scheduling turn. The guard must never
+be called, awaited, retried, or failed while the domain token is held.
+
 ---
 
 ### INV-NG-231-08: No Implicit Defaults
 
 If no guard is installed, the system MUST behave as if the guard always returns Allow. (The absence of the seam must not silently block navigation.)
+
+The no-guard path creates the same candidate-bound one-shot authorization during
+the outside-token candidate phase; it does not bypass generation revalidation or
+prepared commit.
 
 ---
 
@@ -158,7 +196,7 @@ A NavigationHost guard evaluates transitions only within its owning navigation c
 
 ## Runtime Migration Note (0.160.0-beta)
 
-The live NavigationHost does not yet expose `Unavailable` or `NoOp`. It resolves a boundary-level legacy `NavigateBack` to unchanged state, invokes the guard, and reports through Allow/Deny/Redirect. Implementing INV-NG-231-11 requires pre-guard outcome classification and an explicit outcome type; it is not satisfied by the current runtime. The live guard also receives only the currently evaluated intent and does not separately expose the initiating `requested_intent` across redirects.
+The live NavigationHost does not yet expose `Unavailable` or `NoOp`. It resolves a boundary-level legacy `NavigateBack` to unchanged state, invokes the guard, and reports through Allow/Deny/Redirect. Implementing INV-NG-231-11 requires pre-guard outcome classification and an explicit outcome type; it is not satisfied by the current runtime. The live guard also receives only the currently evaluated intent and does not separately expose the initiating `requested_intent` across redirects. It does not yet produce versioned candidate-bound authorization or a prepared non-fallible host commit, so current `apply()` cannot be used as the commit phase of the SPEC-HAL-237 guarded transaction.
 
 ---
 
@@ -169,6 +207,13 @@ The live NavigationHost does not yet expose `Unavailable` or `NoOp`. It resolves
 Engine behavior on guard execution failure (panic, returned integration error, or guard-service unavailability) MUST be explicitly defined by the application integration. This is distinct from the navigation outcome `Unavailable`. The engine MUST NOT invent fallback semantics beyond "no guard installed = Allow".
 
 (If you want "deny on guard failure," that is an application wiring choice, not an engine default.)
+
+Regardless of the application's reported failure outcome, the guard failure and
+failure-policy evaluation themselves occur before guarded transaction
+preparation and cannot leave a domain token held, a prepared surface live, or
+any host/history/routing/focus authority mutated. If explicit fail-open policy
+produces authorization, only the later fully prepared commit may mutate those
+authorities.
 
 ---
 
@@ -193,3 +238,6 @@ This SPEC does NOT define:
 - Guards are context-local and cannot perform cross-root activation or delegation.
 - The guard seam is mandatory for all navigation executions and cannot be bypassed.
 - ReplaceWith enables explicit redirection without embedding rules into NavigationHost.
+- Guard execution occurs outside the interaction-domain transition token and
+  yields only one-shot, candidate-bound authorization for later guarded
+  revalidation and preparation.
