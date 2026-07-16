@@ -1054,6 +1054,11 @@ impl PreparedNavigationSurfaceTransition<'_> {
         &self.staged_surfaces
     }
 
+    pub fn next_active_surface(&self) -> CompositorSurfaceId {
+        self.new_active
+            .expect("prepared navigation transition must publish one active surface")
+    }
+
     pub fn staged_surface_visibility(
         &self,
         surface: CompositorSurfaceId,

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.167.0-beta] — 2026-07-16
+
+### Added
+- **Prepared ordinary routed navigation** (`SPEC-HAL-228`, `SPEC-HAL-231`, `SPEC-HAL-234`, `SPEC-HAL-235`, `SPEC-HAL-237`, `src/core/navigation_application.rs`) — added coherent application-owned route snapshots that bind router, root focus-port, host mechanics, registry residency, and orchestrator generations; outside-token guard authorization; exact guarded revalidation; and one prepared non-fallible existing-focus-domain transaction. The router now seals the exact prepared focus-binding replacement, reserves one compound generation, hides snapshots through `Committing`, and returns to `Stable` only after focus, binding, host history, and surface publication all commit. Abort releases the host, surface, binding, router, and domain leases without mutation. Gates: `navigation_routed_transaction` 5/5; `navigation_root_admission`; `navigation_domain_router`; `navigation_multiroot`; `grip:verify package halcyon refresh check`.
+
 ## [0.166.0-beta] — 2026-07-16
 
 ### Added

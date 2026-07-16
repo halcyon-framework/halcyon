@@ -1,24 +1,115 @@
+use std::any::Any;
+
 use crate::compositor::Compositor;
 use crate::core::event::{InteractionDomainId, InteractionDomains};
 use crate::core::focus_authority::{
     FocusAuthorityError, FocusDomainAddition, FocusDomainId, FocusResolver,
-    PreparedFocusDomainGraphMutation,
+    PreparedFocusDomainActivation, PreparedFocusDomainGraphMutation,
 };
 use crate::core::math::RectF;
 use crate::core::navigation_domain_router::{
     NavigationDomainRouter, NavigationDomainRouterError, NavigationRootFocusBindingError,
     NavigationRootFocusBindingPort, NavigationRootFocusBindingPortId, PreparedRootAssociation,
-    PreparedRootFocusBindingPortAdmission,
+    PreparedRootFocusBindingPortAdmission, PreparedRootFocusBindingReplacement,
+    PreparedRoutedNavigationRouterCommit, RoutedNavigationCandidate,
+    RoutedNavigationSnapshot as RouterRoutedNavigationSnapshot,
 };
 use crate::core::navigation_orchestrator::{
-    NavigationRootId, NavigationRootPreparationError, NavigationRootRegistry, PreparedRegistryRoot,
-    RootAdmissionPublicationCapability, SceneKeyAllocator,
+    CommittedNavigationSurfaceTransition, NavigationOrchestrationGeneration, NavigationRootId,
+    NavigationRootPreparationError, NavigationRootRegistry, NavigationSurfacePreparationError,
+    PreparedNavigationSurfaceTransition, PreparedRegistryRoot, RootAdmissionPublicationCapability,
+    SceneKeyAllocator, SurfaceTransitionPublicationCapability,
 };
 use crate::core::overlay_domain_coordinator::{
-    DomainTransitionGuardToken, OverlayActivationAdmission, OverlayDomainCoordinator,
-    OverlayDomainError, OverlayOwnerLifecyclePort, PreparedOverlayOwnerRegistration,
+    ActiveOverlayStackBinding, DomainTransitionGuardToken, OverlayActivationAdmission,
+    OverlayDomainCoordinator, OverlayDomainError, OverlayOwnerLifecyclePort,
+    PreparedOverlayOwnerRegistration,
 };
-use crate::model::navigation_host::NavigationHost;
+use crate::model::navigation_host::{
+    NavigationAuthorizationResult, NavigationGuardAuthorization, NavigationGuardContextGeneration,
+    NavigationHost, NavigationIntent, NavigationMechanicsSnapshot, NavigationOutcome,
+    NavigationPreparationError, PreparedNavigationCommit,
+};
+
+#[derive(Debug, Clone)]
+pub struct RoutedNavigationSnapshot {
+    routing: RouterRoutedNavigationSnapshot,
+    host: NavigationMechanicsSnapshot,
+    orchestration_generation: NavigationOrchestrationGeneration,
+}
+
+impl RoutedNavigationSnapshot {
+    pub fn interaction_domain_id(&self) -> InteractionDomainId {
+        self.routing.interaction_domain_id
+    }
+
+    pub fn root_id(&self) -> NavigationRootId {
+        self.routing.root_id
+    }
+
+    pub fn host_snapshot(&self) -> &NavigationMechanicsSnapshot {
+        &self.host
+    }
+
+    pub fn orchestration_generation(&self) -> NavigationOrchestrationGeneration {
+        self.orchestration_generation
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum RoutedNavigationSnapshotResult {
+    Snapshot(RoutedNavigationSnapshot),
+    RoutingUnavailable,
+    Retry,
+}
+
+#[derive(Debug)]
+pub enum RoutedNavigationPreparationError {
+    RegistryRootUnavailable(NavigationRootId),
+    ActiveOverlayRequiresExit(ActiveOverlayStackBinding),
+    Host(NavigationPreparationError),
+    Surface(NavigationSurfacePreparationError),
+    Overlay(OverlayDomainError),
+    Focus(FocusAuthorityError),
+    FocusBinding(NavigationRootFocusBindingError),
+    Router(NavigationDomainRouterError),
+}
+
+impl From<NavigationPreparationError> for RoutedNavigationPreparationError {
+    fn from(value: NavigationPreparationError) -> Self {
+        Self::Host(value)
+    }
+}
+
+impl From<NavigationSurfacePreparationError> for RoutedNavigationPreparationError {
+    fn from(value: NavigationSurfacePreparationError) -> Self {
+        Self::Surface(value)
+    }
+}
+
+impl From<OverlayDomainError> for RoutedNavigationPreparationError {
+    fn from(value: OverlayDomainError) -> Self {
+        Self::Overlay(value)
+    }
+}
+
+impl From<FocusAuthorityError> for RoutedNavigationPreparationError {
+    fn from(value: FocusAuthorityError) -> Self {
+        Self::Focus(value)
+    }
+}
+
+impl From<NavigationRootFocusBindingError> for RoutedNavigationPreparationError {
+    fn from(value: NavigationRootFocusBindingError) -> Self {
+        Self::FocusBinding(value)
+    }
+}
+
+impl From<NavigationDomainRouterError> for RoutedNavigationPreparationError {
+    fn from(value: NavigationDomainRouterError) -> Self {
+        Self::Router(value)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationRootAdmissionError {
@@ -81,6 +172,170 @@ impl NavigationApplicationCoordinator {
 
     pub fn navigation_domains(&self) -> &NavigationDomainRouter {
         &self.navigation_domains
+    }
+
+    pub fn route_snapshot(
+        &self,
+        registry: &NavigationRootRegistry,
+        interaction_domain_id: InteractionDomainId,
+        explicitly_scoped_root: Option<NavigationRootId>,
+    ) -> RoutedNavigationSnapshotResult {
+        let routing = match self
+            .navigation_domains
+            .route_snapshot(interaction_domain_id, explicitly_scoped_root)
+        {
+            RoutedNavigationCandidate::Snapshot(snapshot) => snapshot,
+            RoutedNavigationCandidate::RoutingUnavailable => {
+                return RoutedNavigationSnapshotResult::RoutingUnavailable;
+            }
+            RoutedNavigationCandidate::Retry => return RoutedNavigationSnapshotResult::Retry,
+        };
+        let Some(root) = registry.root(routing.root_id) else {
+            return RoutedNavigationSnapshotResult::Retry;
+        };
+        let host = match root.nav_host().snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(_) => return RoutedNavigationSnapshotResult::Retry,
+        };
+        let orchestration_generation = root.orchestration_generation();
+
+        let second_routing = self
+            .navigation_domains
+            .route_snapshot(interaction_domain_id, explicitly_scoped_root);
+        if second_routing != RoutedNavigationCandidate::Snapshot(routing.clone()) {
+            return RoutedNavigationSnapshotResult::Retry;
+        }
+        let Some(second_root) = registry.root(routing.root_id) else {
+            return RoutedNavigationSnapshotResult::Retry;
+        };
+        let second_host_generation = match second_root.nav_host().snapshot() {
+            Ok(snapshot) => snapshot.generation(),
+            Err(_) => return RoutedNavigationSnapshotResult::Retry,
+        };
+        if second_host_generation != host.generation()
+            || second_root.orchestration_generation() != orchestration_generation
+        {
+            return RoutedNavigationSnapshotResult::Retry;
+        }
+
+        RoutedNavigationSnapshotResult::Snapshot(RoutedNavigationSnapshot {
+            routing,
+            host,
+            orchestration_generation,
+        })
+    }
+
+    pub fn authorize_routed_navigation(
+        &self,
+        registry: &NavigationRootRegistry,
+        snapshot: &RoutedNavigationSnapshot,
+        intent: NavigationIntent,
+        context: Option<&dyn Any>,
+        guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> NavigationAuthorizationResult {
+        let scoped_root = snapshot
+            .routing
+            .explicitly_scoped
+            .then_some(snapshot.routing.root_id);
+        if self
+            .navigation_domains
+            .route_snapshot(snapshot.routing.interaction_domain_id, scoped_root)
+            != RoutedNavigationCandidate::Snapshot(snapshot.routing.clone())
+        {
+            return NavigationAuthorizationResult::Retry;
+        }
+        let Some(root) = registry.root(snapshot.routing.root_id) else {
+            return NavigationAuthorizationResult::Retry;
+        };
+        let current_host_generation = match root.nav_host().snapshot() {
+            Ok(current) => current.generation(),
+            Err(_) => return NavigationAuthorizationResult::Retry,
+        };
+        if current_host_generation != snapshot.host.generation()
+            || root.orchestration_generation() != snapshot.orchestration_generation
+        {
+            return NavigationAuthorizationResult::Retry;
+        }
+        root.nav_host()
+            .authorize(&snapshot.host, intent, context, guard_context_generation)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_routed_navigation<'compositor, 'focus>(
+        &self,
+        interaction_domains: &'focus mut InteractionDomains,
+        registry: &mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        snapshot: &RoutedNavigationSnapshot,
+        authorization: NavigationGuardAuthorization,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        target_focus_domain: FocusDomainId,
+    ) -> Result<
+        PreparedRoutedNavigationTransaction<'compositor, 'focus>,
+        RoutedNavigationPreparationError,
+    > {
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(snapshot.routing.interaction_domain_id)?;
+        let focus_binding_port = self
+            .navigation_domains
+            .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+        if let Some(active_overlay) = self.overlay_domains.active_binding_guarded(&guard)? {
+            return Err(RoutedNavigationPreparationError::ActiveOverlayRequiresExit(
+                active_overlay,
+            ));
+        }
+
+        let root = registry.root_mut(snapshot.routing.root_id).ok_or(
+            RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id),
+        )?;
+        if root.orchestration_generation() != snapshot.orchestration_generation {
+            return Err(RoutedNavigationPreparationError::Surface(
+                NavigationSurfacePreparationError::StaleGeneration,
+            ));
+        }
+        let host_commit = root.nav_host().prepare_commit(
+            authorization,
+            snapshot.host.generation(),
+            current_guard_context_generation,
+        )?;
+        let surface_transition = root.prepare_navigation_surface_transition(
+            &host_commit,
+            snapshot.orchestration_generation,
+            compositor,
+        )?;
+        let binding_replacement = focus_binding_port.prepare_replace_guarded(
+            &guard,
+            snapshot.routing.focus_binding.navigation_surface_id,
+            surface_transition.next_active_surface(),
+            target_focus_domain,
+        )?;
+        let focus_manager = &mut interaction_domains
+            .state_mut(snapshot.routing.interaction_domain_id)
+            .ok_or(FocusAuthorityError::CapabilityMismatch)?
+            .focus_manager;
+        let focus_activation = FocusResolver::new().prepare_focus_domain_activation(
+            guard.focus_capability(),
+            focus_manager,
+            target_focus_domain,
+        )?;
+        let router_commit = self.navigation_domains.prepare_routed_navigation_guarded(
+            &guard,
+            &snapshot.routing,
+            binding_replacement.testimony(),
+        )?;
+
+        Ok(PreparedRoutedNavigationTransaction {
+            application: self.clone(),
+            router_commit: Some(router_commit),
+            focus_activation: Some(focus_activation),
+            focus_binding_port,
+            binding_replacement: Some(binding_replacement),
+            surface_transition: Some(surface_transition),
+            host_commit: Some(host_commit),
+            guard: Some(guard),
+            completed: false,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -172,6 +427,122 @@ impl NavigationApplicationCoordinator {
             guard: Some(guard),
             completed: false,
         })
+    }
+}
+
+pub struct PreparedRoutedNavigationTransaction<'compositor, 'focus> {
+    application: NavigationApplicationCoordinator,
+    router_commit: Option<PreparedRoutedNavigationRouterCommit>,
+    focus_activation: Option<PreparedFocusDomainActivation<'focus>>,
+    focus_binding_port: NavigationRootFocusBindingPort,
+    binding_replacement: Option<PreparedRootFocusBindingReplacement>,
+    surface_transition: Option<PreparedNavigationSurfaceTransition<'compositor>>,
+    host_commit: Option<PreparedNavigationCommit>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedRoutedNavigationTransaction<'_, '_> {
+    pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed surface transition is live")
+            .staged_surfaces()
+    }
+
+    pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed surface transition is live")
+            .next_active_surface()
+    }
+
+    pub fn commit(mut self) -> CommittedRoutedNavigation {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared routed-navigation guard is live");
+        self.application
+            .navigation_domains
+            .begin_routed_navigation_commit_guarded(
+                guard,
+                self.router_commit
+                    .as_mut()
+                    .expect("prepared routed router commit is live"),
+            );
+        FocusResolver::new().commit_focus_domain_activation(
+            guard.focus_capability(),
+            self.focus_activation
+                .take()
+                .expect("prepared routed focus activation is live"),
+        );
+        self.focus_binding_port.commit_replace_guarded(
+            guard,
+            self.binding_replacement
+                .take()
+                .expect("prepared routed focus binding replacement is live"),
+        );
+        let outcome = self
+            .host_commit
+            .take()
+            .expect("prepared routed host commit is live")
+            .commit();
+        let surface_transition = self
+            .surface_transition
+            .take()
+            .expect("prepared routed surface transition is live");
+        let publication =
+            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+        let surface_transition = surface_transition.commit_guarded(publication);
+        self.application
+            .navigation_domains
+            .finish_routed_navigation_commit_guarded(
+                guard,
+                self.router_commit
+                    .take()
+                    .expect("prepared routed router commit is live"),
+            );
+        self.completed = true;
+        self.guard.take();
+        CommittedRoutedNavigation {
+            outcome,
+            surface_transition,
+        }
+    }
+}
+
+impl Drop for PreparedRoutedNavigationTransaction<'_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.router_commit.take();
+        self.focus_activation.take();
+        self.binding_replacement.take();
+        self.surface_transition.take();
+        self.host_commit.take();
+        self.guard.take();
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CommittedRoutedNavigation {
+    pub outcome: NavigationOutcome,
+    surface_transition: CommittedNavigationSurfaceTransition,
+}
+
+impl CommittedRoutedNavigation {
+    pub fn active_surface(&self) -> Option<crate::compositor::SurfaceId> {
+        self.surface_transition.active_surface
+    }
+
+    pub fn terminated_surfaces(
+        &self,
+    ) -> &[(
+        crate::compositor::SurfaceId,
+        crate::core::navigation_orchestrator::SurfaceTerminationReason,
+    )] {
+        &self.surface_transition.terminated_surfaces
     }
 }
 
