@@ -9,8 +9,10 @@ use crate::core::focus_authority::{
 use crate::core::math::RectF;
 use crate::core::navigation_domain_router::{
     NavigationDomainRouter, NavigationDomainRouterError, NavigationRootFocusBindingError,
-    NavigationRootFocusBindingPort, NavigationRootFocusBindingPortId, PreparedRootAssociation,
+    NavigationRootFocusBindingPort, NavigationRootFocusBindingPortId,
+    NavigationRootFocusBindingReplacement, PreparedRootAssociation,
     PreparedRootFocusBindingPortAdmission, PreparedRootFocusBindingReplacement,
+    PreparedRootFocusMembershipChange, PreparedRootOwnedFocusDomainChange,
     PreparedRoutedNavigationRouterCommit, RoutedNavigationCandidate,
     RoutedNavigationSnapshot as RouterRoutedNavigationSnapshot,
 };
@@ -66,6 +68,7 @@ pub enum RoutedNavigationSnapshotResult {
 #[derive(Debug)]
 pub enum RoutedNavigationPreparationError {
     RegistryRootUnavailable(NavigationRootId),
+    EmptyFocusGraphChange,
     ActiveOverlayRequiresExit(ActiveOverlayStackBinding),
     Host(NavigationPreparationError),
     Surface(NavigationSurfacePreparationError),
@@ -339,6 +342,102 @@ impl NavigationApplicationCoordinator {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn prepare_routed_navigation_with_focus_graph<'compositor, 'focus>(
+        &self,
+        interaction_domains: &'focus mut InteractionDomains,
+        registry: &mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        snapshot: &RoutedNavigationSnapshot,
+        authorization: NavigationGuardAuthorization,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        focus_domain_additions: &[FocusDomainAddition],
+        complete_focus_subtree_removals: &[FocusDomainId],
+        optional_replacement_active_domain: Option<FocusDomainId>,
+        next_focus_domain: FocusDomainId,
+    ) -> Result<
+        PreparedRoutedNavigationFocusGraphTransaction<'compositor, 'focus>,
+        RoutedNavigationPreparationError,
+    > {
+        if focus_domain_additions.is_empty() && complete_focus_subtree_removals.is_empty() {
+            return Err(RoutedNavigationPreparationError::EmptyFocusGraphChange);
+        }
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(snapshot.routing.interaction_domain_id)?;
+        let focus_binding_port = self
+            .navigation_domains
+            .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+        if let Some(active_overlay) = self.overlay_domains.active_binding_guarded(&guard)? {
+            return Err(RoutedNavigationPreparationError::ActiveOverlayRequiresExit(
+                active_overlay,
+            ));
+        }
+
+        let root = registry.root_mut(snapshot.routing.root_id).ok_or(
+            RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id),
+        )?;
+        if root.orchestration_generation() != snapshot.orchestration_generation {
+            return Err(RoutedNavigationPreparationError::Surface(
+                NavigationSurfacePreparationError::StaleGeneration,
+            ));
+        }
+        let host_commit = root.nav_host().prepare_commit(
+            authorization,
+            snapshot.host.generation(),
+            current_guard_context_generation,
+        )?;
+        let surface_transition = root.prepare_navigation_surface_transition(
+            &host_commit,
+            snapshot.orchestration_generation,
+            compositor,
+        )?;
+        let focus_manager = &mut interaction_domains
+            .state_mut(snapshot.routing.interaction_domain_id)
+            .ok_or(FocusAuthorityError::CapabilityMismatch)?
+            .focus_manager;
+        let focus_graph = FocusResolver::new().prepare_focus_domain_graph_mutation(
+            guard.focus_capability(),
+            focus_manager,
+            focus_domain_additions,
+            complete_focus_subtree_removals,
+            vec![],
+            optional_replacement_active_domain,
+        )?;
+        let binding_change = focus_binding_port.prepare_owned_domain_change_guarded(
+            &guard,
+            snapshot.routing.focus_binding.generation,
+            focus_graph.testimony(),
+            Some(NavigationRootFocusBindingReplacement::new(
+                snapshot.routing.focus_binding.navigation_surface_id,
+                snapshot.routing.focus_binding.focus_domain_id,
+                surface_transition.next_active_surface(),
+                next_focus_domain,
+            )),
+        )?;
+        let router_commit = self
+            .navigation_domains
+            .prepare_root_focus_membership_change_guarded(
+                &guard,
+                snapshot.routing.root_id,
+                snapshot.routing.router_generation,
+                binding_change.testimony(),
+                focus_graph.testimony(),
+            )?;
+
+        Ok(PreparedRoutedNavigationFocusGraphTransaction {
+            application: self.clone(),
+            router_commit: Some(router_commit),
+            focus_graph: Some(focus_graph),
+            focus_binding_port,
+            binding_change: Some(binding_change),
+            surface_transition: Some(surface_transition),
+            host_commit: Some(host_commit),
+            guard: Some(guard),
+            completed: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_root_admission<'registry, 'compositor, 'focus>(
         &self,
         interaction_domains: &'focus mut InteractionDomains,
@@ -543,6 +642,109 @@ impl CommittedRoutedNavigation {
         crate::core::navigation_orchestrator::SurfaceTerminationReason,
     )] {
         &self.surface_transition.terminated_surfaces
+    }
+}
+
+pub struct PreparedRoutedNavigationFocusGraphTransaction<'compositor, 'focus> {
+    application: NavigationApplicationCoordinator,
+    router_commit: Option<PreparedRootFocusMembershipChange>,
+    focus_graph: Option<PreparedFocusDomainGraphMutation<'focus>>,
+    focus_binding_port: NavigationRootFocusBindingPort,
+    binding_change: Option<PreparedRootOwnedFocusDomainChange>,
+    surface_transition: Option<PreparedNavigationSurfaceTransition<'compositor>>,
+    host_commit: Option<PreparedNavigationCommit>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
+    pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed graph surface transition is live")
+            .staged_surfaces()
+    }
+
+    pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed graph surface transition is live")
+            .next_active_surface()
+    }
+
+    pub fn commit(mut self) -> CommittedRoutedNavigation {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared routed graph guard is live");
+        self.application
+            .navigation_domains
+            .begin_root_focus_membership_commit_guarded(
+                guard,
+                self.router_commit
+                    .as_mut()
+                    .expect("prepared routed graph router commit is live"),
+            );
+        FocusResolver::new().commit_focus_domain_graph_mutation(
+            guard.focus_capability(),
+            self.focus_graph
+                .take()
+                .expect("prepared routed focus graph is live"),
+        );
+        self.focus_binding_port.commit_owned_domain_change_guarded(
+            guard,
+            self.binding_change
+                .take()
+                .expect("prepared routed binding membership change is live"),
+        );
+        self.application
+            .navigation_domains
+            .apply_root_focus_membership_commit_guarded(
+                guard,
+                self.router_commit
+                    .as_mut()
+                    .expect("prepared routed graph router commit is live"),
+            );
+        let outcome = self
+            .host_commit
+            .take()
+            .expect("prepared routed graph host commit is live")
+            .commit();
+        let surface_transition = self
+            .surface_transition
+            .take()
+            .expect("prepared routed graph surface transition is live");
+        let publication =
+            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+        let surface_transition = surface_transition.commit_guarded(publication);
+        self.application
+            .navigation_domains
+            .finish_root_focus_membership_commit_guarded(
+                guard,
+                self.router_commit
+                    .take()
+                    .expect("prepared routed graph router commit is live"),
+            );
+        self.completed = true;
+        self.guard.take();
+        CommittedRoutedNavigation {
+            outcome,
+            surface_transition,
+        }
+    }
+}
+
+impl Drop for PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.router_commit.take();
+        self.focus_graph.take();
+        self.binding_change.take();
+        self.surface_transition.take();
+        self.host_commit.take();
+        self.guard.take();
     }
 }
 

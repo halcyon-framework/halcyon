@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.168.0-beta] — 2026-07-16
+
+### Added
+- **Routed focus-graph membership transaction** (`SPEC-HAL-235`, `SPEC-HAL-237`, `src/core/navigation_application.rs`) — added the ordinary routed path for atomic focus-domain forest addition/removal and current-domain replacement. One prepared value now owns the exact focus graph, root binding membership change, unique router claim swap, host history commit, and surface transition; commit publishes graph, binding, claims, history, and surfaces under one router `Committing` interval, while drop restores the old graph/claims/host/surfaces and releases the domain token. Gates: `navigation_routed_focus_graph` 2/2; `navigation_routed_transaction`; `navigation_domain_router`; `focus_authority`; `navigation_surface_lifecycle`; `grip:verify package halcyon refresh check`.
+
 ## [0.167.0-beta] — 2026-07-16
 
 ### Added
