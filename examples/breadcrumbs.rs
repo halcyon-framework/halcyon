@@ -83,9 +83,9 @@ impl BreadcrumbsDemoScreen {
     fn new() -> Self {
         // Build initial path: Home → Library → Archived → Laptops
         let mut host = NavigationHost::new(NavigationNodeId(1));
-        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(2)));
-        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(3)));
-        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(4)));
+        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(2).into()));
+        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(3).into()));
+        host.apply(NavigationIntent::NavigateTo(NavigationNodeId(4).into()));
 
         let sink = breadcrumbs_sink();
         let (dropdown_handle, dropdown_sink) = dropdown_menu_handle();
@@ -207,28 +207,48 @@ impl Screen for BreadcrumbsDemoScreen {
         // Poll breadcrumb sink → apply to host
         if let Some(crumb_id) = self.sink.take() {
             let node_id = NavigationNodeId(crumb_id.0);
-            let state = self.host.apply(NavigationIntent::NavigateTo(node_id));
-            let label = node_label(state.current.0);
+            let state = self
+                .host
+                .apply(NavigationIntent::NavigateTo(node_id.into()));
+            let label = node_label(state.current().node_id().0);
             println!(
                 "Crumb click: NavigateTo {} → Path: {:?}",
                 label,
-                state.path.iter().map(|n| n.0).collect::<Vec<_>>()
+                state
+                    .path()
+                    .iter()
+                    .map(|entry| entry.node_id().0)
+                    .collect::<Vec<_>>()
             );
-            self.last_event = Some(format!("Navigated to: {} (id={})", label, state.current.0));
+            self.last_event = Some(format!(
+                "Navigated to: {} (id={})",
+                label,
+                state.current().node_id().0
+            ));
             self.needs_rebuild = true;
         }
 
         // Poll dropdown sink → apply to host
         if let Some(menu_id) = self.dropdown_sink.take() {
             let node_id = NavigationNodeId(menu_id);
-            let state = self.host.apply(NavigationIntent::NavigateTo(node_id));
-            let label = node_label(state.current.0);
+            let state = self
+                .host
+                .apply(NavigationIntent::NavigateTo(node_id.into()));
+            let label = node_label(state.current().node_id().0);
             println!(
                 "Dropdown: NavigateTo {} → Path: {:?}",
                 label,
-                state.path.iter().map(|n| n.0).collect::<Vec<_>>()
+                state
+                    .path()
+                    .iter()
+                    .map(|entry| entry.node_id().0)
+                    .collect::<Vec<_>>()
             );
-            self.last_event = Some(format!("Dropdown to: {} (id={})", label, state.current.0));
+            self.last_event = Some(format!(
+                "Dropdown to: {} (id={})",
+                label,
+                state.current().node_id().0
+            ));
             self.needs_rebuild = true;
         }
 
@@ -242,33 +262,43 @@ impl Screen for BreadcrumbsDemoScreen {
             }
             FusedInputEvent::TextInput { text, .. } if text == "n" || text == "N" => {
                 if let Some(child_id) = next_child(self.host.current().0) {
-                    let state = self
-                        .host
-                        .apply(NavigationIntent::NavigateTo(NavigationNodeId(child_id)));
-                    let label = node_label(state.current.0);
+                    let state = self.host.apply(NavigationIntent::NavigateTo(
+                        NavigationNodeId(child_id).into(),
+                    ));
+                    let label = node_label(state.current().node_id().0);
                     println!(
                         "Deeper: NavigateTo {} → Path: {:?}",
                         label,
-                        state.path.iter().map(|n| n.0).collect::<Vec<_>>()
+                        state
+                            .path()
+                            .iter()
+                            .map(|entry| entry.node_id().0)
+                            .collect::<Vec<_>>()
                     );
                     self.last_event = Some(format!(
                         "Navigated deeper to: {} (id={})",
-                        label, state.current.0
+                        label,
+                        state.current().node_id().0
                     ));
                     self.needs_rebuild = true;
                 }
                 true
             }
             FusedInputEvent::TextInput { text, .. } if text == "b" || text == "B" => {
-                let state = self.host.apply(NavigationIntent::NavigateBack);
-                let label = node_label(state.current.0);
+                let state = self.host.apply(NavigationIntent::NavigateUp);
+                let label = node_label(state.current().node_id().0);
                 println!(
                     "Back → Path: {:?}",
-                    state.path.iter().map(|n| n.0).collect::<Vec<_>>()
+                    state
+                        .path()
+                        .iter()
+                        .map(|entry| entry.node_id().0)
+                        .collect::<Vec<_>>()
                 );
                 self.last_event = Some(format!(
                     "Navigated back to: {} (id={})",
-                    label, state.current.0
+                    label,
+                    state.current().node_id().0
                 ));
                 self.needs_rebuild = true;
                 true

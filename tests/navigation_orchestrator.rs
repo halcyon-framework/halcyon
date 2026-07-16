@@ -28,6 +28,7 @@ struct DenyAllGuard;
 impl NavigationGuard for DenyAllGuard {
     fn evaluate(
         &self,
+        _requested_intent: &NavigationIntent,
         _intent: &NavigationIntent,
         _from: &NavigationState,
         _to: &NavigationState,
@@ -45,14 +46,15 @@ struct RedirectGuard {
 impl NavigationGuard for RedirectGuard {
     fn evaluate(
         &self,
+        _requested_intent: &NavigationIntent,
         intent: &NavigationIntent,
         _from: &NavigationState,
         _to: &NavigationState,
         _context: Option<&dyn Any>,
     ) -> GuardDecision {
         match intent {
-            NavigationIntent::NavigateTo(id) if *id == self.source => {
-                GuardDecision::ReplaceWith(NavigationIntent::NavigateTo(self.target))
+            NavigationIntent::NavigateTo(entry) if entry.node_id() == self.source => {
+                GuardDecision::ReplaceWith(NavigationIntent::NavigateTo(self.target.into()))
             }
             _ => GuardDecision::Allow,
         }
@@ -77,7 +79,7 @@ fn deny_guard_zero_compositor_mutation() {
     let count_before = compositor.surface_count();
     let node_before = orch.current_node();
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Deny);
     assert_eq!(compositor.surface_count(), count_before);
@@ -100,7 +102,7 @@ fn allow_navigate_to_creates_compositor_surface() {
     );
     assert_eq!(compositor.surface_count(), 1); // root
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(compositor.surface_count(), 2);
@@ -108,7 +110,7 @@ fn allow_navigate_to_creates_compositor_surface() {
     assert!(compositor.has_surface(result.active_surface.unwrap()));
 }
 
-// 3. NavigateBack — destroys correct surface
+// 3. NavigateUp — destroys correct surface
 #[test]
 fn navigate_back_destroys_correct_surface() {
     let mut compositor = Compositor::new(test_viewport());
@@ -122,14 +124,14 @@ fn navigate_back_destroys_correct_surface() {
     );
 
     // Navigate to node 2, then node 3
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 3);
 
     // Remember surface for node 3 before going back
     let surface_3 = orch.surface_for_node(nid(3)).unwrap();
 
-    let result = orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(compositor.surface_count(), 2);
@@ -154,7 +156,7 @@ fn replacewith_redirect_no_ghost_surfaces() {
         default_allocator(),
     );
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(5)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(5).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Redirect);
     assert_eq!(result.current_node, nid(10));

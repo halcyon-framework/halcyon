@@ -1,197 +1,546 @@
 // SPEC-HAL-228: NavigationHost — Navigation State Authority & Resolution
 // SPEC-HAL-231: Application Navigation Guard and Resolution Override
-// Policy/orchestration layer only — no UI, no rendering, no timing.
-// Surface execution is handled by NavigationSurfaceOrchestrator, not here.
-//
-// Binding invariants (mechanically true):
-// INV-228-A1: Single navigation authority
-// INV-228-A2: Controls are stateless
-// INV-228-B1: Explicit intent input
-// INV-228-B2: Deterministic resolution
-// INV-228-C1: Push, not pull
-// INV-228-C2: No widget querying
-// INV-228-D1: All navigation controls are projections
-// INV-228-D2: No partial updates
-// INV-NG-231-07: Guard consulted for every navigation execution
-// INV-NG-231-04: Deny stops execution, no state mutation
-// INV-NG-231-06: ReplaceWith re-enters resolution and re-consults guard
-// INV-NG-231-08: No guard installed = Allow (identical to previous behavior)
-// INV-NG-231-09: No "back disabled" state in NavigationHost
+// Semantic navigation mechanics only: no widgets, surfaces, focus, or rendering.
 
 use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Identifies a navigation node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Stable application route identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NavigationNodeId(pub u32);
 
-/// Navigation intent emitted by controls (INV-228-B1).
-/// Controls emit these; they never mutate navigation state directly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Complete restorable identity for one semantic navigation destination.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NavigationEntry {
+    node_id: NavigationNodeId,
+    restoration_key: Option<String>,
+    parameters: Vec<(String, String)>,
+}
+
+impl NavigationEntry {
+    pub fn new(node_id: NavigationNodeId) -> Self {
+        Self {
+            node_id,
+            restoration_key: None,
+            parameters: Vec::new(),
+        }
+    }
+
+    pub fn with_restoration_key(mut self, restoration_key: impl Into<String>) -> Self {
+        self.restoration_key = Some(restoration_key.into());
+        self
+    }
+
+    pub fn with_parameter(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        let key = key.into();
+        let value = value.into();
+        match self
+            .parameters
+            .binary_search_by(|(existing, _)| existing.cmp(&key))
+        {
+            Ok(index) => self.parameters[index].1 = value,
+            Err(index) => self.parameters.insert(index, (key, value)),
+        }
+        self
+    }
+
+    pub fn node_id(&self) -> NavigationNodeId {
+        self.node_id
+    }
+
+    pub fn restoration_key(&self) -> Option<&str> {
+        self.restoration_key.as_deref()
+    }
+
+    pub fn parameters(&self) -> &[(String, String)] {
+        &self.parameters
+    }
+}
+
+impl From<NavigationNodeId> for NavigationEntry {
+    fn from(node_id: NavigationNodeId) -> Self {
+        Self::new(node_id)
+    }
+}
+
+/// Explicit request to navigate within one NavigationHost.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationIntent {
-    /// Navigate to a specific node.
-    NavigateTo(NavigationNodeId),
-    /// Navigate back one level in the path.
+    NavigateTo(NavigationEntry),
+    NavigatePath(Vec<NavigationEntry>),
+    NavigateUp,
+    HistoryBack,
+    HistoryForward,
+    /// Legacy spelling for structural retreat. It is never history traversal.
+    #[deprecated(note = "use NavigationIntent::NavigateUp")]
     NavigateBack,
 }
 
-/// Authoritative navigation state (INV-228-A1, D2).
-/// Atomically updated. Controls project from this, never mutate it.
-#[derive(Debug, Clone)]
+/// One committed navigation state. Current is always derived from the final path entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationState {
-    /// The current active node.
-    pub current: NavigationNodeId,
-    /// The full path from root to current node (inclusive).
-    pub path: Vec<NavigationNodeId>,
+    path: Vec<NavigationEntry>,
 }
 
-/// Guard decision for a resolved navigation transition (SPEC-HAL-231 §3.2).
-/// Exactly one of: Allow, Deny, ReplaceWith.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+impl NavigationState {
+    fn from_valid_path(path: Vec<NavigationEntry>) -> Self {
+        debug_assert!(!path.is_empty());
+        Self { path }
+    }
+
+    pub fn current(&self) -> &NavigationEntry {
+        self.path
+            .last()
+            .expect("NavigationState paths are never empty")
+    }
+
+    pub fn path(&self) -> &[NavigationEntry] {
+        &self.path
+    }
+}
+
+/// Checked, non-reused generation of NavigationHost mechanics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NavigationMechanicsGeneration(u64);
+
+impl NavigationMechanicsGeneration {
+    pub fn get(self) -> u64 {
+        self.0
+    }
+
+    fn checked_next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+/// Optional application-owned guard-context generation bound to an authorization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NavigationGuardContextGeneration(u64);
+
+impl NavigationGuardContextGeneration {
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Coherent immutable projection for navigation controls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavigationControlProjection {
+    pub path: Vec<NavigationEntry>,
+    pub current: NavigationEntry,
+    pub can_navigate_up: bool,
+    pub can_history_back: bool,
+    pub can_history_forward: bool,
+}
+
+/// Guard decision for one fully resolved candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardDecision {
-    /// Execute the resolved candidate transition.
     Allow,
-    /// Do not execute. No state mutation. No history mutation (INV-NG-231-04).
     Deny,
-    /// Discard original intent, re-resolve with this new intent, re-consult guard (INV-NG-231-06).
     ReplaceWith(NavigationIntent),
 }
 
-/// Application-owned navigation guard (SPEC-HAL-231 §3).
-/// Consulted before every navigation execution (INV-NG-231-07).
-/// The guard MUST NOT execute navigation or mutate NavigationHost directly (INV-NG-231-03).
+/// Application-owned navigation permission seam.
 pub trait NavigationGuard {
-    /// Evaluate a resolved navigation transition.
-    /// `intent`: the navigation intent being evaluated.
-    /// `from`: current navigation state.
-    /// `to`: resolved candidate state.
-    /// `context`: optional opaque application-owned payload.
     fn evaluate(
         &self,
-        intent: &NavigationIntent,
+        requested_intent: &NavigationIntent,
+        evaluated_intent: &NavigationIntent,
         from: &NavigationState,
         to: &NavigationState,
         context: Option<&dyn Any>,
     ) -> GuardDecision;
 }
 
-/// Result of a navigation decision through NavigationHost.
-/// Semantic-only: indicates the outcome of guard evaluation.
-/// Surface execution is handled by NavigationSurfaceOrchestrator.
+/// Final semantic result of navigation execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NavigationDecision {
-    /// Navigation approved. State has been updated.
-    Allow,
-    /// Navigation denied. No state mutation.
-    Deny,
-    /// Original intent was redirected by guard. State reflects redirected target.
-    Redirect,
+pub enum NavigationOutcome {
+    Committed { redirected: bool },
+    Denied,
+    Unavailable,
+    NoOp,
 }
 
-// ---------------------------------------------------------------------------
-// NavigationHost
-// ---------------------------------------------------------------------------
+/// Compatibility result used by the legacy direct dispatch façade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationDecision {
+    Allow,
+    Deny,
+    Redirect,
+    Unavailable,
+    NoOp,
+    Retry,
+}
 
-/// Single source of truth for navigation state (INV-228-A1).
-/// No IO, no timing, no widget references (INV-228-C2).
-/// No "back disabled" flags, counters, or special stacks (INV-NG-231-09).
-/// Semantic-only: no surface ownership. Surface execution lives in orchestrator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationSnapshotError {
+    Retry,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationPreparationError {
+    WrongHost,
+    StaleGeneration,
+    StaleGuardContext,
+    Busy,
+    Exhausted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationExecutionError {
+    Retry,
+}
+
+#[derive(Debug, Clone)]
+struct NavigationMechanics {
+    history: Vec<NavigationState>,
+    cursor: usize,
+    generation: NavigationMechanicsGeneration,
+}
+
+impl NavigationMechanics {
+    fn current_state(&self) -> &NavigationState {
+        &self.history[self.cursor]
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NavigationMechanicsSnapshot {
+    host_identity: u64,
+    history: Vec<NavigationState>,
+    cursor: usize,
+    generation: NavigationMechanicsGeneration,
+}
+
+impl NavigationMechanicsSnapshot {
+    pub fn generation(&self) -> NavigationMechanicsGeneration {
+        self.generation
+    }
+
+    pub fn state(&self) -> &NavigationState {
+        &self.history[self.cursor]
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    pub fn history_cursor(&self) -> usize {
+        self.cursor
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NavigationCandidateIdentity(u64);
+
+#[derive(Debug)]
+pub struct ResolvedNavigationCandidate {
+    identity: NavigationCandidateIdentity,
+    host_identity: u64,
+    mechanics_generation: NavigationMechanicsGeneration,
+    requested_intent: NavigationIntent,
+    evaluated_intent: NavigationIntent,
+    from: NavigationState,
+    to: NavigationState,
+    prospective_history: Vec<NavigationState>,
+    prospective_cursor: usize,
+}
+
+impl ResolvedNavigationCandidate {
+    pub fn mechanics_generation(&self) -> NavigationMechanicsGeneration {
+        self.mechanics_generation
+    }
+
+    pub fn requested_intent(&self) -> &NavigationIntent {
+        &self.requested_intent
+    }
+
+    pub fn evaluated_intent(&self) -> &NavigationIntent {
+        &self.evaluated_intent
+    }
+
+    pub fn from(&self) -> &NavigationState {
+        &self.from
+    }
+
+    pub fn to(&self) -> &NavigationState {
+        &self.to
+    }
+}
+
+#[derive(Debug)]
+pub enum NavigationResolution {
+    Candidate(ResolvedNavigationCandidate),
+    Unavailable,
+    NoOp,
+    Retry,
+}
+
+#[derive(Debug)]
+pub struct NavigationGuardAuthorization {
+    candidate: ResolvedNavigationCandidate,
+    guard_context_generation: Option<NavigationGuardContextGeneration>,
+    redirected: bool,
+}
+
+impl NavigationGuardAuthorization {
+    pub fn candidate(&self) -> &ResolvedNavigationCandidate {
+        &self.candidate
+    }
+}
+
+#[derive(Debug)]
+pub enum NavigationAuthorizationResult {
+    Authorized(NavigationGuardAuthorization),
+    Denied,
+    Unavailable,
+    NoOp,
+    Retry,
+}
+
+static NEXT_HOST_IDENTITY: AtomicU64 = AtomicU64::new(1);
+static NEXT_CANDIDATE_IDENTITY: AtomicU64 = AtomicU64::new(1);
+static NEXT_LEASE_IDENTITY: AtomicU64 = AtomicU64::new(1);
+
+fn allocate_identity(counter: &AtomicU64) -> Option<u64> {
+    counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        })
+        .ok()
+}
+
+/// Single source of truth for one context's navigation mechanics.
 pub struct NavigationHost {
-    state: NavigationState,
+    host_identity: u64,
+    mechanics: Rc<RefCell<NavigationMechanics>>,
+    live_preparation: Rc<Cell<Option<u64>>>,
     guard: Option<Box<dyn NavigationGuard>>,
 }
 
-/// Maximum ReplaceWith re-entry depth before fail-safe deny.
-/// Recursion protection, not policy (SPEC-HAL-231 §3.2).
-const MAX_REPLACE_DEPTH: u32 = 8;
+const MAX_GUARD_EVALUATIONS: usize = 8;
 
 impl NavigationHost {
-    /// Create a host with a root node.
-    pub fn new(root: NavigationNodeId) -> Self {
+    pub fn new(root: impl Into<NavigationEntry>) -> Self {
+        let root = root.into();
+        let root_state = NavigationState::from_valid_path(vec![root]);
         Self {
-            state: NavigationState {
-                current: root,
-                path: vec![root],
-            },
+            host_identity: allocate_identity(&NEXT_HOST_IDENTITY)
+                .expect("NavigationHost identity space exhausted"),
+            mechanics: Rc::new(RefCell::new(NavigationMechanics {
+                history: vec![root_state],
+                cursor: 0,
+                generation: NavigationMechanicsGeneration(1),
+            })),
+            live_preparation: Rc::new(Cell::new(None)),
             guard: None,
         }
     }
 
-    /// Install a navigation guard (SPEC-HAL-231).
-    /// The guard is consulted for every navigation execution (INV-NG-231-07).
     pub fn set_guard(&mut self, guard: Box<dyn NavigationGuard>) {
         self.guard = Some(guard);
     }
 
-    /// Remove the installed guard. Behavior reverts to default Allow (INV-NG-231-08).
     pub fn clear_guard(&mut self) {
         self.guard = None;
     }
 
-    // -----------------------------------------------------------------------
-    // Navigation-state-only API (SPEC-HAL-228/231, backward compatible)
-    // -----------------------------------------------------------------------
-
-    /// Apply a navigation intent (INV-228-B1, B2).
-    /// Guard-gated: all execution passes through the guard seam (INV-NG-231-07).
-    /// Deterministic: same state + same intent + same guard → same result.
-    pub fn apply(&mut self, intent: NavigationIntent) -> &NavigationState {
-        self.apply_guarded(intent, None)
+    pub fn snapshot(&self) -> Result<NavigationMechanicsSnapshot, NavigationSnapshotError> {
+        let mechanics = self.mechanics.borrow();
+        Ok(NavigationMechanicsSnapshot {
+            host_identity: self.host_identity,
+            history: mechanics.history.clone(),
+            cursor: mechanics.cursor,
+            generation: mechanics.generation,
+        })
     }
 
-    /// Apply a navigation intent with an opaque application context payload.
-    /// Guard-gated: all execution passes through the guard seam (INV-NG-231-07).
-    pub fn apply_with_context(
-        &mut self,
+    pub fn resolve(
+        &self,
+        snapshot: &NavigationMechanicsSnapshot,
         intent: NavigationIntent,
-        context: &dyn Any,
-    ) -> &NavigationState {
-        self.apply_guarded(intent, Some(context))
+    ) -> NavigationResolution {
+        if snapshot.host_identity != self.host_identity {
+            return NavigationResolution::Retry;
+        }
+        Self::resolve_from_snapshot(snapshot, intent.clone(), intent)
     }
 
-    /// Single choke point for navigation-state-only execution (INV-NG-231-07).
-    fn apply_guarded(
-        &mut self,
+    pub fn authorize(
+        &self,
+        snapshot: &NavigationMechanicsSnapshot,
         intent: NavigationIntent,
         context: Option<&dyn Any>,
-    ) -> &NavigationState {
-        let mut current_intent = intent;
+        guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> NavigationAuthorizationResult {
+        match self.resolve(snapshot, intent) {
+            NavigationResolution::Candidate(candidate) => {
+                self.authorize_candidate(snapshot, candidate, context, guard_context_generation)
+            }
+            NavigationResolution::Unavailable => NavigationAuthorizationResult::Unavailable,
+            NavigationResolution::NoOp => NavigationAuthorizationResult::NoOp,
+            NavigationResolution::Retry => NavigationAuthorizationResult::Retry,
+        }
+    }
 
-        for _ in 0..MAX_REPLACE_DEPTH {
-            let candidate = self.resolve(&current_intent);
+    pub fn authorize_candidate(
+        &self,
+        snapshot: &NavigationMechanicsSnapshot,
+        mut candidate: ResolvedNavigationCandidate,
+        context: Option<&dyn Any>,
+        guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> NavigationAuthorizationResult {
+        if snapshot.host_identity != self.host_identity
+            || candidate.host_identity != self.host_identity
+            || candidate.mechanics_generation != snapshot.generation
+            || candidate.requested_intent != candidate.evaluated_intent
+        {
+            return NavigationAuthorizationResult::Retry;
+        }
 
+        let requested_intent = candidate.requested_intent.clone();
+        let mut redirected = false;
+
+        for evaluation_index in 0..MAX_GUARD_EVALUATIONS {
             let decision = match &self.guard {
-                Some(guard) => guard.evaluate(&current_intent, &self.state, &candidate, context),
+                Some(guard) => guard.evaluate(
+                    &requested_intent,
+                    &candidate.evaluated_intent,
+                    &candidate.from,
+                    &candidate.to,
+                    context,
+                ),
                 None => GuardDecision::Allow,
             };
 
             match decision {
                 GuardDecision::Allow => {
-                    self.state = candidate;
-                    return &self.state;
+                    return NavigationAuthorizationResult::Authorized(
+                        NavigationGuardAuthorization {
+                            candidate,
+                            guard_context_generation,
+                            redirected,
+                        },
+                    );
                 }
-                GuardDecision::Deny => return &self.state,
-                GuardDecision::ReplaceWith(new_intent) => {
-                    current_intent = new_intent;
+                GuardDecision::Deny => return NavigationAuthorizationResult::Denied,
+                GuardDecision::ReplaceWith(replacement) => {
+                    if evaluation_index + 1 == MAX_GUARD_EVALUATIONS {
+                        return NavigationAuthorizationResult::Denied;
+                    }
+                    redirected = true;
+                    candidate = match Self::resolve_from_snapshot(
+                        snapshot,
+                        requested_intent.clone(),
+                        replacement,
+                    ) {
+                        NavigationResolution::Candidate(candidate) => candidate,
+                        NavigationResolution::Unavailable => {
+                            return NavigationAuthorizationResult::Unavailable;
+                        }
+                        NavigationResolution::NoOp => {
+                            return NavigationAuthorizationResult::NoOp;
+                        }
+                        NavigationResolution::Retry => {
+                            return NavigationAuthorizationResult::Retry;
+                        }
+                    };
                 }
             }
         }
 
-        // Safety cap reached: fail safe by denying (no state mutation).
-        &self.state
+        NavigationAuthorizationResult::Denied
     }
 
-    // -----------------------------------------------------------------------
-    // Decision API (semantic-only, for orchestrator consumption)
-    // -----------------------------------------------------------------------
+    pub fn prepare_commit(
+        &self,
+        authorization: NavigationGuardAuthorization,
+        expected_generation: NavigationMechanicsGeneration,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> Result<PreparedNavigationCommit, NavigationPreparationError> {
+        if authorization.candidate.host_identity != self.host_identity {
+            return Err(NavigationPreparationError::WrongHost);
+        }
+        if authorization.guard_context_generation != current_guard_context_generation {
+            return Err(NavigationPreparationError::StaleGuardContext);
+        }
+        if self.live_preparation.get().is_some() {
+            return Err(NavigationPreparationError::Busy);
+        }
 
-    /// Decide a navigation intent. Returns the decision outcome.
-    /// Guard-gated: all execution passes through the guard seam (INV-NG-231-07).
-    /// Semantic-only: updates navigation state on Allow/Redirect, zero mutation on Deny.
+        let mechanics = self.mechanics.borrow();
+        if mechanics.generation != expected_generation
+            || authorization.candidate.mechanics_generation != expected_generation
+        {
+            return Err(NavigationPreparationError::StaleGeneration);
+        }
+        let next_generation = mechanics
+            .generation
+            .checked_next()
+            .ok_or(NavigationPreparationError::Exhausted)?;
+        drop(mechanics);
+
+        let lease_identity =
+            allocate_identity(&NEXT_LEASE_IDENTITY).ok_or(NavigationPreparationError::Exhausted)?;
+        self.live_preparation.set(Some(lease_identity));
+
+        let candidate = authorization.candidate;
+        Ok(PreparedNavigationCommit {
+            mechanics: Rc::clone(&self.mechanics),
+            live_preparation: Rc::clone(&self.live_preparation),
+            lease_identity,
+            expected_generation,
+            next_generation,
+            candidate_identity: candidate.identity,
+            from: candidate.from,
+            to: candidate.to,
+            prospective_history: Some(candidate.prospective_history),
+            prospective_cursor: candidate.prospective_cursor,
+            redirected: authorization.redirected,
+            completed: false,
+        })
+    }
+
+    pub fn execute(
+        &self,
+        intent: NavigationIntent,
+        context: Option<&dyn Any>,
+        guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> Result<NavigationOutcome, NavigationExecutionError> {
+        let snapshot = self
+            .snapshot()
+            .map_err(|_| NavigationExecutionError::Retry)?;
+        match self.authorize(&snapshot, intent, context, guard_context_generation) {
+            NavigationAuthorizationResult::Authorized(authorization) => {
+                let prepared = self
+                    .prepare_commit(
+                        authorization,
+                        snapshot.generation(),
+                        guard_context_generation,
+                    )
+                    .map_err(|_| NavigationExecutionError::Retry)?;
+                Ok(prepared.commit())
+            }
+            NavigationAuthorizationResult::Denied => Ok(NavigationOutcome::Denied),
+            NavigationAuthorizationResult::Unavailable => Ok(NavigationOutcome::Unavailable),
+            NavigationAuthorizationResult::NoOp => Ok(NavigationOutcome::NoOp),
+            NavigationAuthorizationResult::Retry => Err(NavigationExecutionError::Retry),
+        }
+    }
+
+    /// Legacy standalone façade. Compound surface/focus routing must use prepared APIs.
     pub fn decide(&mut self, intent: NavigationIntent) -> NavigationDecision {
         self.decide_guarded(intent, None)
     }
 
-    /// Decide with opaque application context.
+    /// Legacy standalone façade with opaque guard context.
     pub fn decide_with_context(
         &mut self,
         intent: NavigationIntent,
@@ -200,86 +549,227 @@ impl NavigationHost {
         self.decide_guarded(intent, Some(context))
     }
 
-    /// Single choke point for decision-returning navigation execution.
-    /// Mutates navigation state on Allow/Redirect. Zero mutation on Deny or safety-cap.
     fn decide_guarded(
-        &mut self,
+        &self,
         intent: NavigationIntent,
         context: Option<&dyn Any>,
     ) -> NavigationDecision {
-        let mut current_intent = intent;
-        let mut was_redirected = false;
-
-        for _ in 0..MAX_REPLACE_DEPTH {
-            let candidate = self.resolve(&current_intent);
-
-            let decision = match &self.guard {
-                Some(guard) => guard.evaluate(&current_intent, &self.state, &candidate, context),
-                None => GuardDecision::Allow,
-            };
-
-            match decision {
-                GuardDecision::Allow => {
-                    self.state = candidate;
-                    return if was_redirected {
-                        NavigationDecision::Redirect
-                    } else {
-                        NavigationDecision::Allow
-                    };
-                }
-                GuardDecision::Deny => return NavigationDecision::Deny,
-                GuardDecision::ReplaceWith(new_intent) => {
-                    current_intent = new_intent;
-                    was_redirected = true;
-                }
-            }
+        match self.execute(intent, context, None) {
+            Ok(NavigationOutcome::Committed { redirected: false }) => NavigationDecision::Allow,
+            Ok(NavigationOutcome::Committed { redirected: true }) => NavigationDecision::Redirect,
+            Ok(NavigationOutcome::Denied) => NavigationDecision::Deny,
+            Ok(NavigationOutcome::Unavailable) => NavigationDecision::Unavailable,
+            Ok(NavigationOutcome::NoOp) => NavigationDecision::NoOp,
+            Err(NavigationExecutionError::Retry) => NavigationDecision::Retry,
         }
-
-        // Safety cap: deny — no state mutation.
-        NavigationDecision::Deny
     }
 
-    // -----------------------------------------------------------------------
-    // Read-only accessors
-    // -----------------------------------------------------------------------
-
-    /// Deterministic resolution: compute candidate state without mutation (INV-228-B2).
-    /// Pure function of current state + intent.
-    fn resolve(&self, intent: &NavigationIntent) -> NavigationState {
-        let mut candidate = self.state.clone();
-        match intent {
-            NavigationIntent::NavigateTo(id) => {
-                if let Some(pos) = candidate.path.iter().position(|n| *n == *id) {
-                    // Ancestor: truncate path to that node
-                    candidate.path.truncate(pos + 1);
-                } else {
-                    // New node: append to path
-                    candidate.path.push(*id);
-                }
-                candidate.current = *id;
-            }
-            NavigationIntent::NavigateBack => {
-                if candidate.path.len() > 1 {
-                    candidate.path.pop();
-                    candidate.current = *candidate.path.last().unwrap();
-                }
-            }
-        }
-        candidate
+    /// Legacy standalone façade returning the resulting committed state.
+    pub fn apply(&mut self, intent: NavigationIntent) -> NavigationState {
+        let _ = self.decide(intent);
+        self.state()
     }
 
-    /// Read-only access to current navigation state (INV-228-C1).
-    pub fn state(&self) -> &NavigationState {
-        &self.state
+    /// Legacy standalone façade returning the resulting committed state.
+    pub fn apply_with_context(
+        &mut self,
+        intent: NavigationIntent,
+        context: &dyn Any,
+    ) -> NavigationState {
+        let _ = self.decide_with_context(intent, context);
+        self.state()
     }
 
-    /// Current active node.
+    pub fn state(&self) -> NavigationState {
+        self.mechanics.borrow().current_state().clone()
+    }
+
+    pub fn current_entry(&self) -> NavigationEntry {
+        self.mechanics.borrow().current_state().current().clone()
+    }
+
     pub fn current(&self) -> NavigationNodeId {
-        self.state.current
+        self.mechanics.borrow().current_state().current().node_id()
     }
 
-    /// Current path (root to current, inclusive).
-    pub fn path(&self) -> &[NavigationNodeId] {
-        &self.state.path
+    pub fn path_entries(&self) -> Vec<NavigationEntry> {
+        self.mechanics.borrow().current_state().path().to_vec()
+    }
+
+    pub fn path(&self) -> Vec<NavigationNodeId> {
+        self.mechanics
+            .borrow()
+            .current_state()
+            .path()
+            .iter()
+            .map(NavigationEntry::node_id)
+            .collect()
+    }
+
+    pub fn control_projection(&self) -> NavigationControlProjection {
+        let mechanics = self.mechanics.borrow();
+        let state = mechanics.current_state();
+        NavigationControlProjection {
+            path: state.path().to_vec(),
+            current: state.current().clone(),
+            can_navigate_up: state.path().len() > 1,
+            can_history_back: mechanics.cursor > 0,
+            can_history_forward: mechanics.cursor + 1 < mechanics.history.len(),
+        }
+    }
+
+    fn resolve_from_snapshot(
+        snapshot: &NavigationMechanicsSnapshot,
+        requested_intent: NavigationIntent,
+        evaluated_intent: NavigationIntent,
+    ) -> NavigationResolution {
+        let from = snapshot.state().clone();
+        let to = match &evaluated_intent {
+            NavigationIntent::NavigateTo(entry) => {
+                if from.current() == entry {
+                    return NavigationResolution::NoOp;
+                }
+                let mut path = from.path().to_vec();
+                if let Some(position) = path.iter().rposition(|candidate| candidate == entry) {
+                    path.truncate(position + 1);
+                } else {
+                    path.push(entry.clone());
+                }
+                NavigationState::from_valid_path(path)
+            }
+            NavigationIntent::NavigatePath(path) => {
+                if path.is_empty() || path.first() != snapshot.history[0].path().first() {
+                    return NavigationResolution::Unavailable;
+                }
+                if path
+                    .iter()
+                    .enumerate()
+                    .any(|(index, entry)| path[..index].contains(entry))
+                {
+                    return NavigationResolution::Unavailable;
+                }
+                if path.as_slice() == from.path() {
+                    return NavigationResolution::NoOp;
+                }
+                NavigationState::from_valid_path(path.clone())
+            }
+            NavigationIntent::NavigateUp => {
+                if from.path().len() == 1 {
+                    return NavigationResolution::Unavailable;
+                }
+                let mut path = from.path().to_vec();
+                path.pop();
+                NavigationState::from_valid_path(path)
+            }
+            #[allow(deprecated)]
+            NavigationIntent::NavigateBack => {
+                if from.path().len() == 1 {
+                    return NavigationResolution::Unavailable;
+                }
+                let mut path = from.path().to_vec();
+                path.pop();
+                NavigationState::from_valid_path(path)
+            }
+            NavigationIntent::HistoryBack => {
+                if snapshot.cursor == 0 {
+                    return NavigationResolution::Unavailable;
+                }
+                snapshot.history[snapshot.cursor - 1].clone()
+            }
+            NavigationIntent::HistoryForward => {
+                if snapshot.cursor + 1 >= snapshot.history.len() {
+                    return NavigationResolution::Unavailable;
+                }
+                snapshot.history[snapshot.cursor + 1].clone()
+            }
+        };
+
+        let (prospective_history, prospective_cursor) = match evaluated_intent {
+            NavigationIntent::HistoryBack => (snapshot.history.clone(), snapshot.cursor - 1),
+            NavigationIntent::HistoryForward => (snapshot.history.clone(), snapshot.cursor + 1),
+            _ => {
+                let mut history = snapshot.history[..=snapshot.cursor].to_vec();
+                history.push(to.clone());
+                let cursor = history.len() - 1;
+                (history, cursor)
+            }
+        };
+
+        let Some(identity) = allocate_identity(&NEXT_CANDIDATE_IDENTITY) else {
+            return NavigationResolution::Retry;
+        };
+
+        NavigationResolution::Candidate(ResolvedNavigationCandidate {
+            identity: NavigationCandidateIdentity(identity),
+            host_identity: snapshot.host_identity,
+            mechanics_generation: snapshot.generation,
+            requested_intent,
+            evaluated_intent,
+            from,
+            to,
+            prospective_history,
+            prospective_cursor,
+        })
+    }
+}
+
+/// Single-use non-fallible host mechanics commit prepared from exact authorization.
+#[derive(Debug)]
+pub struct PreparedNavigationCommit {
+    mechanics: Rc<RefCell<NavigationMechanics>>,
+    live_preparation: Rc<Cell<Option<u64>>>,
+    lease_identity: u64,
+    expected_generation: NavigationMechanicsGeneration,
+    next_generation: NavigationMechanicsGeneration,
+    candidate_identity: NavigationCandidateIdentity,
+    from: NavigationState,
+    to: NavigationState,
+    prospective_history: Option<Vec<NavigationState>>,
+    prospective_cursor: usize,
+    redirected: bool,
+    completed: bool,
+}
+
+impl PreparedNavigationCommit {
+    pub fn from(&self) -> &NavigationState {
+        &self.from
+    }
+
+    pub fn to(&self) -> &NavigationState {
+        &self.to
+    }
+
+    pub fn expected_generation(&self) -> NavigationMechanicsGeneration {
+        self.expected_generation
+    }
+
+    pub fn commit(mut self) -> NavigationOutcome {
+        debug_assert_eq!(self.live_preparation.get(), Some(self.lease_identity));
+        let mut mechanics = self.mechanics.borrow_mut();
+        debug_assert_eq!(mechanics.generation, self.expected_generation);
+        mechanics.history = self
+            .prospective_history
+            .take()
+            .expect("prepared navigation commit is single-use");
+        mechanics.cursor = self.prospective_cursor;
+        mechanics.generation = self.next_generation;
+        drop(mechanics);
+
+        self.live_preparation.set(None);
+        self.completed = true;
+        let _ = self.candidate_identity;
+        NavigationOutcome::Committed {
+            redirected: self.redirected,
+        }
+    }
+
+    pub fn abort(self) {}
+}
+
+impl Drop for PreparedNavigationCommit {
+    fn drop(&mut self) {
+        if !self.completed && self.live_preparation.get() == Some(self.lease_identity) {
+            self.live_preparation.set(None);
+        }
     }
 }

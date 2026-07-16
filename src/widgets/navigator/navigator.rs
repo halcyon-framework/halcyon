@@ -763,7 +763,7 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
                             let path_len = host_rc.borrow().path().len();
                             if path_len > 1 {
                                 drop(state);
-                                host_rc.borrow_mut().apply(NavigationIntent::NavigateBack);
+                                host_rc.borrow_mut().apply(NavigationIntent::NavigateUp);
                                 return true;
                             }
                         }
@@ -811,7 +811,7 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
                                         drop(state);
                                         host_rc
                                             .borrow_mut()
-                                            .apply(NavigationIntent::NavigateTo(node_id));
+                                            .apply(NavigationIntent::NavigateTo(node_id.into()));
                                         let mut state = self.state.borrow_mut();
                                         state
                                             .pending_events
@@ -923,7 +923,7 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
                                     drop(state);
                                     host_rc
                                         .borrow_mut()
-                                        .apply(NavigationIntent::NavigateTo(node_id));
+                                        .apply(NavigationIntent::NavigateTo(node_id.into()));
                                     let mut state = self.state.borrow_mut();
                                     state
                                         .pending_events

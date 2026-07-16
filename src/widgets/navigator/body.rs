@@ -610,9 +610,9 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                                         if let Some(node_id) = source.navigation_node(row_id) {
                                             drop(source);
                                             drop(state);
-                                            host_rc
-                                                .borrow_mut()
-                                                .apply(NavigationIntent::NavigateTo(node_id));
+                                            host_rc.borrow_mut().apply(
+                                                NavigationIntent::NavigateTo(node_id.into()),
+                                            );
                                             let mut state = self.state.borrow_mut();
                                             state
                                                 .pending_events

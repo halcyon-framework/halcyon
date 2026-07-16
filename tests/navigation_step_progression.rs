@@ -38,7 +38,7 @@ fn forward_step_creates_one_surface() {
     assert_eq!(orch.step_index(), 0);
     assert_eq!(orch.step_count(), 1);
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(result.step_transition, StepTransition::Advance);
@@ -60,13 +60,13 @@ fn backward_step_destroys_one_surface() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 2);
     assert_eq!(orch.step_index(), 1);
 
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
 
-    let result = orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(result.step_transition, StepTransition::Retreat);
@@ -92,8 +92,8 @@ fn replace_step_destroys_correctly() {
     );
 
     // Build path [1, 2, 3]
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 3);
     assert_eq!(orch.step_index(), 2);
 
@@ -102,7 +102,7 @@ fn replace_step_destroys_correctly() {
     let surface_3 = orch.surface_for_node(nid(3)).unwrap();
 
     // Jump to root: [1, 2, 3] → [1]
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(
@@ -134,17 +134,17 @@ fn noop_navigation_no_surface_mutation() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 2);
 
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
 
-    // NavigateBack from path [1, 2] → [1]: that's Retreat, not NoOp.
+    // NavigateUp from path [1, 2] → [1]: that's Retreat, not NoOp.
     // NavigateTo(current) from [1, 2] where current=2: resolve truncates to [1, 2] (same). NoOp.
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
-    assert_eq!(result.decision, NavigationDecision::Allow);
+    assert_eq!(result.decision, NavigationDecision::NoOp);
     assert_eq!(result.step_transition, StepTransition::NoOp);
     assert_eq!(compositor.surface_count(), 2);
     assert!(compositor.has_surface(surface_1));

@@ -79,7 +79,7 @@ fn projection_after_navigate_forward() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     let proj = orch.project();
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();
@@ -104,8 +104,8 @@ fn projection_after_navigate_back() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     let proj = orch.project();
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();
@@ -181,7 +181,7 @@ fn consecutive_calls_without_mutation_are_identical() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Modal, &mut compositor);
 
     let proj_a = orch.project();
@@ -203,7 +203,7 @@ fn project_does_not_mutate_state() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     let overlay = orch.open_overlay(OverlayKind::Modal, &mut compositor);
 
     // Snapshot state before project()
@@ -243,7 +243,7 @@ fn projection_after_nav_auto_terminates_overlays() {
     orch.open_overlay(OverlayKind::Popover, &mut compositor);
 
     // Navigate forward: auto-terminates overlays
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     let proj = orch.project();
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();

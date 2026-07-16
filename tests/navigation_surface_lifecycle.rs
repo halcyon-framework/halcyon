@@ -30,6 +30,7 @@ struct DenyAllGuard;
 impl NavigationGuard for DenyAllGuard {
     fn evaluate(
         &self,
+        _requested_intent: &NavigationIntent,
         _intent: &NavigationIntent,
         _from: &NavigationState,
         _to: &NavigationState,
@@ -52,12 +53,12 @@ fn retreat_terminates_one_surface_with_step_retreat() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 2);
 
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
 
-    let result = orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(result.terminated_surfaces.len(), 1);
@@ -84,16 +85,16 @@ fn replace_terminates_n_surfaces_with_step_replace() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(4)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(4).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 4);
 
     let surface_3 = orch.surface_for_node(nid(3)).unwrap();
     let surface_4 = orch.surface_for_node(nid(4)).unwrap();
 
     // Jump to ancestor node 2: destroys surfaces for nodes 3 and 4
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(result.terminated_surfaces.len(), 2);
@@ -130,11 +131,11 @@ fn noop_causes_zero_termination() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 2);
 
     // NavigateTo(current) resolves to same path — no-op
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert!(result.terminated_surfaces.is_empty());
@@ -156,7 +157,7 @@ fn deny_causes_zero_termination() {
     );
     let count_before = compositor.surface_count();
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Deny);
     assert!(result.terminated_surfaces.is_empty());
@@ -177,8 +178,8 @@ fn root_reset_leaves_one_surface_alive() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
     assert_eq!(compositor.surface_count(), 3);
 
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();
@@ -186,7 +187,7 @@ fn root_reset_leaves_one_surface_alive() {
     let surface_3 = orch.surface_for_node(nid(3)).unwrap();
 
     // Jump to root: destroys all non-root surfaces
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(result.terminated_surfaces.len(), 2);

@@ -3,7 +3,7 @@
 //
 // Demonstrates:
 // - NavigationHost as sole navigation state authority
-// - Intent-driven state updates (NavigateTo, NavigateBack)
+// - Intent-driven state updates (NavigateTo, NavigateUp)
 // - State projection (path, current node) without widget modification
 // - Deterministic: same intent sequence → same state sequence
 // - No widgets modified — Breadcrumbs/TabBar remain untouched
@@ -22,7 +22,7 @@ fn main() {
 
     println!("=== NavigationHost Demo (SPEC-HAL-228) ===");
     println!("1-4   — NavigateTo node 1-4");
-    println!("B     — NavigateBack");
+    println!("B     — NavigateUp");
     println!("Escape to exit");
     println!("=========================================\n");
 
@@ -132,26 +132,36 @@ impl Screen for NavigationHostDemoScreen {
             }
             FusedInputEvent::TextInput { text, .. } => {
                 let intent = match text.as_str() {
-                    "1" => Some(NavigationIntent::NavigateTo(NavigationNodeId(1))),
-                    "2" => Some(NavigationIntent::NavigateTo(NavigationNodeId(2))),
-                    "3" => Some(NavigationIntent::NavigateTo(NavigationNodeId(3))),
-                    "4" => Some(NavigationIntent::NavigateTo(NavigationNodeId(4))),
-                    "b" | "B" => Some(NavigationIntent::NavigateBack),
+                    "1" => Some(NavigationIntent::NavigateTo(NavigationNodeId(1).into())),
+                    "2" => Some(NavigationIntent::NavigateTo(NavigationNodeId(2).into())),
+                    "3" => Some(NavigationIntent::NavigateTo(NavigationNodeId(3).into())),
+                    "4" => Some(NavigationIntent::NavigateTo(NavigationNodeId(4).into())),
+                    "b" | "B" => Some(NavigationIntent::NavigateUp),
                     _ => None,
                 };
                 if let Some(intent) = intent {
                     let desc = match intent {
-                        NavigationIntent::NavigateTo(id) => {
+                        NavigationIntent::NavigateTo(entry) => {
+                            let id = entry.node_id();
                             format!("NavigateTo({} id={})", label_for_node(id.0), id.0)
                         }
-                        NavigationIntent::NavigateBack => "NavigateBack".to_string(),
+                        NavigationIntent::NavigateUp => "NavigateUp".to_string(),
+                        NavigationIntent::NavigatePath(_)
+                        | NavigationIntent::HistoryBack
+                        | NavigationIntent::HistoryForward => unreachable!(),
+                        #[allow(deprecated)]
+                        NavigationIntent::NavigateBack => "NavigateUp".to_string(),
                     };
                     let state = self.host.apply(intent);
                     println!(
                         "Intent: {} → Current: {} Path: {:?}",
                         desc,
-                        label_for_node(state.current.0),
-                        state.path.iter().map(|n| n.0).collect::<Vec<_>>()
+                        label_for_node(state.current().node_id().0),
+                        state
+                            .path()
+                            .iter()
+                            .map(|entry| entry.node_id().0)
+                            .collect::<Vec<_>>()
                     );
                     self.last_intent = Some(desc);
                     self.needs_rebuild = true;

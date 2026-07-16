@@ -305,23 +305,25 @@ A `NavigationEntry` is an immutable, cloneable, comparable value identifying one
 
 ---
 
-## Runtime Migration Note (0.160.0-beta)
+## Runtime Status (0.161.0-beta)
 
-The live implementation does not yet satisfy the history contract above:
+The live `NavigationHost` implements this history contract: it stores complete
+semantic `NavigationEntry` paths in cursor-addressed history, derives current
+from the selected path, resolves validated complete paths plus independent
+`NavigateUp`/`HistoryBack`/`HistoryForward` intents, classifies unavailable and
+no-op outcomes before guard invocation, and exposes the canonical control
+projection. Candidate authorization is bound to host identity, mechanics
+generation, candidate identity, requested/final intent, and optional guard-context
+generation. `prepare_commit` acquires the exclusive mechanics lease and produces
+the non-fallible history/cursor write; stale, foreign, consumed, busy, and dropped
+preparations mutate nothing.
 
-- `NavigationIntent` contains `NavigateTo` and legacy `NavigateBack` only; it has no validated complete-path intent.
-- Legacy `NavigateBack` pops and discards one path element; it is structural retreat, not history traversal.
-- `NavigationHost` stores one `NavigationState` with no history entries/cursor or retained forward branch.
-- `NavigationState` separately stores `current` and `path`; the target contract derives current from the cursor-selected path.
-- The live host has no checked mechanics generation, immutable candidate token,
-  or prepared/non-fallible commit seam; `apply()` resolves, calls the guard, and
-  mutates through one unversioned operation.
-- Paths contain `NavigationNodeId` values; the target `NavigationEntry` restorable semantic identity does not exist yet.
-- The live host exposes state/current/path accessors but no canonical availability-bearing `NavigationControlProjection` snapshot.
-- `NavigationDecision` exposes only Allow/Deny/Redirect. Allow and Redirect both represent committed changes, but it does not distinguish Unavailable and NoOp from those executable outcomes.
-- A root-level legacy `NavigateBack` resolves to unchanged state, still invokes the guard, and may report Allow/Deny instead of Unavailable.
-
-Until implementation and proof are updated, callers must not present Forward/history restoration, derived-current authority, or explicit unavailable/no-op outcomes as supported runtime capabilities. The migration must preserve the old structural meaning through explicit `NavigateUp` semantics rather than silently reinterpreting legacy `NavigateBack`.
+The deprecated `NavigateBack` name and direct `decide`/`apply` façade remain only
+for source compatibility with the not-yet-migrated surface orchestrator. They
+retain structural-up meaning and do not represent chronological history. New
+compound navigation integration must use snapshot/candidate authorization and
+prepared commit; it must not treat the compatibility façade as the
+SPEC-HAL-237 transaction.
 
 ---
 

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.161.0-beta] — 2026-07-16
+
+### Added
+- **Prepared NavigationHost history mechanics** (`SPEC-HAL-228`, `SPEC-HAL-231`, `src/model/navigation_host.rs`) — added complete semantic navigation entries, validated root-to-current path intents, independent structural-up and chronological history traversal, derived availability projection, immutable versioned candidates, requested-intent-preserving guard replacement chains, candidate-bound one-shot authorization, checked host and guard-context revalidation, and an exclusive prepared non-fallible history commit. Legacy orchestration entry points remain as a compatibility boundary while the surface/focus/router compound transaction migrates. Gates: `navigation` 62/62; focused host history, replacement, lease, stale-generation, and foreign-host proofs; `grip:verify changed refresh check`.
+
 ## [0.160.0-beta] — 2026-07-16
 
 ### Added

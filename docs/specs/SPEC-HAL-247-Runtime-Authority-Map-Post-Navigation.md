@@ -313,11 +313,14 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 The live `NavigationRootRegistry::create_root` returns `()` and can silently replace a duplicate root ID through `HashMap::insert`; its orchestrator construction also creates an initially visible surface before coordinator/router association exists. It therefore does not yet satisfy duplicate-safe, render-atomic admission. The target path is hidden `PreparedRegistryRoot` plus prepared coordinator, root-focus association, and router records with non-fallible registry/coordinator/focus-binding/router/routability/visibility publication under one guard. The live `NavigationSurfaceOrchestrator` also retains and derives `focused_surface`, which must migrate to the central Focus Resolver authority under SPEC-HAL-235. `NavigationDomainRouter`, registered `NavigationRootFocusBindingPort` capabilities, `OverlayDomainCoordinator`, `FrameProjectionBindingRegistry` with per-ScreenHost epochs/reverse references, and multiroot `NavigationFrameProjection` are target authorities/contracts and are not yet implemented.
 
-The live navigation path also lacks versioned NavigationHost candidates,
-candidate-bound guard authorization, router/focus-claim generations, prepared
-ordinary surface batches, and non-fallible compound commit. Migration must not
-hold the future domain token across current application guard callbacks or reuse
-current `apply()` as if it were a prepared commit.
+The live `NavigationHost` now provides versioned candidates, candidate-bound
+guard authorization, and an exclusive prepared non-fallible history commit. The
+surface orchestrator still enters through its direct compatibility façade, and
+the live navigation path still lacks router/focus-claim generations, prepared
+ordinary surface batches, and the full non-fallible compound commit. Migration
+must keep application guard callbacks outside the future domain token and must
+replace that compatibility entry with the prepared host seam rather than reuse
+direct `apply()` as if it were the compound commit.
 
 Live `NavigationSurfaceOrchestrator` instances each own an independent root-local `overlay_stack`, and `NavigationRootRegistry::root_mut` can expose more than one such stack in a shared interaction domain. `OverlayDomainCoordinator` is not yet implemented, so the runtime cannot yet claim cross-root active-stack arbitration or overlay-safe multiroot delegation.
 

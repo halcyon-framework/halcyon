@@ -86,7 +86,7 @@ fn dispatch_root_a_does_not_affect_root_b() {
     // Dispatch on root A: navigate forward
     registry.dispatch(
         rid(1),
-        NavigationIntent::NavigateTo(nid(2)),
+        NavigationIntent::NavigateTo(nid(2).into()),
         &mut compositor,
     );
 
@@ -168,7 +168,7 @@ fn root_destruction_terminates_owned_surfaces_only() {
     // Navigate root A forward, then open overlay
     registry.dispatch(
         rid(1),
-        NavigationIntent::NavigateTo(nid(2)),
+        NavigationIntent::NavigateTo(nid(2).into()),
         &mut compositor,
     );
     registry
@@ -239,7 +239,7 @@ fn nav_step_change_auto_terminates_overlays_in_own_root_only() {
     let result = registry
         .dispatch(
             rid(1),
-            NavigationIntent::NavigateTo(nid(2)),
+            NavigationIntent::NavigateTo(nid(2).into()),
             &mut compositor,
         )
         .unwrap();

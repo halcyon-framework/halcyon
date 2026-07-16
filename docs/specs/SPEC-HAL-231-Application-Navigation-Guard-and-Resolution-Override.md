@@ -194,9 +194,19 @@ A NavigationHost guard evaluates transitions only within its owning navigation c
 
 ---
 
-## Runtime Migration Note (0.160.0-beta)
+## Runtime Status (0.161.0-beta)
 
-The live NavigationHost does not yet expose `Unavailable` or `NoOp`. It resolves a boundary-level legacy `NavigateBack` to unchanged state, invokes the guard, and reports through Allow/Deny/Redirect. Implementing INV-NG-231-11 requires pre-guard outcome classification and an explicit outcome type; it is not satisfied by the current runtime. The live guard also receives only the currently evaluated intent and does not separately expose the initiating `requested_intent` across redirects. It does not yet produce versioned candidate-bound authorization or a prepared non-fallible host commit, so current `apply()` cannot be used as the commit phase of the SPEC-HAL-237 guarded transaction.
+The live `NavigationHost` classifies `Unavailable` and `NoOp` before guard
+invocation, preserves the initiating `requested_intent` through replacement
+evaluation, caps replacement chains at eight evaluations, and produces sealed
+one-shot authorization for an exact versioned candidate. Optional application
+guard-context generation is revalidated with host generation during preparation,
+and the resulting prepared host commit is non-fallible and exclusively leased.
+
+The direct `decide`/`apply` façade remains a compatibility boundary for the
+legacy surface orchestrator. It is not the commit phase of the SPEC-HAL-237
+guarded transaction; compound integration must use the candidate authorization
+and prepared host commit path.
 
 ---
 

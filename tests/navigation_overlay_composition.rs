@@ -31,6 +31,7 @@ struct DenyAllGuard;
 impl NavigationGuard for DenyAllGuard {
     fn evaluate(
         &self,
+        _requested_intent: &NavigationIntent,
         _intent: &NavigationIntent,
         _from: &NavigationState,
         _to: &NavigationState,
@@ -165,7 +166,7 @@ fn navigation_step_change_auto_terminates_overlays() {
     assert_eq!(compositor.surface_count(), 3); // root + 2 overlays
 
     // Navigate forward: auto-terminates overlays
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Allow);
     assert_eq!(orch.overlay_stack_depth(), 0);
@@ -208,7 +209,7 @@ fn deny_navigation_does_not_mutate_overlay_stack() {
     assert_eq!(orch.overlay_stack_depth(), 1);
     assert_eq!(orch.focused_surface(), Some(overlay_1));
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Deny);
     assert_eq!(orch.overlay_stack_depth(), 1);

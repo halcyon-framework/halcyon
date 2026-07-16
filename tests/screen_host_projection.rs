@@ -55,7 +55,7 @@ fn nav_change_invisible_until_pull() {
     assert_eq!(initial_nav_count, 1);
 
     // Navigate forward — but do NOT pull yet
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     // ScreenHost still shows old state (single surface, same active)
     assert_eq!(
@@ -85,7 +85,7 @@ fn two_pulls_without_mutation_produce_identical_input() {
     );
     let mut sh = ScreenHost::new();
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Modal, &mut compositor);
 
     // Frame 1 pull
@@ -145,14 +145,14 @@ fn pull_replaces_previous_view() {
     assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 1);
 
     // Navigate forward
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     // Second pull: root + child
     pull(&orch, &compositor, &mut sh);
     assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 2);
 
     // Navigate back
-    orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // Third pull: back to single root
     pull(&orch, &compositor, &mut sh);
@@ -172,7 +172,7 @@ fn rendering_contract_fields_present() {
     );
     let mut sh = ScreenHost::new();
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Popover, &mut compositor);
 
     pull(&orch, &compositor, &mut sh);
@@ -208,9 +208,9 @@ fn multiple_navigations_between_pulls() {
     pull(&orch, &compositor, &mut sh);
 
     // Multiple navigations without pulling
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // ScreenHost still shows initial state (1 surface)
     assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 1);

@@ -29,6 +29,7 @@ struct DenyAllGuard;
 impl NavigationGuard for DenyAllGuard {
     fn evaluate(
         &self,
+        _requested_intent: &NavigationIntent,
         _intent: &NavigationIntent,
         _from: &NavigationState,
         _to: &NavigationState,
@@ -69,7 +70,7 @@ fn advance_transfers_focus_to_new_surface() {
     );
 
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     let new_surface = orch.surface_for_node(nid(2)).unwrap();
     assert_eq!(
@@ -95,11 +96,11 @@ fn retreat_transfers_focus_back() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();
 
-    let result = orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     assert_eq!(
         result.focus_transition,
@@ -124,15 +125,15 @@ fn replace_transfers_focus_correctly() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(4)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(4).into()), &mut compositor);
 
     let surface_4 = orch.surface_for_node(nid(4)).unwrap();
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
 
     // Jump to ancestor node 2: [1,2,3,4] → [1,2]
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(
         result.focus_transition,
@@ -160,7 +161,7 @@ fn deny_produces_no_focus_transition() {
 
     let root_surface = orch.surface_for_node(nid(1)).unwrap();
 
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     assert_eq!(result.decision, NavigationDecision::Deny);
     assert_eq!(result.focus_transition, None);
@@ -181,14 +182,14 @@ fn root_reset_transfers_focus_to_root() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
 
     let surface_3 = orch.surface_for_node(nid(3)).unwrap();
     let surface_1 = orch.surface_for_node(nid(1)).unwrap();
 
     // Root reset: [1,2,3] → [1]
-    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1)), &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateTo(nid(1).into()), &mut compositor);
 
     assert_eq!(
         result.focus_transition,
@@ -213,12 +214,12 @@ fn terminated_surface_never_remains_focused() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     let surface_2 = orch.surface_for_node(nid(2)).unwrap();
     assert_eq!(orch.focused_surface(), Some(surface_2));
 
     // Navigate back: surface_2 is terminated
-    let result = orch.dispatch(NavigationIntent::NavigateBack, &mut compositor);
+    let result = orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // Terminated surface must not remain focused
     assert_ne!(orch.focused_surface(), Some(surface_2));

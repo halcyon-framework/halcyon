@@ -44,7 +44,7 @@ fn different_projections_produce_different_views() {
     );
 
     // Navigate forward
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     // Projection 2: root + child
     let proj2 = orch.project();
@@ -76,8 +76,8 @@ fn navigation_surfaces_preserve_projection_order() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
-    orch.dispatch(NavigationIntent::NavigateTo(nid(3)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(3).into()), &mut compositor);
 
     let proj = orch.project();
     let view = compositor.apply_projection(
@@ -106,7 +106,7 @@ fn active_surface_verbatim() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     let proj = orch.project();
     let view = compositor.apply_projection(
@@ -187,7 +187,7 @@ fn no_field_recomputed_or_reordered() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Modal, &mut compositor);
 
     let proj = orch.project();
@@ -219,7 +219,7 @@ fn same_projection_produces_identical_output() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Popover, &mut compositor);
 
     let proj = orch.project();
@@ -259,7 +259,7 @@ fn apply_projection_does_not_mutate_compositor() {
         default_allocator(),
     );
 
-    orch.dispatch(NavigationIntent::NavigateTo(nid(2)), &mut compositor);
+    orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
     orch.open_overlay(OverlayKind::Modal, &mut compositor);
 
     let surface_count_before = compositor.surface_count();
