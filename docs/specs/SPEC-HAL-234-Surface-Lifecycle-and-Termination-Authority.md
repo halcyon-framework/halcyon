@@ -184,7 +184,11 @@ inactivated/destroyed surface delta, allocates every new surface hidden in
 `Created`, validates every lifecycle precondition, checks the next generation,
 and prepares one mechanical compositor mutation batch. A surface that would be
 removed while an external owner still targets it is reported as a required
-detach precondition; preparation may not infer or perform that external
+detach precondition unless the same compound transaction supplies sealed
+owner-issued testimony from an already-prepared overlay deactivation. In that
+case the orchestrator may append only the testimony's exact top-first
+`Suspend` visibility or `Dismiss` destruction operations to its one mechanical
+batch. It does not infer, initiate, or semantically commit that external
 deactivation.
 
 A successful ordinary transition or whole-root teardown preparation holds one
@@ -374,22 +378,27 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ---
 
-## 10. Runtime Status (0.162.0-beta)
+## 10. Runtime Status (0.169.0-beta)
 
-The live compositor now provides exact prevalidated mechanical surface batches
-with exclusive prepare, non-fallible commit, and zero-mutation abort. The live
+The live compositor provides exact prevalidated mechanical surface batches with
+exclusive prepare, non-fallible commit, and zero-mutation abort. The live
 `NavigationSurfaceOrchestrator` owns complete-entry lifecycle records and lowers
 ordinary navigation through hidden surface staging, generation revalidation,
-prepared termination ordering, and guarded publication. `NavigationRootRegistry`
-also exposes duplicate-safe hidden prepared admission and the separate explicit
-prepared whole-root teardown path. Each orchestrator and registry rejects a
-compositor other than the mechanical store to which it is bound.
+prepared termination ordering, and guarded publication. It now also consumes a
+sealed SPEC-HAL-236 surface-exit plan from the exact prepared owner deactivation,
+validates every named overlay against this root, and folds the requested
+top-first hide/destroy sequence into the same batch as the navigation-surface
+delta. `NavigationRootRegistry` exposes duplicate-safe hidden prepared admission
+and the separate explicit prepared whole-root teardown path. Each orchestrator
+and registry rejects a compositor other than the mechanical store to which it is
+bound.
 
-These are the surface-lifecycle portions of the compound transaction. The
-compatibility dispatch/admission/teardown entry points still self-issue their
-crate-sealed publication capability; SPEC-HAL-235/236/237 focus, overlay,
-binding, router, and projection preparation must replace that compatibility
-boundary before the runtime may claim the full compound navigation commit.
+SPEC-HAL-237 root admission and ordinary routed navigation now use the compound
+prepared publication boundary for existing-domain, focus-graph, overlay-exit,
+and overlay-plus-focus-graph paths. Compatibility standalone dispatch and
+whole-root teardown entry points still self-issue crate-sealed publication
+capabilities; application-level delegation, frame-projection mutation, and full
+root/domain retirement must replace those remaining compatibility boundaries.
 
 ---
 

@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::compositor::SurfaceId;
 use crate::core::event::{InteractionDomainId, InteractionDomains};
 use crate::core::focus_authority::{
-    FocusAuthorityError, FocusDomainId, FocusResolver, FocusRestorationToken,
-    InteractionDomainTransitionCapability, PreparedFocusRestoration,
-    PreparedOverlayFocusActivation, PreparedOverlayFocusExit,
+    FocusAuthorityError, FocusDomainAddition, FocusDomainGraphMutationTestimony, FocusDomainId,
+    FocusResolver, FocusRestorationToken, InteractionDomainTransitionCapability,
+    PreparedFocusDomainGraphMutation, PreparedFocusRestoration, PreparedOverlayFocusActivation,
+    PreparedOverlayFocusExit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -86,6 +87,33 @@ pub struct ActiveOverlayStackBinding {
     pub owner_id: OverlayOwnerId,
     pub stack_id: OverlayStackId,
     pub generation: u64,
+}
+
+/// Sealed owner-issued mechanical exit plan for one prepared overlay deactivation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PreparedOverlaySurfaceExitTestimony<'a> {
+    owner_id: OverlayOwnerId,
+    stack_id: OverlayStackId,
+    disposition: OverlayDisposition,
+    surfaces_top_first: &'a [SurfaceId],
+}
+
+impl<'a> PreparedOverlaySurfaceExitTestimony<'a> {
+    pub(crate) const fn owner_id(self) -> OverlayOwnerId {
+        self.owner_id
+    }
+
+    pub(crate) const fn stack_id(self) -> OverlayStackId {
+        self.stack_id
+    }
+
+    pub(crate) const fn disposition(self) -> OverlayDisposition {
+        self.disposition
+    }
+
+    pub(crate) const fn surfaces_top_first(self) -> &'a [SurfaceId] {
+        self.surfaces_top_first
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +207,7 @@ impl OverlayOwnerLifecyclePort {
     ) -> Result<Self, OverlayDomainError> {
         let mut by_id = HashMap::with_capacity(stacks.len());
         let mut frame_ids = HashSet::new();
+        let mut surfaces = HashSet::new();
         for stack in stacks {
             if stack.frames_bottom_first.is_empty() {
                 return Err(OverlayDomainError::EmptyStack(stack.stack_id));
@@ -187,7 +216,6 @@ impl OverlayOwnerLifecyclePort {
                 return Err(OverlayDomainError::DuplicateStack(stack.stack_id));
             }
             let mut focus_domains = HashSet::new();
-            let mut surfaces = HashSet::new();
             for frame in &stack.frames_bottom_first {
                 if !frame_ids.insert(frame.frame_id) {
                     return Err(OverlayDomainError::DuplicateFrame(frame.frame_id));
@@ -231,6 +259,54 @@ impl OverlayOwnerLifecyclePort {
             },
             None => OverlayOwnerLifecycleState::Inactive,
         }
+    }
+
+    /// Register an owner-local stack while no stack or lifecycle preparation is active.
+    pub fn register_inactive_stack(
+        &self,
+        stack: OverlayStackDescriptor,
+    ) -> Result<(), OverlayDomainError> {
+        let mut owner = self.inner.borrow_mut();
+        if owner.preparation.is_some() || owner.active.is_some() {
+            return Err(OverlayDomainError::OwnerBusy(self.owner_id));
+        }
+        if stack.frames_bottom_first.is_empty() {
+            return Err(OverlayDomainError::EmptyStack(stack.stack_id));
+        }
+        if owner.stacks.contains_key(&stack.stack_id) {
+            return Err(OverlayDomainError::DuplicateStack(stack.stack_id));
+        }
+
+        let existing_frame_ids = owner
+            .stacks
+            .values()
+            .flat_map(|existing| existing.frames_bottom_first.iter())
+            .map(|frame| frame.frame_id)
+            .collect::<HashSet<_>>();
+        let existing_surfaces = owner
+            .stacks
+            .values()
+            .flat_map(|existing| existing.frames_bottom_first.iter())
+            .map(|frame| frame.surface_id)
+            .collect::<HashSet<_>>();
+        let mut frame_ids = HashSet::new();
+        let mut focus_domains = HashSet::new();
+        let mut surfaces = HashSet::new();
+        for frame in &stack.frames_bottom_first {
+            if existing_frame_ids.contains(&frame.frame_id) || !frame_ids.insert(frame.frame_id) {
+                return Err(OverlayDomainError::DuplicateFrame(frame.frame_id));
+            }
+            if !focus_domains.insert(frame.focus_domain_id) {
+                return Err(OverlayDomainError::DuplicateFocusDomain(
+                    frame.focus_domain_id,
+                ));
+            }
+            if existing_surfaces.contains(&frame.surface_id) || !surfaces.insert(frame.surface_id) {
+                return Err(OverlayDomainError::DuplicateSurface(frame.surface_id));
+            }
+        }
+        owner.stacks.insert(stack.stack_id, stack);
+        Ok(())
     }
 
     fn reserve_registration(&self, coordinator_identity: u64) -> Result<(), OverlayDomainError> {
@@ -325,12 +401,19 @@ impl OverlayOwnerLifecyclePort {
             .tokens_top_first
             .take()
             .expect("active overlay owner must hold focus tokens outside preparation");
+        let surfaces_top_first = active
+            .frames_bottom_first
+            .iter()
+            .rev()
+            .map(|frame| frame.surface_id)
+            .collect();
         owner.next_preparation_generation = next_preparation_generation;
         owner.preparation = Some(OwnerPreparation::Deactivation(generation));
         Ok(PreparedOwnerDeactivation {
             port: self.clone(),
             generation,
             stack_id,
+            surfaces_top_first,
             tokens_top_first: Some(tokens_top_first),
             committed: false,
         })
@@ -565,6 +648,7 @@ struct PreparedOwnerDeactivation {
     port: OverlayOwnerLifecyclePort,
     generation: u64,
     stack_id: OverlayStackId,
+    surfaces_top_first: Vec<SurfaceId>,
     tokens_top_first: Option<Vec<FocusRestorationToken>>,
     committed: bool,
 }
@@ -703,27 +787,50 @@ impl PreparedOwnerDeactivation {
             .expect("prepared overlay deactivation must retain focus tokens")
     }
 
-    fn commit(mut self, _disposition: OverlayDisposition) {
+    fn surfaces_top_first(&self) -> &[SurfaceId] {
+        &self.surfaces_top_first
+    }
+
+    fn commit(mut self, disposition: OverlayDisposition) {
         let mut owner = self.port.inner.borrow_mut();
         assert_eq!(
             owner.preparation,
             Some(OwnerPreparation::Deactivation(self.generation)),
             "overlay owner deactivation changed after preparation"
         );
-        let active = owner
-            .active
-            .as_ref()
-            .expect("prepared overlay deactivation must remain semantically active");
-        assert_eq!(
-            active.stack_id, self.stack_id,
-            "active overlay stack changed after deactivation preparation"
-        );
-        assert!(
-            active.tokens_top_first.is_none(),
-            "prepared deactivation tokens returned before commit"
-        );
+        let dismissed_frame_ids = {
+            let active = owner
+                .active
+                .as_ref()
+                .expect("prepared overlay deactivation must remain semantically active");
+            assert_eq!(
+                active.stack_id, self.stack_id,
+                "active overlay stack changed after deactivation preparation"
+            );
+            assert!(
+                active.tokens_top_first.is_none(),
+                "prepared deactivation tokens returned before commit"
+            );
+            (disposition == OverlayDisposition::Dismiss).then(|| {
+                active
+                    .frames_bottom_first
+                    .iter()
+                    .map(|frame| frame.frame_id)
+                    .collect::<HashSet<_>>()
+            })
+        };
         self.tokens_top_first.take();
         owner.active = None;
+        if let Some(dismissed_frame_ids) = dismissed_frame_ids {
+            for stack in owner.stacks.values_mut() {
+                stack
+                    .frames_bottom_first
+                    .retain(|frame| !dismissed_frame_ids.contains(&frame.frame_id));
+            }
+            owner
+                .stacks
+                .retain(|_, stack| !stack.frames_bottom_first.is_empty());
+        }
         owner.preparation = None;
         self.committed = true;
     }
@@ -1676,6 +1783,102 @@ impl OverlayDomainCoordinator {
         domain.active_binding = None;
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_deactivate_for_focus_graph_mutation_guarded<'a>(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        interaction_domains: &'a mut InteractionDomains,
+        owner_id: OverlayOwnerId,
+        disposition: OverlayDisposition,
+        parent_before_child_additions: &[FocusDomainAddition],
+        complete_subtree_removals: &[FocusDomainId],
+        optional_replacement_active_domain: Option<FocusDomainId>,
+    ) -> Result<PreparedOverlayFocusGraphTransition<'a>, OverlayDomainError> {
+        let (owner, binding) = {
+            let state = self.validated_state(guard)?;
+            let owner = state
+                .owners
+                .get(&owner_id)
+                .cloned()
+                .ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+            if owner.port.interaction_domain_id != guard.domain_id {
+                return Err(OverlayDomainError::OwnerDomainMismatch {
+                    owner_id,
+                    expected: owner.port.interaction_domain_id,
+                    actual: guard.domain_id,
+                });
+            }
+            let binding = state
+                .domains
+                .get(&guard.domain_id)
+                .and_then(|domain| domain.active_binding)
+                .ok_or(OverlayDomainError::OwnerInactive(owner_id))?;
+            if binding.owner_id != owner_id {
+                return Err(OverlayDomainError::ActiveBindingMismatch(guard.domain_id));
+            }
+            (owner, binding)
+        };
+        let owner_prepared = owner
+            .port
+            .begin_deactivation(guard.coordinator_identity, binding.stack_id)?;
+        let manager = &mut interaction_domains
+            .state_mut(guard.domain_id)
+            .ok_or(OverlayDomainError::UnknownInteractionDomain(
+                guard.domain_id,
+            ))?
+            .focus_manager;
+        let focus_graph = FocusResolver::new().prepare_focus_domain_graph_mutation_refs(
+            &guard.capability,
+            manager,
+            parent_before_child_additions,
+            complete_subtree_removals,
+            owner_prepared.tokens_top_first(),
+            optional_replacement_active_domain,
+        )?;
+        Ok(PreparedOverlayFocusGraphTransition {
+            coordinator_identity: guard.coordinator_identity,
+            domain_id: guard.domain_id,
+            guard_generation: guard.generation,
+            binding,
+            disposition,
+            owner: owner_prepared,
+            focus_graph,
+        })
+    }
+
+    pub fn commit_deactivate_for_focus_graph_mutation_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: PreparedOverlayFocusGraphTransition<'_>,
+    ) {
+        self.assert_prepared_transition(
+            guard,
+            prepared.coordinator_identity,
+            prepared.domain_id,
+            prepared.guard_generation,
+        );
+        let PreparedOverlayFocusGraphTransition {
+            binding,
+            disposition,
+            owner,
+            focus_graph,
+            ..
+        } = prepared;
+        owner.commit(disposition);
+        FocusResolver::new().commit_focus_domain_graph_mutation(&guard.capability, focus_graph);
+        let mut state = self.inner.borrow_mut();
+        let domain = state
+            .domains
+            .get_mut(&guard.domain_id)
+            .expect("compound overlay graph domain must remain registered");
+        assert_eq!(
+            domain.active_binding,
+            Some(binding),
+            "active overlay binding changed after compound graph preparation"
+        );
+        domain.active_binding = None;
+    }
+
     pub fn deactivate_owner_to_domain(
         &self,
         interaction_domains: &mut InteractionDomains,
@@ -1797,7 +2000,7 @@ impl OverlayDomainCoordinator {
             || testimony.interaction_domain_id != owner.port.interaction_domain_id
             || testimony.owner_id != owner.port.owner_id
             || testimony.owner_registration_generation != owner.registration_generation
-            || testimony.focus_domains != expected_domains
+            || !expected_domains.is_subset(&testimony.focus_domains)
         {
             return Err(OverlayDomainError::RouterEligibilityMismatch(
                 owner.port.owner_id,
@@ -2132,6 +2335,43 @@ pub struct PreparedOverlayDeactivationToDomain<'a> {
     disposition: OverlayDisposition,
     owner: PreparedOwnerDeactivation,
     focus: PreparedOverlayFocusExit<'a>,
+}
+
+impl PreparedOverlayDeactivationToDomain<'_> {
+    pub(crate) fn surface_exit_testimony(&self) -> PreparedOverlaySurfaceExitTestimony<'_> {
+        PreparedOverlaySurfaceExitTestimony {
+            owner_id: self.binding.owner_id,
+            stack_id: self.binding.stack_id,
+            disposition: self.disposition,
+            surfaces_top_first: self.owner.surfaces_top_first(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct PreparedOverlayFocusGraphTransition<'a> {
+    coordinator_identity: u64,
+    domain_id: InteractionDomainId,
+    guard_generation: u64,
+    binding: ActiveOverlayStackBinding,
+    disposition: OverlayDisposition,
+    owner: PreparedOwnerDeactivation,
+    focus_graph: PreparedFocusDomainGraphMutation<'a>,
+}
+
+impl PreparedOverlayFocusGraphTransition<'_> {
+    pub fn focus_graph_testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
+        self.focus_graph.testimony()
+    }
+
+    pub(crate) fn surface_exit_testimony(&self) -> PreparedOverlaySurfaceExitTestimony<'_> {
+        PreparedOverlaySurfaceExitTestimony {
+            owner_id: self.binding.owner_id,
+            stack_id: self.binding.stack_id,
+            disposition: self.disposition,
+            surfaces_top_first: self.owner.surfaces_top_first(),
+        }
+    }
 }
 
 #[derive(Debug)]

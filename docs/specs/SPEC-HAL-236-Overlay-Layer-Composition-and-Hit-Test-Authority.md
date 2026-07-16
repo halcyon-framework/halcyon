@@ -232,6 +232,7 @@ prepare_push_frame(stack_id, frame_id) -> Result<PreparedFramePush>
 commit_push_frame(PreparedFramePush, focus_restoration_token) -> ()
 prepare_pop_frame(stack_id, frame_id) -> Result<PreparedFramePop>
 commit_pop_frame(PreparedFramePop) -> ()
+register_inactive_stack(stack_descriptor) -> Result<()>
 lifecycle_state() -> Inactive | Prepared(OverlayStackId) | Active(OverlayStackId)
 project_active(stack_id) -> OverlayProjection
 ```
@@ -242,6 +243,15 @@ single-use token for the exact stack and guarantees that its matching commit is
 non-fallible. `OverlayProjection` is a read-only ordered `SurfaceId` projection
 of that exact active stack. The port does not transfer ownership of stack
 records or surfaces to the coordinator.
+
+`register_inactive_stack` is owner-local record admission, not domain binding
+publication. It is allowed only while the owner has no active stack or live
+lifecycle preparation and validates non-empty stack identity plus unique frame,
+focus-domain, and surface identity before recording surfaces created after root
+admission. Frame and surface identities are unique across the owner's complete
+catalog, so dismissing one stack cannot leave another inactive record referring
+to the destroyed surface. It never activates focus, publishes a coordinator
+binding, or changes router eligibility.
 
 `PreparedActivation` carries the complete ordered overlay-frame identity and
 focus-domain sequence bottom-first. Before any owner or binding publication, the
@@ -255,8 +265,18 @@ binding state before focus commit has issued the checked generations and tokens.
 
 `PreparedDeactivation` also carries the opaque SPEC-HAL-235 focus-restoration
 tokens owned by every active overlay frame in that stack, ordered top-first.
+It additionally exposes sealed owner-issued surface-exit testimony containing
+the exact active surface sequence top-first and the declared disposition. Only
+the compound application transaction may pass that testimony to SPEC-HAL-234 so
+the navigation delta and owner-requested hide/destroy operations become one
+mechanical batch; the testimony neither transfers surface authority nor commits
+owner state.
 Preparation validates that the sequence is complete. Commit makes the whole
-stack externally inactive; while retaining the same domain transition guard,
+stack externally inactive. `Suspend` retains its owner-local stack/frame records
+for possible reactivation with fresh focus generations. `Dismiss` permanently
+removes every deactivated frame record from the owner-local catalog; a later
+stack with the same identity requires fresh explicit admission and may refer only
+to newly live surfaces. While retaining the same domain transition guard,
 the coordinator then submits every carried focus token to `FocusResolver` in
 order before publishing binding removal. Token submission is deterministic and
 non-fallible: each token restores its lawful predecessor or resolves to no
@@ -581,6 +601,9 @@ Implementation proof for the guarded lifecycle contract must cover:
 - compound overlay exit plus batch focus-graph mutation exposing sealed claim
   testimony before non-fallible owner/focus/claim commit, including atomic
   parent+child addition and current-domain swap;
+- routed `Suspend` and `Dismiss` passing the exact owner-issued top-first surface
+  plan into one SPEC-HAL-234 batch, with abort preserving every live overlay
+  surface and token;
 - compound overlay dismissal plus root-focus retirement consuming the same token
   sequence and removing every root-owned focus domain before root destruction,
   with only an explicit surviving replacement target or none;

@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9,6 +9,9 @@ use crate::compositor::{
     SurfaceId as CompositorSurfaceId, SurfaceMutationBatch, SurfaceVisibility,
 };
 use crate::core::math::RectF;
+use crate::core::overlay_domain_coordinator::{
+    OverlayDisposition, OverlayOwnerId, OverlayStackId, PreparedOverlaySurfaceExitTestimony,
+};
 use crate::model::navigation_host::{
     NavigationAuthorizationResult, NavigationDecision, NavigationEntry, NavigationHost,
     NavigationIntent, NavigationNodeId, NavigationOutcome, PreparedNavigationCommit,
@@ -205,6 +208,17 @@ pub enum NavigationSurfacePreparationError {
         surface: CompositorSurfaceId,
         overlay: CompositorSurfaceId,
     },
+    OverlayExitSurfaceMissing {
+        owner_id: OverlayOwnerId,
+        stack_id: OverlayStackId,
+        surface: CompositorSurfaceId,
+    },
+    OverlayExitSurfaceOutsideRoot {
+        owner_id: OverlayOwnerId,
+        stack_id: OverlayStackId,
+        surface: CompositorSurfaceId,
+    },
+    OverlayExitOwnershipConflict(CompositorSurfaceId),
     MechanicalBatch(SurfaceBatchPreparationError),
     Exhausted,
 }
@@ -801,6 +815,36 @@ impl NavigationSurfaceOrchestrator {
         expected_generation: NavigationOrchestrationGeneration,
         compositor: &'a mut Compositor,
     ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
+        self.prepare_navigation_surface_transition_inner(
+            host_commit,
+            expected_generation,
+            compositor,
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_navigation_surface_transition_with_overlay_exit<'a>(
+        &mut self,
+        host_commit: &PreparedNavigationCommit,
+        expected_generation: NavigationOrchestrationGeneration,
+        compositor: &'a mut Compositor,
+        overlay_exit: PreparedOverlaySurfaceExitTestimony<'_>,
+    ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
+        self.prepare_navigation_surface_transition_inner(
+            host_commit,
+            expected_generation,
+            compositor,
+            Some(overlay_exit),
+        )
+    }
+
+    fn prepare_navigation_surface_transition_inner<'a>(
+        &mut self,
+        host_commit: &PreparedNavigationCommit,
+        expected_generation: NavigationOrchestrationGeneration,
+        compositor: &'a mut Compositor,
+        overlay_exit: Option<PreparedOverlaySurfaceExitTestimony<'_>>,
+    ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
         if compositor.identity() != self.compositor_identity {
             return Err(NavigationSurfacePreparationError::WrongCompositor);
         }
@@ -868,16 +912,67 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
+        let navigation_surfaces = old_map
+            .values()
+            .map(|record| record.surface)
+            .collect::<HashSet<_>>();
+        let compatibility_overlays = old_overlays
+            .iter()
+            .map(|record| record.surface)
+            .collect::<HashSet<_>>();
+        let mut exit_surfaces = HashSet::new();
+        if let Some(exit) = overlay_exit {
+            for surface in exit.surfaces_top_first().iter().copied() {
+                if !exit_surfaces.insert(surface) || compatibility_overlays.contains(&surface) {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface),
+                    );
+                }
+                if !compositor.has_surface(surface) {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
+                            owner_id: exit.owner_id(),
+                            stack_id: exit.stack_id(),
+                            surface,
+                        },
+                    );
+                }
+                let Some(parent) = compositor.overlay_parent(surface) else {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: exit.owner_id(),
+                            stack_id: exit.stack_id(),
+                            surface,
+                        },
+                    );
+                };
+                if !navigation_surfaces.contains(&parent) {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: exit.owner_id(),
+                            stack_id: exit.stack_id(),
+                            surface,
+                        },
+                    );
+                }
+            }
+        }
+
         for entry in from_path[prefix_len..].iter().rev() {
             let surface = old_map
                 .get(entry)
                 .ok_or(NavigationSurfacePreparationError::HostStateMismatch)?
                 .surface;
-            if let Some(overlay) = compositor.overlays_of(surface).first().copied() {
-                return Err(NavigationSurfacePreparationError::ExternalOverlayAttached {
-                    surface,
-                    overlay,
-                });
+            for overlay in compositor.overlays_of(surface) {
+                let exits_before_parent = exit_surfaces.contains(&overlay)
+                    && overlay_exit
+                        .is_some_and(|exit| exit.disposition() == OverlayDisposition::Dismiss);
+                if !exits_before_parent {
+                    return Err(NavigationSurfacePreparationError::ExternalOverlayAttached {
+                        surface,
+                        overlay,
+                    });
+                }
             }
         }
 
@@ -947,10 +1042,28 @@ impl NavigationSurfaceOrchestrator {
             mechanical_batch.set_visibility(new_map[entry].surface, SurfaceVisibility::Hidden);
         }
 
-        let mut terminated_surfaces = Vec::with_capacity(old_overlays.len() + removed);
+        let dismissed_overlay_count = overlay_exit
+            .filter(|exit| exit.disposition() == OverlayDisposition::Dismiss)
+            .map_or(0, |exit| exit.surfaces_top_first().len());
+        let mut terminated_surfaces =
+            Vec::with_capacity(old_overlays.len() + dismissed_overlay_count + removed);
         for overlay in old_overlays.iter().rev() {
             mechanical_batch.destroy(overlay.surface);
             terminated_surfaces.push((overlay.surface, SurfaceTerminationReason::OverlayReplaced));
+        }
+        if let Some(exit) = overlay_exit {
+            for surface in exit.surfaces_top_first().iter().copied() {
+                match exit.disposition() {
+                    OverlayDisposition::Suspend => {
+                        mechanical_batch.set_visibility(surface, SurfaceVisibility::Hidden);
+                    }
+                    OverlayDisposition::Dismiss => {
+                        mechanical_batch.destroy(surface);
+                        terminated_surfaces
+                            .push((surface, SurfaceTerminationReason::OverlayClosed));
+                    }
+                }
+            }
         }
         if removed > 0 {
             let reason = Self::classify_termination_reason(removed, added, to_path.len());

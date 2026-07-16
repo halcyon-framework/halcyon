@@ -312,7 +312,8 @@ fn compound_exit_selects_the_next_focus_domain_without_intermediate_restoration(
 
 #[test]
 fn owner_and_domain_unregistration_are_prepared_and_reject_live_state() {
-    let (mut interaction_domains, coordinator, _) = setup(OverlayActivationAdmission::DomainLocal);
+    let (mut interaction_domains, coordinator, port) =
+        setup(OverlayActivationAdmission::DomainLocal);
     coordinator
         .activate_owner(&mut interaction_domains, OWNER, STACK, None)
         .unwrap();
@@ -332,6 +333,14 @@ fn owner_and_domain_unregistration_are_prepared_and_reject_live_state() {
         .unwrap();
     drop(prepared);
     drop(guard);
+    port.register_inactive_stack(OverlayStackDescriptor::new(
+        STACK,
+        vec![
+            OverlayFrameDescriptor::new(OverlayFrameId(43), ROOT_FOCUS, SurfaceId::test_id(53)),
+            OverlayFrameDescriptor::new(OverlayFrameId(44), CHILD_FOCUS, SurfaceId::test_id(54)),
+        ],
+    ))
+    .unwrap();
     coordinator
         .activate_owner(&mut interaction_domains, OWNER, STACK, None)
         .unwrap();

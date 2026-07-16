@@ -503,7 +503,10 @@ while holding the domain token:
    replacement and final focus result. An overlay exit accompanying that graph
    change uses SPEC-HAL-236
    `prepare_deactivate_for_focus_graph_mutation_guarded` rather than a second
-   focus plan. New
+   focus plan. Every prepared overlay exit also exposes its sealed owner-issued
+   top-first surface plan to SPEC-HAL-234; the orchestrator validates that each
+   named surface belongs to this root and appends only the declared `Suspend` or
+   `Dismiss` operations to the same prepared mechanical batch. New
    surfaces remain hidden in `Created`.
    Any preparation failure aborts only hidden staged resources, drops every
    prepared value, releases the token, and leaves host, history, router,
@@ -845,15 +848,41 @@ current surface association is guarded testimony from the registered
 
 ---
 
-## 14. Runtime Migration Note (0.162.0-beta)
+## 14. Runtime Migration Note (0.169.0-beta)
 
-The live `InteractionDomainId` and `InteractionDomains` authority already provide per-window/domain identity and lifecycle. The target does not add navigation members to the closed engine-owned `InteractionDomainState`; the application-owned `NavigationDomainRouter` defined here does not yet exist. Application-global navigation commands are not yet lowered through its per-domain routing records.
+The live `InteractionDomainId` and `InteractionDomains` authority provides
+per-window/domain identity and lifecycle without adding navigation members to the
+closed engine-owned `InteractionDomainState`. The application-owned
+`NavigationDomainRouter` now provides registered per-domain routing records,
+exclusive root/owner/focus-port claims, priming, stable/retry snapshot phases,
+router-issued overlay eligibility, and guarded routed commits.
 
-The live `NavigationRootRegistry` already dispatches only to an explicit root ID and now exposes SPEC-HAL-234 hidden `PreparedRegistryRoot` admission. It rejects duplicate root IDs and a different compositor before allocation, keeps every initial surface `Created` and invisible during preparation, destroys only hidden staged surfaces on abort, and publishes visibility plus registry residence non-fallibly on guarded commit. It also exposes a separate prepared whole-root surface teardown that orders overlay and navigation-surface destruction explicitly. These are only the registry/orchestrator surface portions of the compound transaction: the compatibility entry still self-issues its crate-sealed publication proof, and focus-tree creation, unique root focus/binding/router claims, coordinator ownership, projection binding, and routability are not yet prepared or published with it. Current applications may use root-scoped dispatch, but must not claim full atomic root admission, priming, nested delegation, suspended-source rejection, unscoped interaction-domain Back/Forward routing, or externally detached root teardown until those authorities are implemented and proven.
+`NavigationApplicationCoordinator` now publishes root admission atomically across
+the hidden prepared registry root, overlay-owner registration, complete initial
+focus graph, root focus-binding port, router claims/association, and initial
+surface visibility. Ordinary routed navigation evaluates the application guard
+before acquiring the domain token, revalidates router/host/binding/orchestrator
+generations, and owns non-fallible prepared commit variants for existing-domain,
+focus-graph, overlay-exit, and overlay-plus-focus-graph transitions. Hidden staged
+surfaces and every authority preparation abort without public mutation.
 
-The live per-interaction-domain `FocusManager` and central `FocusResolver` now implement SPEC-HAL-235 focus-domain graphs, unique target membership, prepared activation/restoration, batch graph mutation, and peer-safe retirement. `NavigationSurfaceOrchestrator` still stores compatibility `focused_surface` testimony derived from active/overlay surface state; root admission, routed navigation, and projection must migrate that testimony to the central resolver under one coordinator/router transaction before multiroot focus authority is complete.
+The live per-interaction-domain `FocusManager` and central `FocusResolver`
+implement focus-domain graphs, unique target membership, prepared activation and
+restoration, batch graph mutation, and peer-safe retirement. The live
+`OverlayDomainCoordinator` arbitrates one active stack per domain, binds admitted
+root owners, seals router eligibility, and supplies exact owner-issued focus and
+surface exit testimony. Routed `Suspend` and `Dismiss` operations now commit the
+owner/focus/binding result before the same SPEC-HAL-234 compositor batch hides or
+destroys those overlay surfaces.
 
-Each live `NavigationSurfaceOrchestrator` owns an independent root-local `overlay_stack`, and `NavigationRootRegistry::root_mut` can expose multiple such stacks in one interaction domain. No live `OverlayDomainCoordinator` currently arbitrates which root-local stack is active across that domain. The prepared whole-root surface teardown therefore proves only exact mechanical destruction after an external owner-correct detach; until the coordinator and its root-to-`OverlayOwnerId` bindings exist, multiroot applications must not claim domain-wide overlay exclusivity, overlay-safe delegation, or overlay-safe root teardown.
+The remaining migration surface is application-level delegation/return,
+SPEC-HAL-248 frame-projection mutation inside those transactions, and full
+root/domain retirement. `NavigationRootRegistry` already has explicit prepared
+whole-root surface teardown mechanics, but the compatibility standalone
+orchestrator and teardown entry points still self-issue crate-sealed publication
+proof. Applications must not claim complete multiroot delegation or externally
+detached root/domain teardown until those remaining compound paths are
+implemented and proven.
 
 Migration proof must exercise delegation and return as one-token compound
 transactions: preparation failure with no authority mutation, source-owned overlay

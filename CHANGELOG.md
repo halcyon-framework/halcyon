@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.169.0-beta] — 2026-07-16
+
+### Added
+- **Atomic routed overlay exit and surface execution** (`SPEC-HAL-234`, `SPEC-HAL-236`, `SPEC-HAL-237`, `src/core/overlay_domain_coordinator.rs`, `src/core/navigation_orchestrator.rs`, `src/core/navigation_application.rs`) — added owner-issued top-first overlay surface-exit testimony, exact root/surface validation, and one compositor batch that applies `Suspend` visibility or `Dismiss` destruction with the navigation delta. Routed existing-domain and focus-graph transactions now deactivate the root-owned overlay, consume its exact restoration tokens, update focus/binding/router/history, and publish surfaces without an intermediate target; drop restores owner tokens, graph, claims, history, and every live overlay surface. `Suspend` retains owner-local records for reactivation while `Dismiss` purges the deactivated records that referred to destroyed surfaces; owner-catalog-wide surface uniqueness prevents inactive aliases to those destroyed surfaces, and fresh inactive stack admission supports surfaces created after atomic root admission. Active peer overlays reject owner-correctly without token or surface mutation. Gates: `navigation_routed_overlay_exit` 7/7; `navigation_routed_transaction`; `navigation_routed_focus_graph`; `navigation_domain_router`; `overlay_domain_coordinator`; `navigation_surface_lifecycle`; `grip:verify package halcyon refresh check`.
+
+### Fixed
+- **Router overlay eligibility set law** (`SPEC-HAL-236`, `src/core/overlay_domain_coordinator.rs`) — validates that every activated overlay focus domain is contained in the sealed root-owned set instead of incorrectly requiring the overlay stack to equal the root's complete focus-domain set.
+
 ## [0.168.0-beta] — 2026-07-16
 
 ### Added

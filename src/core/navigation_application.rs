@@ -24,7 +24,8 @@ use crate::core::navigation_orchestrator::{
 };
 use crate::core::overlay_domain_coordinator::{
     ActiveOverlayStackBinding, DomainTransitionGuardToken, OverlayActivationAdmission,
-    OverlayDomainCoordinator, OverlayDomainError, OverlayOwnerLifecyclePort,
+    OverlayDisposition, OverlayDomainCoordinator, OverlayDomainError, OverlayOwnerLifecyclePort,
+    PreparedOverlayDeactivationToDomain, PreparedOverlayFocusGraphTransition,
     PreparedOverlayOwnerRegistration,
 };
 use crate::model::navigation_host::{
@@ -70,6 +71,7 @@ pub enum RoutedNavigationPreparationError {
     RegistryRootUnavailable(NavigationRootId),
     EmptyFocusGraphChange,
     ActiveOverlayRequiresExit(ActiveOverlayStackBinding),
+    ActivePeerOverlay(ActiveOverlayStackBinding),
     Host(NavigationPreparationError),
     Surface(NavigationSurfacePreparationError),
     Overlay(OverlayDomainError),
@@ -438,6 +440,187 @@ impl NavigationApplicationCoordinator {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn prepare_routed_navigation_with_overlay_exit<'compositor, 'focus>(
+        &self,
+        interaction_domains: &'focus mut InteractionDomains,
+        registry: &mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        snapshot: &RoutedNavigationSnapshot,
+        authorization: NavigationGuardAuthorization,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        disposition: OverlayDisposition,
+        target_focus_domain: FocusDomainId,
+    ) -> Result<
+        PreparedRoutedNavigationOverlayExitTransaction<'compositor, 'focus>,
+        RoutedNavigationPreparationError,
+    > {
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(snapshot.routing.interaction_domain_id)?;
+        let focus_binding_port = self
+            .navigation_domains
+            .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+        let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?.ok_or(
+            OverlayDomainError::OwnerInactive(snapshot.routing.overlay_owner_id),
+        )?;
+        if active_overlay.owner_id != snapshot.routing.overlay_owner_id {
+            return Err(RoutedNavigationPreparationError::ActivePeerOverlay(
+                active_overlay,
+            ));
+        }
+        let overlay_exit = self.overlay_domains.prepare_deactivation_to_domain(
+            &guard,
+            interaction_domains,
+            snapshot.routing.overlay_owner_id,
+            disposition,
+            target_focus_domain,
+        )?;
+
+        let root = registry.root_mut(snapshot.routing.root_id).ok_or(
+            RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id),
+        )?;
+        if root.orchestration_generation() != snapshot.orchestration_generation {
+            return Err(RoutedNavigationPreparationError::Surface(
+                NavigationSurfacePreparationError::StaleGeneration,
+            ));
+        }
+        let host_commit = root.nav_host().prepare_commit(
+            authorization,
+            snapshot.host.generation(),
+            current_guard_context_generation,
+        )?;
+        let surface_transition = root.prepare_navigation_surface_transition_with_overlay_exit(
+            &host_commit,
+            snapshot.orchestration_generation,
+            compositor,
+            overlay_exit.surface_exit_testimony(),
+        )?;
+        let binding_replacement = focus_binding_port.prepare_replace_guarded(
+            &guard,
+            snapshot.routing.focus_binding.navigation_surface_id,
+            surface_transition.next_active_surface(),
+            target_focus_domain,
+        )?;
+        let router_commit = self.navigation_domains.prepare_routed_navigation_guarded(
+            &guard,
+            &snapshot.routing,
+            binding_replacement.testimony(),
+        )?;
+
+        Ok(PreparedRoutedNavigationOverlayExitTransaction {
+            application: self.clone(),
+            router_commit: Some(router_commit),
+            overlay_exit: Some(overlay_exit),
+            focus_binding_port,
+            binding_replacement: Some(binding_replacement),
+            surface_transition: Some(surface_transition),
+            host_commit: Some(host_commit),
+            guard: Some(guard),
+            completed: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_routed_navigation_with_overlay_and_focus_graph<'compositor, 'focus>(
+        &self,
+        interaction_domains: &'focus mut InteractionDomains,
+        registry: &mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        snapshot: &RoutedNavigationSnapshot,
+        authorization: NavigationGuardAuthorization,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        disposition: OverlayDisposition,
+        focus_domain_additions: &[FocusDomainAddition],
+        complete_focus_subtree_removals: &[FocusDomainId],
+        optional_replacement_active_domain: Option<FocusDomainId>,
+        next_focus_domain: FocusDomainId,
+    ) -> Result<
+        PreparedRoutedNavigationOverlayFocusGraphTransaction<'compositor, 'focus>,
+        RoutedNavigationPreparationError,
+    > {
+        if focus_domain_additions.is_empty() && complete_focus_subtree_removals.is_empty() {
+            return Err(RoutedNavigationPreparationError::EmptyFocusGraphChange);
+        }
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(snapshot.routing.interaction_domain_id)?;
+        let focus_binding_port = self
+            .navigation_domains
+            .focus_binding_port_for_routed_snapshot_guarded(&guard, &snapshot.routing)?;
+        let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?.ok_or(
+            OverlayDomainError::OwnerInactive(snapshot.routing.overlay_owner_id),
+        )?;
+        if active_overlay.owner_id != snapshot.routing.overlay_owner_id {
+            return Err(RoutedNavigationPreparationError::ActivePeerOverlay(
+                active_overlay,
+            ));
+        }
+        let overlay_graph = self
+            .overlay_domains
+            .prepare_deactivate_for_focus_graph_mutation_guarded(
+                &guard,
+                interaction_domains,
+                snapshot.routing.overlay_owner_id,
+                disposition,
+                focus_domain_additions,
+                complete_focus_subtree_removals,
+                optional_replacement_active_domain,
+            )?;
+
+        let root = registry.root_mut(snapshot.routing.root_id).ok_or(
+            RoutedNavigationPreparationError::RegistryRootUnavailable(snapshot.routing.root_id),
+        )?;
+        if root.orchestration_generation() != snapshot.orchestration_generation {
+            return Err(RoutedNavigationPreparationError::Surface(
+                NavigationSurfacePreparationError::StaleGeneration,
+            ));
+        }
+        let host_commit = root.nav_host().prepare_commit(
+            authorization,
+            snapshot.host.generation(),
+            current_guard_context_generation,
+        )?;
+        let surface_transition = root.prepare_navigation_surface_transition_with_overlay_exit(
+            &host_commit,
+            snapshot.orchestration_generation,
+            compositor,
+            overlay_graph.surface_exit_testimony(),
+        )?;
+        let binding_change = focus_binding_port.prepare_owned_domain_change_guarded(
+            &guard,
+            snapshot.routing.focus_binding.generation,
+            overlay_graph.focus_graph_testimony(),
+            Some(NavigationRootFocusBindingReplacement::new(
+                snapshot.routing.focus_binding.navigation_surface_id,
+                snapshot.routing.focus_binding.focus_domain_id,
+                surface_transition.next_active_surface(),
+                next_focus_domain,
+            )),
+        )?;
+        let router_commit = self
+            .navigation_domains
+            .prepare_root_focus_membership_change_guarded(
+                &guard,
+                snapshot.routing.root_id,
+                snapshot.routing.router_generation,
+                binding_change.testimony(),
+                overlay_graph.focus_graph_testimony(),
+            )?;
+
+        Ok(PreparedRoutedNavigationOverlayFocusGraphTransaction {
+            application: self.clone(),
+            router_commit: Some(router_commit),
+            overlay_graph: Some(overlay_graph),
+            focus_binding_port,
+            binding_change: Some(binding_change),
+            surface_transition: Some(surface_transition),
+            host_commit: Some(host_commit),
+            guard: Some(guard),
+            completed: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_root_admission<'registry, 'compositor, 'focus>(
         &self,
         interaction_domains: &'focus mut InteractionDomains,
@@ -620,6 +803,208 @@ impl Drop for PreparedRoutedNavigationTransaction<'_, '_> {
         self.binding_replacement.take();
         self.surface_transition.take();
         self.host_commit.take();
+        self.guard.take();
+    }
+}
+
+pub struct PreparedRoutedNavigationOverlayExitTransaction<'compositor, 'focus> {
+    application: NavigationApplicationCoordinator,
+    router_commit: Option<PreparedRoutedNavigationRouterCommit>,
+    overlay_exit: Option<PreparedOverlayDeactivationToDomain<'focus>>,
+    focus_binding_port: NavigationRootFocusBindingPort,
+    binding_replacement: Option<PreparedRootFocusBindingReplacement>,
+    surface_transition: Option<PreparedNavigationSurfaceTransition<'compositor>>,
+    host_commit: Option<PreparedNavigationCommit>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
+    pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed overlay surface transition is live")
+            .staged_surfaces()
+    }
+
+    pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed overlay surface transition is live")
+            .next_active_surface()
+    }
+
+    pub fn commit(mut self) -> CommittedRoutedNavigation {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared routed overlay guard is live");
+        self.application
+            .navigation_domains
+            .begin_routed_navigation_commit_guarded(
+                guard,
+                self.router_commit
+                    .as_mut()
+                    .expect("prepared routed overlay router commit is live"),
+            );
+        self.application
+            .overlay_domains
+            .commit_deactivation_to_domain(
+                guard,
+                self.overlay_exit
+                    .take()
+                    .expect("prepared routed overlay exit is live"),
+            );
+        self.focus_binding_port.commit_replace_guarded(
+            guard,
+            self.binding_replacement
+                .take()
+                .expect("prepared routed overlay focus binding replacement is live"),
+        );
+        let outcome = self
+            .host_commit
+            .take()
+            .expect("prepared routed overlay host commit is live")
+            .commit();
+        let surface_transition = self
+            .surface_transition
+            .take()
+            .expect("prepared routed overlay surface transition is live");
+        let publication =
+            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+        let surface_transition = surface_transition.commit_guarded(publication);
+        self.application
+            .navigation_domains
+            .finish_routed_navigation_commit_guarded(
+                guard,
+                self.router_commit
+                    .take()
+                    .expect("prepared routed overlay router commit is live"),
+            );
+        self.completed = true;
+        self.guard.take();
+        CommittedRoutedNavigation {
+            outcome,
+            surface_transition,
+        }
+    }
+}
+
+impl Drop for PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.router_commit.take();
+        self.binding_replacement.take();
+        self.surface_transition.take();
+        self.host_commit.take();
+        self.overlay_exit.take();
+        self.guard.take();
+    }
+}
+
+pub struct PreparedRoutedNavigationOverlayFocusGraphTransaction<'compositor, 'focus> {
+    application: NavigationApplicationCoordinator,
+    router_commit: Option<PreparedRootFocusMembershipChange>,
+    overlay_graph: Option<PreparedOverlayFocusGraphTransition<'focus>>,
+    focus_binding_port: NavigationRootFocusBindingPort,
+    binding_change: Option<PreparedRootOwnedFocusDomainChange>,
+    surface_transition: Option<PreparedNavigationSurfaceTransition<'compositor>>,
+    host_commit: Option<PreparedNavigationCommit>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
+    pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed overlay graph surface transition is live")
+            .staged_surfaces()
+    }
+
+    pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared routed overlay graph surface transition is live")
+            .next_active_surface()
+    }
+
+    pub fn commit(mut self) -> CommittedRoutedNavigation {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared routed overlay graph guard is live");
+        self.application
+            .navigation_domains
+            .begin_root_focus_membership_commit_guarded(
+                guard,
+                self.router_commit
+                    .as_mut()
+                    .expect("prepared routed overlay graph router commit is live"),
+            );
+        self.application
+            .overlay_domains
+            .commit_deactivate_for_focus_graph_mutation_guarded(
+                guard,
+                self.overlay_graph
+                    .take()
+                    .expect("prepared routed overlay focus graph is live"),
+            );
+        self.focus_binding_port.commit_owned_domain_change_guarded(
+            guard,
+            self.binding_change
+                .take()
+                .expect("prepared routed overlay binding membership change is live"),
+        );
+        self.application
+            .navigation_domains
+            .apply_root_focus_membership_commit_guarded(
+                guard,
+                self.router_commit
+                    .as_mut()
+                    .expect("prepared routed overlay graph router commit is live"),
+            );
+        let outcome = self
+            .host_commit
+            .take()
+            .expect("prepared routed overlay graph host commit is live")
+            .commit();
+        let surface_transition = self
+            .surface_transition
+            .take()
+            .expect("prepared routed overlay graph surface transition is live");
+        let publication =
+            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+        let surface_transition = surface_transition.commit_guarded(publication);
+        self.application
+            .navigation_domains
+            .finish_root_focus_membership_commit_guarded(
+                guard,
+                self.router_commit
+                    .take()
+                    .expect("prepared routed overlay graph router commit is live"),
+            );
+        self.completed = true;
+        self.guard.take();
+        CommittedRoutedNavigation {
+            outcome,
+            surface_transition,
+        }
+    }
+}
+
+impl Drop for PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.router_commit.take();
+        self.binding_change.take();
+        self.surface_transition.take();
+        self.host_commit.take();
+        self.overlay_graph.take();
         self.guard.take();
     }
 }
