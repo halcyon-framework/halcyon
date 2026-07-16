@@ -2030,6 +2030,16 @@ pub struct PreparedOverlayOwnerRegistration {
     committed: bool,
 }
 
+impl PreparedOverlayOwnerRegistration {
+    pub const fn owner_id(&self) -> OverlayOwnerId {
+        self.port.owner_id
+    }
+
+    pub const fn interaction_domain_id(&self) -> InteractionDomainId {
+        self.port.interaction_domain_id
+    }
+}
+
 impl Drop for PreparedOverlayOwnerRegistration {
     fn drop(&mut self) {
         if self.committed {

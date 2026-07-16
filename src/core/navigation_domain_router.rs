@@ -1142,6 +1142,47 @@ impl NavigationDomainRouter {
         Ok(())
     }
 
+    pub fn validate_root_admission_absence_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        root_id: NavigationRootId,
+        overlay_owner_id: OverlayOwnerId,
+        focus_binding_port_id: NavigationRootFocusBindingPortId,
+    ) -> Result<(), NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let mut domains = self.inner.domains.borrow_mut();
+        let domain = domains.get_mut(&guard.interaction_domain_id()).ok_or(
+            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
+        )?;
+        domain.prepare_mutation()?;
+        if domains
+            .values()
+            .any(|state| state.roots.contains_key(&root_id))
+        {
+            return Err(NavigationDomainRouterError::DuplicateRoot(root_id));
+        }
+        if domains.values().any(|state| {
+            state
+                .roots
+                .values()
+                .any(|binding| binding.overlay_owner_id == overlay_owner_id)
+        }) {
+            return Err(NavigationDomainRouterError::DuplicateOverlayOwner(
+                overlay_owner_id,
+            ));
+        }
+        if domains.values().any(|state| {
+            state
+                .focus_binding_port_claims
+                .contains_key(&focus_binding_port_id)
+        }) {
+            return Err(NavigationDomainRouterError::DuplicateFocusBindingPort(
+                focus_binding_port_id,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn unregister_empty_domain(
         &self,
         guard: &DomainTransitionGuardToken,

@@ -26,6 +26,7 @@ pub mod layout;
 pub mod layout_transition;
 pub mod lifecycle;
 pub mod math;
+pub mod navigation_application;
 pub mod navigation_domain_router;
 pub mod navigation_orchestrator;
 pub mod ordered_selection;

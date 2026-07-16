@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.166.0-beta] — 2026-07-16
+
+### Added
+- **Atomic navigation-root admission** (`SPEC-HAL-235`, `SPEC-HAL-236`, `SPEC-HAL-237`, `src/core/navigation_application.rs`) — added the application-owned prepared root-admission transaction that holds one interaction-domain transition guard while it preflights router identities, stages a hidden registry root, reserves its overlay owner, atomically prepares the initial focus-domain graph and exact root focus-binding port, and prepares exclusive router claims. Commit publishes owner, focus, binding, router association, and the visible registry/compositor root through one non-fallible ordered path; abort or drop removes the hidden surface and releases every reservation. Gates: `navigation_root_admission` 4/4; `navigation_domain_router`; `overlay_domain_coordinator`; `focus_authority`; `navigation_multiroot`; `grip:verify package halcyon refresh check`.
+
 ## [0.165.0-beta] — 2026-07-16
 
 ### Added
