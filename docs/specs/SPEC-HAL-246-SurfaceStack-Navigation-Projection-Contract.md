@@ -154,6 +154,23 @@ Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce rende
 
 ---
 
-## 9. Runtime Implementation Note (0.175.0-beta)
+## 9. Runtime Implementation Note (0.176.0-beta)
 
-The live `NavigationProjection` is navigation-only and `project()` is fallible. It rejects unavailable or transaction-busy sources, any divergence between the committed host path and the orchestrator's projection path, any missing path-to-surface mapping, and any invalid active-surface relation; it never returns a partial context. SPEC-HAL-248 runtime glue now pulls every explicitly bound standalone or registered-root source under one domain guard, validates registered-root active-surface association through `NavigationDomainRouter`, composes independent overlay and focus testimony, and resolves the complete multicontext frame through `Compositor::apply_frame_projection()`. A versioned frame binding also retains one unique source participation claim per named orchestrator. While any live or prepared claim exists, an operation that could change this projection must prepare both its NavigationHost commit and surface publication with matching coordinator/domain guard testimony; direct host or orchestrator compatibility dispatch therefore cannot race the guarded pull.
+The live `NavigationProjection` is navigation-only and `project()` is fallible.
+It rejects unavailable or transaction-busy sources, any divergence between the
+committed host path and the orchestrator's projection path, any missing
+path-to-surface mapping, and any invalid active-surface relation; it never
+returns a partial context. SPEC-HAL-248 runtime glue pulls every explicitly
+bound standalone or registered-root source under one domain guard, validates
+registered-root active-surface association through `NavigationDomainRouter`,
+composes independent overlay and focus testimony, and resolves the complete
+multicontext frame through `Compositor::apply_frame_projection()`.
+
+A versioned frame binding retains one unique source participation claim per
+named orchestrator. Every application-admitted root also retains permanent
+same-domain participation from hidden admission through destruction, including
+intervals with no frame binding. While any live or prepared claim exists, an
+operation that could change this projection must prepare both its NavigationHost
+commit and surface publication with matching coordinator/domain guard testimony;
+direct host or orchestrator compatibility dispatch therefore cannot race the
+guarded pull or bypass application-owned root coordination.

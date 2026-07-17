@@ -305,7 +305,7 @@ A `NavigationEntry` is an immutable, cloneable, comparable value identifying one
 
 ---
 
-## Runtime Status (0.161.0-beta)
+## Runtime Status (0.176.0-beta)
 
 The live `NavigationHost` implements this history contract: it stores complete
 semantic `NavigationEntry` paths in cursor-addressed history, derives current
@@ -318,12 +318,16 @@ generation. `prepare_commit` acquires the exclusive mechanics lease and produces
 the non-fallible history/cursor write; stale, foreign, consumed, busy, and dropped
 preparations mutate nothing.
 
-The deprecated `NavigateBack` name and direct `decide`/`apply` façade remain only
-for source compatibility with the not-yet-migrated surface orchestrator. They
-retain structural-up meaning and do not represent chronological history. New
-compound navigation integration must use snapshot/candidate authorization and
-prepared commit; it must not treat the compatibility façade as the
-SPEC-HAL-237 transaction.
+`NavigationSurfaceOrchestrator` no longer depends on the direct `decide`/`apply`
+façade. Standalone orchestrator dispatch lowers through snapshot/candidate
+authorization plus prepared host and surface commits, while registered-root
+transactions use the application-owned SPEC-HAL-237 coordinator. The deprecated
+`NavigateBack` name and direct façade remain source compatibility only for
+standalone hosts that were never application-admitted or frame-bound; they
+retain structural-up meaning and do not represent chronological history.
+Permanent application participation and frame-binding participation make direct
+execution fail closed for every compound source. No compound integration may
+treat the compatibility façade as the SPEC-HAL-237 transaction.
 
 ---
 

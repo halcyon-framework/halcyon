@@ -194,7 +194,7 @@ A NavigationHost guard evaluates transitions only within its owning navigation c
 
 ---
 
-## Runtime Status (0.161.0-beta)
+## Runtime Status (0.176.0-beta)
 
 The live `NavigationHost` classifies `Unavailable` and `NoOp` before guard
 invocation, preserves the initiating `requested_intent` through replacement
@@ -203,10 +203,15 @@ one-shot authorization for an exact versioned candidate. Optional application
 guard-context generation is revalidated with host generation during preparation,
 and the resulting prepared host commit is non-fallible and exclusively leased.
 
-The direct `decide`/`apply` façade remains a compatibility boundary for the
-legacy surface orchestrator. It is not the commit phase of the SPEC-HAL-237
-guarded transaction; compound integration must use the candidate authorization
-and prepared host commit path.
+The surface orchestrator is migrated to candidate authorization plus prepared
+host and surface commit. Registered-root execution uses the application-owned
+SPEC-HAL-237 transaction, and frame-bound standalone execution uses the
+equivalent coordinator transaction without router generations. Permanent
+application participation and frame-binding participation make direct host
+execution fail closed for every compound source. The direct `decide`/`apply`
+façade remains only as a standalone-host compatibility boundary for hosts that
+were never application-admitted or frame-bound; it is not a compound commit
+path.
 
 ---
 
