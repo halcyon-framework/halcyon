@@ -8,9 +8,10 @@
 //
 // SPEC-HAL-248: ScreenHost also holds the current ProjectedSurfaceView, which is
 // the sole terminal output of the navigation projection pipeline.
-// The runtime glue pulls NavigationProjection, applies it via Compositor, and
-// stores the result here. ScreenHost does not import or depend on any navigation
-// types — only compositor-native ProjectedSurfaceView.
+// Guarded runtime glue assembles NavigationFrameProjection from separate
+// navigation, overlay, and focus authorities, resolves it via Compositor, and
+// stores only the result here. ScreenHost does not import or depend on any
+// navigation types — only compositor-native ProjectedSurfaceView.
 
 use crate::compositor::ProjectedSurfaceView;
 use crate::core::layout::{Constraints, LayoutResult};
@@ -50,8 +51,8 @@ use crate::utils::id::WidgetInternalId;
 pub struct ScreenHost {
     id: WidgetInternalId,
     /// SPEC-HAL-248: Current frame's projected surface view.
-    /// Set by runtime glue after pulling NavigationProjection from orchestrator
-    /// and applying via Compositor::apply_projection(). None until first pull.
+    /// Set by guarded runtime glue after resolving the complete frame through
+    /// Compositor::apply_frame_projection(). None until first successful pull.
     projected_view: Option<ProjectedSurfaceView>,
     /// SPEC-HAL-333 INV-G2: the mounted in-window menu bar child, registered
     /// by App::run at mount. None when the active host is native (INV-G4) —
@@ -69,8 +70,8 @@ impl ScreenHost {
     }
 
     /// SPEC-HAL-248: Store the projected surface view for the current frame.
-    /// Called by runtime glue after pulling NavigationProjection from orchestrator
-    /// and applying via Compositor::apply_projection(). Replaces any previous value.
+    /// Called by guarded runtime glue after resolving the complete frame through
+    /// Compositor::apply_frame_projection(). Replaces any previous value.
     pub fn set_projected_view(&mut self, view: ProjectedSurfaceView) {
         self.projected_view = Some(view);
     }

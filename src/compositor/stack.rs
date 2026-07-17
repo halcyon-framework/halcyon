@@ -4,6 +4,7 @@
 //! SPEC-HAL-081B: Type-level surface role separation.
 //! SPEC-HAL-081C: Overlay surface support.
 
+use super::CompositorIdentity;
 use super::contract::{
     BaseContract, Contract, Contracted, MultiSurfaceContract, SceneKey,
     assert_base_contract_surface_count,
@@ -185,35 +186,67 @@ impl SurfaceStack {
         }
     }
 
-    /// Apply navigation projection data and produce a projected surface view.
-    ///
-    /// Resolves navigation surface IDs to descriptors in the exact order provided.
-    /// Active, overlay, and focused surface fields are passed through verbatim.
-    /// SurfaceStack does not retain any projection data.
-    ///
-    /// SPEC-HAL-246 consumption entry point. Zero navigation imports.
-    /// Zero inference. Zero stored state.
-    pub fn apply_projection(
+    pub fn apply_frame_projection(
         &self,
-        navigation_surfaces: &[SurfaceId],
-        active_surface: Option<SurfaceId>,
-        overlay_surfaces: &[SurfaceId],
-        focused_surface: Option<SurfaceId>,
-    ) -> ProjectedSurfaceView {
-        let resolved: Vec<SurfaceDescriptor<BaseSurfaceTag>> = navigation_surfaces
-            .iter()
-            .filter_map(|id| {
-                self.get_state(*id)
-                    .filter(|s| s.is_base())
-                    .map(|s| s.to_descriptor())
-            })
-            .collect();
-        ProjectedSurfaceView {
-            navigation_surfaces: resolved,
-            active_surface,
-            overlay_surfaces: overlay_surfaces.to_vec(),
-            focused_surface,
+        projection: &NavigationFrameProjection,
+    ) -> Result<ProjectedSurfaceView, FrameProjectionError> {
+        let mut navigation_contexts = Vec::with_capacity(projection.navigation_contexts.len());
+        for (context_index, context) in projection.navigation_contexts.iter().enumerate() {
+            let mut navigation_surfaces = Vec::with_capacity(context.navigation_surfaces.len());
+            for surface in &context.navigation_surfaces {
+                let state = self.get_state(*surface).ok_or(
+                    FrameProjectionError::MissingNavigationSurface {
+                        context_index,
+                        surface: *surface,
+                    },
+                )?;
+                if !state.is_base() {
+                    return Err(FrameProjectionError::NavigationSurfaceRoleMismatch {
+                        context_index,
+                        surface: *surface,
+                    });
+                }
+                navigation_surfaces.push(state.to_descriptor());
+            }
+            if let Some(active_surface) = context.active_surface {
+                let state = self.get_state(active_surface).ok_or(
+                    FrameProjectionError::MissingActiveSurface {
+                        context_index,
+                        surface: active_surface,
+                    },
+                )?;
+                if !state.is_base() || !context.navigation_surfaces.contains(&active_surface) {
+                    return Err(FrameProjectionError::ActiveSurfaceOutsideContext {
+                        context_index,
+                        surface: active_surface,
+                    });
+                }
+            }
+            navigation_contexts.push(ProjectedNavigationContext {
+                navigation_surfaces,
+                active_surface: context.active_surface,
+            });
         }
+
+        for surface in &projection.overlay_surfaces {
+            let state = self
+                .get_state(*surface)
+                .ok_or(FrameProjectionError::MissingOverlaySurface(*surface))?;
+            if !state.is_overlay() {
+                return Err(FrameProjectionError::OverlaySurfaceRoleMismatch(*surface));
+            }
+        }
+        if let Some(surface) = projection.focused_surface
+            && !self.contains(surface)
+        {
+            return Err(FrameProjectionError::MissingFocusedSurface(surface));
+        }
+
+        Ok(ProjectedSurfaceView {
+            navigation_contexts,
+            overlay_surfaces: projection.overlay_surfaces.clone(),
+            focused_surface: projection.focused_surface,
+        })
     }
 
     /// Get a snapshot of the surface stack for rendering (BaseContract).
@@ -394,23 +427,81 @@ impl SurfaceStack {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavigationProjectionContext {
+    pub navigation_surfaces: Vec<SurfaceId>,
+    pub active_surface: Option<SurfaceId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NavigationFrameProjection {
+    compositor_identity: CompositorIdentity,
+    pub navigation_contexts: Vec<NavigationProjectionContext>,
+    pub overlay_surfaces: Vec<SurfaceId>,
+    pub focused_surface: Option<SurfaceId>,
+}
+
+impl NavigationFrameProjection {
+    pub fn new(
+        compositor_identity: CompositorIdentity,
+        navigation_contexts: Vec<NavigationProjectionContext>,
+        overlay_surfaces: Vec<SurfaceId>,
+        focused_surface: Option<SurfaceId>,
+    ) -> Self {
+        Self {
+            compositor_identity,
+            navigation_contexts,
+            overlay_surfaces,
+            focused_surface,
+        }
+    }
+
+    pub const fn compositor_identity(&self) -> CompositorIdentity {
+        self.compositor_identity
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameProjectionError {
+    WrongCompositor {
+        expected: CompositorIdentity,
+        actual: CompositorIdentity,
+    },
+    MissingNavigationSurface {
+        context_index: usize,
+        surface: SurfaceId,
+    },
+    NavigationSurfaceRoleMismatch {
+        context_index: usize,
+        surface: SurfaceId,
+    },
+    MissingActiveSurface {
+        context_index: usize,
+        surface: SurfaceId,
+    },
+    ActiveSurfaceOutsideContext {
+        context_index: usize,
+        surface: SurfaceId,
+    },
+    MissingOverlaySurface(SurfaceId),
+    OverlaySurfaceRoleMismatch(SurfaceId),
+    MissingFocusedSurface(SurfaceId),
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectedNavigationContext {
+    pub navigation_surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
+    pub active_surface: Option<SurfaceId>,
+}
+
 /// Navigation-projected view of compositor surfaces.
 ///
-/// Produced by `SurfaceStack::apply_projection()`. Resolves surface IDs to
-/// descriptors in the exact order provided by the caller. No reordering.
-/// No inference. No field recomputation. Not retained by SurfaceStack.
-///
-/// SPEC-HAL-246: Zero authority. Read-only. Zero navigation imports.
+/// Produced by `SurfaceStack::apply_frame_projection()`. Resolves surface IDs
+/// without reordering, inference, retention, or silent omission.
 #[derive(Debug, Clone)]
 pub struct ProjectedSurfaceView {
-    /// Navigation surfaces resolved to descriptors in projection order.
-    /// Unresolvable IDs are silently skipped (surface may have been destroyed).
-    pub navigation_surfaces: Vec<SurfaceDescriptor<BaseSurfaceTag>>,
-    /// Active navigation surface. Passed through verbatim from projection.
-    pub active_surface: Option<SurfaceId>,
-    /// Overlay surface IDs in projection order. Passed through verbatim.
+    pub navigation_contexts: Vec<ProjectedNavigationContext>,
     pub overlay_surfaces: Vec<SurfaceId>,
-    /// Focused surface. Passed through verbatim from projection.
     pub focused_surface: Option<SurfaceId>,
 }
 

@@ -777,13 +777,10 @@ impl NavigationApplicationCoordinator {
             .ok_or(NavigationDelegationError::RegistryRootUnavailable(
                 frame.source_root,
             ))?;
-        let target_projection = registry
-            .root(frame.target_root)
-            .map(|root| root.project())
-            .ok_or(NavigationDelegationError::RegistryRootUnavailable(
-                frame.target_root,
-            ))?;
-        if target_projection.active_surface
+        let target_root_orchestrator = registry.root(frame.target_root).ok_or(
+            NavigationDelegationError::RegistryRootUnavailable(frame.target_root),
+        )?;
+        if target_root_orchestrator.surface_for_node(target_root_orchestrator.current_node())
             != Some(
                 prepared_router
                     .destination_focus_binding()
@@ -876,13 +873,10 @@ impl NavigationApplicationCoordinator {
             .ok_or(NavigationDelegationError::RegistryRootUnavailable(
                 frame.target_root,
             ))?;
-        let source_projection = registry
-            .root(frame.source_root)
-            .map(|root| root.project())
-            .ok_or(NavigationDelegationError::RegistryRootUnavailable(
-                frame.source_root,
-            ))?;
-        if source_projection.active_surface
+        let source_root_orchestrator = registry.root(frame.source_root).ok_or(
+            NavigationDelegationError::RegistryRootUnavailable(frame.source_root),
+        )?;
+        if source_root_orchestrator.surface_for_node(source_root_orchestrator.current_node())
             != Some(
                 prepared_router
                     .destination_focus_binding()
@@ -1064,13 +1058,11 @@ impl NavigationApplicationCoordinator {
         let retirement_snapshot = self
             .navigation_domains
             .root_retirement_snapshot_guarded(&guard, root_id)?;
-        let (root_generation, root_projection) = registry
-            .root(root_id)
-            .map(|root| (root.orchestration_generation(), root.project()))
-            .ok_or(NavigationRootRetirementError::RegistryRootUnavailable(
-                root_id,
-            ))?;
-        if root_projection.active_surface
+        let root = registry.root(root_id).ok_or(
+            NavigationRootRetirementError::RegistryRootUnavailable(root_id),
+        )?;
+        let root_generation = root.orchestration_generation();
+        if root.surface_for_node(root.current_node())
             != Some(retirement_snapshot.focus_binding().navigation_surface_id)
         {
             return Err(NavigationRootRetirementError::RegistryFocusSurfaceMismatch(
@@ -1096,7 +1088,7 @@ impl NavigationApplicationCoordinator {
                 let current_registry_root = registry.root(current_root).ok_or(
                     NavigationRootRetirementError::RegistryRootUnavailable(current_root),
                 )?;
-                if current_registry_root.project().active_surface
+                if current_registry_root.surface_for_node(current_registry_root.current_node())
                     != Some(current.focus_binding().navigation_surface_id)
                 {
                     return Err(NavigationRootRetirementError::RegistryFocusSurfaceMismatch(
@@ -1122,11 +1114,10 @@ impl NavigationApplicationCoordinator {
                 let replacement = self
                     .navigation_domains
                     .root_retirement_snapshot_guarded(&guard, final_root)?;
-                let replacement_projection =
-                    registry.root(final_root).map(|root| root.project()).ok_or(
-                        NavigationRootRetirementError::RegistryRootUnavailable(final_root),
-                    )?;
-                if replacement_projection.active_surface
+                let replacement_root = registry.root(final_root).ok_or(
+                    NavigationRootRetirementError::RegistryRootUnavailable(final_root),
+                )?;
+                if replacement_root.surface_for_node(replacement_root.current_node())
                     != Some(replacement.focus_binding().navigation_surface_id)
                 {
                     return Err(NavigationRootRetirementError::RegistryFocusSurfaceMismatch(
@@ -1169,8 +1160,13 @@ impl NavigationApplicationCoordinator {
             return Err(NavigationRootRetirementError::ProjectionPlanMismatch);
         }
 
-        let authorities = FrameProjectionAuthorityAccess::new(interaction_domains)
-            .with_registered_roots(registry, &self.navigation_domains);
+        let focus_resolver = FocusResolver::new();
+        let authorities = FrameProjectionAuthorityAccess::new(
+            interaction_domains,
+            &self.overlay_domains,
+            &focus_resolver,
+        )
+        .with_registered_roots(registry, &self.navigation_domains);
         let mut projection_mutations = Vec::with_capacity(projection_plans.len());
         for plan in projection_plans {
             if plan

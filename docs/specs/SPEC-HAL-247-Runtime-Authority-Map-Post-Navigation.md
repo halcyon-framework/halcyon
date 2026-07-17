@@ -17,7 +17,7 @@
 | NavigationDomainRouter | No | Yes | Yes |
 | FrameProjectionBindingRegistry | Yes | Yes | Yes |
 | OverlayDomainCoordinator | No | Yes | Yes |
-| FocusResolver (`InteractionDomainState::focus_manager`) | Yes | No | Yes |
+| FocusResolver (over `InteractionDomainState::focus_manager`) | Yes | Yes | Yes |
 | HitTestAuthority | Yes | No | Yes |
 | SurfaceStack | Yes | No | Yes |
 | ScreenHost | Yes | Yes | Yes |
@@ -101,9 +101,9 @@ lifecycle plan; Compositor performs exactly that prevalidated mechanical plan.
 - **Destroyed by:** Application code.
 
 ### FocusResolver
-- **Created:** With the existing `FocusManager` inside each `InteractionDomainState`.
-- **Destroyed:** With that interaction-domain state, after focus targets and domains are invalidated.
-- **Destroyed by:** `InteractionDomains` lifecycle.
+- **Created:** As a stateless engine capability by application/runtime or test code alongside `InteractionDomains`; all authoritative focus state remains in each domain's existing `FocusManager`.
+- **Destroyed:** After its associated interaction-domain states have invalidated focus targets and domains.
+- **Destroyed by:** Application/runtime ownership (drop); dropping it does not destroy or transfer `FocusManager` state.
 
 ### HitTestAuthority
 - **Created:** With each `InteractionDomainState` before the domain accepts pointer/touch input.
@@ -134,7 +134,7 @@ NavigationHost         → (nothing)
 NavigationSurfaceOrchestrator → NavigationHost, Compositor
 NavigationRootRegistry → NavigationSurfaceOrchestrator, Compositor
 NavigationDomainRouter → NavigationRootRegistry, InteractionDomains, OverlayDomainCoordinator, registered NavigationRootFocusBindingPort capabilities
-FrameProjectionBindingRegistry → NavigationRootRegistry, NavigationDomainRouter, InteractionDomains, OverlayDomainCoordinator guard capabilities, call-scoped window Compositor and WidgetTree/ScreenHost projection access
+FrameProjectionBindingRegistry → NavigationRootRegistry, NavigationDomainRouter, InteractionDomains, OverlayDomainCoordinator guard capabilities, FocusResolver, call-scoped window Compositor and WidgetTree/ScreenHost projection access
 OverlayDomainCoordinator → InteractionDomains, registered OverlayOwnerLifecyclePort capabilities, FocusResolver guarded activation/restoration/retirement seams
 FocusResolver          → InteractionDomains, FocusManager
 HitTestAuthority       → InteractionDomains, OverlayDomainCoordinator
@@ -309,7 +309,7 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 ---
 
-## 8. Runtime Migration Note (0.173.0-beta)
+## 8. Runtime Implementation Note (0.174.0-beta)
 
 The live `NavigationHost` provides coherent versioned candidates,
 candidate-bound guard authorization, and exclusive prepared non-fallible
@@ -335,10 +335,15 @@ teardown.
 
 The live `FrameProjectionBindingRegistry` owns versioned per-ScreenHost bindings,
 epochs, root/domain reverse references, and guarded prepared removal/replacement
-with stale-view clearing. The remaining migration surface is the SPEC-HAL-248
-runtime frame pull, composition of projection-binding mutations into ordinary
-routed navigation, and full interaction-domain retirement. Standalone
-orchestrator and teardown compatibility entry points still self-issue
+with stale-view clearing. The SPEC-HAL-248 runtime frame pull now consumes those
+bindings under exactly one coordinator guard, projects every declared navigation
+context without partial results, reads overlay and focus testimony from their
+independent authorities, validates compositor identity and every surface, and
+atomically replaces or clears the bound ScreenHost view. `App::run_ui_loop` and
+`App::run` invoke that operation at the declared frame boundary. Composition of
+projection-binding mutations into ordinary routed navigation and full
+interaction-domain retirement remain separate authority transactions.
+Standalone orchestrator and teardown compatibility entry points still self-issue
 crate-sealed publication proof, and the orchestrator's local `focused_surface`
 field remains compatibility testimony rather than focus authority.
 

@@ -7,8 +7,9 @@ use halcyon::compositor::{
 };
 use halcyon::core::math::RectF;
 use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceLifecycle, NavigationSurfaceOrchestrator,
-    NavigationSurfacePreparationError, OverlayKind, SurfaceTerminationReason,
+    IncrementalSceneKeyAllocator, NavigationProjectionError, NavigationSurfaceLifecycle,
+    NavigationSurfaceOrchestrator, NavigationSurfacePreparationError, OverlayKind,
+    SurfaceTerminationReason,
 };
 use halcyon::model::navigation_host::{
     GuardDecision, NavigationAuthorizationResult, NavigationDecision, NavigationEntry,
@@ -250,10 +251,7 @@ fn prepared_surface_abort_destroys_only_hidden_staging_and_preserves_live_state(
         Some(SurfaceVisibility::Hidden)
     );
     assert_eq!(orchestrator.current_node(), nid(1));
-    assert_eq!(
-        orchestrator.project().navigation_surfaces,
-        vec![root_surface]
-    );
+    assert_eq!(orchestrator.project(), Err(NavigationProjectionError::Busy));
     assert_eq!(orchestrator.orchestration_generation(), generation);
 
     let mut unrelated_compositor = Compositor::new(test_viewport());

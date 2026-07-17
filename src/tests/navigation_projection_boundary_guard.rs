@@ -32,12 +32,12 @@
 //! ## Guards enforced
 //!
 //! 1. No widget other than ScreenHost imports ProjectedSurfaceView.
-//! 2. No renderer file imports ProjectedSurfaceView or NavigationProjection.
-//! 3. No widget imports NavigationProjection or NavigationSurfaceOrchestrator.
+//! 2. No renderer file imports ProjectedSurfaceView or either projection type.
+//! 3. No widget imports either projection type or NavigationSurfaceOrchestrator.
 //! 4. ScreenHost has zero navigation imports (INV-248-07).
-//! 5. Runtime glue (pull_navigation_projection) is the sole call site for:
+//! 5. Runtime glue (pull_navigation_frame_projection) is the sole call site for:
 //!    - orchestrator.project()
-//!    - compositor.apply_projection()
+//!    - compositor.apply_frame_projection()
 //!    - set_projected_view()
 //! 6. No cached projection state exists anywhere in src/.
 //!
@@ -151,6 +151,10 @@ fn renderer_has_no_projection_imports() {
             "Renderer must not access NavigationProjection (FP-248-06)",
         ),
         (
+            "NavigationFrameProjection",
+            "Renderer must not access NavigationFrameProjection (FP-248-06)",
+        ),
+        (
             "NavigationSurfaceOrchestrator",
             "Renderer must not access NavigationSurfaceOrchestrator",
         ),
@@ -211,6 +215,10 @@ fn no_widget_imports_projection_authority_types() {
             "Widget must not access NavigationProjection (FP-248-06)",
         ),
         (
+            "NavigationFrameProjection",
+            "Widget must not access NavigationFrameProjection (FP-248-06)",
+        ),
+        (
             "NavigationSurfaceOrchestrator",
             "Widget must not access NavigationSurfaceOrchestrator",
         ),
@@ -243,7 +251,7 @@ fn no_widget_imports_projection_authority_types() {
     if !violations.is_empty() {
         panic!(
             "\n\nSPEC-HAL-248 VIOLATION: Widget references projection authority types\n\n{}\n\n\
-             Widgets must not import or reference NavigationProjection or NavigationSurfaceOrchestrator.\n\
+             Widgets must not import or reference either projection type or NavigationSurfaceOrchestrator.\n\
              See: SPEC-HAL-248 §6 FP-248-04, FP-248-06\n",
             violations.join("\n\n")
         );
@@ -307,7 +315,7 @@ fn screen_host_has_zero_navigation_imports() {
 //
 // Guard 5 uses receiver-anchored string matching. This means the guard does
 // not search for `.project()` generically — it searches for specific receiver
-// expressions like `orchestrator.project(` or `compositor.apply_projection(`.
+// expressions like `orchestrator.project(` or `compositor.apply_frame_projection(`.
 //
 // Why receiver-anchored:
 // - A generic `.project()` scan would false-positive on any Rust type that
@@ -336,20 +344,23 @@ const ORCHESTRATOR_PROJECT_RECEIVERS: &[&str] = &[
     "self.orchestrator.project(",
     "self.orch.project(",
     "self.nav_orchestrator.project(",
+    "root.project(",
 ];
 
-/// Receiver patterns that identify compositor.apply_projection() calls.
+/// Receiver patterns that identify compositor.apply_frame_projection() calls.
 const COMPOSITOR_APPLY_PROJECTION_RECEIVERS: &[&str] = &[
-    "compositor.apply_projection(",
-    "self.compositor.apply_projection(",
+    "compositor.apply_frame_projection(",
+    "self.compositor.apply_frame_projection(",
+    "runtime.compositor.apply_frame_projection(",
+    ".apply_frame_projection(",
 ];
 
 /// Receiver patterns that identify ScreenHost::set_projected_view() calls.
-/// In pull_navigation_projection(), the receiver is `sh` (downcast variable).
 const SCREEN_HOST_SET_PROJECTED_VIEW_RECEIVERS: &[&str] = &[
     "sh.set_projected_view(",
     "screen_host.set_projected_view(",
     "self.screen_host.set_projected_view(",
+    ".set_projected_view(",
 ];
 
 /// Check if a line matches any of the given receiver patterns.
@@ -391,28 +402,28 @@ fn project_called_from_single_runtime_location() {
         })
         .collect();
 
-    let app_hits: Vec<_> = caller_hits
+    let runtime_hits: Vec<_> = caller_hits
         .iter()
-        .filter(|(path, _, _)| path.contains("app.rs"))
+        .filter(|(path, _, _)| path.contains("frame_projection_binding_registry.rs"))
         .collect();
-    let non_app_hits: Vec<_> = caller_hits
+    let non_runtime_hits: Vec<_> = caller_hits
         .iter()
-        .filter(|(path, _, _)| !path.contains("app.rs"))
+        .filter(|(path, _, _)| !path.contains("frame_projection_binding_registry.rs"))
         .collect();
 
     assert!(
-        !app_hits.is_empty(),
-        "SPEC-HAL-248: Expected orchestrator.project() call in src/core/app.rs but found none"
+        !runtime_hits.is_empty(),
+        "SPEC-HAL-248: Expected project() calls in the frame-projection runtime glue"
     );
 
-    if !non_app_hits.is_empty() {
-        let msgs: Vec<String> = non_app_hits
+    if !non_runtime_hits.is_empty() {
+        let msgs: Vec<String> = non_runtime_hits
             .iter()
             .map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim()))
             .collect();
         panic!(
-            "\n\nFP-248-08 VIOLATION: orchestrator.project() called outside pull_navigation_projection()\n\n{}\n\n\
-             orchestrator.project() must only be called from pull_navigation_projection() in app.rs.\n\
+            "\n\nFP-248-08 VIOLATION: orchestrator.project() called outside pull_navigation_frame_projection()\n\n{}\n\n\
+             orchestrator.project() must only be called from the bounded runtime glue.\n\
              See: SPEC-HAL-248 §3, §6 FP-248-08\n",
             msgs.join("\n")
         );
@@ -420,38 +431,38 @@ fn project_called_from_single_runtime_location() {
 }
 
 #[test]
-fn apply_projection_called_from_single_runtime_location() {
+fn apply_frame_projection_called_from_single_runtime_location() {
     let files = scan_rs_files("src");
     let hits = find_receiver_calls(&files, COMPOSITOR_APPLY_PROJECTION_RECEIVERS);
 
-    // Exclude: src/compositor/ (defines apply_projection), src/tests/
+    // Exclude: src/compositor/ (defines apply_frame_projection), src/tests/
     let caller_hits: Vec<_> = hits
         .iter()
         .filter(|(path, _, _)| !path.contains("src/compositor/") && !path.contains("src/tests/"))
         .collect();
 
-    let app_hits: Vec<_> = caller_hits
+    let runtime_hits: Vec<_> = caller_hits
         .iter()
-        .filter(|(path, _, _)| path.contains("app.rs"))
+        .filter(|(path, _, _)| path.contains("frame_projection_binding_registry.rs"))
         .collect();
-    let non_app_hits: Vec<_> = caller_hits
+    let non_runtime_hits: Vec<_> = caller_hits
         .iter()
-        .filter(|(path, _, _)| !path.contains("app.rs"))
+        .filter(|(path, _, _)| !path.contains("frame_projection_binding_registry.rs"))
         .collect();
 
     assert!(
-        !app_hits.is_empty(),
-        "SPEC-HAL-248: Expected compositor.apply_projection() call in src/core/app.rs but found none"
+        !runtime_hits.is_empty(),
+        "SPEC-HAL-248: Expected compositor.apply_frame_projection() in runtime glue"
     );
 
-    if !non_app_hits.is_empty() {
-        let msgs: Vec<String> = non_app_hits
+    if !non_runtime_hits.is_empty() {
+        let msgs: Vec<String> = non_runtime_hits
             .iter()
             .map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim()))
             .collect();
         panic!(
-            "\n\nFP-248-08 VIOLATION: compositor.apply_projection() called outside pull_navigation_projection()\n\n{}\n\n\
-             Compositor::apply_projection() must only be called from pull_navigation_projection() in app.rs.\n\
+            "\n\nFP-248-08 VIOLATION: compositor.apply_frame_projection() called outside runtime glue\n\n{}\n\n\
+             Compositor::apply_frame_projection() must only be called from pull_navigation_frame_projection().\n\
              See: SPEC-HAL-248 §3, §6 FP-248-08\n",
             msgs.join("\n")
         );
@@ -469,28 +480,28 @@ fn set_projected_view_called_from_single_runtime_location() {
         .filter(|(path, _, _)| !path.contains("screen_host.rs") && !path.contains("src/tests/"))
         .collect();
 
-    let app_hits: Vec<_> = caller_hits
+    let runtime_hits: Vec<_> = caller_hits
         .iter()
-        .filter(|(path, _, _)| path.contains("app.rs"))
+        .filter(|(path, _, _)| path.contains("frame_projection_binding_registry.rs"))
         .collect();
-    let non_app_hits: Vec<_> = caller_hits
+    let non_runtime_hits: Vec<_> = caller_hits
         .iter()
-        .filter(|(path, _, _)| !path.contains("app.rs"))
+        .filter(|(path, _, _)| !path.contains("frame_projection_binding_registry.rs"))
         .collect();
 
     assert!(
-        !app_hits.is_empty(),
-        "SPEC-HAL-248: Expected sh.set_projected_view() call in src/core/app.rs but found none"
+        !runtime_hits.is_empty(),
+        "SPEC-HAL-248: Expected ScreenHost publication in runtime glue"
     );
 
-    if !non_app_hits.is_empty() {
-        let msgs: Vec<String> = non_app_hits
+    if !non_runtime_hits.is_empty() {
+        let msgs: Vec<String> = non_runtime_hits
             .iter()
             .map(|(p, l, t)| format!("{}:{}: {}", p, l, t.trim()))
             .collect();
         panic!(
-            "\n\nFP-248-08 VIOLATION: set_projected_view() called outside pull_navigation_projection()\n\n{}\n\n\
-             ScreenHost::set_projected_view() must only be called from pull_navigation_projection() in app.rs.\n\
+            "\n\nFP-248-08 VIOLATION: set_projected_view() called outside runtime glue\n\n{}\n\n\
+             ScreenHost::set_projected_view() must only be called from pull_navigation_frame_projection().\n\
              See: SPEC-HAL-248 §3, §6 FP-248-08\n",
             msgs.join("\n")
         );
@@ -498,7 +509,7 @@ fn set_projected_view_called_from_single_runtime_location() {
 }
 
 #[test]
-fn runtime_frame_loops_pull_navigation_projection() {
+fn runtime_frame_loops_pull_navigation_frame_projection() {
     let app = std::fs::read_to_string("src/core/app.rs").expect("read app.rs");
     let constructor_sites: Vec<_> = app
         .lines()
@@ -516,7 +527,7 @@ fn runtime_frame_loops_pull_navigation_projection() {
         .enumerate()
         .filter(|(_, line)| {
             let trimmed = line.trim();
-            !trimmed.starts_with("//") && trimmed.starts_with("pull_navigation_projection(")
+            !trimmed.starts_with("//") && trimmed.contains("pull_navigation_frame_projection(")
         })
         .map(|(idx, line)| format!("{}: {}", idx + 1, line.trim()))
         .collect();
@@ -530,14 +541,14 @@ fn runtime_frame_loops_pull_navigation_projection() {
     assert_eq!(
         pull_sites.len(),
         2,
-        "SPEC-HAL-248: App::run and run_ui_loop must each call pull_navigation_projection().\n{}",
+        "SPEC-HAL-248: App::run and run_ui_loop must each call pull_navigation_frame_projection().\n{}",
         pull_sites.join("\n")
     );
 }
 
 // ============================================================================
 // Guard 5 validation: Prove receiver-anchored matching does NOT false-positive
-// on unrelated .project() / .apply_projection() calls.
+// on unrelated .project() / .apply_frame_projection() calls.
 //
 // This test contains strings that look like Rust source code. They are not
 // mocked, simulated, or abstracted. They are literal text lines fed through
@@ -590,7 +601,7 @@ fn guard5_does_not_false_positive_on_unrelated_project() {
         ORCHESTRATOR_PROJECT_RECEIVERS
     ));
     assert!(line_matches_any_receiver(
-        "    let view = compositor.apply_projection(",
+        "    let view = compositor.apply_frame_projection(",
         COMPOSITOR_APPLY_PROJECTION_RECEIVERS
     ));
     assert!(line_matches_any_receiver(

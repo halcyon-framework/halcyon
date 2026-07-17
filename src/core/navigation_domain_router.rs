@@ -1530,7 +1530,7 @@ impl NavigationDomainRouter {
         &self,
         guard: &DomainTransitionGuardToken,
         root_id: NavigationRootId,
-    ) -> Result<(), NavigationDomainRouterError> {
+    ) -> Result<NavigationRootFocusBindingSnapshot, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
         let domains = self.inner.domains.borrow();
         let state = domains.get(&guard.interaction_domain_id()).ok_or(
@@ -1552,11 +1552,17 @@ impl NavigationDomainRouter {
         if !binding.routable {
             return Err(NavigationDomainRouterError::RoutingUnavailable);
         }
-        let port_state = binding.focus_binding_port.inner.state.borrow();
-        if port_state.retired || port_state.owned_focus_domains.is_empty() {
+        let snapshot = binding
+            .focus_binding_port
+            .snapshot_guarded(guard)
+            .map_err(|error| match error {
+                NavigationRootFocusBindingError::Busy => NavigationDomainRouterError::Busy,
+                _ => NavigationDomainRouterError::RoutingUnavailable,
+            })?;
+        if snapshot.owned_focus_domains.is_empty() {
             return Err(NavigationDomainRouterError::RoutingUnavailable);
         }
-        Ok(())
+        Ok(snapshot)
     }
 
     pub fn root_retirement_snapshot_guarded(

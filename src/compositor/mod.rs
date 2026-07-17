@@ -61,7 +61,10 @@ pub use contract::{
     AssertBaseContract, AssertMultiSurfaceContract, BaseContract, Contract, Contracted,
     MultiSurfaceContract, SceneKey, assert_base_contract_surface_count,
 };
-pub use stack::{ProjectedSurfaceView, SurfaceStackSnapshot};
+pub use stack::{
+    FrameProjectionError, NavigationFrameProjection, NavigationProjectionContext,
+    ProjectedNavigationContext, ProjectedSurfaceView, SurfaceStackSnapshot,
+};
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
 // SPEC-HAL-081B: Surface role type exports (type-level enforcement)
@@ -88,12 +91,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_COMPOSITOR_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
-fn allocate_compositor_identity() -> u64 {
-    NEXT_COMPOSITOR_IDENTITY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-            current.checked_add(1)
-        })
-        .expect("compositor identity space exhausted")
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CompositorIdentity(u64);
+
+fn allocate_compositor_identity() -> CompositorIdentity {
+    CompositorIdentity(
+        NEXT_COMPOSITOR_IDENTITY
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .expect("compositor identity space exhausted"),
+    )
 }
 
 /// One prevalidated mechanical surface mutation batch.
@@ -165,7 +173,7 @@ pub enum SurfaceBatchPreparationError {
 /// - Surfaces are identified by opaque SurfaceId handles
 #[derive(Debug)]
 pub struct Compositor {
-    identity: u64,
+    identity: CompositorIdentity,
     /// Ordered surface stack (lowest z-index first)
     stack: SurfaceStack,
     /// Viewport bounds for the compositor's window
@@ -188,7 +196,7 @@ impl Compositor {
 
     /// Stable process-local identity used by semantic owners to reject a
     /// mechanical store other than the one they were prepared against.
-    pub(crate) fn identity(&self) -> u64 {
+    pub const fn identity(&self) -> CompositorIdentity {
         self.identity
     }
 
@@ -346,26 +354,17 @@ impl Compositor {
         Ok(())
     }
 
-    /// Apply navigation projection data and produce a projected surface view.
-    ///
-    /// Resolves navigation surface IDs to descriptors in the exact order provided.
-    /// Active, overlay, and focused surface fields are passed through verbatim.
-    /// SurfaceStack does not retain any projection data.
-    ///
-    /// SPEC-HAL-246 consumption entry point. Zero navigation imports.
-    pub fn apply_projection(
+    pub fn apply_frame_projection(
         &self,
-        navigation_surfaces: &[SurfaceId],
-        active_surface: Option<SurfaceId>,
-        overlay_surfaces: &[SurfaceId],
-        focused_surface: Option<SurfaceId>,
-    ) -> ProjectedSurfaceView {
-        self.stack.apply_projection(
-            navigation_surfaces,
-            active_surface,
-            overlay_surfaces,
-            focused_surface,
-        )
+        projection: &NavigationFrameProjection,
+    ) -> Result<ProjectedSurfaceView, FrameProjectionError> {
+        if projection.compositor_identity() != self.identity {
+            return Err(FrameProjectionError::WrongCompositor {
+                expected: projection.compositor_identity(),
+                actual: self.identity,
+            });
+        }
+        self.stack.apply_frame_projection(projection)
     }
 
     /// Get a snapshot of the surface stack for rendering (BaseContract).

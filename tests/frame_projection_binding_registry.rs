@@ -1,6 +1,6 @@
 use halcyon::compositor::{Compositor, ProjectedSurfaceView};
 use halcyon::core::event::{InteractionDomainId, InteractionDomains, WindowId};
-use halcyon::core::focus_authority::{FocusDomainAddition, FocusDomainId};
+use halcyon::core::focus_authority::{FocusDomainAddition, FocusDomainId, FocusResolver};
 use halcyon::core::frame_projection_binding_registry::{
     FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingError,
     FrameProjectionBindingRegistry, FrameProjectionWindowAccess, NavigationProjectionSource,
@@ -55,8 +55,7 @@ fn screen_host_mut(tree: &mut WidgetTree, node: NodeId) -> &mut ScreenHost {
 
 fn empty_view() -> ProjectedSurfaceView {
     ProjectedSurfaceView {
-        navigation_surfaces: Vec::new(),
-        active_surface: None,
+        navigation_contexts: Vec::new(),
         overlay_surfaces: Vec::new(),
         focused_surface: None,
     }
@@ -69,6 +68,7 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
     coordinator
         .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
         .unwrap();
+    let focus_resolver = FocusResolver::new();
     let registry = FrameProjectionBindingRegistry::new(&coordinator);
     let mut compositor = Compositor::new(viewport());
     let orchestrator = NavigationSurfaceOrchestrator::new(
@@ -92,7 +92,11 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
         .unwrap();
     let first_epoch = registry
         .install_or_replace(
-            FrameProjectionAuthorityAccess::new(&interaction_domains),
+            FrameProjectionAuthorityAccess::new(
+                &interaction_domains,
+                &coordinator,
+                &focus_resolver,
+            ),
             FrameProjectionWindowAccess::new(
                 WindowId::PRIMARY,
                 InteractionDomainId::PRIMARY,
@@ -132,7 +136,11 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
     assert_eq!(
         registry
             .prepare_remove_or_replace_guarded(
-                FrameProjectionAuthorityAccess::new(&interaction_domains),
+                FrameProjectionAuthorityAccess::new(
+                    &interaction_domains,
+                    &coordinator,
+                    &focus_resolver,
+                ),
                 &window,
                 key,
                 first_epoch,
@@ -185,7 +193,11 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
     assert_eq!(
         registry
             .prepare_remove_or_replace_guarded(
-                FrameProjectionAuthorityAccess::new(&interaction_domains),
+                FrameProjectionAuthorityAccess::new(
+                    &interaction_domains,
+                    &coordinator,
+                    &focus_resolver,
+                ),
                 &window,
                 key,
                 first_epoch,
@@ -230,7 +242,11 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
     );
     let prepared = registry
         .prepare_remove_or_replace_guarded(
-            FrameProjectionAuthorityAccess::new(&interaction_domains),
+            FrameProjectionAuthorityAccess::new(
+                &interaction_domains,
+                &coordinator,
+                &focus_resolver,
+            ),
             &window,
             key,
             first_epoch,
@@ -266,7 +282,11 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
     );
     let prepared = registry
         .prepare_remove_or_replace_guarded(
-            FrameProjectionAuthorityAccess::new(&interaction_domains),
+            FrameProjectionAuthorityAccess::new(
+                &interaction_domains,
+                &coordinator,
+                &focus_resolver,
+            ),
             &window,
             key,
             first_epoch,
@@ -332,6 +352,7 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
     overlay_domains
         .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
         .unwrap();
+    let focus_resolver = FocusResolver::new();
     let application = NavigationApplicationCoordinator::new(overlay_domains.clone());
     application
         .navigation_domains()
@@ -372,8 +393,12 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
         .unwrap();
     let epoch = projection_bindings
         .install_or_replace(
-            FrameProjectionAuthorityAccess::new(&interaction_domains)
-                .with_registered_roots(&navigation_roots, application.navigation_domains()),
+            FrameProjectionAuthorityAccess::new(
+                &interaction_domains,
+                &overlay_domains,
+                &focus_resolver,
+            )
+            .with_registered_roots(&navigation_roots, application.navigation_domains()),
             FrameProjectionWindowAccess::new(
                 WindowId::PRIMARY,
                 InteractionDomainId::PRIMARY,
@@ -387,8 +412,12 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
         .unwrap();
     let second_epoch = projection_bindings
         .install_or_replace(
-            FrameProjectionAuthorityAccess::new(&interaction_domains)
-                .with_registered_roots(&navigation_roots, application.navigation_domains()),
+            FrameProjectionAuthorityAccess::new(
+                &interaction_domains,
+                &overlay_domains,
+                &focus_resolver,
+            )
+            .with_registered_roots(&navigation_roots, application.navigation_domains()),
             FrameProjectionWindowAccess::new(
                 WindowId::PRIMARY,
                 InteractionDomainId::PRIMARY,
@@ -417,8 +446,12 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
         );
         projection_bindings
             .prepare_remove_or_replace_guarded(
-                FrameProjectionAuthorityAccess::new(&interaction_domains)
-                    .with_registered_roots(&navigation_roots, application.navigation_domains()),
+                FrameProjectionAuthorityAccess::new(
+                    &interaction_domains,
+                    &overlay_domains,
+                    &focus_resolver,
+                )
+                .with_registered_roots(&navigation_roots, application.navigation_domains()),
                 &window,
                 key,
                 epoch,
@@ -436,8 +469,12 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
         );
         projection_bindings
             .prepare_remove_or_replace_guarded(
-                FrameProjectionAuthorityAccess::new(&interaction_domains)
-                    .with_registered_roots(&navigation_roots, application.navigation_domains()),
+                FrameProjectionAuthorityAccess::new(
+                    &interaction_domains,
+                    &overlay_domains,
+                    &focus_resolver,
+                )
+                .with_registered_roots(&navigation_roots, application.navigation_domains()),
                 &window,
                 second_key,
                 second_epoch,
@@ -512,6 +549,7 @@ fn frame_projection_binding_registry_orphan_invalidation_removes_all_indexes() {
     coordinator
         .register_domain(&interaction_domains, InteractionDomainId::PRIMARY)
         .unwrap();
+    let focus_resolver = FocusResolver::new();
     let registry = FrameProjectionBindingRegistry::new(&coordinator);
     let compositor = Compositor::new(viewport());
     let (mut tree, screen_host_node) = tree_with_screen_host();
@@ -521,7 +559,11 @@ fn frame_projection_binding_registry_orphan_invalidation_removes_all_indexes() {
         .unwrap();
     registry
         .install_or_replace(
-            FrameProjectionAuthorityAccess::new(&interaction_domains),
+            FrameProjectionAuthorityAccess::new(
+                &interaction_domains,
+                &coordinator,
+                &focus_resolver,
+            ),
             FrameProjectionWindowAccess::new(
                 WindowId::PRIMARY,
                 InteractionDomainId::PRIMARY,

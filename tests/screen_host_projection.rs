@@ -2,10 +2,10 @@
 // Integration tests proving ScreenHost is a pure, pull-only consumer of projection data.
 // Navigation state changes are invisible to ScreenHost until an explicit projection pull.
 
-use halcyon::compositor::Compositor;
+use halcyon::compositor::{Compositor, NavigationFrameProjection, NavigationProjectionContext};
 use halcyon::core::math::RectF;
 use halcyon::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, OverlayKind,
+    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator,
 };
 use halcyon::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
 use halcyon::widgets::screen_host::ScreenHost;
@@ -22,16 +22,19 @@ fn default_allocator() -> Box<IncrementalSceneKeyAllocator> {
     Box::new(IncrementalSceneKeyAllocator::new())
 }
 
-/// Helper: pull projection from orchestrator, apply to compositor, store in ScreenHost.
-/// This is the same sequence as pull_navigation_projection in the runtime glue.
+/// Mechanical sink helper; the full guarded runtime pull is covered separately.
 fn pull(orch: &NavigationSurfaceOrchestrator, compositor: &Compositor, sh: &mut ScreenHost) {
-    let proj = orch.project();
-    let view = compositor.apply_projection(
-        &proj.navigation_surfaces,
-        proj.active_surface,
-        &proj.overlay_surfaces,
-        proj.focused_surface,
+    let proj = orch.project().unwrap();
+    let frame = NavigationFrameProjection::new(
+        compositor.identity(),
+        vec![NavigationProjectionContext {
+            navigation_surfaces: proj.navigation_surfaces,
+            active_surface: proj.active_surface,
+        }],
+        Vec::new(),
+        None,
     );
+    let view = compositor.apply_frame_projection(&frame).unwrap();
     sh.set_projected_view(view);
 }
 
@@ -50,8 +53,10 @@ fn nav_change_invisible_until_pull() {
 
     // Initial pull: single root surface
     pull(&orch, &compositor, &mut sh);
-    let initial_nav_count = sh.projected_view().unwrap().navigation_surfaces.len();
-    let initial_active = sh.projected_view().unwrap().active_surface;
+    let initial_nav_count = sh.projected_view().unwrap().navigation_contexts[0]
+        .navigation_surfaces
+        .len();
+    let initial_active = sh.projected_view().unwrap().navigation_contexts[0].active_surface;
     assert_eq!(initial_nav_count, 1);
 
     // Navigate forward — but do NOT pull yet
@@ -59,17 +64,30 @@ fn nav_change_invisible_until_pull() {
 
     // ScreenHost still shows old state (single surface, same active)
     assert_eq!(
-        sh.projected_view().unwrap().navigation_surfaces.len(),
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
         initial_nav_count
     );
-    assert_eq!(sh.projected_view().unwrap().active_surface, initial_active);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0].active_surface,
+        initial_active
+    );
 
     // NOW pull
     pull(&orch, &compositor, &mut sh);
 
     // ScreenHost now shows new state (two surfaces, different active)
-    assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 2);
-    assert_ne!(sh.projected_view().unwrap().active_surface, initial_active);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
+        2
+    );
+    assert_ne!(
+        sh.projected_view().unwrap().navigation_contexts[0].active_surface,
+        initial_active
+    );
 }
 
 // 2. Two frames with no navigation mutation produce identical render input
@@ -86,31 +104,26 @@ fn two_pulls_without_mutation_produce_identical_input() {
     let mut sh = ScreenHost::new();
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
-    orch.open_overlay(OverlayKind::Modal, &mut compositor);
 
     // Frame 1 pull
     pull(&orch, &compositor, &mut sh);
-    let frame1_nav_ids: Vec<_> = sh
-        .projected_view()
-        .unwrap()
+    let frame1_nav_ids: Vec<_> = sh.projected_view().unwrap().navigation_contexts[0]
         .navigation_surfaces
         .iter()
         .map(|d| d.id)
         .collect();
-    let frame1_active = sh.projected_view().unwrap().active_surface;
+    let frame1_active = sh.projected_view().unwrap().navigation_contexts[0].active_surface;
     let frame1_overlays = sh.projected_view().unwrap().overlay_surfaces.clone();
     let frame1_focused = sh.projected_view().unwrap().focused_surface;
 
     // Frame 2 pull (no mutation between)
     pull(&orch, &compositor, &mut sh);
-    let frame2_nav_ids: Vec<_> = sh
-        .projected_view()
-        .unwrap()
+    let frame2_nav_ids: Vec<_> = sh.projected_view().unwrap().navigation_contexts[0]
         .navigation_surfaces
         .iter()
         .map(|d| d.id)
         .collect();
-    let frame2_active = sh.projected_view().unwrap().active_surface;
+    let frame2_active = sh.projected_view().unwrap().navigation_contexts[0].active_surface;
     let frame2_overlays = sh.projected_view().unwrap().overlay_surfaces.clone();
     let frame2_focused = sh.projected_view().unwrap().focused_surface;
 
@@ -142,24 +155,39 @@ fn pull_replaces_previous_view() {
 
     // First pull: single root
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 1);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
+        1
+    );
 
     // Navigate forward
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
 
     // Second pull: root + child
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 2);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
+        2
+    );
 
     // Navigate back
     orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // Third pull: back to single root
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 1);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
+        1
+    );
 }
 
-// 5. Rendering contract: navigation_surfaces and focused_surface are the only render inputs
+// 5. Resolved context grouping and within-context order are retained.
 #[test]
 fn rendering_contract_fields_present() {
     let mut compositor = Compositor::new(test_viewport());
@@ -173,22 +201,17 @@ fn rendering_contract_fields_present() {
     let mut sh = ScreenHost::new();
 
     orch.dispatch(NavigationIntent::NavigateTo(nid(2).into()), &mut compositor);
-    orch.open_overlay(OverlayKind::Popover, &mut compositor);
-
     pull(&orch, &compositor, &mut sh);
 
     let view = sh.projected_view().unwrap();
 
     // navigation_surfaces: ordered descriptors with IDs
-    assert_eq!(view.navigation_surfaces.len(), 2);
+    assert_eq!(view.navigation_contexts[0].navigation_surfaces.len(), 2);
     assert_ne!(
-        view.navigation_surfaces[0].id,
-        view.navigation_surfaces[1].id
+        view.navigation_contexts[0].navigation_surfaces[0].id,
+        view.navigation_contexts[0].navigation_surfaces[1].id
     );
-
-    // focused_surface: present and differs from active (overlay has focus)
-    assert!(view.focused_surface.is_some());
-    assert_ne!(view.focused_surface, view.active_surface);
+    assert!(view.focused_surface.is_none());
 }
 
 // 6. Multiple navigations between pulls — only final state visible
@@ -213,9 +236,19 @@ fn multiple_navigations_between_pulls() {
     orch.dispatch(NavigationIntent::NavigateUp, &mut compositor);
 
     // ScreenHost still shows initial state (1 surface)
-    assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 1);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
+        1
+    );
 
     // Pull captures final state: root(1) + node(2)
     pull(&orch, &compositor, &mut sh);
-    assert_eq!(sh.projected_view().unwrap().navigation_surfaces.len(), 2);
+    assert_eq!(
+        sh.projected_view().unwrap().navigation_contexts[0]
+            .navigation_surfaces
+            .len(),
+        2
+    );
 }

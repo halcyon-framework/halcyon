@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.174.0-beta] — 2026-07-16
+
+### Added
+- **Guarded multicontext navigation frame projection** (`SPEC-HAL-246`, `SPEC-HAL-247`, `SPEC-HAL-248`, `src/core/frame_projection_binding_registry.rs`, `src/core/app.rs`) — made each orchestrator projection navigation-only, fallible, and exact over its committed path-to-surface mapping; added compositor-identity-bound frame projections with grouped navigation contexts and independently sourced overlay/focus testimony; and integrated one non-blocking guarded pull into both live frame loops. The runtime now validates registered-root focus association, every referenced surface and role, binding epochs, ScreenHost lifecycle, and compositor identity before complete publication; current-epoch failure clears stale testimony, while busy/stale retry preserves the prior view. Gates: `navigation_frame_projection` 5/5; `navigation_projection` 10/10; `frame_projection_binding_registry` 3/3; `root_retirement` 11/11; `pull` 6/6; `navigation` 91/91; `grip:verify package halcyon refresh check`.
+
 ## [0.173.0-beta] — 2026-07-16
 
 ### Added

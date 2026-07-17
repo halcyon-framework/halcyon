@@ -30,8 +30,8 @@ Justification: The struct projects one orchestrator's committed navigation-surfa
 pub struct NavigationProjection {
     /// Ordered navigation surfaces from path bottom to top.
     /// Index 0 = root surface. Index N-1 = active navigation surface.
-    /// Directly sourced from orchestrator's node_surface_map
-    /// iterated in nav_host.path() order.
+    /// Directly sourced from the orchestrator's committed projection_path
+    /// through entry_surface_map in path order.
     pub navigation_surfaces: Vec<CompositorSurfaceId>,
 
     /// Currently active (topmost visible) navigation surface.
@@ -46,8 +46,8 @@ pub struct NavigationProjection {
 
 | Field | Orchestrator Source | Transformation |
 |---|---|---|
-| `navigation_surfaces` | `nav_host.path()` → `node_surface_map` lookup per node | Order preserved; any missing mapping fails the complete projection |
-| `active_surface` | `self.active_surface` | Direct copy |
+| `navigation_surfaces` | committed `projection_path` → `entry_surface_map` lookup per complete entry | Order preserved; any host/path divergence or missing mapping fails the complete projection |
+| `active_surface` | committed surface mechanics `active_surface` | Direct copy after exact last-surface validation |
 
 Every field is directly sourced from the same context-local navigation authority. `overlay_surfaces` and `focused_surface` are intentionally absent: overlay composition belongs to `OverlayDomainCoordinator` plus its admitted owner port under SPEC-HAL-236, and focus belongs to the central Focus Resolver under SPEC-HAL-235.
 
@@ -58,7 +58,7 @@ Every field is directly sourced from the same context-local navigation authority
 Single pull-based accessor on `NavigationSurfaceOrchestrator`:
 
 ```rust
-pub fn project(&self) -> Result<NavigationProjection, ProjectionError>
+pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError>
 ```
 
 ### Access Rules
@@ -71,7 +71,7 @@ pub fn project(&self) -> Result<NavigationProjection, ProjectionError>
 - No change detection.
 - Returns owned value. No lifetime coupling to orchestrator.
 - May be called zero or more times per frame.
-- Missing path-to-surface mapping or an invalid active-surface relation returns explicit `ProjectionError`; no partial context projection is returned.
+- An unavailable or transaction-busy source, committed host/projection-path divergence, missing path-to-surface mapping, or invalid active-surface relation returns explicit `NavigationProjectionError`; no partial context projection is returned.
 - Two consecutive calls with no intervening mutation return identical results.
 
 ### Multiroot Access
@@ -95,7 +95,7 @@ NavigationProjection must not encode behavior. It contains identifiers and order
 Every field maps to the one context-local `NavigationSurfaceOrchestrator`. Focus and overlay fields are forbidden because adding them would transfer or duplicate authority owned by SPEC-HAL-235/236.
 
 **INV-246-05: Frame Reconstructibility**
-NavigationProjection or the same explicit `ProjectionError` can be reconstructed every frame by calling `project()`. No information is lost between frames. No accumulation is required. No prior projection is needed to compute the next one.
+NavigationProjection or the same explicit `NavigationProjectionError` can be reconstructed every frame by calling `project()`. No information is lost between frames. No accumulation is required. No prior projection is needed to compute the next one.
 
 **INV-246-06: Idempotent Read**
 Calling `project()` has no side effects. It does not mutate the orchestrator. It does not allocate compositor resources. It does not change focus, z-index, visibility, or any other state.
@@ -140,7 +140,7 @@ With this contract:
 
 Neither runtime glue, `SurfaceStack`, the compositor, nor ScreenHost may infer missing authority testimony or select roots.
 
-**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping/validation only: target `Compositor::apply_frame_projection()` maps each navigation-surface `SurfaceId` to a `SurfaceDescriptor`, while active-navigation, overlay, and focus IDs are existence-validated and retained as IDs in `ProjectedSurfaceView`. It preserves context grouping and every declared order. Resolution does not infer, reorder, filter, silently skip, convert overlay/focus testimony into descriptors, or interpret navigation semantics. The live compatibility method remains `apply_projection()` until migration.
+**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping/validation only: `Compositor::apply_frame_projection()` maps each navigation-surface `SurfaceId` to a `SurfaceDescriptor`, while active-navigation, overlay, and focus IDs are existence-validated and retained as IDs in `ProjectedSurfaceView`. It preserves context grouping and every declared order. Resolution does not infer, reorder, filter, silently skip, convert overlay/focus testimony into descriptors, or interpret navigation semantics.
 
 ---
 
@@ -150,10 +150,10 @@ This SPEC defines a closed navigation-authority boundary. The pull-only access A
 
 Extension requires an explicit amendment or successor SPEC. No change may add fields to `NavigationProjection` that merge authorities or introduce events, observers, or subscriptions to replace or supplement the pull-based `project()` API. The sealed projection-versus-rendering boundary remains governed by SPEC-HAL-232/247/248.
 
-Existing guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce renderer/module isolation. Migration proof must extend them to reject focus/overlay fields on the per-context projection and to prove fallible no-partial projection.
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce renderer/module isolation and the sole runtime projection call sites. Projection and lifecycle tests prove the navigation-only field boundary, transaction-busy rejection, and fallible no-partial projection.
 
 ---
 
-## 9. Runtime Migration Note (0.160.0-beta)
+## 9. Runtime Implementation Note (0.174.0-beta)
 
-The live `NavigationProjection` still includes `overlay_surfaces` and `focused_surface` copied from root-local `NavigationSurfaceOrchestrator` state. Live `project()` is non-fallible and silently skips path nodes without a surface mapping, and the runtime pulls only one orchestrator. Those fields and the single-source/partial-skip path are compatibility testimony, not the target authority contract. Migration must make `project()` navigation-only and fallible, then implement SPEC-HAL-248 frame composition from explicit navigation-context, overlay, and focus sources before claiming multiroot projection or centralized focus/overlay authority.
+The live `NavigationProjection` is navigation-only and `project()` is fallible. It rejects unavailable or transaction-busy sources, any divergence between the committed host path and the orchestrator's projection path, any missing path-to-surface mapping, and any invalid active-surface relation; it never returns a partial context. SPEC-HAL-248 runtime glue now pulls every explicitly bound standalone or registered-root source under one domain guard, validates registered-root active-surface association through `NavigationDomainRouter`, composes independent overlay and focus testimony, and resolves the complete multicontext frame through `Compositor::apply_frame_projection()`.

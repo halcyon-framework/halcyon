@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::compositor::{
-    Compositor, PreparedSurfaceBatch, SceneKey, SurfaceBatchPreparationError,
+    Compositor, CompositorIdentity, PreparedSurfaceBatch, SceneKey, SurfaceBatchPreparationError,
     SurfaceId as CompositorSurfaceId, SurfaceMutationBatch, SurfaceVisibility,
 };
 use crate::core::math::RectF;
@@ -136,17 +136,20 @@ pub struct OrchestratedNavigationResult {
 pub struct NavigationProjection {
     /// Ordered navigation surfaces from path bottom to top.
     /// Index 0 = root surface. Index N-1 = active navigation surface.
-    /// Directly sourced from orchestrator's node_surface_map iterated in nav_host.path() order.
+    /// Directly sourced from the committed projection path through the
+    /// entry-to-surface map in path order.
     pub navigation_surfaces: Vec<CompositorSurfaceId>,
     /// Currently active (topmost visible) navigation surface.
     /// Directly sourced from orchestrator's active_surface field.
     pub active_surface: Option<CompositorSurfaceId>,
-    /// Overlay surfaces in LIFO stack order (bottom to top).
-    /// Directly sourced from orchestrator's overlay_stack (ids only, no OverlayKind).
-    pub overlay_surfaces: Vec<CompositorSurfaceId>,
-    /// Currently focused surface. Directly sourced from orchestrator's focused_surface field.
-    /// This is the output of focus routing (SPEC-HAL-235). Consumers must not derive this from other fields.
-    pub focused_surface: Option<CompositorSurfaceId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationProjectionError {
+    SourceUnavailable,
+    Busy,
+    PathMappingMismatch,
+    ActiveSurfaceMismatch,
 }
 
 /// Checked, non-reused generation of one orchestrator's lifecycle/mapping state.
@@ -188,6 +191,7 @@ struct NavigationOverlayRecord {
 
 #[derive(Debug)]
 struct NavigationSurfaceMechanics {
+    projection_path: Vec<NavigationEntry>,
     entry_surface_map: HashMap<NavigationEntry, NavigationSurfaceRecord>,
     active_surface: Option<CompositorSurfaceId>,
     focused_surface: Option<CompositorSurfaceId>,
@@ -269,7 +273,7 @@ pub struct NavigationSurfaceOrchestrator {
     nav_host: NavigationHost,
     mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
     liveness: Rc<()>,
-    compositor_identity: u64,
+    compositor_identity: CompositorIdentity,
     z_base: i32,
     scene_key_allocator: Box<dyn SceneKeyAllocator>,
     viewport: RectF,
@@ -279,7 +283,7 @@ pub struct NavigationSurfaceOrchestrator {
 pub struct NavigationSurfaceOrchestratorHandle {
     mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
     liveness: Weak<()>,
-    compositor_identity: u64,
+    compositor_identity: CompositorIdentity,
 }
 
 impl std::fmt::Debug for NavigationSurfaceOrchestratorHandle {
@@ -302,7 +306,7 @@ impl PartialEq for NavigationSurfaceOrchestratorHandle {
 impl Eq for NavigationSurfaceOrchestratorHandle {}
 
 impl NavigationSurfaceOrchestratorHandle {
-    pub const fn compositor_identity(&self) -> u64 {
+    pub const fn compositor_identity(&self) -> CompositorIdentity {
         self.compositor_identity
     }
 
@@ -312,6 +316,48 @@ impl NavigationSurfaceOrchestratorHandle {
         }
         let mechanics = self.mechanics.borrow();
         !mechanics.entry_surface_map.is_empty() && mechanics.active_surface.is_some()
+    }
+
+    pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError> {
+        if self.liveness.upgrade().is_none() {
+            return Err(NavigationProjectionError::SourceUnavailable);
+        }
+        let mechanics = self
+            .mechanics
+            .try_borrow()
+            .map_err(|_| NavigationProjectionError::Busy)?;
+        Self::project_mechanics(&mechanics)
+    }
+
+    fn project_mechanics(
+        mechanics: &NavigationSurfaceMechanics,
+    ) -> Result<NavigationProjection, NavigationProjectionError> {
+        if mechanics.live_preparation.is_some() {
+            return Err(NavigationProjectionError::Busy);
+        }
+        if mechanics.projection_path.is_empty()
+            || mechanics.entry_surface_map.len() != mechanics.projection_path.len()
+        {
+            return Err(NavigationProjectionError::PathMappingMismatch);
+        }
+        let navigation_surfaces = mechanics
+            .projection_path
+            .iter()
+            .map(|entry| {
+                mechanics
+                    .entry_surface_map
+                    .get(entry)
+                    .map(|record| record.surface)
+                    .ok_or(NavigationProjectionError::PathMappingMismatch)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if mechanics.active_surface != navigation_surfaces.last().copied() {
+            return Err(NavigationProjectionError::ActiveSurfaceMismatch);
+        }
+        Ok(NavigationProjection {
+            navigation_surfaces,
+            active_surface: mechanics.active_surface,
+        })
     }
 }
 
@@ -334,7 +380,7 @@ impl NavigationSurfaceOrchestrator {
         }
     }
 
-    pub const fn compositor_identity(&self) -> u64 {
+    pub const fn compositor_identity(&self) -> CompositorIdentity {
         self.compositor_identity
     }
 
@@ -395,6 +441,7 @@ impl NavigationSurfaceOrchestrator {
         Self {
             nav_host,
             mechanics: Rc::new(RefCell::new(NavigationSurfaceMechanics {
+                projection_path: initial_path,
                 entry_surface_map,
                 active_surface,
                 focused_surface: active_surface,
@@ -446,6 +493,7 @@ impl NavigationSurfaceOrchestrator {
         Self {
             nav_host,
             mechanics: Rc::new(RefCell::new(NavigationSurfaceMechanics {
+                projection_path: initial_path,
                 entry_surface_map,
                 active_surface,
                 focused_surface: active_surface,
@@ -490,6 +538,7 @@ impl NavigationSurfaceOrchestrator {
             Self {
                 nav_host,
                 mechanics: Rc::new(RefCell::new(NavigationSurfaceMechanics {
+                    projection_path: initial_path,
                     entry_surface_map,
                     active_surface: None,
                     focused_surface: None,
@@ -843,25 +892,16 @@ impl NavigationSurfaceOrchestrator {
     /// Read-only projection of orchestrator state (SPEC-HAL-246).
     /// Pull-only. No side effects. No caching. No compositor calls.
     /// Returns owned snapshot. Two consecutive calls without intervening mutation return identical values.
-    pub fn project(&self) -> NavigationProjection {
+    pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError> {
         let path = self.nav_host.path_entries();
-        let mechanics = self.mechanics.borrow();
-        let navigation_surfaces: Vec<CompositorSurfaceId> = path
-            .iter()
-            .filter_map(|entry| mechanics.entry_surface_map.get(entry))
-            .map(|record| record.surface)
-            .collect();
-        let overlay_surfaces: Vec<CompositorSurfaceId> = mechanics
-            .overlay_stack
-            .iter()
-            .map(|record| record.surface)
-            .collect();
-        NavigationProjection {
-            navigation_surfaces,
-            active_surface: mechanics.active_surface,
-            overlay_surfaces,
-            focused_surface: mechanics.focused_surface,
+        let mechanics = self
+            .mechanics
+            .try_borrow()
+            .map_err(|_| NavigationProjectionError::Busy)?;
+        if mechanics.projection_path != path {
+            return Err(NavigationProjectionError::PathMappingMismatch);
         }
+        NavigationSurfaceOrchestratorHandle::project_mechanics(&mechanics)
     }
 
     /// Prepare the complete surface delta for one already-authorized host commit.
@@ -1273,6 +1313,7 @@ impl NavigationSurfaceOrchestrator {
             expected_generation,
             next_generation,
             new_map: Some(new_map),
+            new_projection_path: Some(to_path.to_vec()),
             new_active: Some(new_active),
             new_focused: Some(new_active),
             new_overlay_stack: Some(Vec::new()),
@@ -1309,6 +1350,7 @@ pub struct PreparedNavigationSurfaceTransition<'a> {
     expected_generation: NavigationOrchestrationGeneration,
     next_generation: NavigationOrchestrationGeneration,
     new_map: Option<HashMap<NavigationEntry, NavigationSurfaceRecord>>,
+    new_projection_path: Option<Vec<NavigationEntry>>,
     new_active: Option<CompositorSurfaceId>,
     new_focused: Option<CompositorSurfaceId>,
     new_overlay_stack: Option<Vec<NavigationOverlayRecord>>,
@@ -1388,6 +1430,10 @@ impl PreparedNavigationSurfaceTransition<'_> {
             .new_map
             .take()
             .expect("prepared surface mapping is single-use");
+        mechanics.projection_path = self
+            .new_projection_path
+            .take()
+            .expect("prepared projection path is single-use");
         mechanics.active_surface = self.new_active;
         mechanics.focused_surface = self.new_focused;
         mechanics.overlay_stack = self
@@ -1828,7 +1874,7 @@ impl Drop for PreparedRootSurfaceTeardown<'_, '_> {
 /// Z-index bands are partitioned per-root to prevent cross-root collisions.
 pub struct NavigationRootRegistry {
     roots: HashMap<NavigationRootId, NavigationSurfaceOrchestrator>,
-    compositor_identity: Option<u64>,
+    compositor_identity: Option<CompositorIdentity>,
     next_band_index: i32,
     free_band_indices: Vec<i32>,
 }
@@ -1843,7 +1889,7 @@ impl NavigationRootRegistry {
         }
     }
 
-    pub const fn compositor_identity(&self) -> Option<u64> {
+    pub const fn compositor_identity(&self) -> Option<CompositorIdentity> {
         self.compositor_identity
     }
 

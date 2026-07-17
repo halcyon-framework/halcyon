@@ -3,6 +3,12 @@ use crate::core::event::{
     FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, WindowId,
 };
 use crate::core::event_router::EventRouter;
+use crate::core::focus_authority::FocusResolver;
+use crate::core::frame_projection_binding_registry::{
+    FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry,
+    FrameProjectionRuntimeAccess, FrameProjectionWindowAccess, NavigationProjectionSource,
+    ScreenHostProjectionKey, pull_navigation_frame_projection,
+};
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::{
@@ -13,6 +19,7 @@ use crate::core::math::{Point, RectF, Size};
 use crate::core::navigation_orchestrator::{
     IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SceneKeyAllocator,
 };
+use crate::core::overlay_domain_coordinator::OverlayDomainCoordinator;
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
@@ -2863,6 +2870,49 @@ pub fn run_ui_loop<F>(
         &mut compositor,
         Box::new(IncrementalSceneKeyAllocator::new()),
     );
+    let overlay_domains = OverlayDomainCoordinator::new()
+        .expect("primary overlay-domain coordinator identity must be available");
+    overlay_domains
+        .register_domain(
+            &interaction_domains,
+            crate::core::event::InteractionDomainId::PRIMARY,
+        )
+        .expect("primary interaction domain must admit frame projection");
+    let focus_resolver = FocusResolver::new();
+    let mut projection_bindings = FrameProjectionBindingRegistry::new(&overlay_domains);
+    let screen_host_key = ScreenHostProjectionKey::new(WindowId::PRIMARY, root);
+    let root_is_screen_host = widget_tree
+        .node(root)
+        .is_some_and(|node| node.widget.as_any().downcast_ref::<ScreenHost>().is_some());
+    if root_is_screen_host {
+        let guard = overlay_domains
+            .begin_domain_transition(crate::core::event::InteractionDomainId::PRIMARY)
+            .expect("primary projection binding guard must be available");
+        projection_bindings
+            .install_or_replace(
+                FrameProjectionAuthorityAccess::new(
+                    &interaction_domains,
+                    &overlay_domains,
+                    &focus_resolver,
+                ),
+                FrameProjectionWindowAccess::new(
+                    WindowId::PRIMARY,
+                    crate::core::event::InteractionDomainId::PRIMARY,
+                    &compositor,
+                    &mut widget_tree,
+                ),
+                screen_host_key,
+                FrameProjectionBinding::new(
+                    crate::core::event::InteractionDomainId::PRIMARY,
+                    vec![NavigationProjectionSource::standalone(
+                        crate::core::event::InteractionDomainId::PRIMARY,
+                        nav_orchestrator.projection_handle(),
+                    )],
+                ),
+                &guard,
+            )
+            .expect("primary ScreenHost frame binding must install");
+    }
 
     // SPEC-HAL-226A: Framework-level tooltip manager
     let mut tooltip_manager =
@@ -3148,7 +3198,28 @@ pub fn run_ui_loop<F>(
         // 7.5 SPEC-HAL-248: Pull navigation projection into ScreenHost.
         //     Pull projection and apply to compositor.
         //     ScreenHost is the sole runtime consumer of projection data.
-        pull_navigation_projection(&nav_orchestrator, &compositor, &mut widget_tree, root);
+        debug_assert_eq!(
+            nav_orchestrator.compositor_identity(),
+            compositor.identity()
+        );
+        let _ = pull_navigation_frame_projection(
+            FrameProjectionRuntimeAccess::new(
+                &mut projection_bindings,
+                FrameProjectionAuthorityAccess::new(
+                    &interaction_domains,
+                    &overlay_domains,
+                    &focus_resolver,
+                ),
+                &compositor,
+                FrameProjectionWindowAccess::new(
+                    WindowId::PRIMARY,
+                    crate::core::event::InteractionDomainId::PRIMARY,
+                    &compositor,
+                    &mut widget_tree,
+                ),
+            ),
+            screen_host_key,
+        );
 
         // 8. SPEC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
         //    This calls Screen::build() for active screen and all modals,
@@ -3408,39 +3479,6 @@ pub fn run_ui_loop<F>(
         // Brief sleep to avoid busy-spinning on frames that completed quickly.
         // 1ms is short enough for smooth animation while preventing 100% CPU.
         std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-}
-
-// ============================================================================
-// SPEC-HAL-248: Navigation Projection Pull
-// ============================================================================
-
-/// SPEC-HAL-248: Pull navigation projection from orchestrator and apply to ScreenHost.
-///
-/// This is the canonical projection pull path for the frame loop.
-/// ScreenHost is the sole runtime consumer — no other widget or subsystem reads projection data.
-///
-/// Called once per frame when a navigation orchestrator is present.
-/// The orchestrator is read-only (project() has no side effects).
-/// The compositor is read-only (apply_projection() has no side effects).
-/// Only ScreenHost is mutated (via widget tree downcast).
-fn pull_navigation_projection(
-    orchestrator: &NavigationSurfaceOrchestrator,
-    compositor: &Compositor,
-    widget_tree: &mut WidgetTree,
-    screen_host_node: NodeId,
-) {
-    let proj = orchestrator.project();
-    let view = compositor.apply_projection(
-        &proj.navigation_surfaces,
-        proj.active_surface,
-        &proj.overlay_surfaces,
-        proj.focused_surface,
-    );
-    if let Some(node) = widget_tree.node_mut(screen_host_node) {
-        if let Some(sh) = node.widget.as_any_mut().downcast_mut::<ScreenHost>() {
-            sh.set_projected_view(view);
-        }
     }
 }
 
@@ -8333,6 +8371,46 @@ impl App {
             &mut compositor,
             Box::new(shared_scene_key_allocator.clone()),
         );
+        let overlay_domains = OverlayDomainCoordinator::new()
+            .expect("primary overlay-domain coordinator identity must be available");
+        overlay_domains
+            .register_domain(
+                &interaction_domains,
+                crate::core::event::InteractionDomainId::PRIMARY,
+            )
+            .expect("primary interaction domain must admit frame projection");
+        let focus_resolver = FocusResolver::new();
+        let mut projection_bindings = FrameProjectionBindingRegistry::new(&overlay_domains);
+        let screen_host_key = ScreenHostProjectionKey::new(WindowId::PRIMARY, screen_host);
+        {
+            let guard = overlay_domains
+                .begin_domain_transition(crate::core::event::InteractionDomainId::PRIMARY)
+                .expect("primary projection binding guard must be available");
+            projection_bindings
+                .install_or_replace(
+                    FrameProjectionAuthorityAccess::new(
+                        &interaction_domains,
+                        &overlay_domains,
+                        &focus_resolver,
+                    ),
+                    FrameProjectionWindowAccess::new(
+                        WindowId::PRIMARY,
+                        crate::core::event::InteractionDomainId::PRIMARY,
+                        &compositor,
+                        &mut widget_tree,
+                    ),
+                    screen_host_key,
+                    FrameProjectionBinding::new(
+                        crate::core::event::InteractionDomainId::PRIMARY,
+                        vec![NavigationProjectionSource::standalone(
+                            crate::core::event::InteractionDomainId::PRIMARY,
+                            nav_orchestrator.projection_handle(),
+                        )],
+                    ),
+                    &guard,
+                )
+                .expect("primary ScreenHost frame binding must install");
+        }
 
         // SPEC-HAL-081B: Register the render target for the base surface
         renderer
@@ -9618,11 +9696,27 @@ impl App {
                                 }
 
                                 // SPEC-HAL-248: Pull navigation projection into ScreenHost.
-                                pull_navigation_projection(
-                                    &nav_orchestrator,
-                                    &compositor,
-                                    &mut widget_tree,
-                                    screen_host,
+                                debug_assert_eq!(
+                                    nav_orchestrator.compositor_identity(),
+                                    compositor.identity()
+                                );
+                                let _ = pull_navigation_frame_projection(
+                                    FrameProjectionRuntimeAccess::new(
+                                        &mut projection_bindings,
+                                        FrameProjectionAuthorityAccess::new(
+                                            &interaction_domains,
+                                            &overlay_domains,
+                                            &focus_resolver,
+                                        ),
+                                        &compositor,
+                                        FrameProjectionWindowAccess::new(
+                                            WindowId::PRIMARY,
+                                            crate::core::event::InteractionDomainId::PRIMARY,
+                                            &compositor,
+                                            &mut widget_tree,
+                                        ),
+                                    ),
+                                    screen_host_key,
                                 );
 
                                 // Rebuild active view

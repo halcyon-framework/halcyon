@@ -3,14 +3,14 @@
 **Status:** Binding
 **Series:** SPEC-HAL (Navigation / Runtime)
 **Layer:** Runtime Frame Loop / Projection Consumption
-**Authority Owner:** Application `FrameProjectionBindingRegistry` plus mechanical runtime glue (`App::run_ui_loop`)
+**Authority Owner:** Application `FrameProjectionBindingRegistry` plus mechanical runtime glue (`App::run_ui_loop` and `App::run`)
 **Depends On:** SPEC-HAL-233, SPEC-HAL-234, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237, SPEC-HAL-246, SPEC-HAL-247
 
 ---
 
 ## 1. Purpose
 
-This SPEC codifies the target runtime frame-projection pull pipeline and records the live single-orchestrator path that must migrate to it.
+This SPEC codifies the live guarded runtime frame-projection pull pipeline.
 
 Navigation state is produced by NavigationHost and translated into compositor surface mutations by one `NavigationSurfaceOrchestrator` per context. Overlay composition and focus are independent authorities. The frame-projection pull pipeline reads every explicitly bound navigation context plus the overlay and focus authorities for one interaction domain, mechanically resolves their surface identifiers through the compositor, and deposits one coherent result in ScreenHost.
 
@@ -252,17 +252,15 @@ A committed binding may never intentionally name a terminated source.
 
 ```text
 NavigationFrameProjection {
-    navigation_contexts: ordered Vec<NavigationProjection>,
-    overlay: OverlayProjection,
-    focus: FocusProjection,
-}
-
-OverlayProjection {
-    surfaces: ordered Vec<SurfaceId>,
-}
-
-FocusProjection {
+    compositor_identity: CompositorIdentity,
+    navigation_contexts: ordered Vec<NavigationProjectionContext>,
+    overlay_surfaces: ordered Vec<SurfaceId>,
     focused_surface: Option<SurfaceId>,
+}
+
+NavigationProjectionContext {
+    navigation_surfaces: ordered Vec<SurfaceId>,
+    active_surface: Option<SurfaceId>,
 }
 
 ProjectedNavigationContext {
@@ -277,13 +275,15 @@ ProjectedSurfaceView {
 }
 ```
 
-Each `NavigationProjection` is the navigation-only context snapshot from
-SPEC-HAL-246. `OverlayProjection` is returned by
+Each `NavigationProjection` is the navigation-only authority snapshot from
+SPEC-HAL-246 and is mechanically moved into the corresponding compositor-native
+`NavigationProjectionContext`. `OverlayProjection` is returned by
 `OverlayDomainCoordinator::active_projection_guarded(domain_transition_guard_token)` through
 the admitted owner's registered lifecycle port. `FocusProjection` is read from
-`FocusResolver::focus_projection_guarded(domain_transition_guard_token, interaction_domain_id)`, backed by that same
-interaction domain's authoritative `FocusManager`. Runtime glue owns no field authority; it only preserves these
-snapshots in the declared frame shape.
+`FocusResolver::focus_projection_guarded(...)` using the token-sealed focus capability,
+that interaction domain's authoritative `FocusManager`, and the exact domain ID.
+Runtime glue owns no field authority; it only preserves the navigation, overlay,
+and focus snapshot fields in the declared compositor-native frame shape.
 
 `Compositor::apply_frame_projection()` maps only navigation surface IDs to
 descriptors, validates every referenced active/overlay/focus ID, and otherwise
@@ -301,7 +301,7 @@ The projection pull occurs in the frame loop (`App::run_ui_loop`), at step 7.5, 
 
 **Step 1.** Under that token, runtime glue validates that the supplied window access matches `screen_host_key.window_id`, that its domain equals both `InteractionDomains::domain_for_window(window_id)` and the binding domain, and that its widget tree contains the named ScreenHost. It then resolves every declared navigation source through the supplied `InteractionDomains`, `NavigationRootRegistry`, and `NavigationDomainRouter` capabilities without mutation and validates each source's owning `CompositorIdentity` against the supplied window compositor. An unknown root, torn-down source, wrong-domain source, wrong-compositor source, or missing authority record fails the whole pull; no source may be skipped and no partial frame may be published. If the registered node is absent or is not a ScreenHost, runtime glue calls `invalidate_missing_screen_host(screen_host_key, token)`, releases the token, and returns the lifecycle error. Because no ScreenHost exists, this branch performs no impossible `clear_projected_view()` call.
 
-**Step 2.** In declared order, runtime glue calls `NavigationSurfaceOrchestrator::project() -> Result<NavigationProjection, ProjectionError>` once for each resolved source. Every call is read-only under INV-246-06. Any error fails the whole pull before frame assembly.
+**Step 2.** In declared order, runtime glue calls `NavigationSurfaceOrchestrator::project() -> Result<NavigationProjection, NavigationProjectionError>` once for each resolved source. Every call is read-only under INV-246-06. Any error fails the whole pull before frame assembly.
 
 For each `RegisteredRoot`, Step 2 also reads that root's guarded
 `NavigationRootFocusBindingSnapshot` through the already resolved router binding
@@ -311,19 +311,19 @@ and requires
 does not read or select the focus target; it validates only the explicit
 cross-authority association required by SPEC-HAL-237.
 
-**Step 3.** Runtime glue reads `OverlayDomainCoordinator::active_projection_guarded(token)` and `FocusResolver::focus_projection_guarded(token, interaction_domain_id)`. Those reads return `OverlayProjection` and `FocusProjection`; a guarded-read error fails the whole pull, and runtime glue neither verifies testimony by inference nor substitutes local state.
+**Step 3.** Runtime glue reads `OverlayDomainCoordinator::active_projection_guarded(token)` and passes the token-sealed focus capability, the exact interaction-domain `FocusManager`, and `interaction_domain_id` to `FocusResolver::focus_projection_guarded(...)`. Those reads return `OverlayProjection` and `FocusProjection`; a guarded-read error fails the whole pull, and runtime glue neither verifies testimony by inference nor substitutes local state.
 
 **Step 4.** Runtime glue assembles one `NavigationFrameProjection` by preserving the binding order and the three authority-owned snapshot classes exactly. Assembly is mechanical and has no policy branch.
 
-**Step 5.** Runtime glue calls `runtime_access.compositor.apply_frame_projection(&NavigationFrameProjection) -> Result<ProjectedSurfaceView, ProjectionError>`. This read-only operation first requires the live compositor identity to equal `runtime_access.window.compositor_identity`, resolves every navigation `SurfaceId` to its `SurfaceDescriptor`, validates that active/overlay/focus IDs still exist, and preserves navigation-context grouping, within-context order, context order, overlay order, and focus testimony. No compositor state is mutated. Any identity mismatch or unresolved ID fails the whole operation; no missing ID is silently skipped.
+**Step 5.** Runtime glue calls `runtime_access.compositor.apply_frame_projection(&NavigationFrameProjection) -> Result<ProjectedSurfaceView, FrameProjectionError>`. This read-only operation first requires the live compositor identity to equal `runtime_access.window.compositor_identity`, resolves every navigation `SurfaceId` to its `SurfaceDescriptor`, validates that active/overlay/focus IDs still exist, and preserves navigation-context grouping, within-context order, context order, overlay order, and focus testimony. No compositor state is mutated. Any identity mismatch or unresolved ID fails the whole operation; no missing ID is silently skipped.
 
 **Step 6.** Runtime glue revalidates through the supplied registry's `binding_guarded` that it still contains the same `ScreenHostProjectionKey`, domain, and epoch. A mismatch discards the resolved value, releases the token, and returns `RetryNextFrame`. Otherwise it accesses `runtime_access.window.widget_tree.node_mut(screen_host_key.node_id)`, revalidates the ScreenHost, and writes that complete `ProjectedSurfaceView` via `set_projected_view()`, atomically replacing the previously stored view while the guard is still held.
 
 **Step 7.** Any failure in steps 1–6 for the still-current epoch and a still-live validated ScreenHost calls `clear_projected_view()` before releasing the token and returning the error. The missing/mismatched-ScreenHost branch is handled exclusively by Step 1 orphan invalidation. No other widget or storage point receives `NavigationFrameProjection` or `ProjectedSurfaceView`. ScreenHost is the terminal sink. Renderer input remains the separate `Compositor::snapshot() -> SurfaceStackSnapshot` path.
 
-**Step 8.** After successful ScreenHost replacement, runtime glue releases the one domain token and returns the resolved view result. No navigation, overlay, focus, projection-binding, or relevant widget-tree mutation may enter between Steps 0 and 8.
+**Step 8.** After successful ScreenHost replacement, runtime glue releases the one domain token and returns `FrameProjectionPullOutcome::Published { epoch }`. No navigation, overlay, focus, projection-binding, or relevant widget-tree mutation may enter between Steps 0 and 8.
 
-The target runtime glue function is
+The live runtime glue function is
 `pull_navigation_frame_projection(runtime_access, screen_host_key)`. It accepts
 the already selected window/compositor/widget-tree split access and rejects a
 window-key mismatch; it does not select or discover a widget tree or compositor.
@@ -410,8 +410,8 @@ No widget other than ScreenHost may store resolved frame projection data. Widget
 **FP-248-05: ScreenHost Inferring Focus or Active Surface.**
 ScreenHost must not determine focus from navigation-surface ordering, determine a context's active surface from overlay presence, or collapse multiple context-active surfaces into one selected root. All such testimony remains opaque.
 
-**FP-248-06: NavigationProjection Exposure Outside Runtime Glue.**
-`NavigationProjection` and `NavigationFrameProjection` must not be passed to widgets, stored in the widget tree, or exposed through any API accessible to renderer or layout code. Only runtime glue handles them. ScreenHost sees only `ProjectedSurfaceView`.
+**FP-248-06: Authority Projection Exposure Outside the Bounded Pull.**
+`NavigationProjection` and `NavigationFrameProjection` must not be passed to widgets, stored in the widget tree, or exposed through any API accessible to renderer or layout code. Runtime glue handles `NavigationProjection`; `NavigationFrameProjection` crosses only the call-scoped mechanical compositor-resolution boundary. ScreenHost sees only `ProjectedSurfaceView`.
 
 **FP-248-07: Retained Surface Identity.**
 ScreenHost must not store `SurfaceId` values outside its one current complete `ProjectedSurfaceView`. Successful pulls replace that view wholesale; a binding-epoch change or failed pull clears it. ScreenHost must not create a second snapshot, history, identity tracker, comparison, or animation state.
@@ -446,18 +446,16 @@ The pipeline has no timing dependencies:
 The pipeline is headless:
 - No renderer is required. No window is required. No event loop is required.
 - All authority reads, frame assembly, compositor resolution, and ScreenHost replacement operate on in-memory data structures.
-- Migration proof must cover standalone, zero-root, multiroot, active-overlay,
-  focused-target, unresolved-source, and binding-replacement cases without
-  windowing. It must also cover a stale Step 0 bootstrap, a missing or
-  wrong-type ScreenHost repaired without a widget call, immediate busy-guard
-  failure, a registered root whose guarded focus association does not match its
-  active navigation surface, and attempted authority mutation during a guarded
-  pull. It must also race candidate/guard evaluation with host-history and
-  router-generation changes, proving stale authorization is dropped and the
-  guard is never invoked while a domain token is held; inject failure into every
-  ordinary-navigation preparation and prove no authority or visible surface
-  changes before the non-fallible commit sequence. Root/domain teardown proof
-  must prepare the complete guarded consumer
+- Headless proof covers standalone, zero-root, multiroot, active-overlay,
+  focused-target, unresolved-source, binding-replacement, stale-bootstrap,
+  missing/wrong-type ScreenHost, immediate busy-guard exclusion, registered-root
+  focus-association mismatch, and compositor-failure cases without windowing.
+  The ordinary-navigation proof separately races candidate/guard evaluation with
+  host-history and router-generation changes, proves stale authorization is
+  dropped and the guard is never invoked while a domain token is held, and
+  injects preparation failure to prove no authority or visible surface changes
+  before the non-fallible commit sequence. Root/domain teardown proof prepares
+  the complete guarded consumer
   snapshot as removal/replacement mutations before any irreversible authority
   change. Failure at any consumer preparation leaves every ScreenHost view,
   binding, reverse index, focus, routing, and residency record unchanged; after
@@ -507,7 +505,7 @@ Extension requires an explicit amendment or successor SPEC. No change may:
 - Reassign focus or overlay authority to `NavigationSurfaceOrchestrator`.
 - Infer the projected context set/order instead of using the current registry binding.
 
-Existing guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce the renderer/module boundary. Migration proof must extend them and the headless integration suite to cover explicit multiroot source composition, independent guarded focus/overlay sourcing, stale-bootstrap retry without a second clear, orphan-binding invalidation, one-token exclusion of interleaving authority mutation, no partial publication, and all-or-nothing prepared root/domain consumer removal or replacement.
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce the renderer/module boundary and sole runtime call sites. The headless frame-projection suite covers explicit multiroot source composition, independent guarded focus/overlay sourcing, stale-bootstrap retry without a second clear, orphan-binding invalidation, guarded busy exclusion, registered-root focus-association mismatch, compositor failure, and no partial publication. Root-retirement tests cover all-or-nothing prepared consumer removal or replacement.
 
 ---
 
@@ -555,7 +553,7 @@ The projection and rendering flows remain separate. No feedback loop or inferred
 
 ---
 
-## 12. Runtime Migration Note (0.171.0-beta)
+## 12. Runtime Implementation Note (0.174.0-beta)
 
 The application-owned `FrameProjectionBindingRegistry` is now live with checked
 epochs, exact root/domain reverse indexes, coordinator-bound guarded access,
@@ -571,17 +569,19 @@ identity plus mutable widget-tree access, so the same transaction can hold the
 live compositor exclusively for its prepared teardown without weakening
 cross-compositor validation.
 
-The remaining runtime migration is the frame pull itself: the live compatibility
-path still pulls one `NavigationSurfaceOrchestrator::project()` whose projection,
-`Compositor::apply_projection()`, and `ProjectedSurfaceView` retain the old
-single-context shape. It cannot yet satisfy centralized focus/overlay sourcing or
-simultaneously resolve multiple navigation contexts through one ScreenHost. The
-next implementation must make the per-context projection navigation-only, add the
-coordinator/focus guarded read projections, resolve one atomic
-`NavigationFrameProjection`, publish or clear it through the live binding epoch,
-and preserve the existing separate renderer path. Existing single-orchestrator
-tests remain compatibility proof only; they are not full frame-pull or
-cross-authority proof.
+The live frame loop now invokes `pull_navigation_frame_projection` with the exact
+registry, authority bundle, compositor, and widget-tree access. The operation
+acquires one non-blocking coordinator guard, rejects stale bootstrap epochs
+without clearing, validates every standalone or registered-root source, pulls
+navigation-only context projections in binding order, reads independent overlay
+and focus testimony, and resolves one compositor-identity-bound
+`NavigationFrameProjection`. A current-epoch failure clears the prior complete
+view, an orphaned ScreenHost invalidates its binding under the guard, and success
+revalidates the epoch before replacing the ScreenHost view. Headless runtime
+proof covers zero/one/multiple contexts, independent overlay/focus authority,
+busy and stale retries, orphan invalidation, registered-root focus-association
+rejection, and compositor-resolution failure without partial publication. The
+renderer continues to consume only `SurfaceStackSnapshot`.
 
 ---
 

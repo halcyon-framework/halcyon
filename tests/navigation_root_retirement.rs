@@ -176,8 +176,7 @@ fn screen_host_mut(tree: &mut WidgetTree, node: NodeId) -> &mut ScreenHost {
 
 fn projected_view() -> ProjectedSurfaceView {
     ProjectedSurfaceView {
-        navigation_surfaces: Vec::new(),
-        active_surface: None,
+        navigation_contexts: Vec::new(),
         overlay_surfaces: Vec::new(),
         focused_surface: None,
     }
@@ -215,14 +214,19 @@ fn install_two_root_projection(
     tree: &mut WidgetTree,
     key: ScreenHostProjectionKey,
 ) -> halcyon::core::frame_projection_binding_registry::FrameProjectionEpoch {
+    let focus_resolver = halcyon::core::focus_authority::FocusResolver::new();
     let guard = setup
         .overlay_domains
         .begin_domain_transition(InteractionDomainId::PRIMARY)
         .unwrap();
     projection_bindings
         .install_or_replace(
-            FrameProjectionAuthorityAccess::new(&setup.interaction_domains)
-                .with_registered_roots(&setup.registry, setup.application.navigation_domains()),
+            FrameProjectionAuthorityAccess::new(
+                &setup.interaction_domains,
+                &setup.overlay_domains,
+                &focus_resolver,
+            )
+            .with_registered_roots(&setup.registry, setup.application.navigation_domains()),
             FrameProjectionWindowAccess::new(
                 WindowId::PRIMARY,
                 InteractionDomainId::PRIMARY,
@@ -251,6 +255,7 @@ fn root_retirement_replaces_projection_and_commits_every_authority_atomically() 
         .root(ROOT_ONE)
         .unwrap()
         .project()
+        .unwrap()
         .navigation_surfaces[0];
     let projection_bindings = FrameProjectionBindingRegistry::new(&setup.overlay_domains);
     let (mut tree, screen_host_node) = tree_with_screen_host();

@@ -3,14 +3,19 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::compositor::Compositor;
+use crate::compositor::{
+    Compositor, CompositorIdentity, FrameProjectionError, NavigationFrameProjection,
+    NavigationProjectionContext,
+};
 use crate::core::event::{InteractionDomainId, InteractionDomains, WindowId};
+use crate::core::focus_authority::{FocusAuthorityError, FocusResolver};
 use crate::core::navigation_domain_router::{NavigationDomainRouter, NavigationDomainRouterError};
 use crate::core::navigation_orchestrator::{
-    NavigationRootId, NavigationRootRegistry, NavigationSurfaceOrchestratorHandle,
+    NavigationProjectionError, NavigationRootId, NavigationRootRegistry,
+    NavigationSurfaceOrchestratorHandle,
 };
 use crate::core::overlay_domain_coordinator::{
-    DomainTransitionGuardToken, OverlayDomainCoordinator,
+    DomainTransitionGuardToken, OverlayDomainCoordinator, OverlayDomainError,
 };
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::widgets::screen_host::ScreenHost;
@@ -124,14 +129,22 @@ pub struct FrameProjectionAuthorityAccess<'a> {
     interaction_domains: &'a InteractionDomains,
     navigation_root_registry: Option<&'a NavigationRootRegistry>,
     navigation_domain_router: Option<&'a NavigationDomainRouter>,
+    overlay_domain_coordinator: &'a OverlayDomainCoordinator,
+    focus_resolver: &'a FocusResolver,
 }
 
 impl<'a> FrameProjectionAuthorityAccess<'a> {
-    pub const fn new(interaction_domains: &'a InteractionDomains) -> Self {
+    pub const fn new(
+        interaction_domains: &'a InteractionDomains,
+        overlay_domain_coordinator: &'a OverlayDomainCoordinator,
+        focus_resolver: &'a FocusResolver,
+    ) -> Self {
         Self {
             interaction_domains,
             navigation_root_registry: None,
             navigation_domain_router: None,
+            overlay_domain_coordinator,
+            focus_resolver,
         }
     }
 
@@ -149,7 +162,7 @@ impl<'a> FrameProjectionAuthorityAccess<'a> {
 pub struct FrameProjectionWindowAccess<'a> {
     pub window_id: WindowId,
     pub interaction_domain_id: InteractionDomainId,
-    compositor_identity: u64,
+    compositor_identity: CompositorIdentity,
     pub widget_tree: &'a mut WidgetTree,
 }
 
@@ -165,6 +178,253 @@ impl<'a> FrameProjectionWindowAccess<'a> {
             interaction_domain_id,
             compositor_identity: compositor.identity(),
             widget_tree,
+        }
+    }
+}
+
+pub struct FrameProjectionRuntimeAccess<'a> {
+    pub bindings: &'a mut FrameProjectionBindingRegistry,
+    pub authorities: FrameProjectionAuthorityAccess<'a>,
+    pub compositor: &'a Compositor,
+    pub window: FrameProjectionWindowAccess<'a>,
+}
+
+impl<'a> FrameProjectionRuntimeAccess<'a> {
+    pub fn new(
+        bindings: &'a mut FrameProjectionBindingRegistry,
+        authorities: FrameProjectionAuthorityAccess<'a>,
+        compositor: &'a Compositor,
+        window: FrameProjectionWindowAccess<'a>,
+    ) -> Self {
+        Self {
+            bindings,
+            authorities,
+            compositor,
+            window,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameProjectionPullOutcome {
+    NoBinding,
+    Published { epoch: FrameProjectionEpoch },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameProjectionPullError {
+    RetryNextFrame,
+    Binding(FrameProjectionBindingError),
+    Overlay(OverlayDomainError),
+    Focus(FocusAuthorityError),
+    Navigation(NavigationProjectionError),
+    RegisteredRootFocusMismatch {
+        root_id: NavigationRootId,
+        projected: Option<crate::compositor::SurfaceId>,
+        bound: crate::compositor::SurfaceId,
+    },
+    Compositor(FrameProjectionError),
+}
+
+impl From<FrameProjectionBindingError> for FrameProjectionPullError {
+    fn from(value: FrameProjectionBindingError) -> Self {
+        Self::Binding(value)
+    }
+}
+
+impl From<FocusAuthorityError> for FrameProjectionPullError {
+    fn from(value: FocusAuthorityError) -> Self {
+        Self::Focus(value)
+    }
+}
+
+impl From<NavigationProjectionError> for FrameProjectionPullError {
+    fn from(value: NavigationProjectionError) -> Self {
+        Self::Navigation(value)
+    }
+}
+
+impl From<FrameProjectionError> for FrameProjectionPullError {
+    fn from(value: FrameProjectionError) -> Self {
+        Self::Compositor(value)
+    }
+}
+
+pub fn pull_navigation_frame_projection(
+    runtime: FrameProjectionRuntimeAccess<'_>,
+    key: ScreenHostProjectionKey,
+) -> Result<FrameProjectionPullOutcome, FrameProjectionPullError> {
+    let bootstrap = runtime.bindings.guard_identity(key);
+    pull_navigation_frame_projection_with_bootstrap(runtime, key, bootstrap)
+}
+
+pub(crate) fn pull_navigation_frame_projection_with_bootstrap(
+    mut runtime: FrameProjectionRuntimeAccess<'_>,
+    key: ScreenHostProjectionKey,
+    bootstrap: Option<(InteractionDomainId, FrameProjectionEpoch)>,
+) -> Result<FrameProjectionPullOutcome, FrameProjectionPullError> {
+    let Some((domain_id, epoch_hint)) = bootstrap else {
+        return Ok(FrameProjectionPullOutcome::NoBinding);
+    };
+    let guard = runtime
+        .authorities
+        .overlay_domain_coordinator
+        .begin_domain_transition(domain_id)
+        .map_err(FrameProjectionPullError::Overlay)?;
+    let versioned = runtime.bindings.binding_guarded(&guard, key)?;
+    let Some(versioned) = versioned else {
+        return Err(FrameProjectionPullError::RetryNextFrame);
+    };
+    if versioned.epoch != epoch_hint || versioned.binding.interaction_domain_id != domain_id {
+        return Err(FrameProjectionPullError::RetryNextFrame);
+    }
+
+    runtime
+        .bindings
+        .validate_window_identity(&runtime.window, key, domain_id)?;
+    match runtime
+        .authorities
+        .interaction_domains
+        .domain_for_window(runtime.window.window_id)
+    {
+        Some(actual) if actual == domain_id => {}
+        Some(_) => {
+            return Err(FrameProjectionBindingError::WindowDomainMismatch.into());
+        }
+        None => {
+            return Err(
+                FrameProjectionBindingError::UnknownWindowDomain(runtime.window.window_id).into(),
+            );
+        }
+    }
+    if let Err(error) = FrameProjectionBindingRegistry::validate_screen_host(&runtime.window, key) {
+        if matches!(
+            error,
+            FrameProjectionBindingError::MissingScreenHost(_)
+                | FrameProjectionBindingError::WrongScreenHost(_)
+        ) {
+            let error = runtime
+                .bindings
+                .invalidate_missing_screen_host(key, &guard)
+                .expect_err("orphan invalidation reports the repaired lifecycle breach");
+            return Err(error.into());
+        }
+        return Err(error.into());
+    }
+
+    let resolved = (|| {
+        let binding = versioned.binding();
+        let mut navigation_contexts = Vec::with_capacity(binding.navigation_sources.len());
+        for source in &binding.navigation_sources {
+            let projection = match source {
+                NavigationProjectionSource::StandaloneOrchestrator {
+                    bound_domain_id,
+                    orchestrator,
+                } => {
+                    if *bound_domain_id != domain_id {
+                        return Err(FrameProjectionBindingError::StandaloneDomainMismatch.into());
+                    }
+                    if orchestrator.compositor_identity() != runtime.window.compositor_identity {
+                        return Err(FrameProjectionBindingError::WrongCompositor.into());
+                    }
+                    if !orchestrator.is_live() {
+                        return Err(FrameProjectionBindingError::SourceUnavailable.into());
+                    }
+                    orchestrator.project()?
+                }
+                NavigationProjectionSource::RegisteredRoot(root_id) => {
+                    let registry = runtime
+                        .authorities
+                        .navigation_root_registry
+                        .ok_or(FrameProjectionBindingError::MissingNavigationRootRegistry)?;
+                    let router = runtime
+                        .authorities
+                        .navigation_domain_router
+                        .ok_or(FrameProjectionBindingError::MissingNavigationDomainRouter)?;
+                    let root = registry
+                        .root(*root_id)
+                        .ok_or(FrameProjectionBindingError::UnknownRoot(*root_id))?;
+                    if root.compositor_identity() != runtime.window.compositor_identity {
+                        return Err(FrameProjectionBindingError::WrongCompositor.into());
+                    }
+                    let focus_binding = router
+                        .validate_projection_root_guarded(&guard, *root_id)
+                        .map_err(FrameProjectionBindingError::Router)?;
+                    let projection = root.project()?;
+                    if projection.active_surface != Some(focus_binding.navigation_surface_id) {
+                        return Err(FrameProjectionPullError::RegisteredRootFocusMismatch {
+                            root_id: *root_id,
+                            projected: projection.active_surface,
+                            bound: focus_binding.navigation_surface_id,
+                        });
+                    }
+                    projection
+                }
+            };
+            navigation_contexts.push(NavigationProjectionContext {
+                navigation_surfaces: projection.navigation_surfaces,
+                active_surface: projection.active_surface,
+            });
+        }
+
+        let overlay_surfaces = runtime
+            .authorities
+            .overlay_domain_coordinator
+            .active_projection_guarded(&guard)
+            .map_err(FrameProjectionPullError::Overlay)?
+            .map(|projection| projection.surfaces_bottom_first)
+            .unwrap_or_default();
+        let interaction_domain = runtime
+            .authorities
+            .interaction_domains
+            .state(domain_id)
+            .ok_or(FrameProjectionBindingError::UnknownWindowDomain(
+                runtime.window.window_id,
+            ))?;
+        let focus = runtime
+            .authorities
+            .focus_resolver
+            .focus_projection_guarded(
+                guard.focus_capability(),
+                &interaction_domain.focus_manager,
+                domain_id,
+            )?;
+        let frame_projection = NavigationFrameProjection::new(
+            runtime.window.compositor_identity,
+            navigation_contexts,
+            overlay_surfaces,
+            focus.focused_surface,
+        );
+        let view = runtime
+            .compositor
+            .apply_frame_projection(&frame_projection)?;
+
+        let current = runtime.bindings.binding_guarded(&guard, key)?;
+        if current.as_ref().map(VersionedFrameProjectionBinding::epoch) != Some(epoch_hint)
+            || current
+                .as_ref()
+                .map(|current| current.binding.interaction_domain_id)
+                != Some(domain_id)
+        {
+            return Err(FrameProjectionPullError::RetryNextFrame);
+        }
+        Ok(view)
+    })();
+
+    match resolved {
+        Ok(view) => {
+            FrameProjectionBindingRegistry::screen_host_mut(&mut runtime.window, key)?
+                .set_projected_view(view);
+            Ok(FrameProjectionPullOutcome::Published { epoch: epoch_hint })
+        }
+        Err(FrameProjectionPullError::RetryNextFrame) => {
+            Err(FrameProjectionPullError::RetryNextFrame)
+        }
+        Err(error) => {
+            FrameProjectionBindingRegistry::screen_host_mut(&mut runtime.window, key)
+                .expect("guarded live ScreenHost changed during projection pull")
+                .clear_projected_view();
+            Err(error)
         }
     }
 }
