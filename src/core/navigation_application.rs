@@ -26,11 +26,12 @@ use crate::core::navigation_domain_router::{
 };
 use crate::core::navigation_orchestrator::{
     CommittedNavigationSurfaceTransition, NavigationOrchestrationGeneration, NavigationRootId,
-    NavigationRootPreparationError, NavigationRootRegistry, NavigationSurfacePreparationError,
-    PreparedNavigationOverlaySurfaceExit, PreparedNavigationSurfaceTransition,
-    PreparedRegistryRoot, PreparedRootSurfaceTeardown, RootAdmissionPublicationCapability,
-    RootSurfaceTeardownPublicationCapability, RootTeardownPeerOverlayExit, SceneKeyAllocator,
-    SurfaceTerminationReason, SurfaceTransitionPublicationCapability,
+    NavigationRootPreparationError, NavigationRootRegistry, NavigationSurfaceOrchestrator,
+    NavigationSurfacePreparationError, PreparedNavigationOverlaySurfaceExit,
+    PreparedNavigationSurfaceTransition, PreparedRegistryRoot, PreparedRootSurfaceTeardown,
+    RootAdmissionPublicationCapability, RootSurfaceTeardownPublicationCapability,
+    RootTeardownPeerOverlayExit, SceneKeyAllocator, SurfaceTerminationReason,
+    SurfaceTransitionPublicationCapability,
 };
 use crate::core::overlay_domain_coordinator::{
     ActiveOverlayStackBinding, DomainTransitionGuardToken, OverlayActivationAdmission,
@@ -74,6 +75,59 @@ pub enum RoutedNavigationSnapshotResult {
     Snapshot(RoutedNavigationSnapshot),
     RoutingUnavailable,
     Retry,
+}
+
+#[derive(Debug, Clone)]
+pub struct StandaloneNavigationSnapshot {
+    interaction_domain_id: InteractionDomainId,
+    host: NavigationMechanicsSnapshot,
+    orchestration_generation: NavigationOrchestrationGeneration,
+}
+
+impl StandaloneNavigationSnapshot {
+    pub fn interaction_domain_id(&self) -> InteractionDomainId {
+        self.interaction_domain_id
+    }
+
+    pub fn host_snapshot(&self) -> &NavigationMechanicsSnapshot {
+        &self.host
+    }
+
+    pub fn orchestration_generation(&self) -> NavigationOrchestrationGeneration {
+        self.orchestration_generation
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum StandaloneNavigationSnapshotResult {
+    Snapshot(StandaloneNavigationSnapshot),
+    Retry,
+}
+
+#[derive(Debug)]
+pub enum StandaloneNavigationPreparationError {
+    ActiveOverlayRequiresExit(ActiveOverlayStackBinding),
+    Host(NavigationPreparationError),
+    Surface(NavigationSurfacePreparationError),
+    Overlay(OverlayDomainError),
+}
+
+impl From<NavigationPreparationError> for StandaloneNavigationPreparationError {
+    fn from(value: NavigationPreparationError) -> Self {
+        Self::Host(value)
+    }
+}
+
+impl From<NavigationSurfacePreparationError> for StandaloneNavigationPreparationError {
+    fn from(value: NavigationSurfacePreparationError) -> Self {
+        Self::Surface(value)
+    }
+}
+
+impl From<OverlayDomainError> for StandaloneNavigationPreparationError {
+    fn from(value: OverlayDomainError) -> Self {
+        Self::Overlay(value)
+    }
 }
 
 #[derive(Debug)]
@@ -307,6 +361,98 @@ impl NavigationApplicationCoordinator {
         &self.navigation_domains
     }
 
+    pub fn standalone_snapshot(
+        &self,
+        orchestrator: &NavigationSurfaceOrchestrator,
+        interaction_domain_id: InteractionDomainId,
+    ) -> StandaloneNavigationSnapshotResult {
+        let host = match orchestrator.nav_host().snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(_) => return StandaloneNavigationSnapshotResult::Retry,
+        };
+        let orchestration_generation = orchestrator.orchestration_generation();
+        let second_host_generation = match orchestrator.nav_host().snapshot() {
+            Ok(snapshot) => snapshot.generation(),
+            Err(_) => return StandaloneNavigationSnapshotResult::Retry,
+        };
+        if second_host_generation != host.generation()
+            || orchestrator.orchestration_generation() != orchestration_generation
+        {
+            return StandaloneNavigationSnapshotResult::Retry;
+        }
+        StandaloneNavigationSnapshotResult::Snapshot(StandaloneNavigationSnapshot {
+            interaction_domain_id,
+            host,
+            orchestration_generation,
+        })
+    }
+
+    pub fn authorize_standalone_navigation(
+        &self,
+        orchestrator: &NavigationSurfaceOrchestrator,
+        snapshot: &StandaloneNavigationSnapshot,
+        intent: NavigationIntent,
+        context: Option<&dyn Any>,
+        guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> NavigationAuthorizationResult {
+        let current_host_generation = match orchestrator.nav_host().snapshot() {
+            Ok(current) => current.generation(),
+            Err(_) => return NavigationAuthorizationResult::Retry,
+        };
+        if current_host_generation != snapshot.host.generation()
+            || orchestrator.orchestration_generation() != snapshot.orchestration_generation
+        {
+            return NavigationAuthorizationResult::Retry;
+        }
+        orchestrator
+            .nav_host()
+            .authorize(&snapshot.host, intent, context, guard_context_generation)
+    }
+
+    pub fn prepare_standalone_navigation<'compositor>(
+        &self,
+        orchestrator: &mut NavigationSurfaceOrchestrator,
+        compositor: &'compositor mut Compositor,
+        snapshot: &StandaloneNavigationSnapshot,
+        authorization: NavigationGuardAuthorization,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+    ) -> Result<
+        PreparedStandaloneNavigationTransaction<'compositor>,
+        StandaloneNavigationPreparationError,
+    > {
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(snapshot.interaction_domain_id)?;
+        if let Some(active_overlay) = self.overlay_domains.active_binding_guarded(&guard)? {
+            return Err(
+                StandaloneNavigationPreparationError::ActiveOverlayRequiresExit(active_overlay),
+            );
+        }
+        if orchestrator.orchestration_generation() != snapshot.orchestration_generation {
+            return Err(StandaloneNavigationPreparationError::Surface(
+                NavigationSurfacePreparationError::StaleGeneration,
+            ));
+        }
+        let host_commit = orchestrator.prepare_host_commit_guarded(
+            authorization,
+            snapshot.host.generation(),
+            current_guard_context_generation,
+            &guard,
+        )?;
+        let surface_transition = orchestrator.prepare_navigation_surface_transition_guarded(
+            &host_commit,
+            snapshot.orchestration_generation,
+            compositor,
+            &guard,
+        )?;
+        Ok(PreparedStandaloneNavigationTransaction {
+            surface_transition: Some(surface_transition),
+            host_commit: Some(host_commit),
+            guard: Some(guard),
+            completed: false,
+        })
+    }
+
     pub fn route_snapshot(
         &self,
         registry: &NavigationRootRegistry,
@@ -427,15 +573,17 @@ impl NavigationApplicationCoordinator {
                 NavigationSurfacePreparationError::StaleGeneration,
             ));
         }
-        let host_commit = root.nav_host().prepare_commit(
+        let host_commit = root.prepare_host_commit_guarded(
             authorization,
             snapshot.host.generation(),
             current_guard_context_generation,
+            &guard,
         )?;
-        let surface_transition = root.prepare_navigation_surface_transition(
+        let surface_transition = root.prepare_navigation_surface_transition_guarded(
             &host_commit,
             snapshot.orchestration_generation,
             compositor,
+            &guard,
         )?;
         let binding_replacement = focus_binding_port.prepare_replace_guarded(
             &guard,
@@ -511,15 +659,17 @@ impl NavigationApplicationCoordinator {
                 NavigationSurfacePreparationError::StaleGeneration,
             ));
         }
-        let host_commit = root.nav_host().prepare_commit(
+        let host_commit = root.prepare_host_commit_guarded(
             authorization,
             snapshot.host.generation(),
             current_guard_context_generation,
+            &guard,
         )?;
-        let surface_transition = root.prepare_navigation_surface_transition(
+        let surface_transition = root.prepare_navigation_surface_transition_guarded(
             &host_commit,
             snapshot.orchestration_generation,
             compositor,
+            &guard,
         )?;
         let focus_manager = &mut interaction_domains
             .state_mut(snapshot.routing.interaction_domain_id)
@@ -612,16 +762,18 @@ impl NavigationApplicationCoordinator {
                 NavigationSurfacePreparationError::StaleGeneration,
             ));
         }
-        let host_commit = root.nav_host().prepare_commit(
+        let host_commit = root.prepare_host_commit_guarded(
             authorization,
             snapshot.host.generation(),
             current_guard_context_generation,
+            &guard,
         )?;
         let surface_transition = root.prepare_navigation_surface_transition_with_overlay_exit(
             &host_commit,
             snapshot.orchestration_generation,
             compositor,
             overlay_exit.surface_exit_testimony(),
+            &guard,
         )?;
         let binding_replacement = focus_binding_port.prepare_replace_guarded(
             &guard,
@@ -703,16 +855,18 @@ impl NavigationApplicationCoordinator {
                 NavigationSurfacePreparationError::StaleGeneration,
             ));
         }
-        let host_commit = root.nav_host().prepare_commit(
+        let host_commit = root.prepare_host_commit_guarded(
             authorization,
             snapshot.host.generation(),
             current_guard_context_generation,
+            &guard,
         )?;
         let surface_transition = root.prepare_navigation_surface_transition_with_overlay_exit(
             &host_commit,
             snapshot.orchestration_generation,
             compositor,
             overlay_graph.surface_exit_testimony(),
+            &guard,
         )?;
         let binding_change = focus_binding_port.prepare_owned_domain_change_guarded(
             &guard,
@@ -1356,6 +1510,7 @@ impl NavigationApplicationCoordinator {
             compositor,
             retiring_root_overlay_exit,
             peer_overlay_exit,
+            &guard,
         )?;
 
         projection_windows.sort_by_key(|window| window.window_id.0);
@@ -1434,8 +1589,9 @@ impl PreparedNavigationDelegation<'_, '_> {
             PreparedNavigationContextFocus::RetainedDestinationOverlay => {}
         }
         let terminated_surfaces = self.surface_exit.take().map_or_else(Vec::new, |prepared| {
-            let publication =
-                SurfaceTransitionPublicationCapability::new(prepared.publication_binding());
+            let publication = SurfaceTransitionPublicationCapability::for_overlay_exit(
+                prepared.publication_binding(),
+            );
             prepared.commit_guarded(publication)
         });
         let frame = self
@@ -1539,8 +1695,9 @@ impl PreparedNavigationDelegationReturn<'_, '_> {
             }
         }
         let terminated_surfaces = self.surface_exit.take().map_or_else(Vec::new, |prepared| {
-            let publication =
-                SurfaceTransitionPublicationCapability::new(prepared.publication_binding());
+            let publication = SurfaceTransitionPublicationCapability::for_overlay_exit(
+                prepared.publication_binding(),
+            );
             prepared.commit_guarded(publication)
         });
         let frame = self
@@ -1704,9 +1861,8 @@ impl PreparedNavigationRootRetirement<'_, '_, '_, '_> {
             .prepared_surface_teardown
             .take()
             .expect("prepared root surface teardown is live");
-        let teardown_capability = RootSurfaceTeardownPublicationCapability::new(
-            prepared_surface_teardown.publication_binding(),
-        );
+        let teardown_capability =
+            RootSurfaceTeardownPublicationCapability::new(&prepared_surface_teardown, Some(guard));
         let terminated_surfaces = prepared_surface_teardown.commit_guarded(teardown_capability);
         self.application
             .navigation_domains
@@ -1746,6 +1902,86 @@ pub struct CommittedNavigationRootRetirement {
     pub root_id: NavigationRootId,
     pub terminated_surfaces: Vec<(crate::compositor::SurfaceId, SurfaceTerminationReason)>,
     pub unwound_delegation_frames: Vec<DelegationFrame>,
+}
+
+pub struct PreparedStandaloneNavigationTransaction<'compositor> {
+    surface_transition: Option<PreparedNavigationSurfaceTransition<'compositor>>,
+    host_commit: Option<PreparedNavigationCommit>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedStandaloneNavigationTransaction<'_> {
+    pub fn staged_surfaces(&self) -> &[crate::compositor::SurfaceId] {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared standalone surface transition is live")
+            .staged_surfaces()
+    }
+
+    pub fn next_active_surface(&self) -> crate::compositor::SurfaceId {
+        self.surface_transition
+            .as_ref()
+            .expect("prepared standalone surface transition is live")
+            .next_active_surface()
+    }
+
+    pub fn commit(mut self) -> CommittedStandaloneNavigation {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared standalone-navigation guard is live");
+        let outcome = self
+            .host_commit
+            .take()
+            .expect("prepared standalone host commit is live")
+            .commit();
+        let surface_transition = self
+            .surface_transition
+            .take()
+            .expect("prepared standalone surface transition is live");
+        let publication =
+            SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
+        let surface_transition = surface_transition.commit_guarded(publication);
+        self.completed = true;
+        self.guard.take();
+        CommittedStandaloneNavigation {
+            outcome,
+            surface_transition,
+        }
+    }
+}
+
+impl Drop for PreparedStandaloneNavigationTransaction<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.surface_transition.take();
+        self.host_commit.take();
+        self.guard.take();
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CommittedStandaloneNavigation {
+    pub outcome: NavigationOutcome,
+    surface_transition: CommittedNavigationSurfaceTransition,
+}
+
+impl CommittedStandaloneNavigation {
+    pub fn active_surface(&self) -> Option<crate::compositor::SurfaceId> {
+        self.surface_transition.active_surface
+    }
+
+    pub fn terminated_surfaces(
+        &self,
+    ) -> &[(
+        crate::compositor::SurfaceId,
+        crate::core::navigation_orchestrator::SurfaceTerminationReason,
+    )] {
+        &self.surface_transition.terminated_surfaces
+    }
 }
 
 pub struct PreparedRoutedNavigationTransaction<'compositor, 'focus> {
@@ -1810,7 +2046,7 @@ impl PreparedRoutedNavigationTransaction<'_, '_> {
             .take()
             .expect("prepared routed surface transition is live");
         let publication =
-            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+            SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
         self.application
             .navigation_domains
@@ -1907,7 +2143,7 @@ impl PreparedRoutedNavigationOverlayExitTransaction<'_, '_> {
             .take()
             .expect("prepared routed overlay surface transition is live");
         let publication =
-            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+            SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
         self.application
             .navigation_domains
@@ -2012,7 +2248,7 @@ impl PreparedRoutedNavigationOverlayFocusGraphTransaction<'_, '_> {
             .take()
             .expect("prepared routed overlay graph surface transition is live");
         let publication =
-            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+            SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
         self.application
             .navigation_domains
@@ -2136,7 +2372,7 @@ impl PreparedRoutedNavigationFocusGraphTransaction<'_, '_> {
             .take()
             .expect("prepared routed graph surface transition is live");
         let publication =
-            SurfaceTransitionPublicationCapability::new(surface_transition.publication_binding());
+            SurfaceTransitionPublicationCapability::new(&surface_transition, Some(guard));
         let surface_transition = surface_transition.commit_guarded(publication);
         self.application
             .navigation_domains

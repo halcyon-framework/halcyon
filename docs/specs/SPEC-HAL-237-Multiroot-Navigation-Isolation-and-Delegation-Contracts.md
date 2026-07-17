@@ -927,7 +927,7 @@ current surface association is guarded testimony from the registered
 
 ---
 
-## 14. Runtime Migration Note (0.173.0-beta)
+## 14. Runtime Migration Note (0.175.0-beta)
 
 The live `InteractionDomainId` and `InteractionDomains` authority provides
 per-window/domain identity and lifecycle without adding navigation members to the
@@ -956,7 +956,14 @@ destroys those overlay surfaces.
 
 The live `FrameProjectionBindingRegistry` now supplies versioned ScreenHost
 bindings, exact root/domain consumer enumeration, and guarded per-consumer
-prepared removal/replacement with synchronous stale-view clearing.
+prepared removal/replacement with synchronous stale-view clearing. Every
+versioned binding retains its unique resolved orchestrator participants; each
+source holds checked per-binding claims and prepared deltas for that exact
+coordinator/domain. All existing-domain, focus-graph, overlay-exit, and
+overlay-plus-focus-graph routed navigation variants prepare and publish host and
+surface changes with the same token, while direct NavigationHost execution and
+orchestrator dispatch reject a frame-bound source. Multiple ScreenHost consumers
+remain guarded until the last claim is committed away.
 `NavigationApplicationCoordinator` now owns application-level root retirement,
 including roots referenced by the live delegation stack. The router prepares the
 exact top-first dependent-frame suffix and final effective root; focus authority
@@ -979,11 +986,13 @@ is retained during delegation without root-focus theft. Unrelated peer overlays
 reject unchanged, and suspended sources cannot route or obtain overlay
 activation eligibility.
 
-The remaining migration surface is composition of prepared projection mutations into ordinary routed transactions,
-the SPEC-HAL-248 frame pull, and full interaction-domain retirement. Compatibility
-standalone orchestrator and teardown entry points still self-issue crate-sealed
-publication proof. Applications must not claim complete multiroot delegation or
-externally detached domain teardown until those remaining compound paths are
+The SPEC-HAL-248 frame pull and the source-participation seam are live.
+`NavigationApplicationCoordinator` also provides the standalone
+snapshot/authorize/prepare transaction required for a frame-bound non-router
+source. Compatibility standalone orchestrator and teardown entry points
+self-issue crate-sealed publication proof only while unbound. The remaining
+migration surface is full interaction-domain retirement. Applications must not
+claim externally detached domain teardown until that compound path is
 implemented and proven.
 
 Delegation-linked retirement proof covers top-target unwind to its source,

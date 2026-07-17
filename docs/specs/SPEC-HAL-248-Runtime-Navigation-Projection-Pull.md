@@ -93,6 +93,7 @@ ScreenHostProjectionKey {
 VersionedFrameProjectionBinding {
     epoch: FrameProjectionEpoch,
     binding: FrameProjectionBinding,
+    participants: unique Vec<NavigationSurfaceOrchestratorHandle>,
 }
 
 FrameProjectionBinding {
@@ -184,13 +185,17 @@ iterators that can be invalidated during teardown.
 `prepare_remove_or_replace_guarded` is the compound-lifecycle seam for an
 existing binding. It requires the exact current epoch, validates the ScreenHost,
 reverse-index membership, and every authority/source in an optional replacement,
-and reserves a checked next epoch when replacing. It does not clear the view or
-mutate the binding/indexes. The prepared value stores no widget reference; the
-held domain guard makes the validated node/key/epoch stable until commit.
+reserves source-held participation-count changes, and reserves a checked next
+epoch when replacing. It does not clear the view or mutate the binding/indexes.
+The prepared value stores no widget reference; the held domain guard makes the
+validated node/key/epoch stable until commit. Multiple prepared binding
+mutations may reserve changes against the same source; the source computes their
+effective checked count and every prepared drop removes only its own reservation.
 `commit_remove_or_replace_guarded` consumes that value with the same window
 access and token, clears the ScreenHost view, and either removes the binding or
 installs the prevalidated replacement plus both reverse-index updates
-non-fallibly. Ordinary `remove` and existing-binding replacement are
+and commits the reserved source participation changes non-fallibly. Ordinary
+`remove` and existing-binding replacement are
 prepare-plus-commit conveniences. Root/domain teardown prepares one mutation for
 every key in the complete guarded `root_consumers`/`domain_consumers` snapshot
 before any focus, routing, or residency authority is irreversibly changed.
@@ -198,9 +203,10 @@ before any focus, routing, or residency authority is irreversibly changed.
 `invalidate_missing_screen_host` is a defensive lifecycle repair permitted only
 after the caller, under the matching domain token, proves that the registered
 node is absent or does not downcast to `ScreenHost`. It removes the orphaned
-binding and both reverse indexes atomically and performs no widget call. It is
-not a substitute for the required remove-before-destroy lifecycle; its explicit
-error result records that the invariant was breached.
+binding, both reverse indexes, and every source participation claim atomically
+and performs no widget call. It is not a substitute for the required
+remove-before-destroy lifecycle; its explicit error result records that the
+invariant was breached.
 
 The registry key names exactly one live ScreenHost in one window widget tree. A
 binding names every navigation context whose authority testimony must be
@@ -230,10 +236,36 @@ token. A stale generation or failed preparation publishes nothing and causes the
 complete candidate/guard sequence to be retried outside a later token. A
 standalone consumer performs that wrapper without router-generation steps. A
 multiroot consumer uses the SPEC-HAL-237 routed form. NavigationHost and the
-orchestrator remain unaware of the coordinator, but an unguarded caller may not
-commit a mutation to a frame-bound source. This participation law is what makes
-the pull's guarded navigation read effective rather than merely advisory without
-ever running application code under the token.
+orchestrator never own or discover the coordinator; their host-commit and
+surface-publication preparations each accept only the token's opaque identity
+testimony for a frame-bound transaction. An unguarded caller may not commit a
+host or surface mutation to a frame-bound source, including through the public
+NavigationHost compatibility APIs exposed by the orchestrator. This
+participation law is what makes the pull's guarded navigation read effective
+rather than merely advisory without ever running application code under the
+token.
+
+Enrollment is source-held and reference-counted once per unique orchestrator in
+each binding. A source may participate in multiple ScreenHost bindings in the
+same coordinator/domain; it remains guarded until the final binding releases its
+claim. A source with a live or prepared claim rejects a different
+coordinator/domain. Binding installation, replacement, removal, orphan
+invalidation, and root/domain retirement prepare every count delta before
+changing registry state and commit those deltas in the same non-fallible guarded
+publication sequence.
+
+`NavigationApplicationCoordinator::standalone_snapshot`,
+`authorize_standalone_navigation`, and `prepare_standalone_navigation` are the
+standalone executable wrapper. Snapshot and application guard evaluation occur
+before the token. Preparation then acquires the declared domain once, rejects an
+active coordinator overlay that lacks an explicit exit plan, revalidates
+host/orchestrator generations, and prepares host plus surface work. Its prepared
+transaction commits history and the matching guard-proven surface publication
+non-fallibly. Registered roots use the routed transaction variants, all of which
+prepare both the host commit and surface transition with the same domain token.
+Direct NavigationHost execution, orchestrator dispatch, surface preparation, and
+teardown remain lawful only while the source has no live or prepared frame
+participation claim.
 
 Changing the set/order of projected contexts is an explicit registry replacement
 between frame pulls. Replacement validates the
@@ -553,7 +585,7 @@ The projection and rendering flows remain separate. No feedback loop or inferred
 
 ---
 
-## 12. Runtime Implementation Note (0.174.0-beta)
+## 12. Runtime Implementation Note (0.175.0-beta)
 
 The application-owned `FrameProjectionBindingRegistry` is now live with checked
 epochs, exact root/domain reverse indexes, coordinator-bound guarded access,
@@ -568,6 +600,17 @@ destruction. `FrameProjectionWindowAccess` retains only captured compositor
 identity plus mutable widget-tree access, so the same transaction can hold the
 live compositor exclusively for its prepared teardown without weakening
 cross-compositor validation.
+
+Every resolved source is now retained as a unique source participant in the
+versioned binding. Source mechanics own checked per-binding participation counts
+plus independently abortable prepared deltas. Installation, replacement,
+removal, orphan invalidation, and multiconsumer retirement update those claims
+with their binding/index commit. Bound direct NavigationHost execution and
+orchestrator dispatch fail closed; every registered routed variant publishes
+host and surfaces with matching coordinator/domain proof; the standalone
+snapshot/authorize/prepare transaction provides the same executable
+guard-outside-token sequence without router generations. Whole-root retirement
+prepares under that guard and releases every projection claim before destruction.
 
 The live frame loop now invokes `pull_navigation_frame_projection` with the exact
 registry, authority bundle, compositor, and widget-tree access. The operation

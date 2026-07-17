@@ -22,7 +22,9 @@ use crate::core::overlay_domain_coordinator::{
     OverlayOwnerLifecyclePort, OverlayStackDescriptor, OverlayStackId,
 };
 use crate::core::widget_tree::WidgetTree;
-use crate::model::navigation_host::{NavigationHost, NavigationIntent, NavigationNodeId};
+use crate::model::navigation_host::{
+    NavigationDecision, NavigationHost, NavigationIntent, NavigationNodeId,
+};
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::label::Label;
 use crate::widgets::screen_host::ScreenHost;
@@ -517,11 +519,14 @@ fn registered_multiroot_pull_preserves_binding_order_overlay_and_focus_authority
     assert_eq!(view.overlay_surfaces, vec![overlay_surface]);
     assert_eq!(view.focused_surface, Some(overlay_surface));
 
-    roots.dispatch(
-        ROOT_ONE,
-        NavigationIntent::NavigateTo(NavigationNodeId(3).into()),
-        &mut compositor,
-    );
+    let direct = roots
+        .dispatch(
+            ROOT_ONE,
+            NavigationIntent::NavigateTo(NavigationNodeId(3).into()),
+            &mut compositor,
+        )
+        .unwrap();
+    assert_eq!(direct.decision, NavigationDecision::Retry);
     assert!(matches!(
         pull_navigation_frame_projection(
             FrameProjectionRuntimeAccess::new(
@@ -542,10 +547,12 @@ fn registered_multiroot_pull_preserves_binding_order_overlay_and_focus_authority
             ),
             key,
         ),
-        Err(FrameProjectionPullError::RegisteredRootFocusMismatch {
-            root_id: ROOT_ONE,
-            ..
-        })
+        Ok(FrameProjectionPullOutcome::Published { .. })
     ));
-    assert!(screen_host(&tree, key).projected_view().is_none());
+    let view = screen_host(&tree, key).projected_view().unwrap();
+    assert_eq!(view.navigation_contexts.len(), 2);
+    assert_eq!(
+        view.navigation_contexts[1].active_surface,
+        Some(root_one_surface)
+    );
 }

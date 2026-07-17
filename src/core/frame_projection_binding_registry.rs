@@ -11,8 +11,9 @@ use crate::core::event::{InteractionDomainId, InteractionDomains, WindowId};
 use crate::core::focus_authority::{FocusAuthorityError, FocusResolver};
 use crate::core::navigation_domain_router::{NavigationDomainRouter, NavigationDomainRouterError};
 use crate::core::navigation_orchestrator::{
-    NavigationProjectionError, NavigationRootId, NavigationRootRegistry,
-    NavigationSurfaceOrchestratorHandle,
+    FrameProjectionParticipationError, NavigationProjectionError, NavigationRootId,
+    NavigationRootRegistry, NavigationSurfaceOrchestratorHandle,
+    PreparedFrameProjectionParticipation,
 };
 use crate::core::overlay_domain_coordinator::{
     DomainTransitionGuardToken, OverlayDomainCoordinator, OverlayDomainError,
@@ -112,6 +113,7 @@ impl FrameProjectionBinding {
 pub struct VersionedFrameProjectionBinding {
     epoch: FrameProjectionEpoch,
     binding: FrameProjectionBinding,
+    participants: Vec<NavigationSurfaceOrchestratorHandle>,
 }
 
 impl VersionedFrameProjectionBinding {
@@ -456,6 +458,7 @@ pub enum FrameProjectionBindingError {
     StandaloneDomainMismatch,
     WrongCompositor,
     ReverseIndexMismatch,
+    Participation(FrameProjectionParticipationError),
     Exhausted,
     Router(NavigationDomainRouterError),
 }
@@ -463,6 +466,12 @@ pub enum FrameProjectionBindingError {
 impl From<NavigationDomainRouterError> for FrameProjectionBindingError {
     fn from(value: NavigationDomainRouterError) -> Self {
         Self::Router(value)
+    }
+}
+
+impl From<FrameProjectionParticipationError> for FrameProjectionBindingError {
+    fn from(value: FrameProjectionParticipationError) -> Self {
+        Self::Participation(value)
     }
 }
 
@@ -652,7 +661,8 @@ impl FrameProjectionBindingRegistry {
                 .expect("prepared projection replacement has an epoch"));
         }
 
-        self.validate_binding(authorities, &window, key, &binding, guard)?;
+        let participants = self.validate_binding(authorities, &window, key, &binding, guard)?;
+        let participant_changes = Self::prepare_participant_changes(&[], &participants, guard)?;
         let epoch = {
             let mut state = self.inner.borrow_mut();
             if state.pending_preparations.contains_key(&key) {
@@ -661,9 +671,17 @@ impl FrameProjectionBindingRegistry {
             state.reserve_epoch()?
         };
         Self::screen_host_mut(&mut window, key)?.clear_projected_view();
-        self.inner
-            .borrow_mut()
-            .install_binding(key, VersionedFrameProjectionBinding { epoch, binding });
+        self.inner.borrow_mut().install_binding(
+            key,
+            VersionedFrameProjectionBinding {
+                epoch,
+                binding,
+                participants,
+            },
+        );
+        for prepared in participant_changes {
+            prepared.commit();
+        }
         Ok(epoch)
     }
 
@@ -673,13 +691,22 @@ impl FrameProjectionBindingRegistry {
         key: ScreenHostProjectionKey,
         guard: &DomainTransitionGuardToken,
     ) -> Result<(), FrameProjectionBindingError> {
-        let (domain_id, expected_epoch) = self
-            .guard_identity(key)
+        let current = self
+            .inner
+            .borrow()
+            .bindings
+            .get(&key)
+            .cloned()
             .ok_or(FrameProjectionBindingError::UnknownBinding(key))?;
+        let domain_id = current.binding.interaction_domain_id;
+        let expected_epoch = current.epoch;
         self.validate_guard(guard, domain_id)?;
         self.validate_window_identity(&window, key, domain_id)?;
         Self::validate_screen_host(&window, key)?;
-        let prepared = self.reserve_prepared_mutation(key, expected_epoch, None, guard)?;
+        let participant_changes =
+            Self::prepare_participant_changes(&current.participants, &[], guard)?;
+        let prepared =
+            self.reserve_prepared_mutation(key, expected_epoch, None, participant_changes, guard)?;
         self.commit_remove_or_replace_guarded(&mut window, guard, prepared);
         Ok(())
     }
@@ -717,13 +744,25 @@ impl FrameProjectionBindingRegistry {
             key,
             current.binding.interaction_domain_id,
         )?;
-        if let Some(replacement) = replacement.as_ref() {
+        let replacement = if let Some(replacement) = replacement {
             if replacement.interaction_domain_id != current.binding.interaction_domain_id {
                 return Err(FrameProjectionBindingError::BindingDomainImmutable);
             }
-            self.validate_sources(authorities, window, replacement, guard)?;
-        }
-        self.reserve_prepared_mutation(key, expected_epoch, replacement, guard)
+            let participants =
+                self.resolve_participants(authorities, window, &replacement, guard)?;
+            Some((replacement, participants))
+        } else {
+            None
+        };
+        let replacement_participants = replacement
+            .as_ref()
+            .map_or(&[][..], |(_, participants)| participants.as_slice());
+        let participant_changes = Self::prepare_participant_changes(
+            &current.participants,
+            replacement_participants,
+            guard,
+        )?;
+        self.reserve_prepared_mutation(key, expected_epoch, replacement, participant_changes, guard)
     }
 
     pub fn commit_remove_or_replace_guarded(
@@ -769,6 +808,9 @@ impl FrameProjectionBindingRegistry {
         }
         state.pending_preparations.remove(&prepared.key);
         drop(state);
+        for participant_change in prepared.participant_changes.drain(..) {
+            participant_change.commit();
+        }
         prepared.committed = true;
         result_epoch
     }
@@ -778,15 +820,26 @@ impl FrameProjectionBindingRegistry {
         key: ScreenHostProjectionKey,
         guard: &DomainTransitionGuardToken,
     ) -> Result<(), FrameProjectionBindingError> {
-        let (domain_id, _) = self
-            .guard_identity(key)
+        let current = self
+            .inner
+            .borrow()
+            .bindings
+            .get(&key)
+            .cloned()
             .ok_or(FrameProjectionBindingError::UnknownBinding(key))?;
+        let domain_id = current.binding.interaction_domain_id;
         self.validate_guard(guard, domain_id)?;
+        let participant_changes =
+            Self::prepare_participant_changes(&current.participants, &[], guard)?;
         let mut state = self.inner.borrow_mut();
         if state.pending_preparations.contains_key(&key) {
             return Err(FrameProjectionBindingError::Busy(key));
         }
         state.remove_binding(key);
+        drop(state);
+        for participant_change in participant_changes {
+            participant_change.commit();
+        }
         Err(FrameProjectionBindingError::MissingScreenHostInvalidated(
             key,
         ))
@@ -866,7 +919,11 @@ impl FrameProjectionBindingRegistry {
         &self,
         key: ScreenHostProjectionKey,
         expected_epoch: FrameProjectionEpoch,
-        replacement: Option<FrameProjectionBinding>,
+        replacement: Option<(
+            FrameProjectionBinding,
+            Vec<NavigationSurfaceOrchestratorHandle>,
+        )>,
+        participant_changes: Vec<PreparedFrameProjectionParticipation>,
         guard: &DomainTransitionGuardToken,
     ) -> Result<PreparedFrameProjectionBindingMutation, FrameProjectionBindingError> {
         let preparation_identity = allocate_projection_preparation_identity()?;
@@ -886,9 +943,10 @@ impl FrameProjectionBindingRegistry {
             return Err(FrameProjectionBindingError::Busy(key));
         }
         let replacement = match replacement {
-            Some(binding) => Some(VersionedFrameProjectionBinding {
+            Some((binding, participants)) => Some(VersionedFrameProjectionBinding {
                 epoch: state.reserve_epoch()?,
                 binding,
+                participants,
             }),
             None => None,
         };
@@ -901,6 +959,7 @@ impl FrameProjectionBindingRegistry {
             preparation_identity,
             expected_epoch,
             replacement,
+            participant_changes,
             committed: false,
         })
     }
@@ -912,10 +971,10 @@ impl FrameProjectionBindingRegistry {
         key: ScreenHostProjectionKey,
         binding: &FrameProjectionBinding,
         guard: &DomainTransitionGuardToken,
-    ) -> Result<(), FrameProjectionBindingError> {
+    ) -> Result<Vec<NavigationSurfaceOrchestratorHandle>, FrameProjectionBindingError> {
         self.validate_guard(guard, binding.interaction_domain_id)?;
         self.validate_window(authorities, window, key, binding.interaction_domain_id)?;
-        self.validate_sources(authorities, window, binding, guard)
+        self.resolve_participants(authorities, window, binding, guard)
     }
 
     fn validate_window(
@@ -956,15 +1015,16 @@ impl FrameProjectionBindingRegistry {
         Ok(())
     }
 
-    fn validate_sources(
+    fn resolve_participants(
         &self,
         authorities: FrameProjectionAuthorityAccess<'_>,
         window: &FrameProjectionWindowAccess<'_>,
         binding: &FrameProjectionBinding,
         guard: &DomainTransitionGuardToken,
-    ) -> Result<(), FrameProjectionBindingError> {
+    ) -> Result<Vec<NavigationSurfaceOrchestratorHandle>, FrameProjectionBindingError> {
+        let mut participants = Vec::new();
         for source in &binding.navigation_sources {
-            match source {
+            let participant = match source {
                 NavigationProjectionSource::StandaloneOrchestrator {
                     bound_domain_id,
                     orchestrator,
@@ -978,6 +1038,7 @@ impl FrameProjectionBindingRegistry {
                     if !orchestrator.is_live() {
                         return Err(FrameProjectionBindingError::SourceUnavailable);
                     }
+                    orchestrator.clone()
                 }
                 NavigationProjectionSource::RegisteredRoot(root_id) => {
                     let registry = authorities
@@ -993,10 +1054,33 @@ impl FrameProjectionBindingRegistry {
                         return Err(FrameProjectionBindingError::WrongCompositor);
                     }
                     router.validate_projection_root_guarded(guard, *root_id)?;
+                    root.projection_handle()
                 }
+            };
+            if !participants.contains(&participant) {
+                participants.push(participant);
             }
         }
-        Ok(())
+        Ok(participants)
+    }
+
+    fn prepare_participant_changes(
+        current: &[NavigationSurfaceOrchestratorHandle],
+        replacement: &[NavigationSurfaceOrchestratorHandle],
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<Vec<PreparedFrameProjectionParticipation>, FrameProjectionBindingError> {
+        let mut prepared = Vec::new();
+        for participant in current {
+            if !replacement.contains(participant) {
+                prepared.push(participant.prepare_frame_projection_participation_remove(guard)?);
+            }
+        }
+        for participant in replacement {
+            if !current.contains(participant) {
+                prepared.push(participant.prepare_frame_projection_participation_add(guard)?);
+            }
+        }
+        Ok(prepared)
     }
 
     fn validate_guard(
@@ -1062,6 +1146,7 @@ pub struct PreparedFrameProjectionBindingMutation {
     preparation_identity: u64,
     expected_epoch: FrameProjectionEpoch,
     replacement: Option<VersionedFrameProjectionBinding>,
+    participant_changes: Vec<PreparedFrameProjectionParticipation>,
     committed: bool,
 }
 

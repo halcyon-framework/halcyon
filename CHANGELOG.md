@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.175.0-beta] — 2026-07-17
+
+### Added
+- **Guard-enforced frame-projection source participation** (`SPEC-HAL-237`, `SPEC-HAL-246`, `SPEC-HAL-247`, `SPEC-HAL-248`, `src/core/frame_projection_binding_registry.rs`, `src/model/navigation_host.rs`, `src/core/navigation_orchestrator.rs`, `src/core/navigation_application.rs`) — versioned frame bindings now retain unique resolved orchestrator participants, while each source holds a checked same-coordinator/domain reference count and independently abortable prepared deltas. Installation, replacement, removal, orphan invalidation, and multiconsumer retirement commit source claims with the binding/index mutation. Every routed navigation variant and whole-root retirement proves the matching domain guard at both NavigationHost commit and surface publication; bound direct host execution and orchestrator dispatch fail closed; and the standalone snapshot/authorize/prepare transaction executes the same guard-outside-token host/surface sequence without router generations. Gates: `frame_projection_binding_registry` 3/3 including enrollment exclusion by an unguarded prepared host commit, bound direct host/orchestrator rejection, guarded standalone execution, registered routed execution, and multi-binding final-release behavior; `navigation` 91/91; `root_retirement` 11/11; `projection` 112/112; `grip:verify changed refresh check`.
+
 ## [0.174.0-beta] — 2026-07-16
 
 ### Added

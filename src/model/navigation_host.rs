@@ -4,6 +4,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -189,6 +190,8 @@ pub enum NavigationPreparationError {
     WrongHost,
     StaleGeneration,
     StaleGuardContext,
+    FrameProjectionGuardRequired,
+    FrameProjectionGuardMismatch,
     Busy,
     Exhausted,
 }
@@ -208,6 +211,211 @@ struct NavigationMechanics {
 impl NavigationMechanics {
     fn current_state(&self) -> &NavigationState {
         &self.history[self.cursor]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NavigationCommitParticipationIdentity {
+    coordinator_identity: u64,
+    interaction_domain_id: u64,
+}
+
+impl NavigationCommitParticipationIdentity {
+    pub(crate) const fn new(coordinator_identity: u64, interaction_domain_id: u64) -> Self {
+        Self {
+            coordinator_identity,
+            interaction_domain_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavigationCommitParticipationDelta {
+    Add,
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NavigationCommitParticipation {
+    identity: NavigationCommitParticipationIdentity,
+    binding_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingNavigationCommitParticipation {
+    identity: NavigationCommitParticipationIdentity,
+    delta: NavigationCommitParticipationDelta,
+}
+
+#[derive(Debug, Default)]
+struct NavigationCommitParticipationState {
+    current: Option<NavigationCommitParticipation>,
+    pending: HashMap<u64, PendingNavigationCommitParticipation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NavigationCommitParticipationError {
+    Busy,
+    GuardRequired,
+    GuardMismatch,
+    MissingClaim,
+    Exhausted,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NavigationCommitParticipationGate {
+    state: Rc<RefCell<NavigationCommitParticipationState>>,
+    live_host_preparation: Rc<Cell<Option<u64>>>,
+}
+
+impl NavigationCommitParticipationGate {
+    fn effective_identity_and_count(
+        state: &NavigationCommitParticipationState,
+    ) -> Result<
+        (Option<NavigationCommitParticipationIdentity>, usize),
+        NavigationCommitParticipationError,
+    > {
+        let mut identity = state.current.map(|current| current.identity);
+        let mut count = state.current.map_or(0, |current| current.binding_count);
+        for pending in state.pending.values() {
+            if identity.is_some_and(|identity| identity != pending.identity) {
+                return Err(NavigationCommitParticipationError::GuardMismatch);
+            }
+            identity = Some(pending.identity);
+            count = match pending.delta {
+                NavigationCommitParticipationDelta::Add => count
+                    .checked_add(1)
+                    .ok_or(NavigationCommitParticipationError::Exhausted)?,
+                NavigationCommitParticipationDelta::Remove => count
+                    .checked_sub(1)
+                    .ok_or(NavigationCommitParticipationError::MissingClaim)?,
+            };
+        }
+        Ok((identity, count))
+    }
+
+    pub(crate) fn validate(
+        &self,
+        supplied: Option<NavigationCommitParticipationIdentity>,
+    ) -> Result<Option<NavigationCommitParticipationIdentity>, NavigationCommitParticipationError>
+    {
+        let state = self.state.borrow();
+        let (required, _) = Self::effective_identity_and_count(&state)?;
+        let Some(required) = required else {
+            return Ok(None);
+        };
+        let Some(supplied) = supplied else {
+            return Err(NavigationCommitParticipationError::GuardRequired);
+        };
+        if supplied != required {
+            return Err(NavigationCommitParticipationError::GuardMismatch);
+        }
+        Ok(Some(required))
+    }
+
+    pub(crate) fn prepare_add(
+        &self,
+        preparation_identity: u64,
+        identity: NavigationCommitParticipationIdentity,
+    ) -> Result<(), NavigationCommitParticipationError> {
+        self.prepare_change(
+            preparation_identity,
+            identity,
+            NavigationCommitParticipationDelta::Add,
+        )
+    }
+
+    pub(crate) fn prepare_remove(
+        &self,
+        preparation_identity: u64,
+        identity: NavigationCommitParticipationIdentity,
+    ) -> Result<(), NavigationCommitParticipationError> {
+        self.prepare_change(
+            preparation_identity,
+            identity,
+            NavigationCommitParticipationDelta::Remove,
+        )
+    }
+
+    fn prepare_change(
+        &self,
+        preparation_identity: u64,
+        identity: NavigationCommitParticipationIdentity,
+        delta: NavigationCommitParticipationDelta,
+    ) -> Result<(), NavigationCommitParticipationError> {
+        if self.live_host_preparation.get().is_some() {
+            return Err(NavigationCommitParticipationError::Busy);
+        }
+        let mut state = self.state.borrow_mut();
+        let (effective_identity, effective_count) = Self::effective_identity_and_count(&state)?;
+        if effective_identity.is_some_and(|current| current != identity) {
+            return Err(NavigationCommitParticipationError::GuardMismatch);
+        }
+        match delta {
+            NavigationCommitParticipationDelta::Add => {
+                effective_count
+                    .checked_add(1)
+                    .ok_or(NavigationCommitParticipationError::Exhausted)?;
+            }
+            NavigationCommitParticipationDelta::Remove if effective_count == 0 => {
+                return Err(NavigationCommitParticipationError::MissingClaim);
+            }
+            NavigationCommitParticipationDelta::Remove => {}
+        }
+        let previous = state.pending.insert(
+            preparation_identity,
+            PendingNavigationCommitParticipation { identity, delta },
+        );
+        assert!(previous.is_none());
+        Ok(())
+    }
+
+    pub(crate) fn commit(&self, preparation_identity: u64) {
+        let mut state = self.state.borrow_mut();
+        let pending = state
+            .pending
+            .remove(&preparation_identity)
+            .expect("prepared navigation commit participation disappeared");
+        match pending.delta {
+            NavigationCommitParticipationDelta::Add => {
+                let binding_count = match state.current {
+                    Some(current) => {
+                        assert_eq!(current.identity, pending.identity);
+                        current
+                            .binding_count
+                            .checked_add(1)
+                            .expect("navigation commit participation count exhausted")
+                    }
+                    None => 1,
+                };
+                state.current = Some(NavigationCommitParticipation {
+                    identity: pending.identity,
+                    binding_count,
+                });
+            }
+            NavigationCommitParticipationDelta::Remove => {
+                let current = state
+                    .current
+                    .expect("navigation commit participation claim disappeared");
+                assert_eq!(current.identity, pending.identity);
+                assert!(current.binding_count > 0);
+                state.current = if current.binding_count == 1 {
+                    None
+                } else {
+                    Some(NavigationCommitParticipation {
+                        identity: current.identity,
+                        binding_count: current.binding_count - 1,
+                    })
+                };
+            }
+        }
+    }
+
+    pub(crate) fn abort(&self, preparation_identity: u64) {
+        self.state
+            .borrow_mut()
+            .pending
+            .remove(&preparation_identity);
     }
 }
 
@@ -322,6 +530,7 @@ pub struct NavigationHost {
     host_identity: u64,
     mechanics: Rc<RefCell<NavigationMechanics>>,
     live_preparation: Rc<Cell<Option<u64>>>,
+    commit_participation: NavigationCommitParticipationGate,
     guard: Option<Box<dyn NavigationGuard>>,
 }
 
@@ -331,6 +540,7 @@ impl NavigationHost {
     pub fn new(root: impl Into<NavigationEntry>) -> Self {
         let root = root.into();
         let root_state = NavigationState::from_valid_path(vec![root]);
+        let live_preparation = Rc::new(Cell::new(None));
         Self {
             host_identity: allocate_identity(&NEXT_HOST_IDENTITY)
                 .expect("NavigationHost identity space exhausted"),
@@ -339,9 +549,17 @@ impl NavigationHost {
                 cursor: 0,
                 generation: NavigationMechanicsGeneration(1),
             })),
-            live_preparation: Rc::new(Cell::new(None)),
+            commit_participation: NavigationCommitParticipationGate {
+                state: Rc::new(RefCell::new(NavigationCommitParticipationState::default())),
+                live_host_preparation: Rc::clone(&live_preparation),
+            },
+            live_preparation,
             guard: None,
         }
+    }
+
+    pub(crate) fn commit_participation_gate(&self) -> NavigationCommitParticipationGate {
+        self.commit_participation.clone()
     }
 
     pub fn set_guard(&mut self, guard: Box<dyn NavigationGuard>) {
@@ -465,6 +683,36 @@ impl NavigationHost {
         expected_generation: NavigationMechanicsGeneration,
         current_guard_context_generation: Option<NavigationGuardContextGeneration>,
     ) -> Result<PreparedNavigationCommit, NavigationPreparationError> {
+        self.prepare_commit_inner(
+            authorization,
+            expected_generation,
+            current_guard_context_generation,
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_commit_guarded(
+        &self,
+        authorization: NavigationGuardAuthorization,
+        expected_generation: NavigationMechanicsGeneration,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        participation: NavigationCommitParticipationIdentity,
+    ) -> Result<PreparedNavigationCommit, NavigationPreparationError> {
+        self.prepare_commit_inner(
+            authorization,
+            expected_generation,
+            current_guard_context_generation,
+            Some(participation),
+        )
+    }
+
+    fn prepare_commit_inner(
+        &self,
+        authorization: NavigationGuardAuthorization,
+        expected_generation: NavigationMechanicsGeneration,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        participation: Option<NavigationCommitParticipationIdentity>,
+    ) -> Result<PreparedNavigationCommit, NavigationPreparationError> {
         if authorization.candidate.host_identity != self.host_identity {
             return Err(NavigationPreparationError::WrongHost);
         }
@@ -474,6 +722,21 @@ impl NavigationHost {
         if self.live_preparation.get().is_some() {
             return Err(NavigationPreparationError::Busy);
         }
+        self.commit_participation
+            .validate(participation)
+            .map_err(|error| match error {
+                NavigationCommitParticipationError::GuardRequired => {
+                    NavigationPreparationError::FrameProjectionGuardRequired
+                }
+                NavigationCommitParticipationError::GuardMismatch
+                | NavigationCommitParticipationError::MissingClaim => {
+                    NavigationPreparationError::FrameProjectionGuardMismatch
+                }
+                NavigationCommitParticipationError::Busy => NavigationPreparationError::Busy,
+                NavigationCommitParticipationError::Exhausted => {
+                    NavigationPreparationError::Exhausted
+                }
+            })?;
 
         let mechanics = self.mechanics.borrow();
         if mechanics.generation != expected_generation

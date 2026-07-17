@@ -47,7 +47,10 @@ execution to the root's `NavigationSurfaceOrchestrator` under SPEC-HAL-234/237.
 
 **NavigationDomainRouter** is the optional, application-owned authority for interaction-domain root membership, registered root-to-overlay-owner and root-focus-binding-port routing metadata, globally unique root claims over focus-binding-port identities and complete focus-domain trees, priming, delegation stacks, scoped/unscoped target validation, and sealed overlay-activation eligibility for non-suspended roots in multiroot compositions. A root-focus binding port owns association testimony only; FocusResolver remains the sole focus authority.
 
-**FrameProjectionBindingRegistry** is the application-owned authority for per-ScreenHost projection-testimony bindings, binding epochs, and root/domain reverse references. It does not control compositor surface presence or visual order.
+**FrameProjectionBindingRegistry** is the application-owned authority for
+per-ScreenHost projection-testimony bindings, binding epochs, root/domain reverse
+references, and binding-scoped source participation enrollment. It does not
+control compositor surface presence, navigation mutation, or visual order.
 
 **OverlayDomainCoordinator** is the application-owned authority for the sole active overlay-stack binding and the cross-authority transition guard in each registered overlay-capable, multiroot-routed, or frame-projected interaction domain. Root-local overlay owners retain their stack contents and surface lifecycle.
 
@@ -190,7 +193,10 @@ DAG verified. No cycles.
   subtrees, and ancestor/descendant crossings across roots.
 
 ### FrameProjectionBindingRegistry
-- Must store only per-ScreenHost bindings, monotonically assigned epochs, and root/domain reverse-reference indexes.
+- Must store only per-ScreenHost bindings, their unique resolved source
+  participant handles, monotonically assigned epochs, root/domain
+  reverse-reference indexes, and transient prepared binding mutations required
+  for atomic lifecycle publication.
 - Must not store `NavigationProjection`, `NavigationFrameProjection`, `ProjectedSurfaceView`, compositor descriptors, focus state, or overlay-stack contents.
 - Must not infer a binding from focus, priming, delegation, visibility, z-order, hover, ancestry, or recent mutation.
 - Must not show, hide, reorder, or otherwise mutate compositor surfaces; `SurfaceStack` remains the sole rendered presence/order authority.
@@ -309,7 +315,7 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 ---
 
-## 8. Runtime Implementation Note (0.174.0-beta)
+## 8. Runtime Implementation Note (0.175.0-beta)
 
 The live `NavigationHost` provides coherent versioned candidates,
 candidate-bound guard authorization, and exclusive prepared non-fallible
@@ -340,11 +346,18 @@ bindings under exactly one coordinator guard, projects every declared navigation
 context without partial results, reads overlay and focus testimony from their
 independent authorities, validates compositor identity and every surface, and
 atomically replaces or clears the bound ScreenHost view. `App::run_ui_loop` and
-`App::run` invoke that operation at the declared frame boundary. Composition of
-projection-binding mutations into ordinary routed navigation and full
-interaction-domain retirement remain separate authority transactions.
-Standalone orchestrator and teardown compatibility entry points still self-issue
-crate-sealed publication proof, and the orchestrator's local `focused_surface`
-field remains compatibility testimony rather than focus authority.
+`App::run` invoke that operation at the declared frame boundary. Each versioned
+binding now retains unique source participation claims, and each source's
+NavigationHost gate holds their checked same-domain reference count plus prepared
+deltas. Every
+routed navigation variant and whole-root retirement prepares surface publication
+with matching coordinator/domain testimony; the standalone coordinator wrapper
+provides the equivalent host/surface transaction without router generations.
+Direct NavigationHost execution plus orchestrator dispatch, surface preparation,
+and teardown compatibility entry points remain available only for unbound
+sources and fail closed while a live or prepared frame claim exists. Full
+interaction-domain retirement remains the outstanding compound authority
+transaction. The orchestrator's local `focused_surface` field remains
+compatibility testimony rather than focus authority.
 
 Cross-references: SPEC-HAL-232 §7, SPEC-HAL-246 §8, SPEC-HAL-248 §9.

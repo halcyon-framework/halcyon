@@ -10,11 +10,15 @@ use crate::compositor::{
 };
 use crate::core::math::RectF;
 use crate::core::overlay_domain_coordinator::{
-    OverlayDisposition, OverlayOwnerId, OverlayStackId, PreparedOverlaySurfaceExitTestimony,
+    DomainTransitionGuardToken, OverlayDisposition, OverlayOwnerId, OverlayStackId,
+    PreparedOverlaySurfaceExitTestimony,
 };
 use crate::model::navigation_host::{
-    NavigationAuthorizationResult, NavigationDecision, NavigationEntry, NavigationHost,
-    NavigationIntent, NavigationNodeId, NavigationOutcome, PreparedNavigationCommit,
+    NavigationAuthorizationResult, NavigationCommitParticipationError,
+    NavigationCommitParticipationGate, NavigationCommitParticipationIdentity, NavigationDecision,
+    NavigationEntry, NavigationGuardAuthorization, NavigationGuardContextGeneration,
+    NavigationHost, NavigationIntent, NavigationMechanicsGeneration, NavigationNodeId,
+    NavigationOutcome, NavigationPreparationError, PreparedNavigationCommit,
 };
 
 /// Allocates unique SceneKeys for compositor surfaces.
@@ -205,6 +209,8 @@ pub enum NavigationSurfacePreparationError {
     Busy,
     WrongCompositor,
     StaleGeneration,
+    FrameProjectionGuardRequired,
+    FrameProjectionGuardMismatch,
     HostStateMismatch,
     RootMutationForbidden,
     MissingSurface(CompositorSurfaceId),
@@ -245,11 +251,33 @@ pub struct SurfaceTransitionPublicationBinding {
 #[derive(Debug)]
 pub(crate) struct SurfaceTransitionPublicationCapability {
     binding: SurfaceTransitionPublicationBinding,
+    participation: Option<NavigationCommitParticipationIdentity>,
 }
 
 impl SurfaceTransitionPublicationCapability {
-    pub(crate) fn new(binding: SurfaceTransitionPublicationBinding) -> Self {
-        Self { binding }
+    pub(crate) fn new(
+        prepared: &PreparedNavigationSurfaceTransition<'_>,
+        guard: Option<&DomainTransitionGuardToken>,
+    ) -> Self {
+        let participation = prepared.frame_projection_participation;
+        if let Some(required) = participation {
+            assert_eq!(
+                guard.map(navigation_commit_participation_identity),
+                Some(required),
+                "surface publication guard does not match frame participation"
+            );
+        }
+        Self {
+            binding: prepared.publication_binding(),
+            participation,
+        }
+    }
+
+    pub(crate) fn for_overlay_exit(binding: SurfaceTransitionPublicationBinding) -> Self {
+        Self {
+            binding,
+            participation: None,
+        }
     }
 }
 
@@ -282,6 +310,7 @@ pub struct NavigationSurfaceOrchestrator {
 #[derive(Clone)]
 pub struct NavigationSurfaceOrchestratorHandle {
     mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    commit_participation: NavigationCommitParticipationGate,
     liveness: Weak<()>,
     compositor_identity: CompositorIdentity,
 }
@@ -316,6 +345,49 @@ impl NavigationSurfaceOrchestratorHandle {
         }
         let mechanics = self.mechanics.borrow();
         !mechanics.entry_surface_map.is_empty() && mechanics.active_surface.is_some()
+    }
+
+    pub(crate) fn prepare_frame_projection_participation_add(
+        &self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<PreparedFrameProjectionParticipation, FrameProjectionParticipationError> {
+        if !self.is_live() {
+            return Err(FrameProjectionParticipationError::SourceUnavailable);
+        }
+        self.prepare_frame_projection_participation(guard, true)
+    }
+
+    pub(crate) fn prepare_frame_projection_participation_remove(
+        &self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<PreparedFrameProjectionParticipation, FrameProjectionParticipationError> {
+        self.prepare_frame_projection_participation(guard, false)
+    }
+
+    fn prepare_frame_projection_participation(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        add: bool,
+    ) -> Result<PreparedFrameProjectionParticipation, FrameProjectionParticipationError> {
+        let preparation_identity = allocate_surface_transition_identity()
+            .ok_or(FrameProjectionParticipationError::Exhausted)?;
+        if self.mechanics.borrow().live_preparation.is_some() {
+            return Err(FrameProjectionParticipationError::Busy);
+        }
+        let identity = navigation_commit_participation_identity(guard);
+        let result = if add {
+            self.commit_participation
+                .prepare_add(preparation_identity, identity)
+        } else {
+            self.commit_participation
+                .prepare_remove(preparation_identity, identity)
+        };
+        result.map_err(FrameProjectionParticipationError::from_commit_error)?;
+        Ok(PreparedFrameProjectionParticipation {
+            commit_participation: self.commit_participation.clone(),
+            preparation_identity,
+            committed: false,
+        })
     }
 
     pub fn project(&self) -> Result<NavigationProjection, NavigationProjectionError> {
@@ -361,6 +433,84 @@ impl NavigationSurfaceOrchestratorHandle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameProjectionParticipationError {
+    SourceUnavailable,
+    Busy,
+    GuardMismatch,
+    MissingClaim,
+    Exhausted,
+}
+
+impl FrameProjectionParticipationError {
+    fn from_commit_error(error: NavigationCommitParticipationError) -> Self {
+        match error {
+            NavigationCommitParticipationError::Busy => Self::Busy,
+            NavigationCommitParticipationError::GuardRequired
+            | NavigationCommitParticipationError::GuardMismatch => Self::GuardMismatch,
+            NavigationCommitParticipationError::MissingClaim => Self::MissingClaim,
+            NavigationCommitParticipationError::Exhausted => Self::Exhausted,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PreparedFrameProjectionParticipation {
+    commit_participation: NavigationCommitParticipationGate,
+    preparation_identity: u64,
+    committed: bool,
+}
+
+impl PreparedFrameProjectionParticipation {
+    pub(crate) fn commit(mut self) {
+        self.commit_participation.commit(self.preparation_identity);
+        self.committed = true;
+    }
+}
+
+impl Drop for PreparedFrameProjectionParticipation {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        self.commit_participation.abort(self.preparation_identity);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameProjectionPublicationGuardError {
+    Required,
+    Mismatch,
+}
+
+fn validate_frame_projection_publication_guard(
+    commit_participation: &NavigationCommitParticipationGate,
+    guard: Option<&DomainTransitionGuardToken>,
+) -> Result<Option<NavigationCommitParticipationIdentity>, FrameProjectionPublicationGuardError> {
+    commit_participation
+        .validate(guard.map(navigation_commit_participation_identity))
+        .map_err(|error| match error {
+            NavigationCommitParticipationError::GuardRequired => {
+                FrameProjectionPublicationGuardError::Required
+            }
+            NavigationCommitParticipationError::Busy
+            | NavigationCommitParticipationError::GuardMismatch
+            | NavigationCommitParticipationError::MissingClaim
+            | NavigationCommitParticipationError::Exhausted => {
+                FrameProjectionPublicationGuardError::Mismatch
+            }
+        })
+}
+
+fn navigation_commit_participation_identity(
+    guard: &DomainTransitionGuardToken,
+) -> NavigationCommitParticipationIdentity {
+    NavigationCommitParticipationIdentity::new(
+        guard.coordinator_identity(),
+        guard.interaction_domain_id().0,
+    )
+}
+
 static NEXT_SURFACE_TRANSITION_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
 fn allocate_surface_transition_identity() -> Option<u64> {
@@ -375,6 +525,7 @@ impl NavigationSurfaceOrchestrator {
     pub fn projection_handle(&self) -> NavigationSurfaceOrchestratorHandle {
         NavigationSurfaceOrchestratorHandle {
             mechanics: Rc::clone(&self.mechanics),
+            commit_participation: self.nav_host.commit_participation_gate(),
             liveness: Rc::downgrade(&self.liveness),
             compositor_identity: self.compositor_identity,
         }
@@ -641,8 +792,7 @@ impl NavigationSurfaceOrchestrator {
             Ok(prepared) => prepared,
             Err(_) => return self.no_mutation_result(NavigationDecision::Retry, false),
         };
-        let publication =
-            SurfaceTransitionPublicationCapability::new(prepared_surfaces.publication_binding());
+        let publication = SurfaceTransitionPublicationCapability::new(&prepared_surfaces, None);
 
         let decision = match prepared_host.commit() {
             NavigationOutcome::Committed { redirected: false } => NavigationDecision::Allow,
@@ -714,6 +864,21 @@ impl NavigationSurfaceOrchestrator {
     /// Mutable access to NavigationHost (for set_guard/clear_guard).
     pub fn nav_host_mut(&mut self) -> &mut NavigationHost {
         &mut self.nav_host
+    }
+
+    pub(crate) fn prepare_host_commit_guarded(
+        &self,
+        authorization: NavigationGuardAuthorization,
+        expected_generation: NavigationMechanicsGeneration,
+        current_guard_context_generation: Option<NavigationGuardContextGeneration>,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<PreparedNavigationCommit, NavigationPreparationError> {
+        self.nav_host.prepare_commit_guarded(
+            authorization,
+            expected_generation,
+            current_guard_context_generation,
+            navigation_commit_participation_identity(guard),
+        )
     }
 
     /// Current step index (0-based position of active node in path).
@@ -916,6 +1081,23 @@ impl NavigationSurfaceOrchestrator {
             expected_generation,
             compositor,
             None,
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_navigation_surface_transition_guarded<'a>(
+        &mut self,
+        host_commit: &PreparedNavigationCommit,
+        expected_generation: NavigationOrchestrationGeneration,
+        compositor: &'a mut Compositor,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
+        self.prepare_navigation_surface_transition_inner(
+            host_commit,
+            expected_generation,
+            compositor,
+            None,
+            Some(guard),
         )
     }
 
@@ -925,12 +1107,14 @@ impl NavigationSurfaceOrchestrator {
         expected_generation: NavigationOrchestrationGeneration,
         compositor: &'a mut Compositor,
         overlay_exit: PreparedOverlaySurfaceExitTestimony<'_>,
+        guard: &DomainTransitionGuardToken,
     ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
         self.prepare_navigation_surface_transition_inner(
             host_commit,
             expected_generation,
             compositor,
             Some(overlay_exit),
+            Some(guard),
         )
     }
 
@@ -1048,6 +1232,7 @@ impl NavigationSurfaceOrchestrator {
         expected_generation: NavigationOrchestrationGeneration,
         compositor: &'a mut Compositor,
         overlay_exit: Option<PreparedOverlaySurfaceExitTestimony<'_>>,
+        guard: Option<&DomainTransitionGuardToken>,
     ) -> Result<PreparedNavigationSurfaceTransition<'a>, NavigationSurfacePreparationError> {
         if compositor.identity() != self.compositor_identity {
             return Err(NavigationSurfacePreparationError::WrongCompositor);
@@ -1055,6 +1240,7 @@ impl NavigationSurfaceOrchestrator {
         if self.nav_host.state() != *host_commit.from() {
             return Err(NavigationSurfacePreparationError::HostStateMismatch);
         }
+        let commit_participation = self.nav_host.commit_participation_gate();
 
         let from_path = host_commit.from().path();
         let to_path = host_commit.to().path();
@@ -1067,11 +1253,22 @@ impl NavigationSurfaceOrchestrator {
             return Err(NavigationSurfacePreparationError::RootMutationForbidden);
         }
 
-        let (old_map, old_focused, old_overlays, next_generation) = {
+        let (old_map, old_focused, old_overlays, next_generation, frame_projection_participation) = {
             let mechanics = self.mechanics.borrow();
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+            let frame_projection_participation =
+                validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
+                    |error| match error {
+                        FrameProjectionPublicationGuardError::Required => {
+                            NavigationSurfacePreparationError::FrameProjectionGuardRequired
+                        }
+                        FrameProjectionPublicationGuardError::Mismatch => {
+                            NavigationSurfacePreparationError::FrameProjectionGuardMismatch
+                        }
+                    },
+                )?;
             if mechanics.generation != expected_generation {
                 return Err(NavigationSurfacePreparationError::StaleGeneration);
             }
@@ -1098,6 +1295,7 @@ impl NavigationSurfaceOrchestrator {
                 mechanics.focused_surface,
                 mechanics.overlay_stack.clone(),
                 next_generation,
+                frame_projection_participation,
             )
         };
 
@@ -1293,6 +1491,22 @@ impl NavigationSurfaceOrchestrator {
                 }
                 return Err(NavigationSurfacePreparationError::Busy);
             }
+            if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
+                |error| match error {
+                    FrameProjectionPublicationGuardError::Required => {
+                        NavigationSurfacePreparationError::FrameProjectionGuardRequired
+                    }
+                    FrameProjectionPublicationGuardError::Mismatch => {
+                        NavigationSurfacePreparationError::FrameProjectionGuardMismatch
+                    }
+                },
+            )? != frame_projection_participation
+            {
+                for surface in staged_surfaces {
+                    compositor.destroy_surface(surface);
+                }
+                return Err(NavigationSurfacePreparationError::FrameProjectionGuardMismatch);
+            }
             if mechanics.generation != expected_generation {
                 for surface in staged_surfaces {
                     compositor.destroy_surface(surface);
@@ -1321,6 +1535,7 @@ impl NavigationSurfaceOrchestrator {
             step_transition,
             terminated_surfaces,
             old_focused,
+            frame_projection_participation,
             completed: false,
         })
     }
@@ -1358,6 +1573,7 @@ pub struct PreparedNavigationSurfaceTransition<'a> {
     step_transition: StepTransition,
     terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
     old_focused: Option<CompositorSurfaceId>,
+    frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
     completed: bool,
 }
 
@@ -1407,6 +1623,10 @@ impl PreparedNavigationSurfaceTransition<'_> {
             capability.binding,
             self.publication_binding(),
             "surface publication capability does not match prepared transition"
+        );
+        assert_eq!(
+            capability.participation, self.frame_projection_participation,
+            "surface publication capability does not prove frame participation"
         );
 
         let batch = self
@@ -1520,6 +1740,10 @@ impl PreparedNavigationOverlaySurfaceExit<'_> {
             self.publication_binding(),
             "overlay surface publication capability does not match prepared exit"
         );
+        assert_eq!(
+            capability.participation, None,
+            "overlay-only publication cannot carry frame participation"
+        );
         let batch = self
             .batch
             .take()
@@ -1567,6 +1791,8 @@ pub enum NavigationRootPreparationError {
     Busy,
     WrongCompositor,
     StaleGeneration,
+    FrameProjectionGuardRequired,
+    FrameProjectionGuardMismatch,
     MissingSurface(CompositorSurfaceId),
     ExternalOverlayAttached {
         surface: CompositorSurfaceId,
@@ -1623,11 +1849,26 @@ pub struct RootSurfaceTeardownPublicationBinding {
 #[derive(Debug)]
 pub(crate) struct RootSurfaceTeardownPublicationCapability {
     binding: RootSurfaceTeardownPublicationBinding,
+    participation: Option<NavigationCommitParticipationIdentity>,
 }
 
 impl RootSurfaceTeardownPublicationCapability {
-    pub(crate) fn new(binding: RootSurfaceTeardownPublicationBinding) -> Self {
-        Self { binding }
+    pub(crate) fn new(
+        prepared: &PreparedRootSurfaceTeardown<'_, '_>,
+        guard: Option<&DomainTransitionGuardToken>,
+    ) -> Self {
+        let participation = prepared.frame_projection_participation;
+        if let Some(required) = participation {
+            assert_eq!(
+                guard.map(navigation_commit_participation_identity),
+                Some(required),
+                "root teardown guard does not match frame participation"
+            );
+        }
+        Self {
+            binding: prepared.publication_binding(),
+            participation,
+        }
     }
 }
 
@@ -1759,6 +2000,7 @@ pub struct PreparedRootSurfaceTeardown<'registry, 'compositor> {
     band_index: i32,
     terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
     peer_overlay_exit: Option<PreparedRootTeardownPeerOverlayExit>,
+    frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
     completed: bool,
 }
 
@@ -1798,6 +2040,10 @@ impl PreparedRootSurfaceTeardown<'_, '_> {
             capability.binding,
             self.publication_binding(),
             "root teardown capability does not match prepared root"
+        );
+        assert_eq!(
+            capability.participation, self.frame_projection_participation,
+            "root teardown capability does not prove frame participation"
         );
         let batch = self
             .batch
@@ -2014,6 +2260,7 @@ impl NavigationRootRegistry {
             compositor,
             None,
             None,
+            None,
         )
     }
 
@@ -2024,6 +2271,7 @@ impl NavigationRootRegistry {
         compositor: &'compositor mut Compositor,
         retiring_root_overlay_exit: Option<PreparedOverlaySurfaceExitTestimony<'_>>,
         peer_overlay_exit: Option<RootTeardownPeerOverlayExit<'_>>,
+        guard: &DomainTransitionGuardToken,
     ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
     {
         self.prepare_root_surface_teardown_inner(
@@ -2032,6 +2280,7 @@ impl NavigationRootRegistry {
             compositor,
             retiring_root_overlay_exit,
             peer_overlay_exit,
+            Some(guard),
         )
     }
 
@@ -2042,6 +2291,7 @@ impl NavigationRootRegistry {
         compositor: &'compositor mut Compositor,
         retiring_root_overlay_exit: Option<PreparedOverlaySurfaceExitTestimony<'_>>,
         peer_overlay_exit: Option<RootTeardownPeerOverlayExit<'_>>,
+        guard: Option<&DomainTransitionGuardToken>,
     ) -> Result<PreparedRootSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
     {
         if self
@@ -2057,14 +2307,26 @@ impl NavigationRootRegistry {
         if orchestrator.compositor_identity != compositor.identity() {
             return Err(NavigationRootPreparationError::WrongCompositor);
         }
+        let commit_participation = orchestrator.nav_host.commit_participation_gate();
         let path = orchestrator.nav_host.path_entries();
         let band_index = orchestrator.z_base / Z_BAND_SIZE;
         let mechanics_ref = Rc::clone(&orchestrator.mechanics);
-        let (overlays, navigation_surfaces, next_generation) = {
+        let (overlays, navigation_surfaces, next_generation, frame_projection_participation) = {
             let mechanics = mechanics_ref.borrow();
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationRootPreparationError::Busy);
             }
+            let frame_projection_participation =
+                validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
+                    |error| match error {
+                        FrameProjectionPublicationGuardError::Required => {
+                            NavigationRootPreparationError::FrameProjectionGuardRequired
+                        }
+                        FrameProjectionPublicationGuardError::Mismatch => {
+                            NavigationRootPreparationError::FrameProjectionGuardMismatch
+                        }
+                    },
+                )?;
             if mechanics.generation != expected_generation {
                 return Err(NavigationRootPreparationError::StaleGeneration);
             }
@@ -2089,7 +2351,12 @@ impl NavigationRootRegistry {
                         .surface
                 })
                 .collect::<Vec<_>>();
-            (overlays, navigation_surfaces, next_generation)
+            (
+                overlays,
+                navigation_surfaces,
+                next_generation,
+                frame_projection_participation,
+            )
         };
 
         let navigation_surface_set = navigation_surfaces.iter().copied().collect::<HashSet<_>>();
@@ -2278,6 +2545,19 @@ impl NavigationRootRegistry {
             if mechanics.live_preparation.is_some() {
                 return Err(NavigationRootPreparationError::Busy);
             }
+            if validate_frame_projection_publication_guard(&commit_participation, guard).map_err(
+                |error| match error {
+                    FrameProjectionPublicationGuardError::Required => {
+                        NavigationRootPreparationError::FrameProjectionGuardRequired
+                    }
+                    FrameProjectionPublicationGuardError::Mismatch => {
+                        NavigationRootPreparationError::FrameProjectionGuardMismatch
+                    }
+                },
+            )? != frame_projection_participation
+            {
+                return Err(NavigationRootPreparationError::FrameProjectionGuardMismatch);
+            }
             if mechanics.generation != expected_generation {
                 return Err(NavigationRootPreparationError::StaleGeneration);
             }
@@ -2317,6 +2597,7 @@ impl NavigationRootRegistry {
             band_index,
             terminated_surfaces,
             peer_overlay_exit,
+            frame_projection_participation,
             completed: false,
         })
     }
@@ -2337,8 +2618,7 @@ impl NavigationRootRegistry {
         let prepared = self
             .prepare_root_surface_teardown(root_id, generation, compositor)
             .expect("navigation root teardown preparation failed");
-        let capability =
-            RootSurfaceTeardownPublicationCapability::new(prepared.publication_binding());
+        let capability = RootSurfaceTeardownPublicationCapability::new(&prepared, None);
         prepared.commit_guarded(capability)
     }
 
