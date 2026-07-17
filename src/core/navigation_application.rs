@@ -14,9 +14,10 @@ use crate::core::frame_projection_binding_registry::{
 };
 use crate::core::math::RectF;
 use crate::core::navigation_domain_router::{
-    NavigationDomainRouter, NavigationDomainRouterError, NavigationRootFocusBindingError,
-    NavigationRootFocusBindingPort, NavigationRootFocusBindingPortId,
-    NavigationRootFocusBindingReplacement, PreparedRootAssociation,
+    DelegationFrame, NavigationDomainRouter, NavigationDomainRouterError,
+    NavigationRootFocusBindingError, NavigationRootFocusBindingPort,
+    NavigationRootFocusBindingPortId, NavigationRootFocusBindingReplacement,
+    PreparedDelegationPush, PreparedDelegationReturn, PreparedRootAssociation,
     PreparedRootFocusBindingPortAdmission, PreparedRootFocusBindingReplacement,
     PreparedRootFocusBindingRetirement, PreparedRootFocusMembershipChange,
     PreparedRootOwnedFocusDomainChange, PreparedRootRetirement,
@@ -26,9 +27,10 @@ use crate::core::navigation_domain_router::{
 use crate::core::navigation_orchestrator::{
     CommittedNavigationSurfaceTransition, NavigationOrchestrationGeneration, NavigationRootId,
     NavigationRootPreparationError, NavigationRootRegistry, NavigationSurfacePreparationError,
-    PreparedNavigationSurfaceTransition, PreparedRegistryRoot, PreparedRootSurfaceTeardown,
-    RootAdmissionPublicationCapability, RootSurfaceTeardownPublicationCapability,
-    SceneKeyAllocator, SurfaceTerminationReason, SurfaceTransitionPublicationCapability,
+    PreparedNavigationOverlaySurfaceExit, PreparedNavigationSurfaceTransition,
+    PreparedRegistryRoot, PreparedRootSurfaceTeardown, RootAdmissionPublicationCapability,
+    RootSurfaceTeardownPublicationCapability, SceneKeyAllocator, SurfaceTerminationReason,
+    SurfaceTransitionPublicationCapability,
 };
 use crate::core::overlay_domain_coordinator::{
     ActiveOverlayStackBinding, DomainTransitionGuardToken, OverlayActivationAdmission,
@@ -119,6 +121,42 @@ impl From<NavigationRootFocusBindingError> for RoutedNavigationPreparationError 
 }
 
 impl From<NavigationDomainRouterError> for RoutedNavigationPreparationError {
+    fn from(value: NavigationDomainRouterError) -> Self {
+        Self::Router(value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavigationDelegationError {
+    UnknownInteractionDomain(InteractionDomainId),
+    RegistryRootUnavailable(NavigationRootId),
+    RegistryFocusSurfaceMismatch(NavigationRootId),
+    ActivePeerOverlay(ActiveOverlayStackBinding),
+    Surface(NavigationSurfacePreparationError),
+    Overlay(OverlayDomainError),
+    Focus(FocusAuthorityError),
+    Router(NavigationDomainRouterError),
+}
+
+impl From<NavigationSurfacePreparationError> for NavigationDelegationError {
+    fn from(value: NavigationSurfacePreparationError) -> Self {
+        Self::Surface(value)
+    }
+}
+
+impl From<OverlayDomainError> for NavigationDelegationError {
+    fn from(value: OverlayDomainError) -> Self {
+        Self::Overlay(value)
+    }
+}
+
+impl From<FocusAuthorityError> for NavigationDelegationError {
+    fn from(value: FocusAuthorityError) -> Self {
+        Self::Focus(value)
+    }
+}
+
+impl From<NavigationDomainRouterError> for NavigationDelegationError {
     fn from(value: NavigationDomainRouterError) -> Self {
         Self::Router(value)
     }
@@ -707,6 +745,201 @@ impl NavigationApplicationCoordinator {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn prepare_delegation<'compositor, 'focus>(
+        &self,
+        interaction_domains: &'focus mut InteractionDomains,
+        registry: &mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        interaction_domain_id: InteractionDomainId,
+        source_root: NavigationRootId,
+        target_root: NavigationRootId,
+        source_overlay_disposition: OverlayDisposition,
+    ) -> Result<PreparedNavigationDelegation<'compositor, 'focus>, NavigationDelegationError> {
+        if interaction_domains.state(interaction_domain_id).is_none() {
+            return Err(NavigationDelegationError::UnknownInteractionDomain(
+                interaction_domain_id,
+            ));
+        }
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(interaction_domain_id)?;
+        let prepared_router =
+            self.navigation_domains
+                .prepare_delegation_guarded(&guard, source_root, target_root)?;
+        let frame = prepared_router.frame();
+        let source_generation = registry
+            .root(frame.source_root)
+            .map(|root| root.orchestration_generation())
+            .ok_or(NavigationDelegationError::RegistryRootUnavailable(
+                frame.source_root,
+            ))?;
+        let target_projection = registry
+            .root(frame.target_root)
+            .map(|root| root.project())
+            .ok_or(NavigationDelegationError::RegistryRootUnavailable(
+                frame.target_root,
+            ))?;
+        if target_projection.active_surface
+            != Some(
+                prepared_router
+                    .destination_focus_binding()
+                    .navigation_surface_id,
+            )
+        {
+            return Err(NavigationDelegationError::RegistryFocusSurfaceMismatch(
+                frame.target_root,
+            ));
+        }
+        let target_focus_domain = prepared_router.destination_focus_binding().focus_domain_id;
+        let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?;
+        let (focus_transition, surface_exit) = match active_overlay {
+            None => {
+                let focus_manager = &mut interaction_domains
+                    .state_mut(interaction_domain_id)
+                    .expect("delegation domain was validated")
+                    .focus_manager;
+                let activation = FocusResolver::new().prepare_focus_domain_activation(
+                    guard.focus_capability(),
+                    focus_manager,
+                    target_focus_domain,
+                )?;
+                (PreparedNavigationContextFocus::Activation(activation), None)
+            }
+            Some(active) if active.owner_id == prepared_router.source_owner_id() => {
+                let overlay_exit = self.overlay_domains.prepare_deactivation_to_domain(
+                    &guard,
+                    interaction_domains,
+                    active.owner_id,
+                    source_overlay_disposition,
+                    target_focus_domain,
+                )?;
+                let surface_exit = registry
+                    .root_mut(frame.source_root)
+                    .ok_or(NavigationDelegationError::RegistryRootUnavailable(
+                        frame.source_root,
+                    ))?
+                    .prepare_overlay_surface_exit(
+                        source_generation,
+                        compositor,
+                        overlay_exit.surface_exit_testimony(),
+                    )?;
+                (
+                    PreparedNavigationContextFocus::OverlayExit(overlay_exit),
+                    Some(surface_exit),
+                )
+            }
+            Some(active) if active.owner_id == prepared_router.target_owner_id() => (
+                PreparedNavigationContextFocus::RetainedDestinationOverlay,
+                None,
+            ),
+            Some(active) => return Err(NavigationDelegationError::ActivePeerOverlay(active)),
+        };
+        Ok(PreparedNavigationDelegation {
+            application: self.clone(),
+            router: Some(prepared_router),
+            focus_transition: Some(focus_transition),
+            surface_exit,
+            guard: Some(guard),
+            completed: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_delegation_return<'compositor, 'focus>(
+        &self,
+        interaction_domains: &'focus mut InteractionDomains,
+        registry: &mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        interaction_domain_id: InteractionDomainId,
+        target_overlay_disposition: OverlayDisposition,
+    ) -> Result<PreparedNavigationDelegationReturn<'compositor, 'focus>, NavigationDelegationError>
+    {
+        if interaction_domains.state(interaction_domain_id).is_none() {
+            return Err(NavigationDelegationError::UnknownInteractionDomain(
+                interaction_domain_id,
+            ));
+        }
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(interaction_domain_id)?;
+        let prepared_router = self
+            .navigation_domains
+            .prepare_delegation_return_guarded(&guard)?;
+        let frame = prepared_router.frame();
+        let target_generation = registry
+            .root(frame.target_root)
+            .map(|root| root.orchestration_generation())
+            .ok_or(NavigationDelegationError::RegistryRootUnavailable(
+                frame.target_root,
+            ))?;
+        let source_projection = registry
+            .root(frame.source_root)
+            .map(|root| root.project())
+            .ok_or(NavigationDelegationError::RegistryRootUnavailable(
+                frame.source_root,
+            ))?;
+        if source_projection.active_surface
+            != Some(
+                prepared_router
+                    .destination_focus_binding()
+                    .navigation_surface_id,
+            )
+        {
+            return Err(NavigationDelegationError::RegistryFocusSurfaceMismatch(
+                frame.source_root,
+            ));
+        }
+        let source_focus_domain = prepared_router.destination_focus_binding().focus_domain_id;
+        let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?;
+        let (focus_transition, surface_exit) = match active_overlay {
+            None => {
+                let focus_manager = &mut interaction_domains
+                    .state_mut(interaction_domain_id)
+                    .expect("delegation-return domain was validated")
+                    .focus_manager;
+                let activation = FocusResolver::new().prepare_focus_domain_activation(
+                    guard.focus_capability(),
+                    focus_manager,
+                    source_focus_domain,
+                )?;
+                (PreparedNavigationContextFocus::Activation(activation), None)
+            }
+            Some(active) if active.owner_id == prepared_router.target_owner_id() => {
+                let overlay_exit = self.overlay_domains.prepare_deactivation_to_domain(
+                    &guard,
+                    interaction_domains,
+                    active.owner_id,
+                    target_overlay_disposition,
+                    source_focus_domain,
+                )?;
+                let surface_exit = registry
+                    .root_mut(frame.target_root)
+                    .ok_or(NavigationDelegationError::RegistryRootUnavailable(
+                        frame.target_root,
+                    ))?
+                    .prepare_overlay_surface_exit(
+                        target_generation,
+                        compositor,
+                        overlay_exit.surface_exit_testimony(),
+                    )?;
+                (
+                    PreparedNavigationContextFocus::OverlayExit(overlay_exit),
+                    Some(surface_exit),
+                )
+            }
+            Some(active) => return Err(NavigationDelegationError::ActivePeerOverlay(active)),
+        };
+        Ok(PreparedNavigationDelegationReturn {
+            application: self.clone(),
+            router: Some(prepared_router),
+            focus_transition: Some(focus_transition),
+            surface_exit,
+            guard: Some(guard),
+            completed: false,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_root_admission<'registry, 'compositor, 'focus>(
         &self,
         interaction_domains: &'focus mut InteractionDomains,
@@ -1041,6 +1274,220 @@ impl NavigationApplicationCoordinator {
             guard: Some(guard),
             completed: false,
         })
+    }
+}
+
+enum PreparedNavigationContextFocus<'focus> {
+    Activation(PreparedFocusDomainActivation<'focus>),
+    OverlayExit(PreparedOverlayDeactivationToDomain<'focus>),
+    RetainedDestinationOverlay,
+}
+
+pub struct PreparedNavigationDelegation<'compositor, 'focus> {
+    application: NavigationApplicationCoordinator,
+    router: Option<PreparedDelegationPush>,
+    focus_transition: Option<PreparedNavigationContextFocus<'focus>>,
+    surface_exit: Option<PreparedNavigationOverlaySurfaceExit<'compositor>>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedNavigationDelegation<'_, '_> {
+    pub fn frame(&self) -> DelegationFrame {
+        self.router
+            .as_ref()
+            .expect("prepared delegation router value is live")
+            .frame()
+    }
+
+    pub fn commit(mut self) -> CommittedNavigationDelegation {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared delegation guard is live");
+        self.application
+            .navigation_domains
+            .begin_delegation_commit_guarded(
+                guard,
+                self.router
+                    .as_mut()
+                    .expect("prepared delegation router value is live"),
+            );
+        match self
+            .focus_transition
+            .take()
+            .expect("prepared delegation focus result is live")
+        {
+            PreparedNavigationContextFocus::Activation(prepared) => {
+                FocusResolver::new()
+                    .commit_focus_domain_activation(guard.focus_capability(), prepared);
+            }
+            PreparedNavigationContextFocus::OverlayExit(prepared) => {
+                self.application
+                    .overlay_domains
+                    .commit_deactivation_to_domain(guard, prepared);
+            }
+            PreparedNavigationContextFocus::RetainedDestinationOverlay => {}
+        }
+        let terminated_surfaces = self.surface_exit.take().map_or_else(Vec::new, |prepared| {
+            let publication =
+                SurfaceTransitionPublicationCapability::new(prepared.publication_binding());
+            prepared.commit_guarded(publication)
+        });
+        let frame = self
+            .router
+            .as_ref()
+            .expect("prepared delegation router value is live")
+            .frame();
+        self.application
+            .navigation_domains
+            .finish_delegation_commit_guarded(
+                guard,
+                self.router
+                    .take()
+                    .expect("prepared delegation router value is live"),
+            );
+        self.completed = true;
+        self.guard.take();
+        CommittedNavigationDelegation {
+            frame,
+            terminated_surfaces,
+        }
+    }
+}
+
+impl Drop for PreparedNavigationDelegation<'_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.router.take();
+        self.surface_exit.take();
+        self.focus_transition.take();
+        self.guard.take();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedNavigationDelegation {
+    frame: DelegationFrame,
+    terminated_surfaces: Vec<(crate::compositor::SurfaceId, SurfaceTerminationReason)>,
+}
+
+impl CommittedNavigationDelegation {
+    pub const fn frame(&self) -> DelegationFrame {
+        self.frame
+    }
+
+    pub fn terminated_surfaces(
+        &self,
+    ) -> &[(crate::compositor::SurfaceId, SurfaceTerminationReason)] {
+        &self.terminated_surfaces
+    }
+}
+
+pub struct PreparedNavigationDelegationReturn<'compositor, 'focus> {
+    application: NavigationApplicationCoordinator,
+    router: Option<PreparedDelegationReturn>,
+    focus_transition: Option<PreparedNavigationContextFocus<'focus>>,
+    surface_exit: Option<PreparedNavigationOverlaySurfaceExit<'compositor>>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedNavigationDelegationReturn<'_, '_> {
+    pub fn frame(&self) -> DelegationFrame {
+        self.router
+            .as_ref()
+            .expect("prepared delegation-return router value is live")
+            .frame()
+    }
+
+    pub fn commit(mut self) -> CommittedNavigationDelegationReturn {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared delegation-return guard is live");
+        self.application
+            .navigation_domains
+            .begin_delegation_return_commit_guarded(
+                guard,
+                self.router
+                    .as_mut()
+                    .expect("prepared delegation-return router value is live"),
+            );
+        match self
+            .focus_transition
+            .take()
+            .expect("prepared delegation-return focus result is live")
+        {
+            PreparedNavigationContextFocus::Activation(prepared) => {
+                FocusResolver::new()
+                    .commit_focus_domain_activation(guard.focus_capability(), prepared);
+            }
+            PreparedNavigationContextFocus::OverlayExit(prepared) => {
+                self.application
+                    .overlay_domains
+                    .commit_deactivation_to_domain(guard, prepared);
+            }
+            PreparedNavigationContextFocus::RetainedDestinationOverlay => {
+                unreachable!("delegation return cannot retain a target overlay")
+            }
+        }
+        let terminated_surfaces = self.surface_exit.take().map_or_else(Vec::new, |prepared| {
+            let publication =
+                SurfaceTransitionPublicationCapability::new(prepared.publication_binding());
+            prepared.commit_guarded(publication)
+        });
+        let frame = self
+            .router
+            .as_ref()
+            .expect("prepared delegation-return router value is live")
+            .frame();
+        self.application
+            .navigation_domains
+            .finish_delegation_return_commit_guarded(
+                guard,
+                self.router
+                    .take()
+                    .expect("prepared delegation-return router value is live"),
+            );
+        self.completed = true;
+        self.guard.take();
+        CommittedNavigationDelegationReturn {
+            frame,
+            terminated_surfaces,
+        }
+    }
+}
+
+impl Drop for PreparedNavigationDelegationReturn<'_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.router.take();
+        self.surface_exit.take();
+        self.focus_transition.take();
+        self.guard.take();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommittedNavigationDelegationReturn {
+    frame: DelegationFrame,
+    terminated_surfaces: Vec<(crate::compositor::SurfaceId, SurfaceTerminationReason)>,
+}
+
+impl CommittedNavigationDelegationReturn {
+    pub const fn frame(&self) -> DelegationFrame {
+        self.frame
+    }
+
+    pub fn terminated_surfaces(
+        &self,
+    ) -> &[(crate::compositor::SurfaceId, SurfaceTerminationReason)] {
+        &self.terminated_surfaces
     }
 }
 

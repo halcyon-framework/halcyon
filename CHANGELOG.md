@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.172.0-beta] — 2026-07-16
+
+### Added
+- **Atomic application-owned navigation delegation and return** (`SPEC-HAL-234`, `SPEC-HAL-235`, `SPEC-HAL-236`, `SPEC-HAL-237`, `src/core/navigation_domain_router.rs`, `src/core/navigation_orchestrator.rs`, `src/core/navigation_application.rs`) — added guarded prepared router push/pop reservations, exact source/target owner and destination focus-binding validation, cycle-safe nested delegation, and one non-fallible application commit for focus plus routing publication. Source-owned overlays exit to target focus before suspension, target-owned overlays remain authoritative across delegation, and return symmetrically exits a target overlay before restoring source focus. A separate prepared no-host-change overlay surface batch now applies the owner-issued top-first `Suspend` or `Dismiss` plan under the same orchestration lease. Unrelated peer overlays reject unchanged, prepared values abort without mutation, and suspended sources cannot route or obtain overlay activation eligibility. Gates: `navigation_delegation` 6/6; `navigation_domain_router` 5/5; `overlay_domain_coordinator` 8/8; `navigation_routed_overlay_exit` 7/7; `navigation` 86/86; `grip:verify package halcyon refresh check`.
+
 ## [0.171.0-beta] — 2026-07-16
 
 ### Added

@@ -894,6 +894,114 @@ impl NavigationSurfaceOrchestrator {
         )
     }
 
+    pub(crate) fn prepare_overlay_surface_exit<'a>(
+        &mut self,
+        expected_generation: NavigationOrchestrationGeneration,
+        compositor: &'a mut Compositor,
+        overlay_exit: PreparedOverlaySurfaceExitTestimony<'_>,
+    ) -> Result<PreparedNavigationOverlaySurfaceExit<'a>, NavigationSurfacePreparationError> {
+        if compositor.identity() != self.compositor_identity {
+            return Err(NavigationSurfacePreparationError::WrongCompositor);
+        }
+        let next_generation = {
+            let mechanics = self.mechanics.borrow();
+            if mechanics.live_preparation.is_some() {
+                return Err(NavigationSurfacePreparationError::Busy);
+            }
+            if mechanics.generation != expected_generation {
+                return Err(NavigationSurfacePreparationError::StaleGeneration);
+            }
+            let navigation_surfaces = mechanics
+                .entry_surface_map
+                .values()
+                .map(|record| record.surface)
+                .collect::<HashSet<_>>();
+            let compatibility_overlays = mechanics
+                .overlay_stack
+                .iter()
+                .map(|record| record.surface)
+                .collect::<HashSet<_>>();
+            let mut exit_surfaces = HashSet::new();
+            for surface in overlay_exit.surfaces_top_first().iter().copied() {
+                if !exit_surfaces.insert(surface) || compatibility_overlays.contains(&surface) {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitOwnershipConflict(surface),
+                    );
+                }
+                if !compositor.has_surface(surface) {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitSurfaceMissing {
+                            owner_id: overlay_exit.owner_id(),
+                            stack_id: overlay_exit.stack_id(),
+                            surface,
+                        },
+                    );
+                }
+                let Some(parent) = compositor.overlay_parent(surface) else {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: overlay_exit.owner_id(),
+                            stack_id: overlay_exit.stack_id(),
+                            surface,
+                        },
+                    );
+                };
+                if !navigation_surfaces.contains(&parent) {
+                    return Err(
+                        NavigationSurfacePreparationError::OverlayExitSurfaceOutsideRoot {
+                            owner_id: overlay_exit.owner_id(),
+                            stack_id: overlay_exit.stack_id(),
+                            surface,
+                        },
+                    );
+                }
+            }
+            mechanics
+                .generation
+                .checked_next()
+                .ok_or(NavigationSurfacePreparationError::Exhausted)?
+        };
+
+        let transition_identity = allocate_surface_transition_identity()
+            .ok_or(NavigationSurfacePreparationError::Exhausted)?;
+        let mut mechanical_batch = SurfaceMutationBatch::new();
+        let mut terminated_surfaces = Vec::new();
+        for surface in overlay_exit.surfaces_top_first().iter().copied() {
+            match overlay_exit.disposition() {
+                OverlayDisposition::Suspend => {
+                    mechanical_batch.set_visibility(surface, SurfaceVisibility::Hidden);
+                }
+                OverlayDisposition::Dismiss => {
+                    mechanical_batch.destroy(surface);
+                    terminated_surfaces.push((surface, SurfaceTerminationReason::OverlayClosed));
+                }
+            }
+        }
+        compositor.validate_surface_batch(&mechanical_batch)?;
+        {
+            let mut mechanics = self.mechanics.borrow_mut();
+            if mechanics.live_preparation.is_some() {
+                return Err(NavigationSurfacePreparationError::Busy);
+            }
+            if mechanics.generation != expected_generation {
+                return Err(NavigationSurfacePreparationError::StaleGeneration);
+            }
+            mechanics.live_preparation = Some(transition_identity);
+        }
+        let prepared_batch = compositor
+            .prepare_surface_batch(mechanical_batch)
+            .expect("overlay surface batch changed after validation without compositor access");
+        Ok(PreparedNavigationOverlaySurfaceExit {
+            mechanics: Rc::clone(&self.mechanics),
+            batch: Some(prepared_batch),
+            transition_identity,
+            expected_generation,
+            next_generation,
+            terminated_surfaces,
+            completed: false,
+        })
+    }
+
     fn prepare_navigation_surface_transition_inner<'a>(
         &mut self,
         host_commit: &PreparedNavigationCommit,
@@ -1332,6 +1440,75 @@ impl PreparedNavigationSurfaceTransition<'_> {
 }
 
 impl Drop for PreparedNavigationSurfaceTransition<'_> {
+    fn drop(&mut self) {
+        self.abort_inner();
+    }
+}
+
+/// Exclusive prepared mechanical exit for an externally owned overlay stack
+/// when the navigation path itself does not change.
+pub(crate) struct PreparedNavigationOverlaySurfaceExit<'a> {
+    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    batch: Option<PreparedSurfaceBatch<'a>>,
+    transition_identity: u64,
+    expected_generation: NavigationOrchestrationGeneration,
+    next_generation: NavigationOrchestrationGeneration,
+    terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    completed: bool,
+}
+
+impl PreparedNavigationOverlaySurfaceExit<'_> {
+    pub(crate) fn publication_binding(&self) -> SurfaceTransitionPublicationBinding {
+        SurfaceTransitionPublicationBinding {
+            transition_identity: self.transition_identity,
+            generation: self.expected_generation,
+        }
+    }
+
+    pub(crate) fn commit_guarded(
+        mut self,
+        capability: SurfaceTransitionPublicationCapability,
+    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        assert_eq!(
+            capability.binding,
+            self.publication_binding(),
+            "overlay surface publication capability does not match prepared exit"
+        );
+        let batch = self
+            .batch
+            .take()
+            .expect("prepared overlay surface batch is single-use");
+        let _ = batch.commit();
+        let mut mechanics = self.mechanics.borrow_mut();
+        assert_eq!(
+            mechanics.live_preparation,
+            Some(self.transition_identity),
+            "prepared overlay exit lost its exclusive lease"
+        );
+        assert_eq!(mechanics.generation, self.expected_generation);
+        mechanics.generation = self.next_generation;
+        mechanics.live_preparation = None;
+        drop(mechanics);
+        self.completed = true;
+        self.terminated_surfaces.clone()
+    }
+
+    fn abort_inner(&mut self) {
+        if self.completed {
+            return;
+        }
+        if let Some(batch) = self.batch.take() {
+            let _ = batch.abort();
+        }
+        let mut mechanics = self.mechanics.borrow_mut();
+        if mechanics.live_preparation == Some(self.transition_identity) {
+            mechanics.live_preparation = None;
+        }
+        self.completed = true;
+    }
+}
+
+impl Drop for PreparedNavigationOverlaySurfaceExit<'_> {
     fn drop(&mut self) {
         self.abort_inner();
     }

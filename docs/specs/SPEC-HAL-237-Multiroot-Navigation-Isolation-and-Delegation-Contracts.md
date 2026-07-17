@@ -619,6 +619,26 @@ The reserved `NavigationDomainRouter` commit applies the already-validated deleg
 - the target root becomes the effective recipient of unscoped commands
 - no state merging occurs
 
+The executable router seam is:
+
+```text
+prepare_delegation_guarded(token, source_root, target_root)
+    -> Result<PreparedDelegationPush>
+begin_delegation_commit_guarded(token, &mut PreparedDelegationPush)
+finish_delegation_commit_guarded(token, PreparedDelegationPush) // non-fallible
+
+prepare_delegation_return_guarded(token)
+    -> Result<PreparedDelegationReturn>
+begin_delegation_return_commit_guarded(token, &mut PreparedDelegationReturn)
+finish_delegation_return_commit_guarded(token, PreparedDelegationReturn) // non-fallible
+```
+
+Each preparation reserves the exact checked next router generation and embeds
+both owner identities plus the destination root's guarded focus-binding
+testimony. Begin marks the router snapshot phase `Committing`; finish alone
+pushes or pops the exact frame, publishes the reserved generation, and restores
+`Stable` after the already-prepared focus/overlay/surface work commits.
+
 Delegation is not inheritance.
 
 Nested delegation is represented by additional frames, not by merging hosts or
@@ -848,7 +868,7 @@ current surface association is guarded testimony from the registered
 
 ---
 
-## 14. Runtime Migration Note (0.171.0-beta)
+## 14. Runtime Migration Note (0.172.0-beta)
 
 The live `InteractionDomainId` and `InteractionDomains` authority provides
 per-window/domain identity and lifecycle without adding navigation members to the
@@ -888,8 +908,18 @@ restoration dependency rejects without consuming or rewriting peer state. A root
 referenced by the live delegation stack rejects with `DelegationActive` until the
 explicit compound unwind required by Section 11 is implemented.
 
-The remaining migration surface is application-level delegation/return and
-delegation-linked root retirement,
+`NavigationApplicationCoordinator` now owns delegation and return as the
+Section 7 one-token prepared transactions. The router reserves an exact
+cycle-safe push or top-frame pop and keeps optimistic readers in `Retry` from the
+first focus commit through final frame publication. No-overlay transitions
+activate the destination root focus domain; source-owned delegation overlays and
+target-owned return overlays use the coordinator's compound exit-to-domain plan
+plus an orchestrator-owned no-host-change surface batch; a target-owned overlay
+is retained during delegation without root-focus theft. Unrelated peer overlays
+reject unchanged, and suspended sources cannot route or obtain overlay
+activation eligibility.
+
+The remaining migration surface is delegation-linked root retirement,
 composition of prepared projection mutations into ordinary routed transactions,
 the SPEC-HAL-248 frame pull, and full interaction-domain retirement. Compatibility
 standalone orchestrator and teardown entry points still self-issue crate-sealed

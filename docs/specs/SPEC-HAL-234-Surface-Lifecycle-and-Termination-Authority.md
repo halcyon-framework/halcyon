@@ -175,6 +175,16 @@ commit_navigation_surface_transition(
 abort_navigation_surface_transition(
     PreparedNavigationSurfaceTransition,
 ) -> () // destroys only hidden staged resources
+
+prepare_overlay_surface_exit(
+    expected_orchestration_generation,
+    PreparedOverlaySurfaceExitTestimony,
+) -> Result<PreparedNavigationOverlaySurfaceExit>
+
+commit_overlay_surface_exit(
+    PreparedNavigationOverlaySurfaceExit,
+    SurfaceTransitionPublicationCapability,
+) -> () // non-fallible
 ```
 
 Preparation verifies that the orchestrator's active surface, path-to-surface
@@ -189,9 +199,12 @@ owner-issued testimony from an already-prepared overlay deactivation. In that
 case the orchestrator may append only the testimony's exact top-first
 `Suspend` visibility or `Dismiss` destruction operations to its one mechanical
 batch. It does not infer, initiate, or semantically commit that external
-deactivation.
+deactivation. When delegation or return changes no navigation path, the separate
+prepared overlay-surface exit validates and reserves only that exact owner-issued
+top-first `Suspend` or `Dismiss` batch; it does not synthesize a no-op host
+transition or change navigation mapping/current-surface testimony.
 
-A successful ordinary transition or whole-root teardown preparation holds one
+A successful ordinary transition, overlay-only exit, or whole-root teardown preparation holds one
 non-cloneable exclusive lease on the orchestrator lifecycle/mapping generation
 and its mechanical batch reservation until commit, explicit abort, or drop.
 While that lease is live, a second lifecycle preparation or direct orchestrator
@@ -378,7 +391,7 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ---
 
-## 10. Runtime Status (0.171.0-beta)
+## 10. Runtime Status (0.172.0-beta)
 
 The live compositor provides exact prevalidated mechanical surface batches with
 exclusive prepare, non-fallible commit, and zero-mutation abort. The live
@@ -393,14 +406,16 @@ and the separate explicit prepared whole-root teardown path. Each orchestrator
 and registry rejects a compositor other than the mechanical store to which it is
 bound.
 
-SPEC-HAL-237 root admission, ordinary routed navigation, and application-owned
-root retirement now use the compound prepared publication boundary. Root
+SPEC-HAL-237 root admission, ordinary routed navigation, delegation/return, and
+application-owned root retirement now use the compound prepared publication boundary. Root
 retirement prepares all projection, focus, binding, router, owner, and mechanical
 teardown work before focus retirement, then issues the sealed whole-root teardown
 capability only after every external authority reference has been detached.
+Delegation and return use a separate prepared overlay-only surface batch when the
+exiting owner has an active stack but the navigation path is unchanged.
 Compatibility standalone dispatch and whole-root teardown entry points still
-self-issue crate-sealed publication capabilities; application-level delegation,
-frame-pull integration, and full domain retirement must replace those remaining
+self-issue crate-sealed publication capabilities; frame-pull integration and
+full domain retirement must replace those remaining
 compatibility boundaries.
 
 ---

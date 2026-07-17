@@ -1001,6 +1001,12 @@ pub enum NavigationDomainRouterError {
     StaleGeneration,
     SuspendedRoot(NavigationRootId),
     DelegationActive,
+    DelegationUnavailable,
+    InvalidDelegationSource {
+        expected: Option<NavigationRootId>,
+        actual: NavigationRootId,
+    },
+    DelegationCycle(NavigationRootId),
     RoutingUnavailable,
     Busy,
     Exhausted,
@@ -1043,6 +1049,98 @@ pub struct PreparedRoutedNavigationRouterCommit {
     next_router_generation: NavigationRoutingGeneration,
     begun: bool,
     completed: bool,
+}
+
+#[derive(Debug)]
+pub struct PreparedDelegationPush {
+    router: NavigationDomainRouter,
+    guard_binding: DomainGuardBinding,
+    preparation_identity: u64,
+    frame: DelegationFrame,
+    source_owner_id: OverlayOwnerId,
+    target_owner_id: OverlayOwnerId,
+    destination_focus_binding_port: NavigationRootFocusBindingPort,
+    destination_focus_binding: NavigationRootFocusBindingSnapshot,
+    expected_router_generation: NavigationRoutingGeneration,
+    next_router_generation: NavigationRoutingGeneration,
+    begun: bool,
+    completed: bool,
+}
+
+impl PreparedDelegationPush {
+    pub const fn frame(&self) -> DelegationFrame {
+        self.frame
+    }
+
+    pub const fn source_owner_id(&self) -> OverlayOwnerId {
+        self.source_owner_id
+    }
+
+    pub const fn target_owner_id(&self) -> OverlayOwnerId {
+        self.target_owner_id
+    }
+
+    pub const fn destination_focus_binding(&self) -> &NavigationRootFocusBindingSnapshot {
+        &self.destination_focus_binding
+    }
+}
+
+impl Drop for PreparedDelegationPush {
+    fn drop(&mut self) {
+        if !self.completed && !self.begun {
+            release_router_preparation(
+                &self.router,
+                self.guard_binding.interaction_domain_id,
+                self.preparation_identity,
+            );
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct PreparedDelegationReturn {
+    router: NavigationDomainRouter,
+    guard_binding: DomainGuardBinding,
+    preparation_identity: u64,
+    frame: DelegationFrame,
+    source_owner_id: OverlayOwnerId,
+    target_owner_id: OverlayOwnerId,
+    destination_focus_binding_port: NavigationRootFocusBindingPort,
+    destination_focus_binding: NavigationRootFocusBindingSnapshot,
+    expected_router_generation: NavigationRoutingGeneration,
+    next_router_generation: NavigationRoutingGeneration,
+    begun: bool,
+    completed: bool,
+}
+
+impl PreparedDelegationReturn {
+    pub const fn frame(&self) -> DelegationFrame {
+        self.frame
+    }
+
+    pub const fn source_owner_id(&self) -> OverlayOwnerId {
+        self.source_owner_id
+    }
+
+    pub const fn target_owner_id(&self) -> OverlayOwnerId {
+        self.target_owner_id
+    }
+
+    pub const fn destination_focus_binding(&self) -> &NavigationRootFocusBindingSnapshot {
+        &self.destination_focus_binding
+    }
+}
+
+impl Drop for PreparedDelegationReturn {
+    fn drop(&mut self) {
+        if !self.completed && !self.begun {
+            release_router_preparation(
+                &self.router,
+                self.guard_binding.interaction_domain_id,
+                self.preparation_identity,
+            );
+        }
+    }
 }
 
 impl Drop for PreparedRoutedNavigationRouterCommit {
@@ -1648,6 +1746,310 @@ impl NavigationDomainRouter {
         );
         assert_eq!(state.state_generation, prepared.expected_router_generation);
         assert!(state.roots.contains_key(&prepared.root_id));
+        state.state_generation = prepared.next_router_generation;
+        state.pending_preparation = None;
+        state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
+        prepared.completed = true;
+    }
+
+    pub fn prepare_delegation_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        source_root: NavigationRootId,
+        target_root: NavigationRootId,
+    ) -> Result<PreparedDelegationPush, NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains.get_mut(&guard.interaction_domain_id()).ok_or(
+            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
+        )?;
+        state.prepare_mutation()?;
+        if state.effective_root() != Some(source_root) {
+            return Err(NavigationDomainRouterError::InvalidDelegationSource {
+                expected: state.effective_root(),
+                actual: source_root,
+            });
+        }
+        if source_root == target_root
+            || state
+                .delegation_stack
+                .iter()
+                .any(|frame| frame.source_root == target_root || frame.target_root == target_root)
+        {
+            return Err(NavigationDomainRouterError::DelegationCycle(target_root));
+        }
+        let source_binding = state
+            .roots
+            .get(&source_root)
+            .ok_or(NavigationDomainRouterError::UnknownRoot(source_root))?;
+        if !source_binding.routable || state.root_is_suspended(source_root) {
+            return Err(NavigationDomainRouterError::SuspendedRoot(source_root));
+        }
+        let source_owner_id = source_binding.overlay_owner_id;
+        let target_binding = state
+            .roots
+            .get(&target_root)
+            .ok_or(NavigationDomainRouterError::UnknownRoot(target_root))?;
+        if !target_binding.routable {
+            return Err(NavigationDomainRouterError::RoutingUnavailable);
+        }
+        if state.root_is_suspended(target_root) {
+            return Err(NavigationDomainRouterError::SuspendedRoot(target_root));
+        }
+        let target_owner_id = target_binding.overlay_owner_id;
+        let destination_focus_binding_port = target_binding.focus_binding_port.clone();
+        self.inner
+            .coordinator
+            .owner_registration_generation(source_owner_id)?;
+        self.inner
+            .coordinator
+            .owner_registration_generation(target_owner_id)?;
+        let destination_focus_binding = destination_focus_binding_port
+            .snapshot_guarded(guard)
+            .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+        let next_router_generation = state
+            .state_generation
+            .checked_next()
+            .ok_or(NavigationDomainRouterError::Exhausted)?;
+        let preparation_identity = allocate_router_preparation_identity()?;
+        state.pending_preparation = Some(preparation_identity);
+        Ok(PreparedDelegationPush {
+            router: self.clone(),
+            guard_binding: DomainGuardBinding::from_guard(guard),
+            preparation_identity,
+            frame: DelegationFrame {
+                source_root,
+                target_root,
+            },
+            source_owner_id,
+            target_owner_id,
+            destination_focus_binding_port,
+            destination_focus_binding,
+            expected_router_generation: state.state_generation,
+            next_router_generation,
+            begun: false,
+            completed: false,
+        })
+    }
+
+    pub fn begin_delegation_commit_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: &mut PreparedDelegationPush,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared delegation domain must remain registered");
+        assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Stable);
+        assert_eq!(
+            state.pending_preparation,
+            Some(prepared.preparation_identity)
+        );
+        assert_eq!(state.state_generation, prepared.expected_router_generation);
+        assert_eq!(state.effective_root(), Some(prepared.frame.source_root));
+        assert!(!prepared.begun);
+        state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
+        prepared.begun = true;
+    }
+
+    pub fn finish_delegation_commit_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        mut prepared: PreparedDelegationPush,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        assert!(prepared.begun);
+        let destination_focus_state = prepared.destination_focus_binding_port.inner.state.borrow();
+        assert!(!destination_focus_state.retired);
+        assert_eq!(
+            destination_focus_state.generation,
+            prepared.destination_focus_binding.generation
+        );
+        assert_eq!(
+            destination_focus_state.navigation_surface_id,
+            prepared.destination_focus_binding.navigation_surface_id
+        );
+        assert_eq!(
+            destination_focus_state.focus_domain_id,
+            prepared.destination_focus_binding.focus_domain_id
+        );
+        drop(destination_focus_state);
+
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared delegation domain must remain registered");
+        assert_eq!(
+            state.snapshot_phase,
+            NavigationRoutingSnapshotPhase::Committing
+        );
+        assert_eq!(
+            state.pending_preparation,
+            Some(prepared.preparation_identity)
+        );
+        assert_eq!(state.state_generation, prepared.expected_router_generation);
+        assert_eq!(state.effective_root(), Some(prepared.frame.source_root));
+        let source = state
+            .roots
+            .get(&prepared.frame.source_root)
+            .expect("prepared delegation source must remain resident");
+        assert!(source.routable);
+        assert_eq!(source.overlay_owner_id, prepared.source_owner_id);
+        let target = state
+            .roots
+            .get(&prepared.frame.target_root)
+            .expect("prepared delegation target must remain resident");
+        assert!(target.routable);
+        assert_eq!(target.overlay_owner_id, prepared.target_owner_id);
+        state.delegation_stack.push(prepared.frame);
+        state.state_generation = prepared.next_router_generation;
+        state.pending_preparation = None;
+        state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
+        prepared.completed = true;
+    }
+
+    pub fn prepare_delegation_return_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<PreparedDelegationReturn, NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains.get_mut(&guard.interaction_domain_id()).ok_or(
+            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
+        )?;
+        state.prepare_mutation()?;
+        let frame = state
+            .delegation_stack
+            .last()
+            .copied()
+            .ok_or(NavigationDomainRouterError::DelegationUnavailable)?;
+        assert_eq!(state.effective_root(), Some(frame.target_root));
+        let source_binding = state
+            .roots
+            .get(&frame.source_root)
+            .ok_or(NavigationDomainRouterError::UnknownRoot(frame.source_root))?;
+        if !source_binding.routable || !state.root_is_suspended(frame.source_root) {
+            return Err(NavigationDomainRouterError::PreparedValueMismatch);
+        }
+        let source_owner_id = source_binding.overlay_owner_id;
+        let destination_focus_binding_port = source_binding.focus_binding_port.clone();
+        let target_binding = state
+            .roots
+            .get(&frame.target_root)
+            .ok_or(NavigationDomainRouterError::UnknownRoot(frame.target_root))?;
+        if !target_binding.routable || state.root_is_suspended(frame.target_root) {
+            return Err(NavigationDomainRouterError::PreparedValueMismatch);
+        }
+        let target_owner_id = target_binding.overlay_owner_id;
+        self.inner
+            .coordinator
+            .owner_registration_generation(source_owner_id)?;
+        self.inner
+            .coordinator
+            .owner_registration_generation(target_owner_id)?;
+        let destination_focus_binding = destination_focus_binding_port
+            .snapshot_guarded(guard)
+            .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+        let next_router_generation = state
+            .state_generation
+            .checked_next()
+            .ok_or(NavigationDomainRouterError::Exhausted)?;
+        let preparation_identity = allocate_router_preparation_identity()?;
+        state.pending_preparation = Some(preparation_identity);
+        Ok(PreparedDelegationReturn {
+            router: self.clone(),
+            guard_binding: DomainGuardBinding::from_guard(guard),
+            preparation_identity,
+            frame,
+            source_owner_id,
+            target_owner_id,
+            destination_focus_binding_port,
+            destination_focus_binding,
+            expected_router_generation: state.state_generation,
+            next_router_generation,
+            begun: false,
+            completed: false,
+        })
+    }
+
+    pub fn begin_delegation_return_commit_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: &mut PreparedDelegationReturn,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared delegation-return domain must remain registered");
+        assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Stable);
+        assert_eq!(
+            state.pending_preparation,
+            Some(prepared.preparation_identity)
+        );
+        assert_eq!(state.state_generation, prepared.expected_router_generation);
+        assert_eq!(state.delegation_stack.last(), Some(&prepared.frame));
+        assert!(!prepared.begun);
+        state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
+        prepared.begun = true;
+    }
+
+    pub fn finish_delegation_return_commit_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        mut prepared: PreparedDelegationReturn,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        assert!(prepared.begun);
+        let destination_focus_state = prepared.destination_focus_binding_port.inner.state.borrow();
+        assert!(!destination_focus_state.retired);
+        assert_eq!(
+            destination_focus_state.generation,
+            prepared.destination_focus_binding.generation
+        );
+        assert_eq!(
+            destination_focus_state.navigation_surface_id,
+            prepared.destination_focus_binding.navigation_surface_id
+        );
+        assert_eq!(
+            destination_focus_state.focus_domain_id,
+            prepared.destination_focus_binding.focus_domain_id
+        );
+        drop(destination_focus_state);
+
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared delegation-return domain must remain registered");
+        assert_eq!(
+            state.snapshot_phase,
+            NavigationRoutingSnapshotPhase::Committing
+        );
+        assert_eq!(
+            state.pending_preparation,
+            Some(prepared.preparation_identity)
+        );
+        assert_eq!(state.state_generation, prepared.expected_router_generation);
+        assert_eq!(state.delegation_stack.last(), Some(&prepared.frame));
+        let source = state
+            .roots
+            .get(&prepared.frame.source_root)
+            .expect("prepared return source must remain resident");
+        assert!(source.routable);
+        assert_eq!(source.overlay_owner_id, prepared.source_owner_id);
+        let target = state
+            .roots
+            .get(&prepared.frame.target_root)
+            .expect("prepared return target must remain resident");
+        assert!(target.routable);
+        assert_eq!(target.overlay_owner_id, prepared.target_owner_id);
+        assert_eq!(state.delegation_stack.pop(), Some(prepared.frame));
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
