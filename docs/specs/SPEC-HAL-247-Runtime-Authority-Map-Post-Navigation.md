@@ -309,22 +309,37 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 ---
 
-## 8. Runtime Migration Note (0.162.0-beta)
+## 8. Runtime Migration Note (0.173.0-beta)
 
-The live `NavigationRootRegistry` exposes duplicate-safe hidden `PreparedRegistryRoot` admission and separate prepared whole-root surface teardown. Admission keeps initial surfaces `Created` and invisible until guarded visibility plus registry publication; abort destroys only staged hidden surfaces. Both the registry and each orchestrator reject a compositor other than the mechanical store to which they are bound. The live per-interaction-domain `FocusManager` and central `FocusResolver` now provide capability-bound prepared focus-domain graphs, unique target membership, exact restoration tokens, batch mutation, and peer-safe retirement. These remain separate implemented portions of render-atomic admission and retirement, not the complete compound transaction: prepared coordinator ownership, root-focus association, unique binding/router claims, projection binding, and routability publication remain required. The live `NavigationSurfaceOrchestrator` also retains compatibility `focused_surface` testimony, which must migrate to the central resolver. `NavigationDomainRouter`, registered `NavigationRootFocusBindingPort` capabilities, `OverlayDomainCoordinator`, `FrameProjectionBindingRegistry` with per-ScreenHost epochs/reverse references, and multiroot `NavigationFrameProjection` are target authorities/contracts and are not yet implemented.
+The live `NavigationHost` provides coherent versioned candidates,
+candidate-bound guard authorization, and exclusive prepared non-fallible
+history/cursor commit. `NavigationSurfaceOrchestrator` owns generation-checked
+prepared ordinary transitions, overlay-only exits, hidden staging, exact ordered
+termination, prepared abort, and whole-root teardown over compositor-native
+mechanical batches. `NavigationRootRegistry` owns duplicate-safe hidden root
+admission and resident-root removal; both authorities reject a compositor other
+than the store to which they are bound.
 
-The live `NavigationHost` provides versioned candidates, candidate-bound guard
-authorization, and an exclusive prepared non-fallible history commit. The live
-surface orchestrator now provides generation-checked prepared ordinary surface
-batches, complete-entry surface ownership, hidden staging, exact ordered
-termination, abort cleanup, and guarded non-fallible publication. Its direct
-compatibility façade lowers through both prepared seams but still self-issues
-the crate-sealed surface publication proof. The live path still lacks
-router/focus-claim/binding generations and the full non-fallible compound
-commit. Migration must keep application guard callbacks outside the future
-domain token and replace compatibility-issued proof with the owner-correct
-prepared focus/overlay/binding/router/projection publication sequence.
+The live `NavigationDomainRouter`, registered
+`NavigationRootFocusBindingPort` capabilities, central `FocusResolver`, and
+`OverlayDomainCoordinator` implement unique port/focus-tree claims, explicit
+priming, delegation stacks, guarded root association, owner admission,
+single-active-overlay arbitration, exact restoration tokens, batch focus-graph
+mutation, and peer-safe retirement. `NavigationApplicationCoordinator` composes
+those authorities into non-fallible prepared root admission, ordinary routed
+navigation, delegation/return, and root retirement after all fallible work has
+succeeded. Delegation-linked retirement reserves and unwinds the exact dependent
+frame suffix, explicitly dismisses any active current-effective owner, and folds
+its owner-issued surface exit into the same mechanical batch as whole-root
+teardown.
 
-Live `NavigationSurfaceOrchestrator` instances each own an independent root-local `overlay_stack`, and `NavigationRootRegistry::root_mut` can expose more than one such stack in a shared interaction domain. `OverlayDomainCoordinator` is not yet implemented, so the runtime cannot yet claim cross-root active-stack arbitration or overlay-safe multiroot delegation.
+The live `FrameProjectionBindingRegistry` owns versioned per-ScreenHost bindings,
+epochs, root/domain reverse references, and guarded prepared removal/replacement
+with stale-view clearing. The remaining migration surface is the SPEC-HAL-248
+runtime frame pull, composition of projection-binding mutations into ordinary
+routed navigation, and full interaction-domain retirement. Standalone
+orchestrator and teardown compatibility entry points still self-issue
+crate-sealed publication proof, and the orchestrator's local `focused_surface`
+field remains compatibility testimony rather than focus authority.
 
 Cross-references: SPEC-HAL-232 §7, SPEC-HAL-246 §8, SPEC-HAL-248 §9.

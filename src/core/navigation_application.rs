@@ -29,8 +29,8 @@ use crate::core::navigation_orchestrator::{
     NavigationRootPreparationError, NavigationRootRegistry, NavigationSurfacePreparationError,
     PreparedNavigationOverlaySurfaceExit, PreparedNavigationSurfaceTransition,
     PreparedRegistryRoot, PreparedRootSurfaceTeardown, RootAdmissionPublicationCapability,
-    RootSurfaceTeardownPublicationCapability, SceneKeyAllocator, SurfaceTerminationReason,
-    SurfaceTransitionPublicationCapability,
+    RootSurfaceTeardownPublicationCapability, RootTeardownPeerOverlayExit, SceneKeyAllocator,
+    SurfaceTerminationReason, SurfaceTransitionPublicationCapability,
 };
 use crate::core::overlay_domain_coordinator::{
     ActiveOverlayStackBinding, DomainTransitionGuardToken, OverlayActivationAdmission,
@@ -236,6 +236,10 @@ pub enum NavigationRootRetirementError {
     MissingProjectionWindow(WindowId),
     ReplacementReferencesRetiringRoot(ScreenHostProjectionKey),
     ActivePeerOverlayWithReplacement(ActiveOverlayStackBinding),
+    ActiveDelegationOverlayOwnerMismatch {
+        expected_owner: crate::core::overlay_domain_coordinator::OverlayOwnerId,
+        active: ActiveOverlayStackBinding,
+    },
     OverlaySurfaceMismatch,
     Registry(NavigationRootPreparationError),
     Projection(FrameProjectionBindingError),
@@ -1054,6 +1058,9 @@ impl NavigationApplicationCoordinator {
         let guard = self
             .overlay_domains
             .begin_domain_transition(interaction_domain_id)?;
+        let delegation_plan = self
+            .navigation_domains
+            .root_delegation_retirement_plan_guarded(&guard, root_id, replacement_primed_root)?;
         let retirement_snapshot = self
             .navigation_domains
             .root_retirement_snapshot_guarded(&guard, root_id)?;
@@ -1070,37 +1077,68 @@ impl NavigationApplicationCoordinator {
                 root_id,
             ));
         }
-        let mut root_overlay_surfaces_top_first = root_projection.overlay_surfaces;
-        root_overlay_surfaces_top_first.reverse();
-        if replacement_primed_root.is_some() && !retirement_snapshot.is_primed() {
-            return Err(NavigationRootRetirementError::Router(
-                NavigationDomainRouterError::PreparedValueMismatch,
-            ));
-        }
-        let replacement_focus_domain_candidate = match replacement_primed_root {
-            Some(replacement_root) => {
-                if replacement_root == root_id {
-                    return Err(NavigationRootRetirementError::Router(
-                        NavigationDomainRouterError::UnknownRoot(replacement_root),
+        let delegation_current = if delegation_plan.requires_delegation_unwind() {
+            let current_root = delegation_plan.current_effective_root().ok_or(
+                NavigationRootRetirementError::Router(
+                    NavigationDomainRouterError::PreparedValueMismatch,
+                ),
+            )?;
+            if current_root == root_id {
+                Some((
+                    current_root,
+                    retirement_snapshot.overlay_owner_id(),
+                    root_generation,
+                ))
+            } else {
+                let current = self
+                    .navigation_domains
+                    .root_retirement_snapshot_guarded(&guard, current_root)?;
+                let current_registry_root = registry.root(current_root).ok_or(
+                    NavigationRootRetirementError::RegistryRootUnavailable(current_root),
+                )?;
+                if current_registry_root.project().active_surface
+                    != Some(current.focus_binding().navigation_surface_id)
+                {
+                    return Err(NavigationRootRetirementError::RegistryFocusSurfaceMismatch(
+                        current_root,
                     ));
                 }
+                Some((
+                    current_root,
+                    current.overlay_owner_id(),
+                    current_registry_root.orchestration_generation(),
+                ))
+            }
+        } else {
+            None
+        };
+        let final_focus_root = if delegation_plan.requires_delegation_unwind() {
+            delegation_plan.final_effective_root()
+        } else {
+            replacement_primed_root
+        };
+        let final_effective_focus_domain = match final_focus_root {
+            Some(final_root) if final_root != root_id => {
                 let replacement = self
                     .navigation_domains
-                    .root_retirement_snapshot_guarded(&guard, replacement_root)?;
-                let replacement_projection = registry
-                    .root(replacement_root)
-                    .map(|root| root.project())
-                    .ok_or(NavigationRootRetirementError::RegistryRootUnavailable(
-                        replacement_root,
-                    ))?;
+                    .root_retirement_snapshot_guarded(&guard, final_root)?;
+                let replacement_projection =
+                    registry.root(final_root).map(|root| root.project()).ok_or(
+                        NavigationRootRetirementError::RegistryRootUnavailable(final_root),
+                    )?;
                 if replacement_projection.active_surface
                     != Some(replacement.focus_binding().navigation_surface_id)
                 {
                     return Err(NavigationRootRetirementError::RegistryFocusSurfaceMismatch(
-                        replacement_root,
+                        final_root,
                     ));
                 }
                 Some(replacement.focus_binding().focus_domain_id)
+            }
+            Some(_) => {
+                return Err(NavigationRootRetirementError::Router(
+                    NavigationDomainRouterError::PreparedValueMismatch,
+                ));
             }
             None => None,
         };
@@ -1164,8 +1202,6 @@ impl NavigationApplicationCoordinator {
             projection_mutations.push(prepared);
         }
 
-        let prepared_surface_teardown =
-            registry.prepare_root_surface_teardown(root_id, root_generation, compositor)?;
         let mut retiring_focus_domains = retirement_snapshot
             .focus_binding()
             .owned_focus_domains
@@ -1177,61 +1213,105 @@ impl NavigationApplicationCoordinator {
             .state(interaction_domain_id)
             .and_then(|state| state.focus_manager.active_focus_domain())
             .filter(|active_domain| retiring_focus_domains.contains(active_domain))
-            .and(replacement_focus_domain_candidate);
+            .and(final_effective_focus_domain);
         let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?;
-        let prepared_focus_retirement = match active_overlay {
-            Some(active) if active.owner_id == retirement_snapshot.overlay_owner_id() => {
-                let prepared = self
-                    .overlay_domains
-                    .prepare_deactivate_for_focus_retirement_guarded(
-                        &guard,
-                        interaction_domains,
-                        active.owner_id,
-                        OverlayDisposition::Dismiss,
-                        &retiring_focus_domains,
-                        replacement_focus_domain,
-                    )?;
-                if prepared.surface_exit_testimony().surfaces_top_first()
-                    != root_overlay_surfaces_top_first
-                {
-                    return Err(NavigationRootRetirementError::OverlaySurfaceMismatch);
+        let prepared_focus_retirement = if delegation_plan.requires_delegation_unwind() {
+            match active_overlay {
+                Some(active) => {
+                    let (_, expected_owner, _) =
+                        delegation_current.ok_or(NavigationRootRetirementError::Router(
+                            NavigationDomainRouterError::PreparedValueMismatch,
+                        ))?;
+                    if active.owner_id != expected_owner {
+                        return Err(
+                            NavigationRootRetirementError::ActiveDelegationOverlayOwnerMismatch {
+                                expected_owner,
+                                active,
+                            },
+                        );
+                    }
+                    let prepared = self
+                        .overlay_domains
+                        .prepare_deactivate_for_focus_retirement_transition_guarded(
+                            &guard,
+                            interaction_domains,
+                            active.owner_id,
+                            OverlayDisposition::Dismiss,
+                            &retiring_focus_domains,
+                            final_effective_focus_domain,
+                        )?;
+                    if active.owner_id == retirement_snapshot.overlay_owner_id() {
+                        PreparedNavigationFocusRetirement::RetiringOwnerOverlay(prepared)
+                    } else {
+                        PreparedNavigationFocusRetirement::PeerOverlay(prepared)
+                    }
                 }
-                PreparedNavigationFocusRetirement::OwnerOverlay(prepared)
-            }
-            Some(active) => {
-                if replacement_primed_root.is_some() {
-                    return Err(
-                        NavigationRootRetirementError::ActivePeerOverlayWithReplacement(active),
-                    );
+                None => {
+                    let focus_manager = &mut interaction_domains
+                        .state_mut(interaction_domain_id)
+                        .expect("retirement domain was validated")
+                        .focus_manager;
+                    PreparedNavigationFocusRetirement::Direct(
+                        FocusResolver::new().prepare_focus_domain_retirement_transition_refs(
+                            guard.focus_capability(),
+                            focus_manager,
+                            &retiring_focus_domains,
+                            &[],
+                            final_effective_focus_domain,
+                        )?,
+                    )
                 }
-                let focus_manager = &mut interaction_domains
-                    .state_mut(interaction_domain_id)
-                    .expect("retirement domain was validated")
-                    .focus_manager;
-                PreparedNavigationFocusRetirement::Direct(
-                    FocusResolver::new().prepare_focus_domain_retirement(
-                        guard.focus_capability(),
-                        focus_manager,
-                        &retiring_focus_domains,
-                        vec![],
-                        None,
-                    )?,
-                )
             }
-            None => {
-                let focus_manager = &mut interaction_domains
-                    .state_mut(interaction_domain_id)
-                    .expect("retirement domain was validated")
-                    .focus_manager;
-                PreparedNavigationFocusRetirement::Direct(
-                    FocusResolver::new().prepare_focus_domain_retirement(
-                        guard.focus_capability(),
-                        focus_manager,
-                        &retiring_focus_domains,
-                        vec![],
-                        replacement_focus_domain,
-                    )?,
-                )
+        } else {
+            match active_overlay {
+                Some(active) if active.owner_id == retirement_snapshot.overlay_owner_id() => {
+                    let prepared = self
+                        .overlay_domains
+                        .prepare_deactivate_for_focus_retirement_guarded(
+                            &guard,
+                            interaction_domains,
+                            active.owner_id,
+                            OverlayDisposition::Dismiss,
+                            &retiring_focus_domains,
+                            replacement_focus_domain,
+                        )?;
+                    PreparedNavigationFocusRetirement::RetiringOwnerOverlay(prepared)
+                }
+                Some(active) => {
+                    if replacement_primed_root.is_some() {
+                        return Err(
+                            NavigationRootRetirementError::ActivePeerOverlayWithReplacement(active),
+                        );
+                    }
+                    let focus_manager = &mut interaction_domains
+                        .state_mut(interaction_domain_id)
+                        .expect("retirement domain was validated")
+                        .focus_manager;
+                    PreparedNavigationFocusRetirement::Direct(
+                        FocusResolver::new().prepare_focus_domain_retirement(
+                            guard.focus_capability(),
+                            focus_manager,
+                            &retiring_focus_domains,
+                            vec![],
+                            None,
+                        )?,
+                    )
+                }
+                None => {
+                    let focus_manager = &mut interaction_domains
+                        .state_mut(interaction_domain_id)
+                        .expect("retirement domain was validated")
+                        .focus_manager;
+                    PreparedNavigationFocusRetirement::Direct(
+                        FocusResolver::new().prepare_focus_domain_retirement(
+                            guard.focus_capability(),
+                            focus_manager,
+                            &retiring_focus_domains,
+                            vec![],
+                            replacement_focus_domain,
+                        )?,
+                    )
+                }
             }
         };
         let focus_binding_port = retirement_snapshot.focus_binding_port().clone();
@@ -1243,16 +1323,44 @@ impl NavigationApplicationCoordinator {
             retirement_snapshot.router_generation(),
             prepared_focus_binding_retirement.testimony(),
             prepared_focus_retirement.testimony(),
-            replacement_primed_root,
+            &delegation_plan,
         )?;
         let prepared_owner_unregistration = match &prepared_focus_retirement {
-            PreparedNavigationFocusRetirement::OwnerOverlay(prepared) => self
+            PreparedNavigationFocusRetirement::RetiringOwnerOverlay(prepared) => self
                 .overlay_domains
                 .prepare_owner_unregistration_after_focus_retirement_guarded(&guard, prepared)?,
-            PreparedNavigationFocusRetirement::Direct(_) => self
+            PreparedNavigationFocusRetirement::Direct(_)
+            | PreparedNavigationFocusRetirement::PeerOverlay(_) => self
                 .overlay_domains
                 .prepare_owner_unregistration(&guard, retirement_snapshot.overlay_owner_id())?,
         };
+        let retiring_root_overlay_exit = match &prepared_focus_retirement {
+            PreparedNavigationFocusRetirement::RetiringOwnerOverlay(prepared) => {
+                Some(prepared.surface_exit_testimony())
+            }
+            PreparedNavigationFocusRetirement::Direct(_)
+            | PreparedNavigationFocusRetirement::PeerOverlay(_) => None,
+        };
+        let peer_overlay_exit = match &prepared_focus_retirement {
+            PreparedNavigationFocusRetirement::PeerOverlay(prepared) => {
+                let (peer_root, _, expected_generation) = delegation_current
+                    .expect("prepared peer overlay retirement has a delegated current root");
+                Some(RootTeardownPeerOverlayExit {
+                    root_id: peer_root,
+                    expected_generation,
+                    testimony: prepared.surface_exit_testimony(),
+                })
+            }
+            PreparedNavigationFocusRetirement::Direct(_)
+            | PreparedNavigationFocusRetirement::RetiringOwnerOverlay(_) => None,
+        };
+        let prepared_surface_teardown = registry.prepare_root_surface_teardown_with_overlay_exits(
+            root_id,
+            root_generation,
+            compositor,
+            retiring_root_overlay_exit,
+            peer_overlay_exit,
+        )?;
 
         projection_windows.sort_by_key(|window| window.window_id.0);
         projection_mutations.sort_by_key(|prepared| {
@@ -1493,14 +1601,17 @@ impl CommittedNavigationDelegationReturn {
 
 enum PreparedNavigationFocusRetirement<'focus> {
     Direct(PreparedFocusDomainRetirement<'focus>),
-    OwnerOverlay(PreparedOverlayFocusGraphTransition<'focus>),
+    RetiringOwnerOverlay(PreparedOverlayFocusGraphTransition<'focus>),
+    PeerOverlay(PreparedOverlayFocusGraphTransition<'focus>),
 }
 
 impl PreparedNavigationFocusRetirement<'_> {
     fn testimony(&self) -> crate::core::focus_authority::FocusDomainGraphMutationTestimony<'_> {
         match self {
             Self::Direct(prepared) => prepared.testimony(),
-            Self::OwnerOverlay(prepared) => prepared.focus_graph_testimony(),
+            Self::RetiringOwnerOverlay(prepared) | Self::PeerOverlay(prepared) => {
+                prepared.focus_graph_testimony()
+            }
         }
     }
 }
@@ -1535,6 +1646,9 @@ impl PreparedNavigationRootRetirement<'_, '_, '_, '_> {
             .prepared_router_retirement
             .as_mut()
             .expect("prepared router retirement is live");
+        let unwound_delegation_frames = router_retirement
+            .unwound_delegation_frames_top_first()
+            .to_vec();
         self.application
             .navigation_domains
             .begin_root_retirement_commit_guarded(guard, router_retirement);
@@ -1548,7 +1662,8 @@ impl PreparedNavigationRootRetirement<'_, '_, '_, '_> {
                 FocusResolver::new()
                     .commit_focus_domain_retirement(guard.focus_capability(), prepared);
             }
-            PreparedNavigationFocusRetirement::OwnerOverlay(prepared) => {
+            PreparedNavigationFocusRetirement::RetiringOwnerOverlay(prepared)
+            | PreparedNavigationFocusRetirement::PeerOverlay(prepared) => {
                 self.application
                     .overlay_domains
                     .commit_deactivate_for_focus_retirement_guarded(guard, prepared);
@@ -1610,6 +1725,7 @@ impl PreparedNavigationRootRetirement<'_, '_, '_, '_> {
         CommittedNavigationRootRetirement {
             root_id: self.root_id,
             terminated_surfaces,
+            unwound_delegation_frames,
         }
     }
 }
@@ -1633,6 +1749,7 @@ impl Drop for PreparedNavigationRootRetirement<'_, '_, '_, '_> {
 pub struct CommittedNavigationRootRetirement {
     pub root_id: NavigationRootId,
     pub terminated_surfaces: Vec<(crate::compositor::SurfaceId, SurfaceTerminationReason)>,
+    pub unwound_delegation_frames: Vec<DelegationFrame>,
 }
 
 pub struct PreparedRoutedNavigationTransaction<'compositor, 'focus> {

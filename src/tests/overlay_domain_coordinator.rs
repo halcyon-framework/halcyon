@@ -221,6 +221,53 @@ fn aborted_deactivation_returns_focus_tokens_to_the_active_owner() {
 }
 
 #[test]
+fn focus_retirement_rejects_suspend_without_mutating_owner_or_focus() {
+    let (mut interaction_domains, coordinator, port) =
+        setup(OverlayActivationAdmission::DomainLocal);
+    coordinator
+        .activate_owner(&mut interaction_domains, OWNER, STACK, None)
+        .unwrap();
+
+    let guard = coordinator
+        .begin_domain_transition(InteractionDomainId::PRIMARY)
+        .unwrap();
+    let before_focus = interaction_domains
+        .primary_state()
+        .focus_manager
+        .active_focus_domain();
+    let result = coordinator.prepare_deactivate_for_focus_retirement_guarded(
+        &guard,
+        &mut interaction_domains,
+        OWNER,
+        OverlayDisposition::Suspend,
+        &[ROOT_FOCUS, CHILD_FOCUS, NESTED_FOCUS],
+        Some(BACKGROUND_FOCUS),
+    );
+
+    assert!(matches!(
+        result,
+        Err(OverlayDomainError::RetirementRequiresDismiss(OWNER))
+    ));
+    assert_eq!(
+        port.lifecycle_state(),
+        OverlayOwnerLifecycleState::Active { stack_id: STACK }
+    );
+    assert!(
+        coordinator
+            .active_binding_guarded(&guard)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        interaction_domains
+            .primary_state()
+            .focus_manager
+            .active_focus_domain(),
+        before_focus
+    );
+}
+
+#[test]
 fn nested_push_and_pop_update_focus_and_projection_as_one_guarded_transition() {
     let (mut interaction_domains, coordinator, _) = setup(OverlayActivationAdmission::DomainLocal);
     coordinator

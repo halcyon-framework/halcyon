@@ -116,6 +116,14 @@ prepare_deactivate_for_focus_retirement_guarded(
     retiring_focus_domains,
     optional_replacement_focus_domain,
 ) -> Result<PreparedOverlayFocusGraphTransition>
+prepare_deactivate_for_focus_retirement_transition_guarded(
+    token,
+    interaction_domains,
+    owner_id,
+    Dismiss,
+    retiring_focus_domains,
+    exact_final_active_domain_or_none,
+) -> Result<PreparedOverlayFocusGraphTransition>
 commit_deactivate_for_focus_retirement_guarded(token, PreparedOverlayFocusGraphTransition) -> ()
 push_frame_guarded(token, owner_id, stack_id, frame_id, optional_eligibility) -> Result<()>
 pop_frame_guarded(token, owner_id, stack_id, frame_id) -> Result<()>
@@ -329,6 +337,18 @@ another owner is active, root retirement uses the direct SPEC-HAL-235 preparatio
 with no peer tokens; if a peer frame references the retiring root, preparation
 fails unchanged until that peer owner explicitly deactivates in its own
 transaction.
+
+Delegation-linked root retirement is the explicit owner-correct exception to
+the direct-peer path: when retirement must unwind one or more delegation frames,
+the current effective root's active owner is itself a required participant in
+that same lifecycle transaction. Application orchestration calls
+`prepare_deactivate_for_focus_retirement_transition_guarded` on that exact owner
+with `Dismiss`, the retiring root's complete focus-domain set, and the exact
+post-unwind active domain or none. The coordinator contributes only that owner's
+tokens and sealed surface-exit testimony; SPEC-HAL-235 validates the exact final
+focus result. If the active binding is not owned by the router's current
+effective root, preparation rejects unchanged. This is explicit peer
+deactivation, never silent token consumption or frame rewrite.
 
 `PreparedFramePush` names exactly one not-yet-active inner frame and its focus
 domain. For a `RouterEligibilityRequired` owner, `push_frame_guarded` first
@@ -609,6 +629,10 @@ Implementation proof for the guarded lifecycle contract must cover:
 - compound overlay dismissal plus root-focus retirement consuming the same token
   sequence and removing every root-owned focus domain before root destruction,
   with only an explicit surviving replacement target or none;
+- delegation-linked retirement explicitly dismissing the current effective
+  peer owner, consuming only its exact top-first tokens, retiring a different
+  root tree, and publishing the final post-unwind focus domain without an
+  intermediate restoration target;
 - a peer-owned active restoration frame referencing the retiring root rejecting
   retirement unchanged until owner-correct peer deactivation, with no token
   consumption or frame rewrite;

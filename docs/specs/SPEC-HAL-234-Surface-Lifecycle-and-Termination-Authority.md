@@ -271,6 +271,13 @@ surface, and reserves every mechanical operation needed for non-fallible commit.
 prepare_root_surface_teardown(root_id, expected_orchestration_generation)
     -> Result<PreparedRootSurfaceTeardown>
 
+prepare_root_surface_teardown_with_overlay_exits(
+    root_id,
+    expected_orchestration_generation,
+    optional_retiring_owner_surface_exit_testimony,
+    optional_current_effective_peer_root_generation_and_surface_exit_testimony,
+) -> Result<PreparedRootSurfaceTeardown>
+
 commit_root_surface_teardown(
     PreparedRootSurfaceTeardown,
     RootSurfaceTeardownPublicationCapability,
@@ -300,6 +307,20 @@ the orchestrator calls the mechanical destruction API. Ordinary path-shrink cond
 intentionally inapplicable; no root/current surface survives successful
 whole-root teardown. Any attempted whole-root destruction before the listed
 detachments is forbidden.
+
+Delegation-linked retirement may require dismissal of an active overlay owned
+by the surviving current effective peer before dependent frames can unwind. The
+registry therefore exposes the second prepared form above. It validates the
+peer root identity and orchestration generation, requires owner-issued `Dismiss`
+testimony, verifies every peer overlay surface against that peer root's
+navigation surfaces, and acquires exclusive lifecycle leases for both the peer
+orchestrator and retiring orchestrator. The retiring owner's testimony may
+similarly authorize externally owned overlay surfaces attached to the retiring
+root. One compositor batch destroys the exact testified overlay surfaces and the
+complete retiring-root surface set; no second prepared compositor batch may
+coexist behind the same mutable store. Commit advances the surviving peer's
+orchestration generation, clears the retiring mechanics, and removes the root.
+Abort releases both leases and changes no surface, mapping, or generation.
 
 ---
 
@@ -391,7 +412,7 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ---
 
-## 10. Runtime Status (0.172.0-beta)
+## 10. Runtime Status (0.173.0-beta)
 
 The live compositor provides exact prevalidated mechanical surface batches with
 exclusive prepare, non-fallible commit, and zero-mutation abort. The live
@@ -411,6 +432,9 @@ application-owned root retirement now use the compound prepared publication boun
 retirement prepares all projection, focus, binding, router, owner, and mechanical
 teardown work before focus retirement, then issues the sealed whole-root teardown
 capability only after every external authority reference has been detached.
+Delegation-linked retirement can fold the current effective peer owner's exact
+`Dismiss` surface plan into the same compositor batch as whole-root teardown
+while holding both orchestrator lifecycle leases.
 Delegation and return use a separate prepared overlay-only surface batch when the
 exiting owner has an active stack but the navigation path is unchanged.
 Compatibility standalone dispatch and whole-root teardown entry points still

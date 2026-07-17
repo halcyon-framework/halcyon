@@ -283,6 +283,9 @@ fn retirement_clears_focus_claims_routing_owner_and_association_in_order() {
     let guard = coordinator
         .begin_domain_transition(InteractionDomainId::PRIMARY)
         .unwrap();
+    let delegation_plan = router
+        .root_delegation_retirement_plan_guarded(&guard, ROOT, None)
+        .unwrap();
     let resolver = FocusResolver::new();
     let graph = resolver
         .prepare_focus_domain_retirement(
@@ -303,7 +306,7 @@ fn retirement_clears_focus_claims_routing_owner_and_association_in_order() {
             routing_before.router_generation,
             port_retirement.testimony(),
             graph.testimony(),
-            None,
+            &delegation_plan,
         )
         .unwrap();
     let owner_retirement = coordinator

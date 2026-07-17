@@ -1203,6 +1203,11 @@ pub struct PreparedRootRetirement {
     next_port_generation: NavigationRootFocusBindingGeneration,
     retiring_focus_domains: HashSet<FocusDomainId>,
     replacement_primed_root: Option<NavigationRootId>,
+    expected_delegation_stack: Vec<DelegationFrame>,
+    remaining_delegation_len: usize,
+    unwound_delegation_frames_top_first: Vec<DelegationFrame>,
+    current_effective_root: Option<NavigationRootId>,
+    final_effective_root: Option<NavigationRootId>,
     expected_router_generation: NavigationRoutingGeneration,
     next_router_generation: NavigationRoutingGeneration,
     begun: bool,
@@ -1215,6 +1220,10 @@ pub struct PreparedRootRetirement {
 impl PreparedRootRetirement {
     pub const fn overlay_owner_id(&self) -> OverlayOwnerId {
         self.overlay_owner_id
+    }
+
+    pub fn unwound_delegation_frames_top_first(&self) -> &[DelegationFrame] {
+        &self.unwound_delegation_frames_top_first
     }
 }
 
@@ -1267,6 +1276,38 @@ pub struct NavigationRootRetirementSnapshot {
     focus_binding: NavigationRootFocusBindingSnapshot,
     router_generation: NavigationRoutingGeneration,
     primed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NavigationRootDelegationRetirementPlan {
+    guard_binding: DomainGuardBinding,
+    root_id: NavigationRootId,
+    expected_router_generation: NavigationRoutingGeneration,
+    expected_primed_root: Option<NavigationRootId>,
+    replacement_primed_root: Option<NavigationRootId>,
+    expected_delegation_stack: Vec<DelegationFrame>,
+    remaining_delegation_len: usize,
+    unwound_delegation_frames_top_first: Vec<DelegationFrame>,
+    current_effective_root: Option<NavigationRootId>,
+    final_effective_root: Option<NavigationRootId>,
+}
+
+impl NavigationRootDelegationRetirementPlan {
+    pub fn unwound_frames_top_first(&self) -> &[DelegationFrame] {
+        &self.unwound_delegation_frames_top_first
+    }
+
+    pub const fn current_effective_root(&self) -> Option<NavigationRootId> {
+        self.current_effective_root
+    }
+
+    pub const fn final_effective_root(&self) -> Option<NavigationRootId> {
+        self.final_effective_root
+    }
+
+    pub const fn requires_delegation_unwind(&self) -> bool {
+        !self.unwound_delegation_frames_top_first.is_empty()
+    }
 }
 
 impl NavigationRootRetirementSnapshot {
@@ -1565,6 +1606,78 @@ impl NavigationDomainRouter {
             focus_binding,
             router_generation,
             primed,
+        })
+    }
+
+    pub fn root_delegation_retirement_plan_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        root_id: NavigationRootId,
+        replacement_primed_root: Option<NavigationRootId>,
+    ) -> Result<NavigationRootDelegationRetirementPlan, NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains.get_mut(&guard.interaction_domain_id()).ok_or(
+            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
+        )?;
+        state.prepare_mutation()?;
+        if !state
+            .roots
+            .get(&root_id)
+            .is_some_and(|binding| binding.routable)
+        {
+            return Err(NavigationDomainRouterError::UnknownRoot(root_id));
+        }
+
+        let retiring_primed_root = state.primed_root == Some(root_id);
+        match (retiring_primed_root, replacement_primed_root) {
+            (false, Some(_)) => return Err(NavigationDomainRouterError::PreparedValueMismatch),
+            (true, Some(replacement)) => {
+                if replacement == root_id
+                    || !state
+                        .roots
+                        .get(&replacement)
+                        .is_some_and(|binding| binding.routable)
+                {
+                    return Err(NavigationDomainRouterError::UnknownRoot(replacement));
+                }
+            }
+            _ => {}
+        }
+
+        let first_reference = state
+            .delegation_stack
+            .iter()
+            .position(|frame| frame.source_root == root_id || frame.target_root == root_id);
+        if retiring_primed_root && !state.delegation_stack.is_empty() && first_reference != Some(0)
+        {
+            return Err(NavigationDomainRouterError::PreparedValueMismatch);
+        }
+        let remaining_delegation_len = first_reference.unwrap_or(state.delegation_stack.len());
+        let mut unwound_delegation_frames_top_first =
+            state.delegation_stack[remaining_delegation_len..].to_vec();
+        unwound_delegation_frames_top_first.reverse();
+        let next_primed_root = if retiring_primed_root {
+            replacement_primed_root
+        } else {
+            state.primed_root
+        };
+        let final_effective_root = state.delegation_stack[..remaining_delegation_len]
+            .last()
+            .map(|frame| frame.target_root)
+            .or(next_primed_root);
+
+        Ok(NavigationRootDelegationRetirementPlan {
+            guard_binding: DomainGuardBinding::from_guard(guard),
+            root_id,
+            expected_router_generation: state.state_generation,
+            expected_primed_root: state.primed_root,
+            replacement_primed_root,
+            expected_delegation_stack: state.delegation_stack.clone(),
+            remaining_delegation_len,
+            unwound_delegation_frames_top_first,
+            current_effective_root: state.effective_root(),
+            final_effective_root,
         })
     }
 
@@ -2611,13 +2724,16 @@ impl NavigationDomainRouter {
         expected_router_generation: NavigationRoutingGeneration,
         port_testimony: PreparedRootFocusBindingRetirementTestimony<'_>,
         graph_testimony: FocusDomainGraphMutationTestimony<'_>,
-        replacement_primed_root: Option<NavigationRootId>,
+        delegation_plan: &NavigationRootDelegationRetirementPlan,
     ) -> Result<PreparedRootRetirement, NavigationDomainRouterError> {
         self.validate_guard(guard)?;
         let guard_binding = DomainGuardBinding::from_guard(guard);
         if port_testimony.guard_binding != guard_binding
             || port_testimony.root_id != root_id
             || graph_testimony.interaction_domain_id() != guard.interaction_domain_id()
+            || delegation_plan.guard_binding != guard_binding
+            || delegation_plan.root_id != root_id
+            || delegation_plan.expected_router_generation != expected_router_generation
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
@@ -2641,12 +2757,11 @@ impl NavigationDomainRouter {
         if state.state_generation != expected_router_generation {
             return Err(NavigationDomainRouterError::StaleGeneration);
         }
-        if state
-            .delegation_stack
-            .iter()
-            .any(|frame| frame.source_root == root_id || frame.target_root == root_id)
+        if state.primed_root != delegation_plan.expected_primed_root
+            || state.delegation_stack != delegation_plan.expected_delegation_stack
+            || delegation_plan.remaining_delegation_len > state.delegation_stack.len()
         {
-            return Err(NavigationDomainRouterError::DelegationActive);
+            return Err(NavigationDomainRouterError::StaleGeneration);
         }
         let binding = state
             .roots
@@ -2676,7 +2791,10 @@ impl NavigationDomainRouter {
         {
             return Err(NavigationDomainRouterError::PreparedValueMismatch);
         }
-        match (state.primed_root == Some(root_id), replacement_primed_root) {
+        match (
+            state.primed_root == Some(root_id),
+            delegation_plan.replacement_primed_root,
+        ) {
             (false, Some(_)) => return Err(NavigationDomainRouterError::PreparedValueMismatch),
             (true, Some(replacement)) => {
                 if replacement == root_id
@@ -2684,7 +2802,6 @@ impl NavigationDomainRouter {
                         .roots
                         .get(&replacement)
                         .is_some_and(|binding| binding.routable)
-                    || state.root_is_suspended(replacement)
                 {
                     return Err(NavigationDomainRouterError::UnknownRoot(replacement));
                 }
@@ -2709,7 +2826,14 @@ impl NavigationDomainRouter {
             expected_port_generation: port_testimony.generation,
             next_port_generation: port_testimony.next_generation,
             retiring_focus_domains: graph_removals,
-            replacement_primed_root,
+            replacement_primed_root: delegation_plan.replacement_primed_root,
+            expected_delegation_stack: delegation_plan.expected_delegation_stack.clone(),
+            remaining_delegation_len: delegation_plan.remaining_delegation_len,
+            unwound_delegation_frames_top_first: delegation_plan
+                .unwound_delegation_frames_top_first
+                .clone(),
+            current_effective_root: delegation_plan.current_effective_root,
+            final_effective_root: delegation_plan.final_effective_root,
             expected_router_generation,
             next_router_generation,
             begun: false,
@@ -2812,9 +2936,15 @@ impl NavigationDomainRouter {
             .expect("prepared retiring root must remain associated");
         assert!(binding.routable);
         binding.routable = false;
+        assert_eq!(state.delegation_stack, prepared.expected_delegation_stack);
+        assert_eq!(state.effective_root(), prepared.current_effective_root);
+        state
+            .delegation_stack
+            .truncate(prepared.remaining_delegation_len);
         if state.primed_root == Some(prepared.root_id) {
             state.primed_root = prepared.replacement_primed_root;
         }
+        assert_eq!(state.effective_root(), prepared.final_effective_root);
         prepared.routing_applied = true;
     }
 

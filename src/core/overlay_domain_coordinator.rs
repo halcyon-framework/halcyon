@@ -144,6 +144,7 @@ pub enum OverlayDomainError {
     OwnerInactive(OverlayOwnerId),
     ActiveStackConflict(InteractionDomainId),
     ActiveBindingMismatch(InteractionDomainId),
+    RetirementRequiresDismiss(OverlayOwnerId),
     DomainHasRegisteredOwners(InteractionDomainId),
     DomainHasActiveStack(InteractionDomainId),
     MissingRouterEligibility(OverlayOwnerId),
@@ -1885,6 +1886,30 @@ impl OverlayDomainCoordinator {
         complete_subtree_removals: &[FocusDomainId],
         optional_replacement_active_domain: Option<FocusDomainId>,
     ) -> Result<PreparedOverlayFocusGraphTransition<'a>, OverlayDomainError> {
+        self.prepare_deactivate_for_focus_graph_mutation_inner(
+            guard,
+            interaction_domains,
+            owner_id,
+            disposition,
+            parent_before_child_additions,
+            complete_subtree_removals,
+            optional_replacement_active_domain,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_deactivate_for_focus_graph_mutation_inner<'a>(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        interaction_domains: &'a mut InteractionDomains,
+        owner_id: OverlayOwnerId,
+        disposition: OverlayDisposition,
+        parent_before_child_additions: &[FocusDomainAddition],
+        complete_subtree_removals: &[FocusDomainId],
+        optional_replacement_active_domain: Option<FocusDomainId>,
+        exact_final_active_domain: Option<Option<FocusDomainId>>,
+    ) -> Result<PreparedOverlayFocusGraphTransition<'a>, OverlayDomainError> {
         let (owner, binding) = {
             let state = self.validated_state(guard)?;
             let owner = state
@@ -1918,14 +1943,25 @@ impl OverlayDomainCoordinator {
                 guard.domain_id,
             ))?
             .focus_manager;
-        let focus_graph = FocusResolver::new().prepare_focus_domain_graph_mutation_refs(
-            &guard.capability,
-            manager,
-            parent_before_child_additions,
-            complete_subtree_removals,
-            owner_prepared.tokens_top_first(),
-            optional_replacement_active_domain,
-        )?;
+        let resolver = FocusResolver::new();
+        let focus_graph = match exact_final_active_domain {
+            Some(final_active_domain) => resolver.prepare_focus_domain_graph_transition_refs(
+                &guard.capability,
+                manager,
+                parent_before_child_additions,
+                complete_subtree_removals,
+                owner_prepared.tokens_top_first(),
+                final_active_domain,
+            )?,
+            None => resolver.prepare_focus_domain_graph_mutation_refs(
+                &guard.capability,
+                manager,
+                parent_before_child_additions,
+                complete_subtree_removals,
+                owner_prepared.tokens_top_first(),
+                optional_replacement_active_domain,
+            )?,
+        };
         Ok(PreparedOverlayFocusGraphTransition {
             coordinator_identity: guard.coordinator_identity,
             domain_id: guard.domain_id,
@@ -1946,6 +1982,9 @@ impl OverlayDomainCoordinator {
         retiring_focus_domains: &[FocusDomainId],
         optional_replacement_active_domain: Option<FocusDomainId>,
     ) -> Result<PreparedOverlayFocusGraphTransition<'a>, OverlayDomainError> {
+        if disposition != OverlayDisposition::Dismiss {
+            return Err(OverlayDomainError::RetirementRequiresDismiss(owner_id));
+        }
         self.prepare_deactivate_for_focus_graph_mutation_guarded(
             guard,
             interaction_domains,
@@ -1954,6 +1993,30 @@ impl OverlayDomainCoordinator {
             &[],
             retiring_focus_domains,
             optional_replacement_active_domain,
+        )
+    }
+
+    pub(crate) fn prepare_deactivate_for_focus_retirement_transition_guarded<'a>(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        interaction_domains: &'a mut InteractionDomains,
+        owner_id: OverlayOwnerId,
+        disposition: OverlayDisposition,
+        retiring_focus_domains: &[FocusDomainId],
+        exact_final_active_domain: Option<FocusDomainId>,
+    ) -> Result<PreparedOverlayFocusGraphTransition<'a>, OverlayDomainError> {
+        if disposition != OverlayDisposition::Dismiss {
+            return Err(OverlayDomainError::RetirementRequiresDismiss(owner_id));
+        }
+        self.prepare_deactivate_for_focus_graph_mutation_inner(
+            guard,
+            interaction_domains,
+            owner_id,
+            disposition,
+            &[],
+            retiring_focus_domains,
+            None,
+            Some(exact_final_active_domain),
         )
     }
 

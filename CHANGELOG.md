@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.173.0-beta] — 2026-07-16
+
+### Added
+- **Atomic delegation-linked navigation-root retirement** (`SPEC-HAL-234`, `SPEC-HAL-235`, `SPEC-HAL-236`, `SPEC-HAL-237`, `src/core/focus_authority.rs`, `src/core/overlay_domain_coordinator.rs`, `src/core/navigation_domain_router.rs`, `src/core/navigation_orchestrator.rs`, `src/core/navigation_application.rs`) — added a router-owned versioned retirement plan that removes the exact dependent delegation suffix top-first, supports primed-root replacement by a surviving formerly suspended chain member, and publishes one final effective root. Focus authority now prepares an exact-final graph retirement that can explicitly consume the current effective owner's top restoration suffix while retiring another root tree. Permanent overlay/focus retirement rejects `Suspend` before owner or focus mutation. The registry can reserve the retiring and surviving peer orchestrators together and execute peer overlay dismissal plus whole-root teardown in one compositor batch. All fallible focus, owner, projection, binding, claim, routing, and surface work completes before non-fallible commit; dropping preparation preserves the original chain and every authority. Gates: `root_retirement` 11/11; `retirement_` 15/15; `navigation_domain_router`; `focus_authority`; `overlay_domain_coordinator`; `navigation_delegation`; `grip:verify package halcyon refresh check`.
+
 ## [0.172.0-beta] — 2026-07-16
 
 ### Added

@@ -180,6 +180,14 @@ prepare_focus_domain_graph_mutation(
     optional_replacement_active_domain,
 ) -> Result<PreparedFocusDomainGraphMutation>
 
+prepare_focus_domain_graph_transition(
+    interaction_domain_transition_capability,
+    parent_before_child_additions,
+    complete_subtree_removals,
+    top_first_overlay_restoration_tokens,
+    exact_final_active_domain_or_none,
+) -> Result<PreparedFocusDomainGraphMutation>
+
 commit_focus_domain_graph_mutation(
     interaction_domain_transition_capability,
     PreparedFocusDomainGraphMutation,
@@ -190,6 +198,13 @@ prepare_focus_domain_retirement(
     retiring_focus_domains,
     top_first_overlay_restoration_tokens,
     optional_replacement_focus_domain,
+) -> Result<PreparedFocusDomainRetirement>
+
+prepare_focus_domain_retirement_transition(
+    interaction_domain_transition_capability,
+    retiring_focus_domains,
+    top_first_overlay_restoration_tokens,
+    exact_final_active_domain_or_none,
 ) -> Result<PreparedFocusDomainRetirement>
 
 commit_focus_domain_retirement(
@@ -267,6 +282,19 @@ preparation rather than a sequence of partially visible single-domain calls.
 root/domain teardown. It lowers to the same graph-mutation machinery with no
 additions and the supplied complete retirement set/tokens/replacement. There is
 no second retirement algorithm.
+
+The exact-transition variants are the compound delegation-unwind seam. Unlike
+ordinary graph mutation, their owner-provided top-first tokens explicitly pop
+that exact active overlay suffix even when its focus domains survive the graph
+change. Preparation then rejects any remaining restoration frame touching a
+removed domain and validates the caller's exact final active domain, or exact
+`None`, against the post-mutation graph. A surviving final domain receives its
+deterministic lawful target; `None` clears the active domain and target. An
+unconsumed restoration frame whose activated domain differs from the requested
+final domain rejects unchanged. These variants allow one prepared value to
+dismiss the effective delegated overlay, retire a different root's complete
+focus tree, and publish only the final surviving source/replacement focus result
+without sequential return commits or an intermediate target.
 
 `prepare_overlay_focus_exit_to_domain` is the compound deactivation/delegation
 seam. It validates the complete top-first restoration-token sequence and the
@@ -532,7 +560,7 @@ No persistent focus IDs across destroyed surfaces.
 
 ---
 
-## 12. Runtime Status (0.172.0-beta)
+## 12. Runtime Status (0.173.0-beta)
 
 The live per-interaction-domain `FocusManager` now owns `FocusDomainId` graph
 records, globally unique target membership, the active focus domain, exact
@@ -541,14 +569,17 @@ LIFO restoration stack. `FocusResolver` exposes capability-bound prepared and
 non-fallible commit seams for target mutation/selection, domain activation,
 bottom-first overlay activation, top-first restoration, explicit overlay exit,
 batch parent-before-child graph mutation, complete subtree swap/removal, and the
-closed retirement convenience. Prepared graph testimony is borrow-bound to the
+closed retirement convenience. Exact-final graph/retirement transition variants
+now consume an explicitly deactivated owner's complete top restoration suffix
+while retiring an independent root tree, enabling delegation-linked root
+retirement without a fallible focus operation after unwind begins. Prepared graph testimony is borrow-bound to the
 exact plan. Retirement rejects peer-owned frames that reference a retiring
 domain instead of consuming or rewriting them. `InteractionDomainState`
 constructs its manager with the actual allocated `InteractionDomainId`.
 
 The `InteractionDomainTransitionCapability` issuer remains crate-sealed for the
 SPEC-HAL-236 coordinator. SPEC-HAL-237 admission, ordinary routed transactions,
-delegation/return, and root retirement outside active delegation references
+delegation/return and root retirement, including top-down active-chain unwind,
 consume these prepared seams together with exact root binding/router testimony. Legacy direct `FocusManager` and
 `NavigationSurfaceOrchestrator::focused_surface` paths remain compatibility
 observations only and must not be treated as the compound navigation authority.
@@ -580,8 +611,10 @@ This SPEC does not cover:
   restore it exactly when still lawful before deterministic fallback
 - Compound exit and retirement reject replacement focus inside an exiting or
   retiring focus-domain subtree
-- Retirement never consumes or rewrites a surviving peer overlay owner's
-  restoration frame
+- Ordinary retirement never consumes or rewrites a surviving peer overlay
+  owner's restoration frame; delegation-linked exact transition may consume
+  only the complete top suffix contributed by the explicitly deactivated
+  current-effective owner
 - Resolution is deterministic
 - Domains are explicit
 - Navigation constrains focus
