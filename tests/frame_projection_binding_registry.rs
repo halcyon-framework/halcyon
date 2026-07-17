@@ -274,8 +274,9 @@ fn frame_projection_binding_registry_replacement_abort_commit_and_remove_are_ato
             &guard,
         )
         .unwrap();
+    let mut window = window;
     let replacement_epoch = registry
-        .commit_remove_or_replace_guarded(window, &guard, prepared)
+        .commit_remove_or_replace_guarded(&mut window, &guard, prepared)
         .unwrap();
     assert_ne!(replacement_epoch, first_epoch);
     assert_eq!(
@@ -460,30 +461,26 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
             .is_some()
     );
 
-    projection_bindings.commit_remove_or_replace_guarded(
-        FrameProjectionWindowAccess::new(
-            WindowId::PRIMARY,
-            InteractionDomainId::PRIMARY,
-            &compositor,
-            &mut tree,
-        ),
-        &guard,
-        prepared,
+    let mut window = FrameProjectionWindowAccess::new(
+        WindowId::PRIMARY,
+        InteractionDomainId::PRIMARY,
+        &compositor,
+        &mut tree,
     );
+    projection_bindings.commit_remove_or_replace_guarded(&mut window, &guard, prepared);
+    drop(window);
     assert_eq!(
         projection_bindings.root_consumers(&guard, ROOT).unwrap(),
         [second_key].into()
     );
-    projection_bindings.commit_remove_or_replace_guarded(
-        FrameProjectionWindowAccess::new(
-            WindowId::PRIMARY,
-            InteractionDomainId::PRIMARY,
-            &compositor,
-            &mut tree,
-        ),
-        &guard,
-        second_prepared,
+    let mut window = FrameProjectionWindowAccess::new(
+        WindowId::PRIMARY,
+        InteractionDomainId::PRIMARY,
+        &compositor,
+        &mut tree,
     );
+    projection_bindings.commit_remove_or_replace_guarded(&mut window, &guard, second_prepared);
+    drop(window);
     assert!(
         projection_bindings
             .root_consumers(&guard, ROOT)

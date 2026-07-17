@@ -188,6 +188,7 @@ struct OverlayOwnerLifecycle {
     stacks: HashMap<OverlayStackId, OverlayStackDescriptor>,
     active: Option<ActiveOwnerStack>,
     preparation: Option<OwnerPreparation>,
+    unregistration_after_deactivation: Option<u64>,
     next_preparation_generation: u64,
     registration: PortRegistration,
 }
@@ -238,6 +239,7 @@ impl OverlayOwnerLifecyclePort {
                 stacks: by_id,
                 active: None,
                 preparation: None,
+                unregistration_after_deactivation: None,
                 next_preparation_generation: 1,
                 registration: PortRegistration::Unregistered,
             })),
@@ -564,8 +566,35 @@ impl OverlayOwnerLifecyclePort {
         Ok(generation)
     }
 
+    fn reserve_unregistration_after_deactivation(
+        &self,
+        coordinator_identity: u64,
+        deactivation_generation: u64,
+    ) -> Result<u64, OverlayDomainError> {
+        let mut owner = self.inner.borrow_mut();
+        if owner.registration != PortRegistration::Registered(coordinator_identity) {
+            return Err(OverlayDomainError::OwnerNotRegistered(self.owner_id));
+        }
+        if owner.preparation != Some(OwnerPreparation::Deactivation(deactivation_generation))
+            || owner.active.is_none()
+            || owner.unregistration_after_deactivation.is_some()
+        {
+            return Err(OverlayDomainError::OwnerBusy(self.owner_id));
+        }
+        let generation = owner.next_preparation_generation;
+        owner.next_preparation_generation = generation
+            .checked_add(1)
+            .ok_or(OverlayDomainError::Exhausted)?;
+        owner.unregistration_after_deactivation = Some(generation);
+        Ok(generation)
+    }
+
     fn abort_unregistration(&self, generation: u64) {
         let mut owner = self.inner.borrow_mut();
+        if owner.unregistration_after_deactivation == Some(generation) {
+            owner.unregistration_after_deactivation = None;
+            return;
+        }
         if owner.preparation == Some(OwnerPreparation::Unregistration(generation)) {
             owner.preparation = None;
         }
@@ -831,7 +860,10 @@ impl PreparedOwnerDeactivation {
                 .stacks
                 .retain(|_, stack| !stack.frames_bottom_first.is_empty());
         }
-        owner.preparation = None;
+        owner.preparation = owner
+            .unregistration_after_deactivation
+            .take()
+            .map(OwnerPreparation::Unregistration);
         self.committed = true;
     }
 }
@@ -1090,6 +1122,61 @@ impl OverlayDomainCoordinator {
             .port
             .reserve_unregistration(guard.coordinator_identity)
         {
+            Ok(generation) => generation,
+            Err(error) => {
+                self.inner.borrow_mut().retiring_owners.remove(&owner_id);
+                return Err(error);
+            }
+        };
+        Ok(PreparedOverlayOwnerUnregistration {
+            coordinator: self.clone(),
+            coordinator_identity: guard.coordinator_identity,
+            domain_id: guard.domain_id,
+            guard_generation: guard.generation,
+            owner_id,
+            port: owner.port,
+            generation,
+            committed: false,
+        })
+    }
+
+    pub fn prepare_owner_unregistration_after_focus_retirement_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        focus_retirement: &PreparedOverlayFocusGraphTransition<'_>,
+    ) -> Result<PreparedOverlayOwnerUnregistration, OverlayDomainError> {
+        self.assert_prepared_transition(
+            guard,
+            focus_retirement.coordinator_identity,
+            focus_retirement.domain_id,
+            focus_retirement.guard_generation,
+        );
+        let owner_id = focus_retirement.binding.owner_id;
+        let owner = {
+            let mut state = self.inner.borrow_mut();
+            let owner = state
+                .owners
+                .get(&owner_id)
+                .cloned()
+                .ok_or(OverlayDomainError::UnknownOwner(owner_id))?;
+            if !Rc::ptr_eq(&owner.port.inner, &focus_retirement.owner.port.inner)
+                || state
+                    .domains
+                    .get(&guard.domain_id)
+                    .and_then(|domain| domain.active_binding)
+                    != Some(focus_retirement.binding)
+            {
+                return Err(OverlayDomainError::PreparedValueMismatch);
+            }
+            if !state.retiring_owners.insert(owner_id) {
+                return Err(OverlayDomainError::OwnerBusy(owner_id));
+            }
+            owner
+        };
+        let generation = match owner.port.reserve_unregistration_after_deactivation(
+            guard.coordinator_identity,
+            focus_retirement.owner.generation,
+        ) {
             Ok(generation) => generation,
             Err(error) => {
                 self.inner.borrow_mut().retiring_owners.remove(&owner_id);
@@ -1850,6 +1937,26 @@ impl OverlayDomainCoordinator {
         })
     }
 
+    pub fn prepare_deactivate_for_focus_retirement_guarded<'a>(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        interaction_domains: &'a mut InteractionDomains,
+        owner_id: OverlayOwnerId,
+        disposition: OverlayDisposition,
+        retiring_focus_domains: &[FocusDomainId],
+        optional_replacement_active_domain: Option<FocusDomainId>,
+    ) -> Result<PreparedOverlayFocusGraphTransition<'a>, OverlayDomainError> {
+        self.prepare_deactivate_for_focus_graph_mutation_guarded(
+            guard,
+            interaction_domains,
+            owner_id,
+            disposition,
+            &[],
+            retiring_focus_domains,
+            optional_replacement_active_domain,
+        )
+    }
+
     pub fn commit_deactivate_for_focus_graph_mutation_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -1881,6 +1988,14 @@ impl OverlayDomainCoordinator {
             "active overlay binding changed after compound graph preparation"
         );
         domain.active_binding = None;
+    }
+
+    pub fn commit_deactivate_for_focus_retirement_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: PreparedOverlayFocusGraphTransition<'_>,
+    ) {
+        self.commit_deactivate_for_focus_graph_mutation_guarded(guard, prepared);
     }
 
     pub fn deactivate_owner_to_domain(

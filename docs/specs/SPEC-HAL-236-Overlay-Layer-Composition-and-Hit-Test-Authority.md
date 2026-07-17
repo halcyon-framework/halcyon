@@ -110,31 +110,33 @@ prepare_deactivate_for_focus_graph_mutation_guarded(
 commit_deactivate_for_focus_graph_mutation_guarded(token, PreparedOverlayFocusGraphTransition) -> ()
 prepare_deactivate_for_focus_retirement_guarded(
     token,
+    interaction_domains,
     owner_id,
+    Dismiss,
     retiring_focus_domains,
     optional_replacement_focus_domain,
-) -> Result<PreparedOverlayFocusRetirement>
-commit_deactivate_for_focus_retirement_guarded(token, PreparedOverlayFocusRetirement) -> ()
+) -> Result<PreparedOverlayFocusGraphTransition>
+commit_deactivate_for_focus_retirement_guarded(token, PreparedOverlayFocusGraphTransition) -> ()
 push_frame_guarded(token, owner_id, stack_id, frame_id, optional_eligibility) -> Result<()>
 pop_frame_guarded(token, owner_id, stack_id, frame_id) -> Result<()>
 register_owner_guarded(token, owner_id, lifecycle_port, activation_admission) -> Result<()>
 prepare_register_owner_guarded(token, owner_id, lifecycle_port, activation_admission)
     -> Result<PreparedOwnerRegistration>
 commit_register_owner_guarded(token, PreparedOwnerRegistration) -> ()
-unregister_owner_guarded(token, owner_id) -> Result<()>
-prepare_unregister_owner_guarded(
+unregister_owner(owner_id) -> Result<()> // ordinary wrapper acquires one token
+prepare_owner_unregistration(token, owner_id) -> Result<PreparedOwnerUnregistration>
+prepare_owner_unregistration_after_focus_retirement_guarded(
     token,
-    owner_id,
-    optional_prepared_owner_deactivation,
+    PreparedOverlayFocusGraphTransition,
 ) -> Result<PreparedOwnerUnregistration>
-commit_unregister_owner_guarded(token, PreparedOwnerUnregistration) -> ()
+commit_owner_unregistration(token, PreparedOwnerUnregistration) -> ()
 unregister_domain_guarded(token) -> Result<()> // consumes token and record
 prepare_unregister_domain_guarded(
     token,
     complete_owner_unregistration_reservations,
 ) -> Result<PreparedDomainUnregistration>
 commit_unregister_domain_guarded(token, PreparedDomainUnregistration) -> () // consumes token and record
-active_guarded(token) -> Result<Option<ActiveOverlayStackBinding>>
+active_binding_guarded(token) -> Result<Option<ActiveOverlayStackBinding>>
 active_projection_guarded(token) -> Result<OverlayProjection>
 ```
 
@@ -180,7 +182,7 @@ registered or activatable. Dropping the prepared value has zero externally
 observable mutation. `commit_register_owner_guarded` is valid only under the
 same token and publishes the prevalidated registration without failure.
 
-`unregister_owner_guarded` and `unregister_domain_guarded` are ordinary
+`unregister_owner` and `unregister_domain_guarded` are ordinary
 prepare-plus-commit conveniences. Compound lifecycle transactions use the
 explicit forms. Owner-unregistration preparation requires no active/prepared
 stack, unless it is bound to the exact already-prepared deactivation owned by the
@@ -400,7 +402,7 @@ declared disposition, `Suspend` or `Dismiss`:
   prepares against the complete owner-unregistration reservation set and commits
   the domain record last.
 
-The guarded forms `active_guarded` and `active_projection_guarded` are mandatory
+The guarded forms `active_binding_guarded` and `active_projection_guarded` are mandatory
 when the caller already owns a domain token; they validate that token and never
 reacquire the guard. The ordinary read wrappers acquire and release one token
 internally.

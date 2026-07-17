@@ -583,7 +583,7 @@ order:
    `OverlayOwnerId` values, the target root's guarded
    `NavigationRootFocusBindingSnapshot`, its exact current-surface match, and the
    complete router push; query overlay state only through
-   `active_guarded(token)`,
+   `active_binding_guarded(token)`,
 3. if no overlay binding is active, prepare the target root focus-domain
    activation through SPEC-HAL-235; if the binding is source-owned, call
    SPEC-HAL-236 `prepare_deactivate_to_focus_domain_guarded` with that owner,
@@ -626,7 +626,7 @@ constructing an implicit navigation tree. Return is the symmetric one-token
 transaction: acquire one guard; validate and reserve the top-frame pop, source
 and target owner bindings, obtain the restored source root's current guarded
 focus-binding snapshot and exact active-surface match, and reserve its focus-domain activation; query
-`active_guarded(token)`; with no binding, prepare ordinary source focus; with a
+`active_binding_guarded(token)`; with no binding, prepare ordinary source focus; with a
 target-owned binding, prepare
 `prepare_deactivate_to_focus_domain_guarded(..., source_focus_domain)`; reject
 any other binding or any source focus domain equal to/below an exiting target
@@ -743,12 +743,12 @@ Root termination is one application lifecycle transaction with this exact order:
    If the operation explicitly names a
    surviving effective replacement root, validate that root's current guarded
    focus binding as the optional replacement; no state changes yet,
-3. query `active_guarded(token)`. If the retiring root owns the admitted overlay binding, call SPEC-HAL-236 `prepare_deactivate_for_focus_retirement_guarded` with the complete retirement set and optional replacement domain. If no binding is active, call SPEC-HAL-235 `prepare_focus_domain_retirement` directly with an empty overlay-token sequence. A binding owned by another root is lawful only when the retiring root's focus domains are inactive and no peer restoration frame names a retiring domain; prepare retirement with no replacement and preserve that peer's active focus exactly. A peer frame with a retiring `activated_domain` or `superseded_domain` rejects unchanged until its owner explicitly deactivates in a separate owner-correct transaction; the retiring-root transaction never consumes or rewrites peer tokens. Then obtain `prepare_unregister_owner_guarded`, binding it to the exact prepared owner deactivation when one exists. Any owner/focus/binding/claim/projection/surface-teardown preparation failure releases the token and leaves the root resident, routable, fully associated, focused exactly as before, and non-terminated,
+3. query `active_binding_guarded(token)`. If the retiring root owns the admitted overlay binding, call SPEC-HAL-236 `prepare_deactivate_for_focus_retirement_guarded` with the complete retirement set and optional replacement domain. If no binding is active, call SPEC-HAL-235 `prepare_focus_domain_retirement` directly with an empty overlay-token sequence. A binding owned by another root is lawful only when the retiring root's focus domains are inactive and no peer restoration frame names a retiring domain; prepare retirement with no replacement and preserve that peer's active focus exactly. A peer frame with a retiring `activated_domain` or `superseded_domain` rejects unchanged until its owner explicitly deactivates in a separate owner-correct transaction; the retiring-root transaction never consumes or rewrites peer tokens. Then obtain `prepare_owner_unregistration_after_focus_retirement_guarded` when the retiring owner has that prepared deactivation, or `prepare_owner_unregistration` when it is inactive. Any owner/focus/binding/claim/projection/surface-teardown preparation failure releases the token and leaves the root resident, routable, fully associated, focused exactly as before, and non-terminated,
 4. after every fallible preparation succeeds, commit the compound overlay/focus retirement or direct focus retirement, then commit the root-focus binding retirement and router port/domain-claim removal. These steps consume every root-owned restoration frame, remove all root-owned focus targets/domains, and publish only the explicit surviving replacement target, the unchanged peer target, or none; focus may not name the retiring root after this point,
 5. commit every prepared frame-projection mutation (advancing replacement epochs
    and clearing affected ScreenHost views), mark the root non-routable, remove or
    replace its priming/delegation references, call
-   `commit_unregister_owner_guarded`, and remove its router association. With
+   `commit_owner_unregistration`, and remove its router association. With
    overlay, focus, binding, claim, projection, routing, and owner references now
    detached, issue SPEC-HAL-234 `RootSurfaceTeardownPublicationCapability` and
    commit whole-root teardown to hide/destroy every
@@ -848,7 +848,7 @@ current surface association is guarded testimony from the registered
 
 ---
 
-## 14. Runtime Migration Note (0.170.0-beta)
+## 14. Runtime Migration Note (0.171.0-beta)
 
 The live `InteractionDomainId` and `InteractionDomains` authority provides
 per-window/domain identity and lifecycle without adding navigation members to the
@@ -877,14 +877,24 @@ destroys those overlay surfaces.
 
 The live `FrameProjectionBindingRegistry` now supplies versioned ScreenHost
 bindings, exact root/domain consumer enumeration, and guarded per-consumer
-prepared removal/replacement with synchronous stale-view clearing. The remaining
-migration surface is application-level delegation/return, composition of those
-prepared projection mutations into routed transactions, the SPEC-HAL-248 frame
-pull, and full root/domain retirement. `NavigationRootRegistry` already has
-explicit prepared whole-root surface teardown mechanics, but the compatibility
+prepared removal/replacement with synchronous stale-view clearing.
+`NavigationApplicationCoordinator` now owns application-level root retirement
+when no active delegation frame references that root: it acquires one domain
+token, enumerates and prepares the complete projection consumer set, prepares
+direct or owner-overlay focus retirement, root focus-port and router claim
+removal, owner unregistration, and whole-root surface teardown, then commits the
+ordered non-fallible finalization. Abort leaves every authority unchanged; a peer
+restoration dependency rejects without consuming or rewriting peer state. A root
+referenced by the live delegation stack rejects with `DelegationActive` until the
+explicit compound unwind required by Section 11 is implemented.
+
+The remaining migration surface is application-level delegation/return and
+delegation-linked root retirement,
+composition of prepared projection mutations into ordinary routed transactions,
+the SPEC-HAL-248 frame pull, and full interaction-domain retirement. Compatibility
 standalone orchestrator and teardown entry points still self-issue crate-sealed
 publication proof. Applications must not claim complete multiroot delegation or
-externally detached root/domain teardown until those remaining compound paths are
+externally detached domain teardown until those remaining compound paths are
 implemented and proven.
 
 Migration proof must exercise delegation and return as one-token compound

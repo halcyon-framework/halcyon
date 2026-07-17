@@ -378,7 +378,7 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ---
 
-## 10. Runtime Status (0.169.0-beta)
+## 10. Runtime Status (0.171.0-beta)
 
 The live compositor provides exact prevalidated mechanical surface batches with
 exclusive prepare, non-fallible commit, and zero-mutation abort. The live
@@ -393,12 +393,15 @@ and the separate explicit prepared whole-root teardown path. Each orchestrator
 and registry rejects a compositor other than the mechanical store to which it is
 bound.
 
-SPEC-HAL-237 root admission and ordinary routed navigation now use the compound
-prepared publication boundary for existing-domain, focus-graph, overlay-exit,
-and overlay-plus-focus-graph paths. Compatibility standalone dispatch and
-whole-root teardown entry points still self-issue crate-sealed publication
-capabilities; application-level delegation, frame-projection mutation, and full
-root/domain retirement must replace those remaining compatibility boundaries.
+SPEC-HAL-237 root admission, ordinary routed navigation, and application-owned
+root retirement now use the compound prepared publication boundary. Root
+retirement prepares all projection, focus, binding, router, owner, and mechanical
+teardown work before focus retirement, then issues the sealed whole-root teardown
+capability only after every external authority reference has been detached.
+Compatibility standalone dispatch and whole-root teardown entry points still
+self-issue crate-sealed publication capabilities; application-level delegation,
+frame-pull integration, and full domain retirement must replace those remaining
+compatibility boundaries.
 
 ---
 

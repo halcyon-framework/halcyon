@@ -532,7 +532,7 @@ No persistent focus IDs across destroyed surfaces.
 
 ---
 
-## 12. Runtime Status (0.163.0-beta)
+## 12. Runtime Status (0.171.0-beta)
 
 The live per-interaction-domain `FocusManager` now owns `FocusDomainId` graph
 records, globally unique target membership, the active focus domain, exact
@@ -547,10 +547,11 @@ domain instead of consuming or rewriting them. `InteractionDomainState`
 constructs its manager with the actual allocated `InteractionDomainId`.
 
 The `InteractionDomainTransitionCapability` issuer remains crate-sealed for the
-SPEC-HAL-236 coordinator. Until that coordinator and the SPEC-HAL-237 root
-binding/router transaction use these seams, legacy direct `FocusManager` and
+SPEC-HAL-236 coordinator. SPEC-HAL-237 admission, ordinary routed transactions,
+and root retirement outside active delegation references consume these prepared
+seams together with exact root binding/router testimony. Legacy direct `FocusManager` and
 `NavigationSurfaceOrchestrator::focused_surface` paths remain compatibility
-boundaries and must not be treated as the compound navigation authority.
+observations only and must not be treated as the compound navigation authority.
 
 ---
 

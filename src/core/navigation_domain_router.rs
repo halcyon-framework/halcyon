@@ -1160,6 +1160,47 @@ pub struct RoutedNavigationSnapshot {
     pub explicitly_scoped: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct NavigationRootRetirementSnapshot {
+    interaction_domain_id: InteractionDomainId,
+    root_id: NavigationRootId,
+    overlay_owner_id: OverlayOwnerId,
+    focus_binding_port: NavigationRootFocusBindingPort,
+    focus_binding: NavigationRootFocusBindingSnapshot,
+    router_generation: NavigationRoutingGeneration,
+    primed: bool,
+}
+
+impl NavigationRootRetirementSnapshot {
+    pub const fn interaction_domain_id(&self) -> InteractionDomainId {
+        self.interaction_domain_id
+    }
+
+    pub const fn root_id(&self) -> NavigationRootId {
+        self.root_id
+    }
+
+    pub const fn overlay_owner_id(&self) -> OverlayOwnerId {
+        self.overlay_owner_id
+    }
+
+    pub fn focus_binding_port(&self) -> &NavigationRootFocusBindingPort {
+        &self.focus_binding_port
+    }
+
+    pub const fn focus_binding(&self) -> &NavigationRootFocusBindingSnapshot {
+        &self.focus_binding
+    }
+
+    pub const fn router_generation(&self) -> NavigationRoutingGeneration {
+        self.router_generation
+    }
+
+    pub const fn is_primed(&self) -> bool {
+        self.primed
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoutedNavigationCandidate {
     Snapshot(RoutedNavigationSnapshot),
@@ -1377,6 +1418,56 @@ impl NavigationDomainRouter {
             return Err(NavigationDomainRouterError::RoutingUnavailable);
         }
         Ok(())
+    }
+
+    pub fn root_retirement_snapshot_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        root_id: NavigationRootId,
+    ) -> Result<NavigationRootRetirementSnapshot, NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let (overlay_owner_id, focus_binding_port, router_generation, primed) = {
+            let domains = self.inner.domains.borrow();
+            let state = domains.get(&guard.interaction_domain_id()).ok_or(
+                NavigationDomainRouterError::UnknownInteractionDomain(
+                    guard.interaction_domain_id(),
+                ),
+            )?;
+            if state.snapshot_phase != NavigationRoutingSnapshotPhase::Stable
+                || state.pending_preparation.is_some()
+                || state
+                    .eligibility_lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.get())
+            {
+                return Err(NavigationDomainRouterError::Busy);
+            }
+            let binding = state
+                .roots
+                .get(&root_id)
+                .ok_or(NavigationDomainRouterError::UnknownRoot(root_id))?;
+            if !binding.routable {
+                return Err(NavigationDomainRouterError::RoutingUnavailable);
+            }
+            (
+                binding.overlay_owner_id,
+                binding.focus_binding_port.clone(),
+                state.state_generation,
+                state.primed_root == Some(root_id),
+            )
+        };
+        let focus_binding = focus_binding_port
+            .snapshot_guarded(guard)
+            .map_err(|_| NavigationDomainRouterError::PreparedValueMismatch)?;
+        Ok(NavigationRootRetirementSnapshot {
+            interaction_domain_id: guard.interaction_domain_id(),
+            root_id,
+            overlay_owner_id,
+            focus_binding_port,
+            focus_binding,
+            router_generation,
+            primed,
+        })
     }
 
     pub(crate) fn focus_binding_port_for_routed_snapshot_guarded(

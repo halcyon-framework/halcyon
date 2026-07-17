@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.171.0-beta] — 2026-07-16
+
+### Added
+- **Atomic application-owned navigation-root retirement** (`SPEC-HAL-234`, `SPEC-HAL-235`, `SPEC-HAL-236`, `SPEC-HAL-237`, `SPEC-HAL-248`, `src/core/navigation_application.rs`) — added one guarded prepared transaction for roots outside the active delegation stack that validates root/router/focus/owner generations, enumerates the complete frame-projection consumer set, prepares every binding removal or replacement, retires the exact root-owned focus graph and binding port, removes router claims and association, unregisters the overlay owner, and executes explicit whole-root surface teardown only after every external authority has detached. Active retiring-owner overlays use one compound dismissal/focus-retirement plan; peer restoration dependencies and live delegation references reject unchanged. Projection window access now captures immutable compositor identity so prepared ScreenHost clearing can coexist with exclusive compositor teardown. Gates: `root_retirement` 5/5 covering replacement commit, complete abort, active-owner overlay teardown, peer-dependency rejection, and priming replacement without surviving-peer focus theft; `frame_projection_binding_registry`; `overlay_domain_coordinator`; `navigation_domain_router`; `navigation_root_admission`; `navigation` 80/80; `grip:verify package halcyon refresh check`.
+
 ## [0.170.0-beta] — 2026-07-16
 
 ### Added

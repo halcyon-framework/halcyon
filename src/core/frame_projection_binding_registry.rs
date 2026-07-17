@@ -86,6 +86,12 @@ impl FrameProjectionBinding {
         &self.navigation_sources
     }
 
+    pub fn references_root(&self, root_id: NavigationRootId) -> bool {
+        self.navigation_sources.iter().any(
+            |source| matches!(source, NavigationProjectionSource::RegisteredRoot(id) if *id == root_id),
+        )
+    }
+
     fn registered_roots(&self) -> HashSet<NavigationRootId> {
         self.navigation_sources
             .iter()
@@ -143,7 +149,7 @@ impl<'a> FrameProjectionAuthorityAccess<'a> {
 pub struct FrameProjectionWindowAccess<'a> {
     pub window_id: WindowId,
     pub interaction_domain_id: InteractionDomainId,
-    pub compositor: &'a Compositor,
+    compositor_identity: u64,
     pub widget_tree: &'a mut WidgetTree,
 }
 
@@ -151,13 +157,13 @@ impl<'a> FrameProjectionWindowAccess<'a> {
     pub fn new(
         window_id: WindowId,
         interaction_domain_id: InteractionDomainId,
-        compositor: &'a Compositor,
+        compositor: &Compositor,
         widget_tree: &'a mut WidgetTree,
     ) -> Self {
         Self {
             window_id,
             interaction_domain_id,
-            compositor,
+            compositor_identity: compositor.identity(),
             widget_tree,
         }
     }
@@ -382,7 +388,7 @@ impl FrameProjectionBindingRegistry {
                 guard,
             )?;
             return Ok(self
-                .commit_remove_or_replace_guarded(window, guard, prepared)
+                .commit_remove_or_replace_guarded(&mut window, guard, prepared)
                 .expect("prepared projection replacement has an epoch"));
         }
 
@@ -403,7 +409,7 @@ impl FrameProjectionBindingRegistry {
 
     pub fn remove(
         &self,
-        window: FrameProjectionWindowAccess<'_>,
+        mut window: FrameProjectionWindowAccess<'_>,
         key: ScreenHostProjectionKey,
         guard: &DomainTransitionGuardToken,
     ) -> Result<(), FrameProjectionBindingError> {
@@ -414,7 +420,7 @@ impl FrameProjectionBindingRegistry {
         self.validate_window_identity(&window, key, domain_id)?;
         Self::validate_screen_host(&window, key)?;
         let prepared = self.reserve_prepared_mutation(key, expected_epoch, None, guard)?;
-        self.commit_remove_or_replace_guarded(window, guard, prepared);
+        self.commit_remove_or_replace_guarded(&mut window, guard, prepared);
         Ok(())
     }
 
@@ -462,7 +468,7 @@ impl FrameProjectionBindingRegistry {
 
     pub fn commit_remove_or_replace_guarded(
         &self,
-        mut window: FrameProjectionWindowAccess<'_>,
+        window: &mut FrameProjectionWindowAccess<'_>,
         guard: &DomainTransitionGuardToken,
         mut prepared: PreparedFrameProjectionBindingMutation,
     ) -> Option<FrameProjectionEpoch> {
@@ -479,7 +485,7 @@ impl FrameProjectionBindingRegistry {
         assert_eq!(guard.generation(), prepared.guard_generation);
         assert_eq!(window.window_id, prepared.key.window_id);
         assert_eq!(window.interaction_domain_id, prepared.domain_id);
-        Self::screen_host_mut(&mut window, prepared.key)
+        Self::screen_host_mut(window, prepared.key)
             .expect("prepared ScreenHost must remain live under the domain guard")
             .clear_projected_view();
 
@@ -706,7 +712,7 @@ impl FrameProjectionBindingRegistry {
                     if *bound_domain_id != binding.interaction_domain_id {
                         return Err(FrameProjectionBindingError::StandaloneDomainMismatch);
                     }
-                    if orchestrator.compositor_identity() != window.compositor.identity() {
+                    if orchestrator.compositor_identity() != window.compositor_identity {
                         return Err(FrameProjectionBindingError::WrongCompositor);
                     }
                     if !orchestrator.is_live() {
@@ -723,7 +729,7 @@ impl FrameProjectionBindingRegistry {
                     let root = registry
                         .root(*root_id)
                         .ok_or(FrameProjectionBindingError::UnknownRoot(*root_id))?;
-                    if root.compositor_identity() != window.compositor.identity() {
+                    if root.compositor_identity() != window.compositor_identity {
                         return Err(FrameProjectionBindingError::WrongCompositor);
                     }
                     router.validate_projection_root_guarded(guard, *root_id)?;
@@ -797,6 +803,12 @@ pub struct PreparedFrameProjectionBindingMutation {
     expected_epoch: FrameProjectionEpoch,
     replacement: Option<VersionedFrameProjectionBinding>,
     committed: bool,
+}
+
+impl PreparedFrameProjectionBindingMutation {
+    pub const fn key(&self) -> ScreenHostProjectionKey {
+        self.key
+    }
 }
 
 impl Drop for PreparedFrameProjectionBindingMutation {

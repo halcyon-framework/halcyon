@@ -74,13 +74,14 @@ FrameProjectionAuthorityAccess<'a> {
 FrameProjectionWindowAccess<'a> {
     window_id: WindowId,
     interaction_domain_id: InteractionDomainId,
-    compositor: &'a Compositor,
+    compositor_identity: CompositorIdentity,
     widget_tree: &'a mut WidgetTree,
 }
 
 FrameProjectionRuntimeAccess<'a> {
     bindings: &'a mut FrameProjectionBindingRegistry,
     authorities: FrameProjectionAuthorityAccess<'a>,
+    compositor: &'a Compositor,
     window: FrameProjectionWindowAccess<'a>,
 }
 
@@ -111,10 +112,14 @@ NavigationProjectionSource =
 never stores it or any referenced authority. A registered-root source requires
 both optional multiroot authorities; standalone-only bindings may omit them.
 `FrameProjectionWindowAccess` is the explicit call-scoped split access for one
-window. It supplies both the compositor used for identity resolution and mutable
-access to that window's widget tree; neither runtime glue nor the registry may
-discover either globally. `FrameProjectionRuntimeAccess` binds those accesses to
-the one registry instance for a pull and is never retained.
+window. Its constructor captures the supplied compositor's immutable identity
+testimony and retains mutable access to that window's widget tree; the registry
+therefore can validate and clear a prepared binding while application lifecycle
+code separately holds the same compositor for prepared surface execution.
+`FrameProjectionRuntimeAccess` additionally borrows the live compositor for the
+bounded read-only frame resolution call, binds those accesses to the one registry
+instance for a pull, and is never retained. Neither runtime glue nor the registry
+may discover any of these authorities globally.
 `CompositorIdentity` is an opaque, stable identity exposed read-only by a
 compositor and by every orchestrator/registry source bound to it. It exists only
 to reject cross-compositor projection; it carries no surface or navigation
@@ -162,7 +167,7 @@ the matching `window_access.interaction_domain_id`. Installation additionally us
 binding's `interaction_domain_id` and `window_access.interaction_domain_id`.
 Every standalone orchestrator and registered root exposes its owning
 `CompositorIdentity` as validation testimony; every source in the binding must
-match `window_access.compositor.identity()`. A binding's domain is immutable for the life
+match `window_access.compositor_identity`. A binding's domain is immutable for the life
 of its ScreenHost key; moving composition to another window/domain removes the
 old record and installs a record for the destination ScreenHost. Installation
 and removal require that one domain's already-acquired guard token. Registered
@@ -310,7 +315,7 @@ cross-authority association required by SPEC-HAL-237.
 
 **Step 4.** Runtime glue assembles one `NavigationFrameProjection` by preserving the binding order and the three authority-owned snapshot classes exactly. Assembly is mechanical and has no policy branch.
 
-**Step 5.** Runtime glue calls `runtime_access.window.compositor.apply_frame_projection(&NavigationFrameProjection) -> Result<ProjectedSurfaceView, ProjectionError>`. This read-only operation resolves every navigation `SurfaceId` to its `SurfaceDescriptor`, validates that active/overlay/focus IDs still exist, and preserves navigation-context grouping, within-context order, context order, overlay order, and focus testimony. No compositor state is mutated. Any unresolved ID fails the whole operation; no missing ID is silently skipped.
+**Step 5.** Runtime glue calls `runtime_access.compositor.apply_frame_projection(&NavigationFrameProjection) -> Result<ProjectedSurfaceView, ProjectionError>`. This read-only operation first requires the live compositor identity to equal `runtime_access.window.compositor_identity`, resolves every navigation `SurfaceId` to its `SurfaceDescriptor`, validates that active/overlay/focus IDs still exist, and preserves navigation-context grouping, within-context order, context order, overlay order, and focus testimony. No compositor state is mutated. Any identity mismatch or unresolved ID fails the whole operation; no missing ID is silently skipped.
 
 **Step 6.** Runtime glue revalidates through the supplied registry's `binding_guarded` that it still contains the same `ScreenHostProjectionKey`, domain, and epoch. A mismatch discards the resolved value, releases the token, and returns `RetryNextFrame`. Otherwise it accesses `runtime_access.window.widget_tree.node_mut(screen_host_key.node_id)`, revalidates the ScreenHost, and writes that complete `ProjectedSurfaceView` via `set_projected_view()`, atomically replacing the previously stored view while the guard is still held.
 
@@ -550,7 +555,7 @@ The projection and rendering flows remain separate. No feedback loop or inferred
 
 ---
 
-## 12. Runtime Migration Note (0.170.0-beta)
+## 12. Runtime Migration Note (0.171.0-beta)
 
 The application-owned `FrameProjectionBindingRegistry` is now live with checked
 epochs, exact root/domain reverse indexes, coordinator-bound guarded access,
@@ -558,6 +563,13 @@ registered-root and standalone source validation, synchronous ScreenHost clearin
 orphan invalidation, and per-consumer prepared removal/replacement. Multiple root
 consumers can be prepared together without changing any binding, index, or stored
 view, providing the projection-lifecycle seam required by root retirement.
+`NavigationApplicationCoordinator::prepare_root_retirement` now consumes that
+complete guarded consumer set, prepares every removal/replacement, and commits
+each epoch advance and ScreenHost clear non-fallibly before whole-root surface
+destruction. `FrameProjectionWindowAccess` retains only captured compositor
+identity plus mutable widget-tree access, so the same transaction can hold the
+live compositor exclusively for its prepared teardown without weakening
+cross-compositor validation.
 
 The remaining runtime migration is the frame pull itself: the live compatibility
 path still pulls one `NavigationSurfaceOrchestrator::project()` whose projection,
