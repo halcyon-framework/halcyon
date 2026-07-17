@@ -1879,6 +1879,18 @@ pub(crate) struct RootTeardownPeerOverlayExit<'a> {
     pub testimony: PreparedOverlaySurfaceExitTestimony<'a>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DomainRootSurfaceTeardownRequest {
+    pub root_id: NavigationRootId,
+    pub expected_generation: NavigationOrchestrationGeneration,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DomainSurfaceTeardownOverlayExit<'a> {
+    pub root_id: NavigationRootId,
+    pub testimony: PreparedOverlaySurfaceExitTestimony<'a>,
+}
+
 /// Hidden, non-resident navigation root prepared for compound admission.
 pub struct PreparedRegistryRoot<'registry, 'compositor> {
     registry: &'registry mut NavigationRootRegistry,
@@ -1888,6 +1900,7 @@ pub struct PreparedRegistryRoot<'registry, 'compositor> {
     preparation_identity: u64,
     band_index: i32,
     staged_surfaces: Vec<CompositorSurfaceId>,
+    application_participation: Option<(NavigationCommitParticipationGate, u64)>,
     completed: bool,
 }
 
@@ -1923,6 +1936,40 @@ impl PreparedRegistryRoot<'_, '_> {
             .and_then(|batch| batch.surface_visibility(surface))
     }
 
+    pub(crate) fn prepare_application_participation(
+        &mut self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<(), NavigationRootPreparationError> {
+        if self.application_participation.is_some() {
+            return Err(NavigationRootPreparationError::Busy);
+        }
+        let preparation_identity = allocate_surface_transition_identity()
+            .ok_or(NavigationRootPreparationError::Exhausted)?;
+        let gate = self
+            .orchestrator
+            .as_ref()
+            .expect("prepared root is live")
+            .nav_host
+            .commit_participation_gate();
+        gate.prepare_add(
+            preparation_identity,
+            navigation_commit_participation_identity(guard),
+        )
+        .map_err(|error| match error {
+            NavigationCommitParticipationError::Busy => NavigationRootPreparationError::Busy,
+            NavigationCommitParticipationError::GuardRequired
+            | NavigationCommitParticipationError::GuardMismatch
+            | NavigationCommitParticipationError::MissingClaim => {
+                NavigationRootPreparationError::FrameProjectionGuardMismatch
+            }
+            NavigationCommitParticipationError::Exhausted => {
+                NavigationRootPreparationError::Exhausted
+            }
+        })?;
+        self.application_participation = Some((gate, preparation_identity));
+        Ok(())
+    }
+
     pub fn publication_binding(&self) -> RootAdmissionPublicationBinding {
         RootAdmissionPublicationBinding {
             root_id: self.root_id,
@@ -1953,6 +2000,9 @@ impl PreparedRegistryRoot<'_, '_> {
             .orchestrator
             .take()
             .expect("prepared root orchestrator is single-use");
+        if let Some((gate, preparation_identity)) = self.application_participation.take() {
+            gate.commit(preparation_identity);
+        }
         orchestrator.activate_prepared_root();
         match self.registry.compositor_identity {
             Some(identity) => assert_eq!(identity, orchestrator.compositor_identity),
@@ -1975,6 +2025,9 @@ impl PreparedRegistryRoot<'_, '_> {
                 let removed = compositor.destroy_surface(surface);
                 debug_assert!(removed, "hidden prepared-root surface disappeared");
             }
+        }
+        if let Some((gate, preparation_identity)) = self.application_participation.take() {
+            gate.abort(preparation_identity);
         }
         self.orchestrator.take();
         self.registry.release_band(self.band_index);
@@ -2002,6 +2055,99 @@ pub struct PreparedRootSurfaceTeardown<'registry, 'compositor> {
     peer_overlay_exit: Option<PreparedRootTeardownPeerOverlayExit>,
     frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
     completed: bool,
+}
+
+pub(crate) struct PreparedDomainSurfaceTeardown<'registry, 'compositor> {
+    registry: &'registry mut NavigationRootRegistry,
+    batch: Option<PreparedSurfaceBatch<'compositor>>,
+    roots: Vec<PreparedDomainRootSurfaceTeardown>,
+    terminated_surfaces: Vec<(CompositorSurfaceId, SurfaceTerminationReason)>,
+    coordinator_identity: u64,
+    interaction_domain_id: crate::core::event::InteractionDomainId,
+    guard_generation: u64,
+    preparation_identity: u64,
+    completed: bool,
+}
+
+struct PreparedDomainRootSurfaceTeardown {
+    root_id: NavigationRootId,
+    mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+    expected_generation: NavigationOrchestrationGeneration,
+    next_generation: NavigationOrchestrationGeneration,
+    band_index: i32,
+    frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
+}
+
+impl PreparedDomainSurfaceTeardown<'_, '_> {
+    pub(crate) fn commit_guarded(
+        mut self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Vec<(CompositorSurfaceId, SurfaceTerminationReason)> {
+        assert_eq!(self.coordinator_identity, guard.coordinator_identity());
+        assert_eq!(self.interaction_domain_id, guard.interaction_domain_id());
+        assert_eq!(self.guard_generation, guard.generation());
+        let participation = navigation_commit_participation_identity(guard);
+        for root in &self.roots {
+            if let Some(required) = root.frame_projection_participation {
+                assert_eq!(
+                    required, participation,
+                    "domain teardown guard does not match frame participation"
+                );
+            }
+        }
+        let batch = self
+            .batch
+            .take()
+            .expect("prepared domain teardown batch is single-use");
+        let _ = batch.commit();
+        for root in &self.roots {
+            let mut mechanics = root.mechanics.borrow_mut();
+            assert_eq!(
+                mechanics.live_preparation,
+                Some(self.preparation_identity),
+                "prepared domain root teardown lost its exclusive lease"
+            );
+            assert_eq!(mechanics.generation, root.expected_generation);
+            mechanics.entry_surface_map.clear();
+            mechanics.overlay_stack.clear();
+            mechanics.active_surface = None;
+            mechanics.focused_surface = None;
+            mechanics.generation = root.next_generation;
+            mechanics.live_preparation = None;
+        }
+        for root in &self.roots {
+            let removed = self.registry.roots.remove(&root.root_id);
+            assert!(
+                removed.is_some(),
+                "prepared domain teardown root disappeared"
+            );
+            self.registry.release_band(root.band_index);
+        }
+        self.completed = true;
+        self.terminated_surfaces.clone()
+    }
+
+    fn abort_inner(&mut self) {
+        if self.completed {
+            return;
+        }
+        if let Some(batch) = self.batch.take() {
+            let _ = batch.abort();
+        }
+        for root in &self.roots {
+            let mut mechanics = root.mechanics.borrow_mut();
+            if mechanics.live_preparation == Some(self.preparation_identity) {
+                mechanics.live_preparation = None;
+            }
+        }
+        self.completed = true;
+    }
+}
+
+impl Drop for PreparedDomainSurfaceTeardown<'_, '_> {
+    fn drop(&mut self) {
+        self.abort_inner();
+    }
 }
 
 struct PreparedRootTeardownPeerOverlayExit {
@@ -2227,6 +2373,7 @@ impl NavigationRootRegistry {
             preparation_identity,
             band_index,
             staged_surfaces,
+            application_participation: None,
             completed: false,
         })
     }
@@ -2262,6 +2409,287 @@ impl NavigationRootRegistry {
             None,
             None,
         )
+    }
+
+    pub(crate) fn prepare_domain_surface_teardown<'registry, 'compositor>(
+        &'registry mut self,
+        mut requests: Vec<DomainRootSurfaceTeardownRequest>,
+        compositor: &'compositor mut Compositor,
+        active_overlay_exit: Option<DomainSurfaceTeardownOverlayExit<'_>>,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<PreparedDomainSurfaceTeardown<'registry, 'compositor>, NavigationRootPreparationError>
+    {
+        if self
+            .compositor_identity
+            .is_some_and(|identity| identity != compositor.identity())
+        {
+            return Err(NavigationRootPreparationError::WrongCompositor);
+        }
+        requests.sort_by_key(|request| request.root_id.0);
+        if requests
+            .windows(2)
+            .any(|pair| pair[0].root_id == pair[1].root_id)
+        {
+            return Err(NavigationRootPreparationError::DuplicateRoot(
+                requests
+                    .windows(2)
+                    .find(|pair| pair[0].root_id == pair[1].root_id)
+                    .expect("duplicate root request was detected")[0]
+                    .root_id,
+            ));
+        }
+
+        struct Candidate {
+            root_id: NavigationRootId,
+            mechanics: Rc<RefCell<NavigationSurfaceMechanics>>,
+            commit_participation: NavigationCommitParticipationGate,
+            frame_projection_participation: Option<NavigationCommitParticipationIdentity>,
+            expected_generation: NavigationOrchestrationGeneration,
+            next_generation: NavigationOrchestrationGeneration,
+            band_index: i32,
+            external_overlays: Vec<CompositorSurfaceId>,
+            overlays: Vec<CompositorSurfaceId>,
+            navigation_surfaces: Vec<CompositorSurfaceId>,
+        }
+
+        let mut candidates = Vec::with_capacity(requests.len());
+        let mut all_scheduled_surfaces = HashSet::new();
+        for request in requests {
+            let orchestrator = self
+                .roots
+                .get(&request.root_id)
+                .ok_or(NavigationRootPreparationError::UnknownRoot(request.root_id))?;
+            if orchestrator.compositor_identity != compositor.identity() {
+                return Err(NavigationRootPreparationError::WrongCompositor);
+            }
+            let commit_participation = orchestrator.nav_host.commit_participation_gate();
+            let frame_projection_participation =
+                validate_frame_projection_publication_guard(&commit_participation, Some(guard))
+                    .map_err(|error| match error {
+                        FrameProjectionPublicationGuardError::Required => {
+                            NavigationRootPreparationError::FrameProjectionGuardRequired
+                        }
+                        FrameProjectionPublicationGuardError::Mismatch => {
+                            NavigationRootPreparationError::FrameProjectionGuardMismatch
+                        }
+                    })?;
+            let path = orchestrator.nav_host.path_entries();
+            let mechanics_ref = Rc::clone(&orchestrator.mechanics);
+            let (overlays, navigation_surfaces, next_generation, band_index) = {
+                let mechanics = mechanics_ref.borrow();
+                if mechanics.live_preparation.is_some() {
+                    return Err(NavigationRootPreparationError::Busy);
+                }
+                if mechanics.generation != request.expected_generation {
+                    return Err(NavigationRootPreparationError::StaleGeneration);
+                }
+                let next_generation = mechanics
+                    .generation
+                    .checked_next()
+                    .ok_or(NavigationRootPreparationError::Exhausted)?;
+                let overlays = mechanics
+                    .overlay_stack
+                    .iter()
+                    .rev()
+                    .map(|record| record.surface)
+                    .collect::<Vec<_>>();
+                let navigation_surfaces = path
+                    .iter()
+                    .rev()
+                    .map(|entry| {
+                        mechanics
+                            .entry_surface_map
+                            .get(entry)
+                            .expect("live root mapping is complete")
+                            .surface
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    overlays,
+                    navigation_surfaces,
+                    next_generation,
+                    orchestrator.z_base / Z_BAND_SIZE,
+                )
+            };
+            let navigation_surface_set =
+                navigation_surfaces.iter().copied().collect::<HashSet<_>>();
+            let compatibility_overlay_set = overlays.iter().copied().collect::<HashSet<_>>();
+            let mut authorized_overlays = compatibility_overlay_set.clone();
+            let mut external_overlays = Vec::new();
+            if let Some(exit) = active_overlay_exit.filter(|exit| exit.root_id == request.root_id) {
+                if exit.testimony.disposition() != OverlayDisposition::Dismiss {
+                    return Err(NavigationRootPreparationError::OverlayExitMustDismiss(
+                        exit.testimony.owner_id(),
+                    ));
+                }
+                for surface in exit.testimony.surfaces_top_first().iter().copied() {
+                    if !authorized_overlays.insert(surface) {
+                        if compatibility_overlay_set.contains(&surface) {
+                            continue;
+                        }
+                        return Err(
+                            NavigationRootPreparationError::OverlayExitOwnershipConflict(surface),
+                        );
+                    }
+                    if !compositor.has_surface(surface) {
+                        return Err(NavigationRootPreparationError::OverlayExitSurfaceMissing {
+                            owner_id: exit.testimony.owner_id(),
+                            stack_id: exit.testimony.stack_id(),
+                            surface,
+                        });
+                    }
+                    let Some(parent) = compositor.overlay_parent(surface) else {
+                        return Err(
+                            NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                                owner_id: exit.testimony.owner_id(),
+                                stack_id: exit.testimony.stack_id(),
+                                surface,
+                            },
+                        );
+                    };
+                    if !navigation_surface_set.contains(&parent) {
+                        return Err(
+                            NavigationRootPreparationError::OverlayExitSurfaceOutsideRoot {
+                                owner_id: exit.testimony.owner_id(),
+                                stack_id: exit.testimony.stack_id(),
+                                surface,
+                            },
+                        );
+                    }
+                    external_overlays.push(surface);
+                }
+            }
+            for surface in overlays.iter().chain(&navigation_surfaces) {
+                if !compositor.has_surface(*surface) {
+                    return Err(NavigationRootPreparationError::MissingSurface(*surface));
+                }
+            }
+            for surface in &navigation_surfaces {
+                if let Some(overlay) = compositor
+                    .overlays_of(*surface)
+                    .iter()
+                    .copied()
+                    .find(|overlay| !authorized_overlays.contains(overlay))
+                {
+                    return Err(NavigationRootPreparationError::ExternalOverlayAttached {
+                        surface: *surface,
+                        overlay,
+                    });
+                }
+            }
+            for surface in external_overlays
+                .iter()
+                .chain(&overlays)
+                .chain(&navigation_surfaces)
+            {
+                if !all_scheduled_surfaces.insert(*surface) {
+                    return Err(
+                        NavigationRootPreparationError::OverlayExitOwnershipConflict(*surface),
+                    );
+                }
+            }
+            candidates.push(Candidate {
+                root_id: request.root_id,
+                mechanics: mechanics_ref,
+                commit_participation,
+                frame_projection_participation,
+                expected_generation: request.expected_generation,
+                next_generation,
+                band_index,
+                external_overlays,
+                overlays,
+                navigation_surfaces,
+            });
+        }
+        if active_overlay_exit.is_some_and(|exit| {
+            !candidates
+                .iter()
+                .any(|candidate| candidate.root_id == exit.root_id)
+        }) {
+            return Err(NavigationRootPreparationError::UnknownRoot(
+                active_overlay_exit
+                    .expect("missing active overlay root was detected")
+                    .root_id,
+            ));
+        }
+
+        let preparation_identity = allocate_surface_transition_identity()
+            .ok_or(NavigationRootPreparationError::Exhausted)?;
+        let mut mechanical_batch = SurfaceMutationBatch::new();
+        let mut terminated_surfaces = Vec::new();
+        for candidate in &candidates {
+            for surface in &candidate.external_overlays {
+                mechanical_batch.destroy(*surface);
+                terminated_surfaces.push((*surface, SurfaceTerminationReason::OverlayClosed));
+            }
+            for surface in candidate
+                .overlays
+                .iter()
+                .chain(&candidate.navigation_surfaces)
+            {
+                mechanical_batch.destroy(*surface);
+                terminated_surfaces.push((*surface, SurfaceTerminationReason::HostTeardown));
+            }
+        }
+        compositor.validate_surface_batch(&mechanical_batch)?;
+        let mut leased: Vec<Rc<RefCell<NavigationSurfaceMechanics>>> = Vec::new();
+        for candidate in &candidates {
+            let mut mechanics = candidate.mechanics.borrow_mut();
+            let participation = validate_frame_projection_publication_guard(
+                &candidate.commit_participation,
+                Some(guard),
+            )
+            .map_err(|error| match error {
+                FrameProjectionPublicationGuardError::Required => {
+                    NavigationRootPreparationError::FrameProjectionGuardRequired
+                }
+                FrameProjectionPublicationGuardError::Mismatch => {
+                    NavigationRootPreparationError::FrameProjectionGuardMismatch
+                }
+            });
+            if mechanics.live_preparation.is_some()
+                || mechanics.generation != candidate.expected_generation
+                || participation.as_ref().ok() != Some(&candidate.frame_projection_participation)
+            {
+                for mechanics in leased {
+                    let mut mechanics: std::cell::RefMut<'_, NavigationSurfaceMechanics> =
+                        mechanics.borrow_mut();
+                    if mechanics.live_preparation == Some(preparation_identity) {
+                        mechanics.live_preparation = None;
+                    }
+                }
+                return Err(match participation {
+                    Err(error) => error,
+                    Ok(_) => NavigationRootPreparationError::Busy,
+                });
+            }
+            mechanics.live_preparation = Some(preparation_identity);
+            leased.push(Rc::clone(&candidate.mechanics));
+        }
+        let batch = compositor
+            .prepare_surface_batch(mechanical_batch)
+            .expect("domain teardown batch changed after validation");
+        Ok(PreparedDomainSurfaceTeardown {
+            registry: self,
+            batch: Some(batch),
+            roots: candidates
+                .into_iter()
+                .map(|candidate| PreparedDomainRootSurfaceTeardown {
+                    root_id: candidate.root_id,
+                    mechanics: candidate.mechanics,
+                    expected_generation: candidate.expected_generation,
+                    next_generation: candidate.next_generation,
+                    band_index: candidate.band_index,
+                    frame_projection_participation: candidate.frame_projection_participation,
+                })
+                .collect(),
+            terminated_surfaces,
+            coordinator_identity: guard.coordinator_identity(),
+            interaction_domain_id: guard.interaction_domain_id(),
+            guard_generation: guard.generation(),
+            preparation_identity,
+            completed: false,
+        })
     }
 
     pub(crate) fn prepare_root_surface_teardown_with_overlay_exits<'registry, 'compositor>(

@@ -125,6 +125,17 @@ prepare_deactivate_for_focus_retirement_transition_guarded(
     exact_final_active_domain_or_none,
 ) -> Result<PreparedOverlayFocusGraphTransition>
 commit_deactivate_for_focus_retirement_guarded(token, PreparedOverlayFocusGraphTransition) -> ()
+prepare_complete_domain_retirement_guarded(
+    token,
+    interaction_domains,
+    active_owner_id,
+    complete_interaction_domain_focus_set,
+) -> Result<PreparedOverlayCompleteDomainRetirement>
+commit_complete_domain_retirement_guarded(
+    token,
+    interaction_domains,
+    PreparedOverlayCompleteDomainRetirement,
+) -> ()
 push_frame_guarded(token, owner_id, stack_id, frame_id, optional_eligibility) -> Result<()>
 pop_frame_guarded(token, owner_id, stack_id, frame_id) -> Result<()>
 register_owner_guarded(token, owner_id, lifecycle_port, activation_admission) -> Result<()>
@@ -137,11 +148,16 @@ prepare_owner_unregistration_after_focus_retirement_guarded(
     token,
     PreparedOverlayFocusGraphTransition,
 ) -> Result<PreparedOwnerUnregistration>
+prepare_owner_unregistration_after_complete_domain_retirement_guarded(
+    token,
+    PreparedOverlayCompleteDomainRetirement,
+) -> Result<PreparedOwnerUnregistration>
 commit_owner_unregistration(token, PreparedOwnerUnregistration) -> ()
 unregister_domain_guarded(token) -> Result<()> // consumes token and record
 prepare_unregister_domain_guarded(
     token,
     complete_owner_unregistration_reservations,
+    optional_prepared_complete_domain_retirement,
 ) -> Result<PreparedDomainUnregistration>
 commit_unregister_domain_guarded(token, PreparedDomainUnregistration) -> () // consumes token and record
 active_binding_guarded(token) -> Result<Option<ActiveOverlayStackBinding>>
@@ -190,18 +206,23 @@ registered or activatable. Dropping the prepared value has zero externally
 observable mutation. `commit_register_owner_guarded` is valid only under the
 same token and publishes the prevalidated registration without failure.
 
-`unregister_owner` and `unregister_domain_guarded` are ordinary
-prepare-plus-commit conveniences. Compound lifecycle transactions use the
+`unregister_owner` is an ordinary prepare-plus-commit convenience only for a
+`DomainLocal` owner. A `RouterEligibilityRequired` owner is application-managed
+and rejects direct unregistration; root or domain lifecycle must retire its
+focus-binding port, router claims, projection references, and surfaces in the
+same prepared transaction. `unregister_domain_guarded` is the corresponding
+ordinary empty-domain convenience. Compound lifecycle transactions use the
 explicit forms. Owner-unregistration preparation requires no active/prepared
 stack, unless it is bound to the exact already-prepared deactivation owned by the
 same transaction; in that case commit is lawful only after that deactivation
 commits. Domain-unregistration preparation accepts the complete set of current
 owner-unregistration reservations, verifies that committing exactly those plans
 will empty the owner set and that the active binding is absent or covered by the
-bound deactivation plan, and reserves record removal without mutation. Owner
-commits and final domain commit are then non-fallible under the unchanged token;
-the domain commit is last and consumes the token/record. Dropping any preparation
-before the first irreversible mutation changes nothing.
+bound complete-domain deactivation plan, and reserves record removal without
+mutation. Owner commits and final domain commit are then non-fallible under the
+unchanged token; the domain commit is last and consumes the token/record.
+Dropping any preparation before the first irreversible mutation changes
+nothing.
 
 The guard is a non-blocking logical mutation-exclusion capability, not a
 `Mutex`, `RwLock`, or permission to block a UI-visible boundary. Acquisition
@@ -350,6 +371,20 @@ focus result. If the active binding is not owned by the router's current
 effective root, preparation rejects unchanged. This is explicit peer
 deactivation, never silent token consumption or frame rewrite.
 
+Complete interaction-domain retirement is the closed all-authority form. Under
+one domain token, the coordinator snapshots every registered owner in the
+domain, prepares the active router-root owner's exact `Dismiss` plus complete
+focus-graph retirement when such an owner exists, reserves unregistration for
+that owner against the same deactivation, reserves every other inactive owner,
+then reserves domain removal against that exact complete owner set. An active
+owner that is not associated with a resident router root cannot be silently
+reinterpreted as navigation-owned; preparation rejects unchanged until its
+owner deactivates through its own lifecycle path. Commit dismisses only the
+explicit active owner, retires focus, unregisters every prepared owner, and
+removes the coordinator domain record last. Inactive `DomainLocal` owners are
+included in the complete owner set rather than blocking otherwise lawful domain
+retirement.
+
 `PreparedFramePush` names exactly one not-yet-active inner frame and its focus
 domain. For a `RouterEligibilityRequired` owner, `push_frame_guarded` first
 consumes fresh same-token eligibility and validates that domain against its
@@ -412,10 +447,11 @@ declared disposition, `Suspend` or `Dismiss`:
 - `push_frame(domain_id, owner_id, stack_id, frame_id, optional_eligibility)` and `pop_frame(...)` succeed only for the admitted stack and perform the guarded prepared/non-fallible frame transaction defined above; router-managed pushes require fresh eligibility,
 - `active(domain_id)` returns the sole admitted binding or none for a registered domain and rejects an unknown domain,
 - `active_projection(domain_id)` returns the admitted owner's non-fallible `project_active(stack_id)` result or an empty projection when no binding exists,
-- ordinary `unregister_owner(domain_id, owner_id)` succeeds only when that owner
-  has no admitted, prepared, or active stack; compound teardown instead prepares
-  owner unregistration against its exact prepared deactivation and commits it
-  only after that deactivation,
+- ordinary `unregister_owner(domain_id, owner_id)` succeeds only for a
+  `DomainLocal` owner with no admitted, prepared, or active stack;
+  `RouterEligibilityRequired` owners require application lifecycle, and compound
+  teardown prepares owner unregistration against its exact prepared
+  deactivation before committing it only after that deactivation,
 - ordinary `unregister_domain(domain_id)` succeeds only after the admitted
   binding and registered-owner set are empty and the corresponding
   `InteractionDomains` domain has entered teardown; compound domain teardown

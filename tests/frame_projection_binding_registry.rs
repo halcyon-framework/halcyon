@@ -710,10 +710,10 @@ fn frame_projection_binding_registry_tracks_registered_root_consumers() {
             &mut compositor,
         )
         .unwrap();
-    assert_eq!(direct.decision, NavigationDecision::Allow);
+    assert_eq!(direct.decision, NavigationDecision::Retry);
     assert_eq!(
         navigation_roots.root(ROOT).unwrap().current_node(),
-        NavigationNodeId(3)
+        NavigationNodeId(2)
     );
 }
 

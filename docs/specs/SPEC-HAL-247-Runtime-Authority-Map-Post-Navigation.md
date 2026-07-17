@@ -220,6 +220,10 @@ DAG verified. No cycles.
   before focus retirement, including exact binding to a prepared owner
   deactivation; commits after retirement are non-fallible and domain
   unregistration is last.
+- Complete-domain teardown must snapshot every registered owner under the held
+  token, reserve every inactive owner including domain-local owners, bind the
+  active router-root owner to its exact complete-domain deactivation, and reject
+  an active non-root owner unchanged until owner-correct deactivation.
 
 ### FocusResolver
 - Must use the authoritative `FocusManager` belonging to the supplied live `InteractionDomainId`; it must not create global or application-owned duplicate target state.
@@ -233,6 +237,10 @@ DAG verified. No cycles.
   root-owned membership changes pair
   its sealed ancestry testimony with the exact root-focus binding-port/router
   claim change under one domain guard.
+- Complete interaction-domain retirement uses a borrow-free prepared candidate
+  over the exact full focus graph and restoration stack, with sealed
+  complete-removal testimony and a non-fallible final state of no active focus
+  domain or target.
 - Must not route pointer/touch input around SPEC-HAL-151 capture or SPEC-HAL-236 hit-test authority.
 
 ### HitTestAuthority
@@ -315,7 +323,7 @@ Any change to this boundary requires an explicit new SPEC. No incidental edit, r
 
 ---
 
-## 8. Runtime Implementation Note (0.175.0-beta)
+## 8. Runtime Implementation Note (0.176.0-beta)
 
 The live `NavigationHost` provides coherent versioned candidates,
 candidate-bound guard authorization, and exclusive prepared non-fallible
@@ -354,10 +362,23 @@ routed navigation variant and whole-root retirement prepares surface publication
 with matching coordinator/domain testimony; the standalone coordinator wrapper
 provides the equivalent host/surface transaction without router generations.
 Direct NavigationHost execution plus orchestrator dispatch, surface preparation,
-and teardown compatibility entry points remain available only for unbound
-sources and fail closed while a live or prepared frame claim exists. Full
-interaction-domain retirement remains the outstanding compound authority
-transaction. The orchestrator's local `focused_surface` field remains
-compatibility testimony rather than focus authority.
+and teardown compatibility entry points remain available only for roots that
+were never application-admitted. Hidden root admission installs a permanent
+same-domain participation claim before registry publication, so every direct
+path fails closed for an application root even when it has no ScreenHost
+binding.
+
+Full interaction-domain retirement is live as one application-owned prepared
+transaction. It acquires one domain token, proves the router's complete
+root/port/focus-claim set, enumerates and prepares removal of every immutable
+domain projection consumer, reserves complete focus/owner/router/domain
+retirement and one all-root compositor batch, and then commits only non-fallible
+focus, port, claim, projection, routing, owner, association, surface/root, router,
+coordinator, and `InteractionDomains` removals. Inactive domain-local overlay
+owners are part of the exact owner set, and lawful domain-local focus trees are
+removed by focus authority without becoming router claims. An active owner
+outside the resident router-root set rejects unchanged. The orchestrator's local
+`focused_surface` field remains compatibility testimony rather than focus
+authority.
 
 Cross-references: SPEC-HAL-232 §7, SPEC-HAL-246 §8, SPEC-HAL-248 §9.

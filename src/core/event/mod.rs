@@ -2480,6 +2480,12 @@ pub struct InteractionDomains {
     next_domain_id: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PreparedInteractionDomainUnregistration {
+    interaction_domain_id: InteractionDomainId,
+    window_id: WindowId,
+}
+
 impl InteractionDomains {
     /// Create a new registry with primary window/domain pre-registered.
     pub fn new() -> Self {
@@ -2565,14 +2571,44 @@ impl InteractionDomains {
         domain_id
     }
 
-    /// Unregister a window and its domain.
-    pub fn unregister_window(&mut self, window_id: WindowId) {
-        if let Some(domain_id) = self.primary_by_window.remove(&window_id) {
-            self.state_by_domain.remove(&domain_id);
+    pub(crate) fn prepare_domain_unregistration(
+        &self,
+        interaction_domain_id: InteractionDomainId,
+    ) -> Option<PreparedInteractionDomainUnregistration> {
+        self.state_by_domain.get(&interaction_domain_id)?;
+        let mut matching_windows =
+            self.primary_by_window
+                .iter()
+                .filter_map(|(window_id, domain_id)| {
+                    (*domain_id == interaction_domain_id).then_some(*window_id)
+                });
+        let window_id = matching_windows.next()?;
+        if matching_windows.next().is_some() {
+            return None;
         }
+        Some(PreparedInteractionDomainUnregistration {
+            interaction_domain_id,
+            window_id,
+        })
+    }
 
-        // Clear active window if it was this one
-        if self.active_window == Some(window_id) {
+    pub(crate) fn commit_domain_unregistration(
+        &mut self,
+        prepared: PreparedInteractionDomainUnregistration,
+    ) {
+        assert_eq!(
+            self.primary_by_window.get(&prepared.window_id),
+            Some(&prepared.interaction_domain_id),
+            "interaction-domain window mapping changed after unregistration preparation"
+        );
+        assert!(
+            self.state_by_domain
+                .contains_key(&prepared.interaction_domain_id),
+            "interaction-domain state changed after unregistration preparation"
+        );
+        self.primary_by_window.remove(&prepared.window_id);
+        self.state_by_domain.remove(&prepared.interaction_domain_id);
+        if self.active_window == Some(prepared.window_id) {
             self.active_window = None;
         }
     }

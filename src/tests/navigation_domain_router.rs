@@ -18,6 +18,7 @@ const ROOT_FOCUS: FocusDomainId = FocusDomainId(40);
 const CHILD_FOCUS: FocusDomainId = FocusDomainId(41);
 const PEER_ROOT_FOCUS: FocusDomainId = FocusDomainId(42);
 const PEER_CHILD_FOCUS: FocusDomainId = FocusDomainId(43);
+const DOMAIN_LOCAL_FOCUS: FocusDomainId = FocusDomainId(44);
 
 fn initial_surface() -> SurfaceId {
     SurfaceId::test_id(50)
@@ -321,6 +322,77 @@ fn retirement_clears_focus_claims_routing_owner_and_association_in_order() {
     coordinator.commit_owner_unregistration(&guard, owner_retirement);
     router.remove_root_association_guarded(&guard, &mut router_retirement);
     router.finish_root_retirement_commit_guarded(&guard, router_retirement);
+    drop(guard);
+
+    assert_eq!(
+        router.route_snapshot(InteractionDomainId::PRIMARY, Some(ROOT)),
+        RoutedNavigationCandidate::RoutingUnavailable
+    );
+    assert_eq!(
+        interaction_domains
+            .primary_state()
+            .focus_manager
+            .focus_domain_count(),
+        0
+    );
+}
+
+#[test]
+fn domain_retirement_accepts_complete_focus_graph_with_unclaimed_domain_local_tree() {
+    let (mut interaction_domains, coordinator, router) = setup();
+    let port = admit_root(&mut interaction_domains, &coordinator, &router);
+    let guard = coordinator
+        .begin_domain_transition(InteractionDomainId::PRIMARY)
+        .unwrap();
+    let resolver = FocusResolver::new();
+    let domain_local_graph = resolver
+        .prepare_focus_domain_graph_mutation(
+            guard.focus_capability(),
+            &mut interaction_domains.primary_state_mut().focus_manager,
+            &[FocusDomainAddition::new(DOMAIN_LOCAL_FOCUS, None)],
+            &[],
+            vec![],
+            None,
+        )
+        .unwrap();
+    resolver.commit_focus_domain_graph_mutation(guard.focus_capability(), domain_local_graph);
+
+    let snapshot = router.domain_retirement_snapshot_guarded(&guard).unwrap();
+    let focus_retirement = resolver
+        .prepare_complete_focus_domain_retirement(
+            guard.focus_capability(),
+            &interaction_domains.primary_state().focus_manager,
+            &[ROOT_FOCUS, CHILD_FOCUS, DOMAIN_LOCAL_FOCUS],
+            &[],
+        )
+        .unwrap();
+    let port_retirement = port
+        .prepare_retire_for_domain_guarded(&guard, focus_retirement.testimony())
+        .unwrap();
+    let mut router_retirement = router
+        .prepare_domain_retirement_guarded(
+            &guard,
+            snapshot.router_generation(),
+            &[port_retirement.testimony()],
+            focus_retirement.testimony(),
+        )
+        .unwrap();
+    let owner_retirement = coordinator
+        .prepare_owner_unregistration(&guard, OWNER)
+        .unwrap();
+
+    router.begin_domain_retirement_commit_guarded(&guard, &mut router_retirement);
+    resolver.commit_complete_focus_domain_retirement(
+        guard.focus_capability(),
+        &mut interaction_domains.primary_state_mut().focus_manager,
+        focus_retirement,
+    );
+    port.commit_retire_guarded(&guard, port_retirement);
+    router.apply_domain_retirement_claims_guarded(&guard, &mut router_retirement);
+    router.apply_domain_routing_retirement_guarded(&guard, &mut router_retirement);
+    coordinator.commit_owner_unregistration(&guard, owner_retirement);
+    router.remove_domain_root_associations_guarded(&guard, &mut router_retirement);
+    router.finish_domain_retirement_commit_guarded(&guard, router_retirement);
     drop(guard);
 
     assert_eq!(

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.176.0-beta] — 2026-07-17
+
+### Added
+- **Atomic interaction-domain retirement** (`SPEC-HAL-234`, `SPEC-HAL-235`, `SPEC-HAL-236`, `SPEC-HAL-237`, `SPEC-HAL-247`, `SPEC-HAL-248`, `src/core/event/mod.rs`, `src/core/focus_authority.rs`, `src/core/navigation_domain_router.rs`, `src/core/overlay_domain_coordinator.rs`, `src/core/navigation_orchestrator.rs`, `src/core/navigation_application.rs`) — added one application-owned prepared transaction that acquires a single domain token, proves the router's complete root/port/focus-claim set, removes every immutable domain frame-projection consumer, retires the complete borrow-free focus graph and restoration stack including lawful domain-local trees that are not router claims, reserves every overlay owner including inactive domain-local owners, unwinds delegation, and executes one all-root compositor batch before removing router, coordinator, and `InteractionDomains` records. Application-admitted roots now retain permanent same-domain participation from hidden admission through destruction, closing direct host/orchestrator/compatibility teardown bypass even without a ScreenHost binding. Preparation failure and drop preserve every authority; commit contains no fallible operation after focus retirement begins. Gates: `navigation_domain_retirement`; `navigation_domain_router`; `navigation_root_admission`; `navigation`; `root_retirement`; `frame_projection_binding_registry`; `projection`; `overlay_domain_coordinator`; `focus_authority`; `grip:verify changed refresh check`.
+
 ## [0.175.0-beta] — 2026-07-17
 
 ### Added

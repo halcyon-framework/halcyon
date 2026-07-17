@@ -15,7 +15,9 @@ use halcyon::core::navigation_orchestrator::{
 use halcyon::core::overlay_domain_coordinator::{
     OverlayDomainCoordinator, OverlayDomainError, OverlayOwnerId, OverlayOwnerLifecyclePort,
 };
-use halcyon::model::navigation_host::{NavigationHost, NavigationNodeId};
+use halcyon::model::navigation_host::{
+    NavigationDecision, NavigationEntry, NavigationHost, NavigationIntent, NavigationNodeId,
+};
 
 fn viewport() -> RectF {
     RectF::new(0.0, 0.0, 800.0, 600.0)
@@ -114,6 +116,14 @@ fn navigation_root_admission_publishes_registry_router_owner_focus_and_surface_t
             .route_snapshot(InteractionDomainId::PRIMARY, Some(root)),
         RoutedNavigationCandidate::Snapshot(_)
     ));
+    let direct = registry
+        .dispatch(
+            root,
+            NavigationIntent::NavigateTo(NavigationEntry::new(NavigationNodeId(52))),
+            &mut compositor,
+        )
+        .expect("admitted root remains resident");
+    assert_eq!(direct.decision, NavigationDecision::Retry);
 }
 
 #[test]

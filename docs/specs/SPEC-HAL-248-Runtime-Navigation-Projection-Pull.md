@@ -585,7 +585,7 @@ The projection and rendering flows remain separate. No feedback loop or inferred
 
 ---
 
-## 12. Runtime Implementation Note (0.175.0-beta)
+## 12. Runtime Implementation Note (0.176.0-beta)
 
 The application-owned `FrameProjectionBindingRegistry` is now live with checked
 epochs, exact root/domain reverse indexes, coordinator-bound guarded access,
@@ -611,6 +611,17 @@ host and surfaces with matching coordinator/domain proof; the standalone
 snapshot/authorize/prepare transaction provides the same executable
 guard-outside-token sequence without router generations. Whole-root retirement
 prepares under that guard and releases every projection claim before destruction.
+
+Complete interaction-domain retirement enumerates the exact
+`domain_consumers` reverse index under the same held domain token. Because a
+binding's interaction-domain identity is immutable, it requires a supplied
+`FrameProjectionWindowAccess` for every distinct consumer window and prepares
+removal, never replacement, of every binding in that domain. Commit advances
+each binding epoch, clears each ScreenHost view, removes every reverse reference,
+and releases every source participation claim before any root surface or
+registry record is destroyed. A missing window, stale epoch, reverse-index
+mismatch, or participant reservation failure aborts the complete domain
+transaction without changing any binding or stored view.
 
 The live frame loop now invokes `pull_navigation_frame_projection` with the exact
 registry, authority bundle, compositor, and widget-tree access. The operation

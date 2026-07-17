@@ -233,6 +233,39 @@ pub struct PreparedFocusDomainRetirement<'a> {
     graph: PreparedFocusDomainGraphMutation<'a>,
 }
 
+#[derive(Debug)]
+pub(crate) struct PreparedCompleteFocusDomainRetirement {
+    preparation_identity: u64,
+    capability_binding: InteractionDomainTransitionBinding,
+    before_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
+    after_parents: HashMap<FocusDomainId, Option<FocusDomainId>>,
+    removals: Vec<FocusDomainId>,
+    before_active_focus_domain: Option<FocusDomainId>,
+    before_focused: Option<TreeWidgetId>,
+    before_restoration_frames: Vec<(
+        u64,
+        FocusDomainId,
+        Option<FocusDomainId>,
+        Option<TreeWidgetId>,
+    )>,
+    next_restoration_generation: u64,
+}
+
+impl PreparedCompleteFocusDomainRetirement {
+    pub(crate) fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
+        FocusDomainGraphMutationTestimony {
+            preparation_identity: self.preparation_identity,
+            capability_binding: self.capability_binding,
+            before_parents: &self.before_parents,
+            after_parents: &self.after_parents,
+            additions: &[],
+            removals: &self.removals,
+            before_active_focus_domain: self.before_active_focus_domain,
+            after_active_focus_domain: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum FocusGraphActiveTransition {
     PreserveOrReplaceIfRemoved(Option<FocusDomainId>),
@@ -831,6 +864,116 @@ impl FocusResolver {
         prepared: PreparedFocusDomainRetirement<'_>,
     ) {
         prepared.graph.state.commit(capability);
+    }
+
+    pub(crate) fn prepare_complete_focus_domain_retirement(
+        &self,
+        capability: &InteractionDomainTransitionCapability,
+        manager: &FocusManager,
+        retiring_focus_domains: &[FocusDomainId],
+        top_first_overlay_restoration_tokens: &[FocusRestorationToken],
+    ) -> Result<PreparedCompleteFocusDomainRetirement, FocusAuthorityError> {
+        let capability_binding = Self::validate_capability(capability, manager)?;
+        let removal_set = Self::validated_domain_set(retiring_focus_domains)?;
+        let complete_domain_set = manager
+            .focus_domains
+            .keys()
+            .copied()
+            .collect::<HashSet<_>>();
+        if removal_set != complete_domain_set {
+            if let Some(missing) = complete_domain_set.difference(&removal_set).next().copied() {
+                return Err(FocusAuthorityError::IncompleteSubtreeRemoval(missing));
+            }
+            let unknown = removal_set
+                .difference(&complete_domain_set)
+                .next()
+                .copied()
+                .expect("unequal focus-domain sets must have one differing member");
+            return Err(FocusAuthorityError::UnknownFocusDomain(unknown));
+        }
+        let matched = Self::validate_top_tokens(manager, top_first_overlay_restoration_tokens)?;
+        if matched.remaining_len != 0 {
+            return Err(FocusAuthorityError::RestorationFrameBlocked);
+        }
+        if manager
+            .active_focus_domain
+            .is_some_and(|domain_id| !removal_set.contains(&domain_id))
+        {
+            return Err(FocusAuthorityError::InconsistentFocusState);
+        }
+        let preparation_identity = NEXT_FOCUS_GRAPH_PREPARATION_IDENTITY
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| FocusAuthorityError::Exhausted)?;
+        Ok(PreparedCompleteFocusDomainRetirement {
+            preparation_identity,
+            capability_binding,
+            before_parents: Self::parent_map(&manager.focus_domains),
+            after_parents: HashMap::new(),
+            removals: retiring_focus_domains.to_vec(),
+            before_active_focus_domain: manager.active_focus_domain,
+            before_focused: manager.focused,
+            before_restoration_frames: manager
+                .restoration_stack
+                .iter()
+                .map(|frame| {
+                    (
+                        frame.generation,
+                        frame.activated_domain,
+                        frame.superseded_domain,
+                        frame.superseded_target,
+                    )
+                })
+                .collect(),
+            next_restoration_generation: manager.next_restoration_generation,
+        })
+    }
+
+    pub(crate) fn commit_complete_focus_domain_retirement(
+        &self,
+        capability: &InteractionDomainTransitionCapability,
+        manager: &mut FocusManager,
+        prepared: PreparedCompleteFocusDomainRetirement,
+    ) {
+        assert_eq!(
+            prepared.capability_binding, capability.binding,
+            "complete focus-domain retirement capability changed after preparation"
+        );
+        assert_eq!(
+            Self::parent_map(&manager.focus_domains),
+            prepared.before_parents,
+            "focus-domain graph changed after complete retirement preparation"
+        );
+        assert_eq!(
+            manager.active_focus_domain, prepared.before_active_focus_domain,
+            "active focus domain changed after complete retirement preparation"
+        );
+        assert_eq!(
+            manager.focused, prepared.before_focused,
+            "focused target changed after complete retirement preparation"
+        );
+        assert_eq!(
+            manager
+                .restoration_stack
+                .iter()
+                .map(|frame| {
+                    (
+                        frame.generation,
+                        frame.activated_domain,
+                        frame.superseded_domain,
+                        frame.superseded_target,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            prepared.before_restoration_frames,
+            "focus restoration stack changed after complete retirement preparation"
+        );
+        manager.focus_domains.clear();
+        manager.active_focus_domain = None;
+        manager.focused = None;
+        manager.restoration_stack.clear();
+        manager.next_restoration_generation = prepared.next_restoration_generation;
     }
 
     fn prepare_graph_mutation<'a>(

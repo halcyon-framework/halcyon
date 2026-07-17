@@ -513,6 +513,23 @@ impl NavigationRootFocusBindingPort {
         guard: &DomainTransitionGuardToken,
         graph_testimony: FocusDomainGraphMutationTestimony<'_>,
     ) -> Result<PreparedRootFocusBindingRetirement, NavigationRootFocusBindingError> {
+        self.prepare_retire_inner(guard, graph_testimony, true)
+    }
+
+    pub(crate) fn prepare_retire_for_domain_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        graph_testimony: FocusDomainGraphMutationTestimony<'_>,
+    ) -> Result<PreparedRootFocusBindingRetirement, NavigationRootFocusBindingError> {
+        self.prepare_retire_inner(guard, graph_testimony, false)
+    }
+
+    fn prepare_retire_inner(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        graph_testimony: FocusDomainGraphMutationTestimony<'_>,
+        require_exact_graph: bool,
+    ) -> Result<PreparedRootFocusBindingRetirement, NavigationRootFocusBindingError> {
         self.validate_guard(guard)?;
         if graph_testimony.interaction_domain_id() != self.inner.interaction_domain_id {
             return Err(NavigationRootFocusBindingError::WrongInteractionDomain {
@@ -527,7 +544,9 @@ impl NavigationRootFocusBindingPort {
             .iter()
             .copied()
             .collect::<HashSet<_>>();
-        if !graph_testimony.additions().is_empty() || retiring_domains != state.owned_focus_domains
+        if !graph_testimony.additions().is_empty()
+            || (require_exact_graph && retiring_domains != state.owned_focus_domains)
+            || (!require_exact_graph && !state.owned_focus_domains.is_subset(&retiring_domains))
         {
             return Err(NavigationRootFocusBindingError::PreparedValueMismatch);
         }
@@ -1217,6 +1236,36 @@ pub struct PreparedRootRetirement {
     completed: bool,
 }
 
+#[derive(Debug)]
+pub(crate) struct PreparedNavigationDomainRetirement {
+    router: NavigationDomainRouter,
+    guard_binding: DomainGuardBinding,
+    preparation_identity: u64,
+    roots: Vec<PreparedNavigationDomainRootRetirement>,
+    retiring_focus_domains: HashSet<FocusDomainId>,
+    expected_primed_root: Option<NavigationRootId>,
+    expected_delegation_stack: Vec<DelegationFrame>,
+    expected_router_generation: NavigationRoutingGeneration,
+    next_router_generation: NavigationRoutingGeneration,
+    begun: bool,
+    claims_applied: bool,
+    routing_applied: bool,
+    associations_removed: bool,
+    completed: bool,
+}
+
+#[derive(Debug)]
+struct PreparedNavigationDomainRootRetirement {
+    root_id: NavigationRootId,
+    overlay_owner_id: OverlayOwnerId,
+    focus_binding_port_id: NavigationRootFocusBindingPortId,
+    port_preparation_identity: u64,
+    focus_graph_preparation_identity: u64,
+    expected_port_generation: NavigationRootFocusBindingGeneration,
+    next_port_generation: NavigationRootFocusBindingGeneration,
+    owned_focus_domains: HashSet<FocusDomainId>,
+}
+
 impl PreparedRootRetirement {
     pub const fn overlay_owner_id(&self) -> OverlayOwnerId {
         self.overlay_owner_id
@@ -1228,6 +1277,28 @@ impl PreparedRootRetirement {
 }
 
 impl Drop for PreparedRootRetirement {
+    fn drop(&mut self) {
+        if !self.completed && !self.begun {
+            release_router_preparation(
+                &self.router,
+                self.guard_binding.interaction_domain_id,
+                self.preparation_identity,
+            );
+        }
+    }
+}
+
+impl PreparedNavigationDomainRetirement {
+    pub(crate) fn unwound_delegation_frames_top_first(&self) -> Vec<DelegationFrame> {
+        self.expected_delegation_stack
+            .iter()
+            .rev()
+            .copied()
+            .collect()
+    }
+}
+
+impl Drop for PreparedNavigationDomainRetirement {
     fn drop(&mut self) {
         if !self.completed && !self.begun {
             release_router_preparation(
@@ -1276,6 +1347,22 @@ pub struct NavigationRootRetirementSnapshot {
     focus_binding: NavigationRootFocusBindingSnapshot,
     router_generation: NavigationRoutingGeneration,
     primed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NavigationDomainRetirementSnapshot {
+    roots: Vec<NavigationRootRetirementSnapshot>,
+    router_generation: NavigationRoutingGeneration,
+}
+
+impl NavigationDomainRetirementSnapshot {
+    pub(crate) fn roots(&self) -> &[NavigationRootRetirementSnapshot] {
+        &self.roots
+    }
+
+    pub(crate) const fn router_generation(&self) -> NavigationRoutingGeneration {
+        self.router_generation
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1423,30 +1510,6 @@ impl NavigationDomainRouter {
                 focus_binding_port_id,
             ));
         }
-        Ok(())
-    }
-
-    pub fn unregister_empty_domain(
-        &self,
-        guard: &DomainTransitionGuardToken,
-    ) -> Result<(), NavigationDomainRouterError> {
-        self.validate_guard(guard)?;
-        let mut domains = self.inner.domains.borrow_mut();
-        let state = domains.get_mut(&guard.interaction_domain_id()).ok_or(
-            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
-        )?;
-        state.prepare_mutation()?;
-        if !state.roots.is_empty()
-            || !state.focus_binding_port_claims.is_empty()
-            || !state.focus_domain_claims.is_empty()
-            || state.primed_root.is_some()
-            || !state.delegation_stack.is_empty()
-        {
-            return Err(NavigationDomainRouterError::DomainNotEmpty(
-                guard.interaction_domain_id(),
-            ));
-        }
-        domains.remove(&guard.interaction_domain_id());
         Ok(())
     }
 
@@ -1612,6 +1675,43 @@ impl NavigationDomainRouter {
             focus_binding,
             router_generation,
             primed,
+        })
+    }
+
+    pub(crate) fn domain_retirement_snapshot_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+    ) -> Result<NavigationDomainRetirementSnapshot, NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let (mut root_ids, router_generation) = {
+            let domains = self.inner.domains.borrow();
+            let state = domains.get(&guard.interaction_domain_id()).ok_or(
+                NavigationDomainRouterError::UnknownInteractionDomain(
+                    guard.interaction_domain_id(),
+                ),
+            )?;
+            if state.snapshot_phase != NavigationRoutingSnapshotPhase::Stable
+                || state.pending_preparation.is_some()
+                || state
+                    .eligibility_lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.get())
+            {
+                return Err(NavigationDomainRouterError::Busy);
+            }
+            (
+                state.roots.keys().copied().collect::<Vec<_>>(),
+                state.state_generation,
+            )
+        };
+        root_ids.sort_by_key(|root_id| root_id.0);
+        let roots = root_ids
+            .into_iter()
+            .map(|root_id| self.root_retirement_snapshot_guarded(guard, root_id))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(NavigationDomainRetirementSnapshot {
+            roots,
+            router_generation,
         })
     }
 
@@ -2850,6 +2950,132 @@ impl NavigationDomainRouter {
         })
     }
 
+    pub(crate) fn prepare_domain_retirement_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        expected_router_generation: NavigationRoutingGeneration,
+        port_testimonies: &[PreparedRootFocusBindingRetirementTestimony<'_>],
+        graph_testimony: FocusDomainGraphMutationTestimony<'_>,
+    ) -> Result<PreparedNavigationDomainRetirement, NavigationDomainRouterError> {
+        self.validate_guard(guard)?;
+        let guard_binding = DomainGuardBinding::from_guard(guard);
+        if graph_testimony.interaction_domain_id() != guard.interaction_domain_id()
+            || !graph_testimony.additions().is_empty()
+            || graph_testimony.active_focus_domain_after().is_some()
+            || !graph_testimony.parents_after().is_empty()
+        {
+            return Err(NavigationDomainRouterError::FocusGraphMismatch);
+        }
+        let graph_removals = graph_testimony
+            .removals()
+            .iter()
+            .copied()
+            .collect::<HashSet<_>>();
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains.get_mut(&guard.interaction_domain_id()).ok_or(
+            NavigationDomainRouterError::UnknownInteractionDomain(guard.interaction_domain_id()),
+        )?;
+        state.prepare_mutation()?;
+        let claimed_focus_domains = state
+            .focus_domain_claims
+            .keys()
+            .copied()
+            .collect::<HashSet<_>>();
+        if state.state_generation != expected_router_generation
+            || !claimed_focus_domains.is_subset(&graph_removals)
+            || port_testimonies.len() != state.roots.len()
+        {
+            return Err(NavigationDomainRouterError::PreparedValueMismatch);
+        }
+
+        let mut seen_roots = HashSet::new();
+        let mut seen_ports = HashSet::new();
+        let mut testified_domains = HashSet::new();
+        let mut roots = Vec::with_capacity(port_testimonies.len());
+        for testimony in port_testimonies {
+            if testimony.guard_binding != guard_binding
+                || testimony.focus_graph_preparation_identity
+                    != graph_testimony.preparation_identity()
+                || !seen_roots.insert(testimony.root_id)
+                || !seen_ports.insert(testimony.port_id)
+            {
+                return Err(NavigationDomainRouterError::PreparedValueMismatch);
+            }
+            let binding = state
+                .roots
+                .get(&testimony.root_id)
+                .ok_or(NavigationDomainRouterError::UnknownRoot(testimony.root_id))?;
+            if !binding.routable
+                || binding.focus_binding_port.port_id() != testimony.port_id
+                || state.focus_binding_port_claims.get(&testimony.port_id)
+                    != Some(&testimony.root_id)
+            {
+                return Err(NavigationDomainRouterError::PreparedValueMismatch);
+            }
+            let port_state = binding.focus_binding_port.inner.state.borrow();
+            if port_state.live_preparation != Some(testimony.preparation_identity)
+                || port_state.generation != testimony.generation
+                || port_state.navigation_surface_id != testimony.navigation_surface_id
+                || port_state.focus_domain_id != testimony.focus_domain_id
+                || port_state.owned_focus_domains != *testimony.owned_focus_domains
+            {
+                return Err(NavigationDomainRouterError::PreparedValueMismatch);
+            }
+            drop(port_state);
+            for focus_domain_id in testimony.owned_focus_domains {
+                if state.focus_domain_claims.get(focus_domain_id) != Some(&testimony.root_id)
+                    || !testified_domains.insert(*focus_domain_id)
+                {
+                    return Err(NavigationDomainRouterError::PreparedValueMismatch);
+                }
+            }
+            roots.push(PreparedNavigationDomainRootRetirement {
+                root_id: testimony.root_id,
+                overlay_owner_id: binding.overlay_owner_id,
+                focus_binding_port_id: testimony.port_id,
+                port_preparation_identity: testimony.preparation_identity,
+                focus_graph_preparation_identity: testimony.focus_graph_preparation_identity,
+                expected_port_generation: testimony.generation,
+                next_port_generation: testimony.next_generation,
+                owned_focus_domains: testimony.owned_focus_domains.clone(),
+            });
+        }
+        if testified_domains != claimed_focus_domains
+            || seen_ports
+                != state
+                    .focus_binding_port_claims
+                    .keys()
+                    .copied()
+                    .collect::<HashSet<_>>()
+            || seen_roots != state.roots.keys().copied().collect::<HashSet<_>>()
+        {
+            return Err(NavigationDomainRouterError::PreparedValueMismatch);
+        }
+        roots.sort_by_key(|root| root.root_id.0);
+        let next_router_generation = state
+            .state_generation
+            .checked_next()
+            .ok_or(NavigationDomainRouterError::Exhausted)?;
+        let preparation_identity = allocate_router_preparation_identity()?;
+        state.pending_preparation = Some(preparation_identity);
+        Ok(PreparedNavigationDomainRetirement {
+            router: self.clone(),
+            guard_binding,
+            preparation_identity,
+            roots,
+            retiring_focus_domains: claimed_focus_domains,
+            expected_primed_root: state.primed_root,
+            expected_delegation_stack: state.delegation_stack.clone(),
+            expected_router_generation,
+            next_router_generation,
+            begun: false,
+            claims_applied: false,
+            routing_applied: false,
+            associations_removed: false,
+            completed: false,
+        })
+    }
+
     pub fn begin_root_retirement_commit_guarded(
         &self,
         guard: &DomainTransitionGuardToken,
@@ -3005,6 +3231,186 @@ impl NavigationDomainRouter {
         state.state_generation = prepared.next_router_generation;
         state.pending_preparation = None;
         state.snapshot_phase = NavigationRoutingSnapshotPhase::Stable;
+        prepared.completed = true;
+    }
+
+    pub(crate) fn begin_domain_retirement_commit_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: &mut PreparedNavigationDomainRetirement,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared router domain must remain registered");
+        assert_eq!(state.snapshot_phase, NavigationRoutingSnapshotPhase::Stable);
+        assert_eq!(
+            state.pending_preparation,
+            Some(prepared.preparation_identity)
+        );
+        assert_eq!(state.state_generation, prepared.expected_router_generation);
+        assert!(!prepared.begun);
+        state.snapshot_phase = NavigationRoutingSnapshotPhase::Committing;
+        prepared.begun = true;
+    }
+
+    pub(crate) fn apply_domain_retirement_claims_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: &mut PreparedNavigationDomainRetirement,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        assert!(prepared.begun && !prepared.claims_applied);
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared router domain must remain registered");
+        assert_eq!(
+            state.snapshot_phase,
+            NavigationRoutingSnapshotPhase::Committing
+        );
+        for root in &prepared.roots {
+            let binding = state
+                .roots
+                .get(&root.root_id)
+                .expect("prepared retiring root must remain associated");
+            let port_state = binding.focus_binding_port.inner.state.borrow();
+            assert!(port_state.retired);
+            assert_eq!(
+                root.expected_port_generation.checked_next(),
+                Some(root.next_port_generation)
+            );
+            assert_eq!(port_state.generation, root.next_port_generation);
+            assert_eq!(
+                port_state.last_preparation_identity,
+                root.port_preparation_identity
+            );
+            assert_eq!(
+                port_state.last_focus_graph_preparation_identity,
+                Some(root.focus_graph_preparation_identity)
+            );
+            assert!(port_state.owned_focus_domains.is_empty());
+        }
+        assert_eq!(
+            state
+                .focus_domain_claims
+                .keys()
+                .copied()
+                .collect::<HashSet<_>>(),
+            prepared.retiring_focus_domains
+        );
+        for root in &prepared.roots {
+            for focus_domain_id in &root.owned_focus_domains {
+                assert_eq!(
+                    state.focus_domain_claims.remove(focus_domain_id),
+                    Some(root.root_id)
+                );
+            }
+            assert_eq!(
+                state
+                    .focus_binding_port_claims
+                    .remove(&root.focus_binding_port_id),
+                Some(root.root_id)
+            );
+        }
+        assert!(state.focus_domain_claims.is_empty());
+        assert!(state.focus_binding_port_claims.is_empty());
+        prepared.claims_applied = true;
+    }
+
+    pub(crate) fn apply_domain_routing_retirement_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: &mut PreparedNavigationDomainRetirement,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        assert!(prepared.claims_applied && !prepared.routing_applied);
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared router domain must remain registered");
+        assert_eq!(state.primed_root, prepared.expected_primed_root);
+        assert_eq!(state.delegation_stack, prepared.expected_delegation_stack);
+        for root in &prepared.roots {
+            let binding = state
+                .roots
+                .get_mut(&root.root_id)
+                .expect("prepared retiring root must remain associated");
+            assert!(binding.routable);
+            binding.routable = false;
+        }
+        state.primed_root = None;
+        state.delegation_stack.clear();
+        prepared.routing_applied = true;
+    }
+
+    pub(crate) fn remove_domain_root_associations_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        prepared: &mut PreparedNavigationDomainRetirement,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        assert!(prepared.routing_applied && !prepared.associations_removed);
+        for root in &prepared.roots {
+            assert_eq!(
+                self.inner
+                    .coordinator
+                    .owner_registration_generation(root.overlay_owner_id),
+                Err(OverlayDomainError::UnknownOwner(root.overlay_owner_id)),
+                "overlay owner must be unregistered before domain root removal"
+            );
+        }
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get_mut(&guard.interaction_domain_id())
+            .expect("prepared router domain must remain registered");
+        for root in &prepared.roots {
+            let removed = state
+                .roots
+                .remove(&root.root_id)
+                .expect("prepared retiring root must remain associated");
+            assert_eq!(removed.overlay_owner_id, root.overlay_owner_id);
+            assert!(!removed.routable);
+        }
+        assert!(state.roots.is_empty());
+        prepared.associations_removed = true;
+    }
+
+    pub(crate) fn finish_domain_retirement_commit_guarded(
+        &self,
+        guard: &DomainTransitionGuardToken,
+        mut prepared: PreparedNavigationDomainRetirement,
+    ) {
+        self.assert_prepared_router(&prepared.router);
+        self.assert_prepared_guard(guard, prepared.guard_binding);
+        assert!(prepared.associations_removed);
+        let mut domains = self.inner.domains.borrow_mut();
+        let state = domains
+            .get(&guard.interaction_domain_id())
+            .expect("prepared router domain must remain registered");
+        assert_eq!(
+            state.snapshot_phase,
+            NavigationRoutingSnapshotPhase::Committing
+        );
+        assert_eq!(
+            state.pending_preparation,
+            Some(prepared.preparation_identity)
+        );
+        assert_eq!(
+            prepared.expected_router_generation.checked_next(),
+            Some(prepared.next_router_generation)
+        );
+        assert!(state.roots.is_empty());
+        assert!(state.focus_binding_port_claims.is_empty());
+        assert!(state.focus_domain_claims.is_empty());
+        assert!(state.primed_root.is_none());
+        assert!(state.delegation_stack.is_empty());
+        domains.remove(&guard.interaction_domain_id());
         prepared.completed = true;
     }
 

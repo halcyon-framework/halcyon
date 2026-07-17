@@ -278,9 +278,20 @@ prepare_root_surface_teardown_with_overlay_exits(
     optional_current_effective_peer_root_generation_and_surface_exit_testimony,
 ) -> Result<PreparedRootSurfaceTeardown>
 
+prepare_domain_surface_teardown(
+    complete_root_generation_set,
+    optional_active_owner_surface_exit_testimony,
+    domain_transition_token,
+) -> Result<PreparedDomainSurfaceTeardown>
+
 commit_root_surface_teardown(
     PreparedRootSurfaceTeardown,
     RootSurfaceTeardownPublicationCapability,
+) -> () // non-fallible
+
+commit_domain_surface_teardown(
+    PreparedDomainSurfaceTeardown,
+    domain_transition_token,
 ) -> () // non-fallible
 ```
 
@@ -321,6 +332,18 @@ complete retiring-root surface set; no second prepared compositor batch may
 coexist behind the same mutable store. Commit advances the surviving peer's
 orchestration generation, clears the retiring mechanics, and removes the root.
 Abort releases both leases and changes no surface, mapping, or generation.
+
+Interaction-domain retirement uses the batch form. It accepts the router's
+complete root/generation set, validates every root against one compositor,
+acquires every root mechanics lease, verifies the active owner's exact
+top-first `Dismiss` testimony against its owning root, and prepares one
+mechanical batch for every external overlay plus every root-local overlay and
+navigation surface. Commit is legal only after the domain transaction has
+retired the complete focus graph, focus-binding ports, projection consumers,
+router claims/routing, and owner registrations. It then destroys all surfaces,
+clears every root mechanics record, releases every z-band, and removes every
+registry root without a fallible operation. Abort releases every lease and
+preserves all roots and surfaces.
 
 ---
 
@@ -412,7 +435,7 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ---
 
-## 10. Runtime Status (0.173.0-beta)
+## 10. Runtime Status (0.176.0-beta)
 
 The live compositor provides exact prevalidated mechanical surface batches with
 exclusive prepare, non-fallible commit, and zero-mutation abort. The live
@@ -437,10 +460,16 @@ Delegation-linked retirement can fold the current effective peer owner's exact
 while holding both orchestrator lifecycle leases.
 Delegation and return use a separate prepared overlay-only surface batch when the
 exiting owner has an active stack but the navigation path is unchanged.
-Compatibility standalone dispatch and whole-root teardown entry points still
-self-issue crate-sealed publication capabilities; frame-pull integration and
-full domain retirement must replace those remaining
-compatibility boundaries.
+Full interaction-domain retirement now uses one prepared domain surface batch
+covering the complete router root set and the active owner's exact external
+overlay exit. All mechanical validation and leases are acquired before focus
+retirement; commit destroys every associated surface and removes every
+registry root only after projection, focus, routing, and owner authorities are
+detached. Application-admitted roots hold a permanent same-domain
+participation claim, so direct host/orchestrator dispatch and compatibility
+whole-root teardown fail closed even when no ScreenHost projection binding is
+installed. Compatibility standalone entry points remain available only for
+roots that were never application-admitted.
 
 ---
 

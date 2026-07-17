@@ -846,8 +846,9 @@ complete unwind without mutation, including every binding returned by
 `FrameProjectionBindingRegistry::domain_consumers`, every root-focus binding-port
 retirement, every router port/domain-claim removal, every prepared whole-root
 surface teardown, and one complete set containing every focus domain in the interaction
-domain. It obtains one prepared frame-projection removal/replacement for every
-consumer. It prepares one SPEC-HAL-235 focus-domain retirement with no replacement;
+domain. It obtains one prepared frame-projection removal for every consumer;
+binding interaction-domain identity is immutable, so no retired-domain binding
+may survive through replacement. It prepares one SPEC-HAL-235 focus-domain retirement with no replacement;
 when an overlay is active, SPEC-HAL-236 combines its owner deactivation/tokens
 with that same retirement plan. It also prepares every owner unregistration,
 binding the active owner's plan to that deactivation, then prepares domain
@@ -867,6 +868,13 @@ guard. No command may enter after the token is acquired, and no focus target or
 domain, focus-domain/port claim, root association, priming identity, delegation
 frame, frame-projection reference, owner port, navigation surface, or active
 overlay binding may survive successful teardown.
+
+The complete focus graph may also contain domain-local or other non-navigation
+focus trees that are not router claims. Router preparation requires the exact
+complete set of its own port/domain claims to be covered by the root testimonies
+and the full graph-removal testimony; it does not invent claims for or reject
+additional focus-authority-owned domains. The complete SPEC-HAL-235 preparation
+still removes every registered focus domain.
 
 Destroying a domain's primed root clears priming unless the same application operation explicitly names a replacement. After the overlay preparation required by Section 7.3 succeeds, returning from the top delegated target pops its explicit delegation frame and restores that frame's source. Destroying a root named by the active delegation chain is valid only as an explicit compound lifecycle operation that first performs the required owner-correct overlay preparation and unwinds the exact dependent suffix defined above; termination alone must not silently pop delegation or strand a dependent frame.
 
@@ -927,7 +935,7 @@ current surface association is guarded testimony from the registered
 
 ---
 
-## 14. Runtime Migration Note (0.175.0-beta)
+## 14. Runtime Migration Note (0.176.0-beta)
 
 The live `InteractionDomainId` and `InteractionDomains` authority provides
 per-window/domain identity and lifecycle without adding navigation members to the
@@ -990,10 +998,24 @@ The SPEC-HAL-248 frame pull and the source-participation seam are live.
 `NavigationApplicationCoordinator` also provides the standalone
 snapshot/authorize/prepare transaction required for a frame-bound non-router
 source. Compatibility standalone orchestrator and teardown entry points
-self-issue crate-sealed publication proof only while unbound. The remaining
-migration surface is full interaction-domain retirement. Applications must not
-claim externally detached domain teardown until that compound path is
-implemented and proven.
+self-issue crate-sealed publication proof only for roots that were never
+application-admitted. Every application-admitted root now retains a permanent
+same-domain participation claim from hidden admission through root destruction,
+so direct host/orchestrator dispatch and compatibility teardown fail closed even
+when no ScreenHost binding exists.
+
+Full interaction-domain retirement is now a live prepared application
+transaction. Under one token it snapshots the router's complete root, port,
+focus-claim, priming, and delegation state; enumerates every immutable-domain
+projection consumer and required window; prepares complete borrow-free focus
+retirement, every root focus-port/claim retirement, all registered overlay-owner
+unregistrations including inactive domain-local owners, exact active-root overlay
+dismissal when present, one complete compositor/root batch, both domain records,
+and the `InteractionDomains` window/domain removal. Commit publishes router
+`Committing`, removes focus/ports/claims/projections/routing/owners/associations,
+destroys the complete surface/root set, and removes router, coordinator, and
+interaction-domain records through non-fallible finalization. Drop or any
+preparation failure releases every reservation with all authorities unchanged.
 
 Delegation-linked retirement proof covers top-target unwind to its source,
 top-first removal through a non-top chain member, primed-source replacement by a
@@ -1036,6 +1058,14 @@ teardown, every owner unregistration, and domain
 unregistration before focus retirement. Failure injection at each preparation
 point must leave every authority unchanged; after focus retirement begins, the
 remaining prepared commits contain zero fallible calls.
+Complete-domain proof must additionally cover exact immutable-domain consumer
+removal and ScreenHost clearing, an active delegated owner and its external
+overlay surface, every router root/port/focus claim, an inactive domain-local
+owner, a lawful unclaimed domain-local focus tree, the empty-domain case,
+missing projection-window rejection, permanent
+application participation blocking direct registry/orchestrator execution, and
+final absence of router, coordinator, `InteractionDomains`, surface, root,
+owner, projection, focus, priming, and delegation state.
 
 ---
 

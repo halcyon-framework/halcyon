@@ -2,10 +2,13 @@ use std::any::Any;
 use std::collections::HashSet;
 
 use crate::compositor::Compositor;
-use crate::core::event::{InteractionDomainId, InteractionDomains, WindowId};
+use crate::core::event::{
+    InteractionDomainId, InteractionDomains, PreparedInteractionDomainUnregistration, WindowId,
+};
 use crate::core::focus_authority::{
-    FocusAuthorityError, FocusDomainAddition, FocusDomainId, FocusResolver,
-    PreparedFocusDomainActivation, PreparedFocusDomainGraphMutation, PreparedFocusDomainRetirement,
+    FocusAuthorityError, FocusDomainAddition, FocusDomainGraphMutationTestimony, FocusDomainId,
+    FocusResolver, PreparedCompleteFocusDomainRetirement, PreparedFocusDomainActivation,
+    PreparedFocusDomainGraphMutation, PreparedFocusDomainRetirement,
 };
 use crate::core::frame_projection_binding_registry::{
     FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingError,
@@ -17,26 +20,29 @@ use crate::core::navigation_domain_router::{
     DelegationFrame, NavigationDomainRouter, NavigationDomainRouterError,
     NavigationRootFocusBindingError, NavigationRootFocusBindingPort,
     NavigationRootFocusBindingPortId, NavigationRootFocusBindingReplacement,
-    PreparedDelegationPush, PreparedDelegationReturn, PreparedRootAssociation,
-    PreparedRootFocusBindingPortAdmission, PreparedRootFocusBindingReplacement,
-    PreparedRootFocusBindingRetirement, PreparedRootFocusMembershipChange,
-    PreparedRootOwnedFocusDomainChange, PreparedRootRetirement,
+    PreparedDelegationPush, PreparedDelegationReturn,
+    PreparedNavigationDomainRetirement as PreparedNavigationDomainRouterRetirement,
+    PreparedRootAssociation, PreparedRootFocusBindingPortAdmission,
+    PreparedRootFocusBindingReplacement, PreparedRootFocusBindingRetirement,
+    PreparedRootFocusMembershipChange, PreparedRootOwnedFocusDomainChange, PreparedRootRetirement,
     PreparedRoutedNavigationRouterCommit, RoutedNavigationCandidate,
     RoutedNavigationSnapshot as RouterRoutedNavigationSnapshot,
 };
 use crate::core::navigation_orchestrator::{
-    CommittedNavigationSurfaceTransition, NavigationOrchestrationGeneration, NavigationRootId,
+    CommittedNavigationSurfaceTransition, DomainRootSurfaceTeardownRequest,
+    DomainSurfaceTeardownOverlayExit, NavigationOrchestrationGeneration, NavigationRootId,
     NavigationRootPreparationError, NavigationRootRegistry, NavigationSurfaceOrchestrator,
-    NavigationSurfacePreparationError, PreparedNavigationOverlaySurfaceExit,
-    PreparedNavigationSurfaceTransition, PreparedRegistryRoot, PreparedRootSurfaceTeardown,
-    RootAdmissionPublicationCapability, RootSurfaceTeardownPublicationCapability,
-    RootTeardownPeerOverlayExit, SceneKeyAllocator, SurfaceTerminationReason,
-    SurfaceTransitionPublicationCapability,
+    NavigationSurfacePreparationError, PreparedDomainSurfaceTeardown,
+    PreparedNavigationOverlaySurfaceExit, PreparedNavigationSurfaceTransition,
+    PreparedRegistryRoot, PreparedRootSurfaceTeardown, RootAdmissionPublicationCapability,
+    RootSurfaceTeardownPublicationCapability, RootTeardownPeerOverlayExit, SceneKeyAllocator,
+    SurfaceTerminationReason, SurfaceTransitionPublicationCapability,
 };
 use crate::core::overlay_domain_coordinator::{
     ActiveOverlayStackBinding, DomainTransitionGuardToken, OverlayActivationAdmission,
     OverlayDisposition, OverlayDomainCoordinator, OverlayDomainError, OverlayOwnerLifecyclePort,
-    PreparedOverlayDeactivationToDomain, PreparedOverlayFocusGraphTransition,
+    PreparedOverlayCompleteDomainRetirement, PreparedOverlayDeactivationToDomain,
+    PreparedOverlayDomainUnregistration, PreparedOverlayFocusGraphTransition,
     PreparedOverlayOwnerRegistration, PreparedOverlayOwnerUnregistration,
 };
 use crate::model::navigation_host::{
@@ -334,6 +340,60 @@ impl From<NavigationRootFocusBindingError> for NavigationRootRetirementError {
 }
 
 impl From<NavigationDomainRouterError> for NavigationRootRetirementError {
+    fn from(value: NavigationDomainRouterError) -> Self {
+        Self::Router(value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavigationDomainRetirementError {
+    UnknownInteractionDomain(InteractionDomainId),
+    InteractionDomainWindowMismatch(InteractionDomainId),
+    RegistryRootUnavailable(NavigationRootId),
+    RegistryFocusSurfaceMismatch(NavigationRootId),
+    DuplicateProjectionWindow(WindowId),
+    MissingProjectionWindow(WindowId),
+    ActiveOverlayOwnerUnavailable(ActiveOverlayStackBinding),
+    RegistryRootSetMismatch,
+    Registry(NavigationRootPreparationError),
+    Projection(FrameProjectionBindingError),
+    Overlay(OverlayDomainError),
+    Focus(FocusAuthorityError),
+    FocusBinding(NavigationRootFocusBindingError),
+    Router(NavigationDomainRouterError),
+}
+
+impl From<NavigationRootPreparationError> for NavigationDomainRetirementError {
+    fn from(value: NavigationRootPreparationError) -> Self {
+        Self::Registry(value)
+    }
+}
+
+impl From<FrameProjectionBindingError> for NavigationDomainRetirementError {
+    fn from(value: FrameProjectionBindingError) -> Self {
+        Self::Projection(value)
+    }
+}
+
+impl From<OverlayDomainError> for NavigationDomainRetirementError {
+    fn from(value: OverlayDomainError) -> Self {
+        Self::Overlay(value)
+    }
+}
+
+impl From<FocusAuthorityError> for NavigationDomainRetirementError {
+    fn from(value: FocusAuthorityError) -> Self {
+        Self::Focus(value)
+    }
+}
+
+impl From<NavigationRootFocusBindingError> for NavigationDomainRetirementError {
+    fn from(value: NavigationRootFocusBindingError) -> Self {
+        Self::FocusBinding(value)
+    }
+}
+
+impl From<NavigationDomainRouterError> for NavigationDomainRetirementError {
     fn from(value: NavigationDomainRouterError) -> Self {
         Self::Router(value)
     }
@@ -1129,8 +1189,9 @@ impl NavigationApplicationCoordinator {
                 focus_binding_port_id,
             )?;
 
-        let prepared_root =
+        let mut prepared_root =
             registry.prepare_create_root(root_id, host, viewport, compositor, allocator)?;
+        prepared_root.prepare_application_participation(&guard)?;
         let prepared_initial_surface = prepared_root.current_surface();
         let prepared_owner = self.overlay_domains.prepare_owner_registration(
             overlay_owner_port,
@@ -1534,6 +1595,246 @@ impl NavigationApplicationCoordinator {
             completed: false,
         })
     }
+
+    pub fn prepare_domain_retirement<'registry, 'compositor, 'domains, 'windows>(
+        &self,
+        interaction_domains: &'domains mut InteractionDomains,
+        registry: &'registry mut NavigationRootRegistry,
+        compositor: &'compositor mut Compositor,
+        projection_bindings: &FrameProjectionBindingRegistry,
+        mut projection_windows: Vec<FrameProjectionWindowAccess<'windows>>,
+        interaction_domain_id: InteractionDomainId,
+    ) -> Result<
+        PreparedNavigationDomainRetirement<'registry, 'compositor, 'domains, 'windows>,
+        NavigationDomainRetirementError,
+    > {
+        if interaction_domains.state(interaction_domain_id).is_none() {
+            return Err(NavigationDomainRetirementError::UnknownInteractionDomain(
+                interaction_domain_id,
+            ));
+        }
+        let guard = self
+            .overlay_domains
+            .begin_domain_transition(interaction_domain_id)?;
+        let prepared_interaction_domain_unregistration = interaction_domains
+            .prepare_domain_unregistration(interaction_domain_id)
+            .ok_or(
+                NavigationDomainRetirementError::InteractionDomainWindowMismatch(
+                    interaction_domain_id,
+                ),
+            )?;
+        let retirement_snapshot = self
+            .navigation_domains
+            .domain_retirement_snapshot_guarded(&guard)?;
+
+        let mut surface_requests = Vec::with_capacity(retirement_snapshot.roots().len());
+        for root_snapshot in retirement_snapshot.roots() {
+            let root = registry.root(root_snapshot.root_id()).ok_or(
+                NavigationDomainRetirementError::RegistryRootUnavailable(root_snapshot.root_id()),
+            )?;
+            if root.surface_for_node(root.current_node())
+                != Some(root_snapshot.focus_binding().navigation_surface_id)
+            {
+                return Err(
+                    NavigationDomainRetirementError::RegistryFocusSurfaceMismatch(
+                        root_snapshot.root_id(),
+                    ),
+                );
+            }
+            surface_requests.push(DomainRootSurfaceTeardownRequest {
+                root_id: root_snapshot.root_id(),
+                expected_generation: root.orchestration_generation(),
+            });
+        }
+
+        let mut window_ids = HashSet::new();
+        for window in &projection_windows {
+            if window.interaction_domain_id != interaction_domain_id {
+                return Err(NavigationDomainRetirementError::Projection(
+                    FrameProjectionBindingError::WindowDomainMismatch,
+                ));
+            }
+            if !window_ids.insert(window.window_id) {
+                return Err(NavigationDomainRetirementError::DuplicateProjectionWindow(
+                    window.window_id,
+                ));
+            }
+        }
+        let mut consumers = projection_bindings
+            .domain_consumers(&guard, interaction_domain_id)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        consumers.sort_by_key(|key| (key.window_id.0, key.node_id.0));
+        let focus_resolver = FocusResolver::new();
+        let authorities = FrameProjectionAuthorityAccess::new(
+            interaction_domains,
+            &self.overlay_domains,
+            &focus_resolver,
+        )
+        .with_registered_roots(registry, &self.navigation_domains);
+        let mut projection_mutations = Vec::with_capacity(consumers.len());
+        for key in consumers {
+            let window = projection_windows
+                .iter()
+                .find(|window| window.window_id == key.window_id)
+                .ok_or(NavigationDomainRetirementError::MissingProjectionWindow(
+                    key.window_id,
+                ))?;
+            let (_, epoch) = projection_bindings
+                .guard_identity(key)
+                .ok_or(FrameProjectionBindingError::UnknownBinding(key))?;
+            projection_mutations.push(projection_bindings.prepare_remove_or_replace_guarded(
+                authorities,
+                window,
+                key,
+                epoch,
+                None,
+                &guard,
+            )?);
+        }
+
+        let mut retiring_focus_domains = interaction_domains
+            .state(interaction_domain_id)
+            .expect("retiring interaction domain was validated")
+            .focus_manager
+            .focus_domains
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        retiring_focus_domains.sort_by_key(|focus_domain_id| focus_domain_id.0);
+        let active_overlay = self.overlay_domains.active_binding_guarded(&guard)?;
+        let prepared_focus_retirement = match active_overlay {
+            Some(active) => {
+                if !retirement_snapshot
+                    .roots()
+                    .iter()
+                    .any(|root| root.overlay_owner_id() == active.owner_id)
+                {
+                    return Err(
+                        NavigationDomainRetirementError::ActiveOverlayOwnerUnavailable(active),
+                    );
+                }
+                PreparedNavigationDomainFocusRetirement::Overlay(
+                    self.overlay_domains
+                        .prepare_complete_domain_retirement_guarded(
+                            &guard,
+                            interaction_domains,
+                            active.owner_id,
+                            &retiring_focus_domains,
+                        )?,
+                )
+            }
+            None => PreparedNavigationDomainFocusRetirement::Direct(
+                FocusResolver::new().prepare_complete_focus_domain_retirement(
+                    guard.focus_capability(),
+                    &interaction_domains
+                        .state(interaction_domain_id)
+                        .expect("retiring interaction domain was validated")
+                        .focus_manager,
+                    &retiring_focus_domains,
+                    &[],
+                )?,
+            ),
+        };
+
+        let mut prepared_focus_bindings = Vec::with_capacity(retirement_snapshot.roots().len());
+        for root_snapshot in retirement_snapshot.roots() {
+            let port = root_snapshot.focus_binding_port().clone();
+            let prepared = port
+                .prepare_retire_for_domain_guarded(&guard, prepared_focus_retirement.testimony())?;
+            prepared_focus_bindings.push((port, prepared));
+        }
+        let port_testimonies = prepared_focus_bindings
+            .iter()
+            .map(|(_, prepared)| prepared.testimony())
+            .collect::<Vec<_>>();
+        let prepared_router_retirement =
+            self.navigation_domains.prepare_domain_retirement_guarded(
+                &guard,
+                retirement_snapshot.router_generation(),
+                &port_testimonies,
+                prepared_focus_retirement.testimony(),
+            )?;
+
+        let active_owner = prepared_focus_retirement.active_owner_id();
+        let owner_ids = self.overlay_domains.domain_owner_ids_guarded(&guard)?;
+        let mut prepared_owner_unregistrations = Vec::with_capacity(owner_ids.len());
+        for owner_id in owner_ids {
+            let prepared = if active_owner == Some(owner_id) {
+                let PreparedNavigationDomainFocusRetirement::Overlay(focus_retirement) =
+                    &prepared_focus_retirement
+                else {
+                    unreachable!("active domain owner requires compound overlay retirement");
+                };
+                self.overlay_domains
+                    .prepare_owner_unregistration_after_complete_domain_retirement_guarded(
+                        &guard,
+                        focus_retirement,
+                    )?
+            } else {
+                self.overlay_domains
+                    .prepare_owner_unregistration(&guard, owner_id)?
+            };
+            prepared_owner_unregistrations.push(prepared);
+        }
+        let owner_unregistration_refs = prepared_owner_unregistrations.iter().collect::<Vec<_>>();
+        let prepared_overlay_domain_unregistration = self
+            .overlay_domains
+            .prepare_domain_unregistration_after_owner_reservations(
+                &guard,
+                &owner_unregistration_refs,
+                prepared_focus_retirement.overlay_retirement(),
+            )?;
+
+        let active_overlay_exit =
+            if let PreparedNavigationDomainFocusRetirement::Overlay(prepared) =
+                &prepared_focus_retirement
+            {
+                let root_id = retirement_snapshot
+                    .roots()
+                    .iter()
+                    .find(|root| root.overlay_owner_id() == prepared.owner_id())
+                    .expect("prepared active owner must retain its router root")
+                    .root_id();
+                Some(DomainSurfaceTeardownOverlayExit {
+                    root_id,
+                    testimony: prepared.surface_exit_testimony(),
+                })
+            } else {
+                None
+            };
+        let prepared_surface_teardown = registry.prepare_domain_surface_teardown(
+            surface_requests,
+            compositor,
+            active_overlay_exit,
+            &guard,
+        )?;
+
+        projection_windows.sort_by_key(|window| window.window_id.0);
+        projection_mutations.sort_by_key(|prepared| {
+            let key = prepared.key();
+            (key.window_id.0, key.node_id.0)
+        });
+        Ok(PreparedNavigationDomainRetirement {
+            application: self.clone(),
+            interaction_domain_id,
+            interaction_domains,
+            prepared_interaction_domain_unregistration: Some(
+                prepared_interaction_domain_unregistration,
+            ),
+            projection_bindings: projection_bindings.clone(),
+            projection_windows,
+            projection_mutations,
+            prepared_router_retirement: Some(prepared_router_retirement),
+            prepared_focus_bindings,
+            prepared_focus_retirement: Some(prepared_focus_retirement),
+            prepared_owner_unregistrations,
+            prepared_overlay_domain_unregistration: Some(prepared_overlay_domain_unregistration),
+            prepared_surface_teardown: Some(prepared_surface_teardown),
+            guard: Some(guard),
+            completed: false,
+        })
+    }
 }
 
 enum PreparedNavigationContextFocus<'focus> {
@@ -1895,6 +2196,195 @@ impl Drop for PreparedNavigationRootRetirement<'_, '_, '_, '_> {
         self.projection_mutations.clear();
         self.guard.take();
     }
+}
+
+enum PreparedNavigationDomainFocusRetirement {
+    Direct(PreparedCompleteFocusDomainRetirement),
+    Overlay(PreparedOverlayCompleteDomainRetirement),
+}
+
+impl PreparedNavigationDomainFocusRetirement {
+    fn testimony(&self) -> FocusDomainGraphMutationTestimony<'_> {
+        match self {
+            Self::Direct(prepared) => prepared.testimony(),
+            Self::Overlay(prepared) => prepared.focus_graph_testimony(),
+        }
+    }
+
+    fn active_owner_id(&self) -> Option<crate::core::overlay_domain_coordinator::OverlayOwnerId> {
+        match self {
+            Self::Direct(_) => None,
+            Self::Overlay(prepared) => Some(prepared.owner_id()),
+        }
+    }
+
+    fn overlay_retirement(&self) -> Option<&PreparedOverlayCompleteDomainRetirement> {
+        match self {
+            Self::Direct(_) => None,
+            Self::Overlay(prepared) => Some(prepared),
+        }
+    }
+}
+
+pub struct PreparedNavigationDomainRetirement<'registry, 'compositor, 'domains, 'windows> {
+    application: NavigationApplicationCoordinator,
+    interaction_domain_id: InteractionDomainId,
+    interaction_domains: &'domains mut InteractionDomains,
+    prepared_interaction_domain_unregistration: Option<PreparedInteractionDomainUnregistration>,
+    projection_bindings: FrameProjectionBindingRegistry,
+    projection_windows: Vec<FrameProjectionWindowAccess<'windows>>,
+    projection_mutations: Vec<PreparedFrameProjectionBindingMutation>,
+    prepared_router_retirement: Option<PreparedNavigationDomainRouterRetirement>,
+    prepared_focus_bindings: Vec<(
+        NavigationRootFocusBindingPort,
+        PreparedRootFocusBindingRetirement,
+    )>,
+    prepared_focus_retirement: Option<PreparedNavigationDomainFocusRetirement>,
+    prepared_owner_unregistrations: Vec<PreparedOverlayOwnerUnregistration>,
+    prepared_overlay_domain_unregistration: Option<PreparedOverlayDomainUnregistration>,
+    prepared_surface_teardown: Option<PreparedDomainSurfaceTeardown<'registry, 'compositor>>,
+    guard: Option<DomainTransitionGuardToken>,
+    completed: bool,
+}
+
+impl PreparedNavigationDomainRetirement<'_, '_, '_, '_> {
+    pub const fn interaction_domain_id(&self) -> InteractionDomainId {
+        self.interaction_domain_id
+    }
+
+    pub fn commit(mut self) -> CommittedNavigationDomainRetirement {
+        let guard = self
+            .guard
+            .as_ref()
+            .expect("prepared domain-retirement guard is live");
+        let router_retirement = self
+            .prepared_router_retirement
+            .as_mut()
+            .expect("prepared router domain retirement is live");
+        let root_ids = self
+            .prepared_focus_bindings
+            .iter()
+            .map(|(port, _)| port.root_id())
+            .collect::<Vec<_>>();
+        let unwound_delegation_frames = router_retirement.unwound_delegation_frames_top_first();
+        self.application
+            .navigation_domains
+            .begin_domain_retirement_commit_guarded(guard, router_retirement);
+
+        match self
+            .prepared_focus_retirement
+            .take()
+            .expect("prepared complete focus retirement is live")
+        {
+            PreparedNavigationDomainFocusRetirement::Direct(prepared) => {
+                let manager = &mut self
+                    .interaction_domains
+                    .state_mut(self.interaction_domain_id)
+                    .expect("prepared interaction domain must remain registered")
+                    .focus_manager;
+                FocusResolver::new().commit_complete_focus_domain_retirement(
+                    guard.focus_capability(),
+                    manager,
+                    prepared,
+                );
+            }
+            PreparedNavigationDomainFocusRetirement::Overlay(prepared) => {
+                self.application
+                    .overlay_domains
+                    .commit_complete_domain_retirement_guarded(
+                        guard,
+                        self.interaction_domains,
+                        prepared,
+                    );
+            }
+        }
+        for (port, prepared) in self.prepared_focus_bindings.drain(..) {
+            port.commit_retire_guarded(guard, prepared);
+        }
+        self.application
+            .navigation_domains
+            .apply_domain_retirement_claims_guarded(guard, router_retirement);
+
+        for prepared in self.projection_mutations.drain(..) {
+            let key = prepared.key();
+            let window = self
+                .projection_windows
+                .iter_mut()
+                .find(|window| window.window_id == key.window_id)
+                .expect("prepared domain projection window must remain supplied");
+            self.projection_bindings
+                .commit_remove_or_replace_guarded(window, guard, prepared);
+        }
+        self.application
+            .navigation_domains
+            .apply_domain_routing_retirement_guarded(guard, router_retirement);
+        for prepared in self.prepared_owner_unregistrations.drain(..) {
+            self.application
+                .overlay_domains
+                .commit_owner_unregistration(guard, prepared);
+        }
+        self.application
+            .navigation_domains
+            .remove_domain_root_associations_guarded(guard, router_retirement);
+        let terminated_surfaces = self
+            .prepared_surface_teardown
+            .take()
+            .expect("prepared domain surface teardown is live")
+            .commit_guarded(guard);
+        self.application
+            .navigation_domains
+            .finish_domain_retirement_commit_guarded(
+                guard,
+                self.prepared_router_retirement
+                    .take()
+                    .expect("prepared router domain retirement is live"),
+            );
+        self.application
+            .overlay_domains
+            .commit_domain_unregistration(
+                guard,
+                self.prepared_overlay_domain_unregistration
+                    .take()
+                    .expect("prepared overlay domain unregistration is live"),
+            );
+        self.interaction_domains.commit_domain_unregistration(
+            self.prepared_interaction_domain_unregistration
+                .take()
+                .expect("prepared interaction-domain unregistration is live"),
+        );
+        self.completed = true;
+        self.guard.take();
+        CommittedNavigationDomainRetirement {
+            interaction_domain_id: self.interaction_domain_id,
+            root_ids,
+            terminated_surfaces,
+            unwound_delegation_frames,
+        }
+    }
+}
+
+impl Drop for PreparedNavigationDomainRetirement<'_, '_, '_, '_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        self.prepared_router_retirement.take();
+        self.prepared_focus_bindings.clear();
+        self.prepared_owner_unregistrations.clear();
+        self.prepared_overlay_domain_unregistration.take();
+        self.prepared_focus_retirement.take();
+        self.prepared_surface_teardown.take();
+        self.projection_mutations.clear();
+        self.guard.take();
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CommittedNavigationDomainRetirement {
+    pub interaction_domain_id: InteractionDomainId,
+    pub root_ids: Vec<NavigationRootId>,
+    pub terminated_surfaces: Vec<(crate::compositor::SurfaceId, SurfaceTerminationReason)>,
+    pub unwound_delegation_frames: Vec<DelegationFrame>,
 }
 
 #[derive(Debug, Clone)]

@@ -212,6 +212,17 @@ commit_focus_domain_retirement(
     PreparedFocusDomainRetirement,
 ) -> () // non-fallible; consumes tokens, retires domains, selects replacement or none
 
+prepare_complete_focus_domain_retirement(
+    interaction_domain_transition_capability,
+    complete_interaction_domain_focus_set,
+    complete_top_first_overlay_restoration_tokens,
+) -> Result<PreparedCompleteFocusDomainRetirement>
+
+commit_complete_focus_domain_retirement(
+    interaction_domain_transition_capability,
+    PreparedCompleteFocusDomainRetirement,
+) -> () // non-fallible; removes the complete graph and publishes no active focus domain
+
 submit_restoration_tokens_guarded(
     interaction_domain_transition_capability,
     top_first_tokens,
@@ -332,6 +343,20 @@ Commit consumes the supplied tokens, invalidates affected restoration
 frames and target registrations, removes the complete domain set, and publishes
 only the final replacement result. No intermediate restoration into a retiring
 domain is observable. Dropping the prepared value changes nothing.
+
+Whole interaction-domain teardown uses the complete-domain form. Its prepared
+candidate does not retain a mutable sub-borrow of `FocusManager`, because the
+outer application transaction must retain exclusive mutable ownership of
+`InteractionDomains` through final domain removal. Preparation still validates
+the exact current graph: the removal set must equal every registered focus
+domain, the owner-provided top-first token sequence must consume the complete
+restoration stack, and the only lawful final active domain/target is none. It
+captures the complete before-state and exposes the same sealed graph testimony
+needed by every root focus-binding port and router claim retirement. Commit
+revalidates that captured state and removes the complete graph, target map,
+restoration stack, and active selection without a fallible operation. This is a
+borrow-free prepared representation of the same retirement law, not a second
+focus authority.
 
 ---
 
@@ -560,7 +585,7 @@ No persistent focus IDs across destroyed surfaces.
 
 ---
 
-## 12. Runtime Status (0.173.0-beta)
+## 12. Runtime Status (0.176.0-beta)
 
 The live per-interaction-domain `FocusManager` now owns `FocusDomainId` graph
 records, globally unique target membership, the active focus domain, exact
@@ -576,6 +601,11 @@ retirement without a fallible focus operation after unwind begins. Prepared grap
 exact plan. Retirement rejects peer-owned frames that reference a retiring
 domain instead of consuming or rewriting them. `InteractionDomainState`
 constructs its manager with the actual allocated `InteractionDomainId`.
+Complete interaction-domain retirement uses a borrow-free prepared focus
+candidate that proves the exact full graph and restoration stack, publishes
+sealed complete-removal testimony to every port/router participant, and commits
+no active domain or target while the application retains outer ownership of
+`InteractionDomains`.
 
 The `InteractionDomainTransitionCapability` issuer remains crate-sealed for the
 SPEC-HAL-236 coordinator. SPEC-HAL-237 admission, ordinary routed transactions,
