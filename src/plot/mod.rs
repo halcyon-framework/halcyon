@@ -96,6 +96,12 @@ pub mod plot_actions {
     pub const TOGGLE_TOOLBAR: ActionId = ActionId::PLOT_TOGGLE_TOOLBAR;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlotColorSource {
+    Theme,
+    Explicit,
+}
+
 /// Register all Plot actions with the application's ActionRegistry.
 ///
 /// Called once during App setup. All Plot actions are Widget-scoped —
@@ -530,6 +536,9 @@ pub struct Plot {
     pending_book_events: Vec<series::depth::BookEvent>,
     /// Plot color scheme (background, grid, crosshair, etc.).
     pub color_scheme: PlotColorScheme,
+    color_source: PlotColorSource,
+    last_theme_scheme: PlotColorScheme,
+    label_colors_follow_scheme: bool,
 }
 
 const CHART_INFO_EDGE_PADDING: f32 = 8.0;
@@ -624,6 +633,9 @@ impl Plot {
             chart_info: Vec::new(),
             pending_book_events: Vec::new(),
             color_scheme: PlotColorScheme::default(),
+            color_source: PlotColorSource::Theme,
+            last_theme_scheme: PlotColorScheme::default(),
+            label_colors_follow_scheme: true,
         }
     }
 
@@ -732,13 +744,24 @@ impl Plot {
 
     /// Set axis label configuration. None disables labels entirely.
     pub fn with_label_config(mut self, config: Option<LabelConfig>) -> Self {
+        let defaults = LabelConfig::default();
+        self.label_colors_follow_scheme = config.as_ref().is_some_and(|config| {
+            config.color == defaults.color && config.bg_color == defaults.bg_color
+        });
         self.label_config = config;
+        if self.label_colors_follow_scheme {
+            if let Some(config) = &mut self.label_config {
+                config.color = self.color_scheme.label_text;
+                config.bg_color = self.color_scheme.label_background;
+            }
+        }
         self
     }
 
     /// Disable axis labels.
     pub fn without_labels(mut self) -> Self {
         self.label_config = None;
+        self.label_colors_follow_scheme = false;
         self
     }
 
@@ -764,7 +787,74 @@ impl Plot {
 
     pub fn with_color_scheme(mut self, scheme: PlotColorScheme) -> Self {
         self.color_scheme = scheme;
+        self.color_source = PlotColorSource::Explicit;
+        self.apply_color_scheme_dependents();
         self
+    }
+
+    fn apply_color_scheme_dependents(&mut self) {
+        if self.label_colors_follow_scheme {
+            if let Some(config) = self.label_config.as_mut() {
+                config.color = self.color_scheme.label_text;
+                config.bg_color = self.color_scheme.label_background;
+            }
+        }
+        for tool in &mut self.tools {
+            tool.apply_color_scheme(&self.color_scheme);
+        }
+    }
+
+    fn sync_color_scheme(&mut self, theme: &crate::core::theme::Theme) -> bool {
+        if self.color_source == PlotColorSource::Theme
+            && self.color_scheme != self.last_theme_scheme
+        {
+            self.color_source = PlotColorSource::Explicit;
+            self.apply_color_scheme_dependents();
+            self.render_generation += 1;
+            return true;
+        }
+
+        if self.color_source == PlotColorSource::Explicit {
+            return false;
+        }
+
+        let next = PlotColorScheme::from_theme(theme);
+        if next == self.color_scheme {
+            return false;
+        }
+
+        self.color_scheme = next;
+        self.last_theme_scheme = next;
+        self.apply_color_scheme_dependents();
+        self.render_generation += 1;
+        true
+    }
+
+    fn resolve_default_color(
+        &self,
+        color: crate::core::paint::Color,
+        legacy_default: crate::core::paint::Color,
+        themed_default: crate::core::paint::Color,
+    ) -> crate::core::paint::Color {
+        if color == legacy_default {
+            themed_default
+        } else {
+            color
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_generation_for_test(&self) -> u64 {
+        self.render_generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn label_colors_for_test(
+        &self,
+    ) -> Option<(crate::core::paint::Color, crate::core::paint::Color)> {
+        self.label_config
+            .as_ref()
+            .map(|config| (config.color, config.bg_color))
     }
 
     /// Auto-scale Y axis to fit visible data across all series.
@@ -863,7 +953,7 @@ impl Plot {
     /// Z-order is 50. Auto-scale Y is disabled (viewport_fraction
     /// controls height).
     pub fn with_volume_overlay(self, candles: &[RenderCandle], viewport_fraction: f32) -> Self {
-        let bars: Vec<BarPoint> = candles
+        let (bars, ratios): (Vec<BarPoint>, Vec<f32>) = candles
             .iter()
             .enumerate()
             .map(|(i, c)| {
@@ -893,32 +983,21 @@ impl Plot {
                     0.1 + rand_ratio * 0.5
                 };
 
-                let (r, g, b) = if buy_ratio >= 0.5 {
-                    let t = (buy_ratio - 0.5) * 2.0;
-                    (0.4 * (1.0 - t), 0.3 + 0.5 * t, 0.4 * (1.0 - t) * 0.3)
-                } else {
-                    let t = buy_ratio * 2.0;
-                    (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
-                };
-
                 let mid_x = (c.x_open + c.x_close) / 2.0;
-                BarPoint {
-                    x: mid_x,
-                    y: vol,
-                    color: Some(crate::core::paint::Color::from_linear(
-                        r as f32, g as f32, b as f32, 0.6,
-                    )),
-                }
+                (
+                    BarPoint {
+                        x: mid_x,
+                        y: vol,
+                        color: None,
+                    },
+                    buy_ratio as f32,
+                )
             })
-            .collect();
+            .unzip();
 
         let mut vol_series = BarSeries::new()
-            .with_style(BarStyle {
-                color: crate::core::paint::Color::from_srgb(0.3, 0.5, 1.0, 0.4),
-                width_fraction: 0.8,
-                baseline: 0.0,
-                viewport_fraction: Some(viewport_fraction),
-            })
+            .with_viewport_fraction(viewport_fraction)
+            .with_volume_ratios(ratios)
             .with_z_order(50)
             .with_auto_scale_y(false);
         vol_series.set_points(bars);
@@ -1295,6 +1374,8 @@ impl Plot {
 
     /// Register a tool. Returns self for builder chaining.
     pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
+        let mut tool = tool;
+        tool.apply_color_scheme(&self.color_scheme);
         self.tools.push(tool);
         self
     }
@@ -2015,7 +2096,12 @@ impl Plot {
                 top,
                 right,
                 bottom,
-                region.fill_color.to_array(),
+                self.resolve_default_color(
+                    region.fill_color,
+                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1),
+                    self.color_scheme.annotation_fill,
+                )
+                .to_array(),
             );
 
             if let Some(bc) = region.border_color {
@@ -2049,10 +2135,15 @@ impl Plot {
             } else {
                 thickness
             };
+            let level_color = self.resolve_default_color(
+                level.color,
+                crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+                self.color_scheme.annotation_neutral,
+            );
             let color = if emphasized {
-                level.color.with_alpha(1.0).to_array()
+                level_color.with_alpha(1.0).to_array()
             } else {
-                level.color.to_array()
+                level_color.to_array()
             };
 
             match level.line_style {
@@ -2153,7 +2244,12 @@ impl Plot {
                 TagAnchor::Left => (anchor_x - t_w - 4.0, anchor_y - t_h / 2.0),
             };
 
-            let bg_color = tag_item.color.with_alpha(tag_item.color.a * 0.8).to_array();
+            let tag_color = self.resolve_default_color(
+                tag_item.color,
+                crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+                self.color_scheme.annotation_neutral,
+            );
+            let bg_color = tag_color.with_alpha(tag_color.a * 0.8).to_array();
             push_rect(&mut vertices, tx, ty, tx + t_w, ty + t_h, bg_color);
         }
 
@@ -2184,10 +2280,15 @@ impl Plot {
 
             // Hover emphasis: brighter border
             let is_hovered = self.hovered_circle == Some(c.id);
+            let border_color = self.resolve_default_color(
+                c.border_color,
+                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+                self.color_scheme.annotation_line,
+            );
             let border = if is_hovered {
-                c.border_color.with_alpha(1.0).to_array()
+                border_color.with_alpha(1.0).to_array()
             } else {
-                c.border_color.to_array()
+                border_color.to_array()
             };
             let bw = if is_hovered {
                 c.border_width + 0.5
@@ -2251,10 +2352,15 @@ impl Plot {
             }
 
             let is_hovered = self.hovered_line == Some(line.id);
+            let line_color = self.resolve_default_color(
+                line.color,
+                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+                self.color_scheme.annotation_line,
+            );
             let color = if is_hovered {
-                line.color.with_alpha(1.0).to_array()
+                line_color.with_alpha(1.0).to_array()
             } else {
-                line.color.to_array()
+                line_color.to_array()
             };
             let half_w = if is_hovered {
                 (line.width + 1.0) / 2.0
@@ -2449,10 +2555,15 @@ impl Plot {
             }
 
             let is_hovered = self.hovered_bezier == Some(bez.id);
+            let bezier_color = self.resolve_default_color(
+                bez.color,
+                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+                self.color_scheme.annotation_line,
+            );
             let color = if is_hovered {
-                bez.color.with_alpha(1.0).to_array()
+                bezier_color.with_alpha(1.0).to_array()
             } else {
-                bez.color.to_array()
+                bezier_color.to_array()
             };
             let half_w = if is_hovered {
                 (bez.width + 1.0) / 2.0
@@ -2632,10 +2743,15 @@ impl Plot {
             }
 
             let is_hovered = self.hovered_path == Some(path.id);
+            let path_color = self.resolve_default_color(
+                path.color,
+                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+                self.color_scheme.annotation_line,
+            );
             let color = if is_hovered {
-                path.color.with_alpha(1.0).to_array()
+                path_color.with_alpha(1.0).to_array()
             } else {
-                path.color.to_array()
+                path_color.to_array()
             };
             let half_w = if is_hovered {
                 (path.width + 1.0) / 2.0
@@ -3317,10 +3433,16 @@ impl Plot {
             for (i, line) in level.tag.iter().enumerate() {
                 let text_y = tag_y + i as f32 * line_height;
                 let color = if line.dimmed {
-                    let c = line.color.unwrap_or(level.color);
+                    let c = line.color.unwrap_or_else(|| {
+                        self.resolve_default_color(
+                            level.color,
+                            crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+                            self.color_scheme.annotation_neutral,
+                        )
+                    });
                     c.with_alpha(c.a * 0.6)
                 } else {
-                    line.color.unwrap_or(crate::core::paint::Color::WHITE)
+                    line.color.unwrap_or(self.color_scheme.annotation_text)
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
@@ -3369,10 +3491,16 @@ impl Plot {
             for (i, line) in tag_item.tag.iter().enumerate() {
                 let text_y = text_y_start + i as f32 * line_height;
                 let color = if line.dimmed {
-                    let c = line.color.unwrap_or(tag_item.color);
+                    let c = line.color.unwrap_or_else(|| {
+                        self.resolve_default_color(
+                            tag_item.color,
+                            crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+                            self.color_scheme.annotation_neutral,
+                        )
+                    });
                     c.with_alpha(c.a * 0.6)
                 } else {
-                    line.color.unwrap_or(crate::core::paint::Color::WHITE)
+                    line.color.unwrap_or(self.color_scheme.annotation_text)
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
@@ -3416,9 +3544,12 @@ impl Plot {
                     continue;
                 }
 
-                let color = region
-                    .fill_color
-                    .with_alpha((region.fill_color.a * 3.0).min(1.0));
+                let fill_color = self.resolve_default_color(
+                    region.fill_color,
+                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.1),
+                    self.color_scheme.annotation_fill,
+                );
+                let color = fill_color.with_alpha((fill_color.a * 3.0).min(1.0));
 
                 let (text_w, _) = cx.text_engine.measure(label, font_size);
                 let text_x = center_x - text_w / 2.0;
@@ -3492,9 +3623,9 @@ impl Plot {
                                 let label_color = self.color_scheme.info_label;
                                 let value_color = self.color_scheme.info_data;
                                 let close_color = if c.is_up {
-                                    crate::core::paint::Color::from_srgb(0.18, 0.80, 0.44, 0.95)
+                                    self.color_scheme.info_up
                                 } else {
-                                    crate::core::paint::Color::from_srgb(0.94, 0.33, 0.33, 0.95)
+                                    self.color_scheme.info_down
                                 };
 
                                 let gap = 6.0_f32;
@@ -3667,7 +3798,11 @@ impl WidgetDowncast for Plot {
 }
 
 impl Widget for Plot {
-    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
+        if let Some(theme) = cx.theme() {
+            self.sync_color_scheme(theme);
+        }
+
         // Sync shared axis authorities every frame (receives pushes from other Plots)
         self.sync_from_authorities();
 

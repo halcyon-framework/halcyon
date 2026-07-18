@@ -1215,8 +1215,9 @@ fn pre_layout_update_widgets(
     root: NodeId,
     dt: f32,
     transition_layer: &mut TransitionLayer,
+    theme: &Theme,
 ) {
-    let mut cx = UpdateContext::new(Some(transition_layer.animation_context()));
+    let mut cx = UpdateContext::with_theme(Some(transition_layer.animation_context()), theme);
     update_widget_recursive(tree, root, dt, &mut cx);
 }
 
@@ -1604,7 +1605,7 @@ pub fn build_scene(
     // SPEC-HAL-146: Update phase is the only legal time for visual state mutations.
     {
         let _update_authority = UpdateAuthorityGuard::enter();
-        pre_layout_update_widgets(widget_tree, root, frame_dt, transition_layer);
+        pre_layout_update_widgets(widget_tree, root, frame_dt, transition_layer, theme);
     }
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.

@@ -3,10 +3,9 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::paint::Color;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::plot::{
-    BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotPath, PlotRegion,
-    PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor,
-    TagLine, ViewState,
+    BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries, Plot,
+    PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotPath, PlotRegion, PlotStyledPath, PlotTag,
+    PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor, TagLine, ViewState,
 };
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,6 +17,7 @@ const CANDLE_PERIOD_MS: u64 = 650;
 const TICK_INTERVAL_MS: u64 = 16;
 const HISTORY_COUNT: usize = 200;
 const EMA_PERIOD: usize = 20;
+const VOLUME_BAR_ALPHA: f32 = 0.82;
 
 const SERIES_VOL: usize = 0;
 const SERIES_CANDLE: usize = 1;
@@ -112,7 +112,6 @@ impl LiveState {
 
                 let rand_vol = (z1 % 1000000) as f64 / 1000000.0;
                 let rand_ratio = (z2 % 1000000) as f64 / 1000000.0;
-
                 let vol = 0.1 + rand_vol * 0.9;
                 let buy_ratio = if c.is_up {
                     0.4 + rand_ratio * 0.5
@@ -132,7 +131,12 @@ impl LiveState {
                 BarPoint {
                     x: mid_x,
                     y: vol,
-                    color: Some(Color::from_linear(r as f32, g as f32, b as f32, 0.6)),
+                    color: Some(Color::from_linear(
+                        r as f32,
+                        g as f32,
+                        b as f32,
+                        VOLUME_BAR_ALPHA,
+                    )),
                 }
             })
             .collect()
@@ -248,7 +252,7 @@ fn spawn_ticker(
                     let new_vol = BarPoint {
                         x: mid_x,
                         y: vol,
-                        color: Some(Color::from_linear(0.3, 0.4, 0.1, 0.6)),
+                        color: Some(Color::from_linear(0.3, 0.4, 0.1, VOLUME_BAR_ALPHA)),
                     };
                     state.volumes.push(new_vol);
                     if tx
@@ -287,7 +291,6 @@ fn spawn_ticker(
 
                 let candle_is_up = candle.is_up;
                 let candle_snapshot = candle.clone();
-
                 let bar_idx = (state.candles.len() - 1) as u64;
 
                 if tx
@@ -320,7 +323,12 @@ fn spawn_ticker(
                         let t = buy_ratio * 2.0;
                         (0.7 - 0.3 * t, 0.1 + 0.2 * t, 0.1 * t * 0.3)
                     };
-                    vol.color = Some(Color::from_linear(rv as f32, gv as f32, bv as f32, 0.6));
+                    vol.color = Some(Color::from_linear(
+                        rv as f32,
+                        gv as f32,
+                        bv as f32,
+                        VOLUME_BAR_ALPHA,
+                    ));
                     if tx
                         .send(DataUpdate::UpdateLastBarPoint {
                             series_index: SERIES_VOL,
@@ -347,7 +355,6 @@ fn spawn_ticker(
                     .send(DataUpdate::AddPriceLevel(PriceLevel {
                         id: 10,
                         y: state.price,
-                        color: Color::WHITE.with_alpha(0.5),
                         line_style: PriceLevelLine::Dotted,
                         tag: vec![TagLine::new(format!("{:.2}", state.price))],
                         draggable: false,
@@ -378,22 +385,12 @@ impl ShowcaseScreen {
         candle_series.set_candles(live.candles.clone());
 
         let mut vol_bars = BarSeries::new()
-            .with_style(BarStyle {
-                color: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
-                width_fraction: 0.8,
-                baseline: 0.0,
-                viewport_fraction: Some(0.12),
-            })
+            .with_viewport_fraction(0.12)
             .with_z_order(50)
             .with_auto_scale_y(false);
         vol_bars.set_points(live.volumes.clone());
 
-        let mut ema_line = LineSeries::new()
-            .with_style(LineStyle {
-                color: Color::from_hex(0xE6B422).with_alpha(0.9),
-                width: 1.5,
-            })
-            .with_z_order(10);
+        let mut ema_line = LineSeries::new().with_z_order(10);
         let ema_points = LiveState::compute_ema(&live.candles);
         ema_line.set_points(ema_points);
 
@@ -430,7 +427,7 @@ impl ShowcaseScreen {
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
             .with_label_config(Some(label_config))
-            .with_title("MOCK \u{00b7} 1s")
+            .with_title("MOCK \u{00b7} 1s \u{00b7} Theme defaults")
             .with_price_level(PriceLevel {
                 id: 1,
                 y: 101.0,
@@ -458,7 +455,6 @@ impl ShowcaseScreen {
             .with_price_level(PriceLevel {
                 id: 10,
                 y: live.price,
-                color: Color::WHITE.with_alpha(0.5),
                 line_style: PriceLevelLine::Dotted,
                 tag: vec![TagLine::new(format!("{:.2}", live.price))],
                 draggable: false,

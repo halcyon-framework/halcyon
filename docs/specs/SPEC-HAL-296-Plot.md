@@ -2029,3 +2029,33 @@ keyboard zoom, space+scroll) sets `follow_latest = false`.
 
 **INV-296-KB3:** `space_held` is reset on `on_capture_leave`
 to prevent stuck state.
+
+---
+
+# 26. Theme Authority
+
+Plot-owned visual defaults resolve from the active Halcyon `Theme` during
+`Widget::update()`. The theme owns the background/plot surface, grid, axes and
+labels, crosshairs, selection and tool affordances, annotation defaults, and the
+default colors of built-in candle, bar/volume, line, marker, area, histogram,
+and depth series.
+
+`Plot::with_color_scheme`, explicit series styles, per-point colors, candle
+body overrides, explicit annotation colors, and custom tool overlay colors
+remain consumer authority. A runtime theme switch dirties the widget tree,
+updates theme-bound Plot colors before layout, increments Plot render
+generation, and submits the new resolved palette to the offscreen renderer.
+
+**INV-296-THEME1:** A Plot without an explicit color scheme follows the active
+Halcyon theme and preserves dark/light semantic parity.
+
+**INV-296-THEME2:** Explicit consumer color/style overrides are never replaced
+by a theme switch.
+
+**INV-296-THEME3:** Theme changes reach renderer-owned built-in Series before
+their next `prepare()` call and cause the Plot offscreen texture to be
+regenerated.
+
+**INV-296-THEME4:** Tool-produced persistent `AnnotationData` remains
+consumer-owned under SPEC-HAL-297. Plot themes the built-in gesture preview;
+the consumer themes or explicitly styles the persisted projection it creates.

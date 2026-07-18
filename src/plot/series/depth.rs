@@ -110,6 +110,7 @@ pub struct DepthBarSeries {
     asks: BookSide,
     style: DepthBarStyle,
     z_order: u32,
+    theme_style: bool,
 
     // GPU state
     pipeline: Option<wgpu::RenderPipeline>,
@@ -129,6 +130,7 @@ impl DepthBarSeries {
             asks: BookSide::new(),
             style: DepthBarStyle::default(),
             z_order: 0,
+            theme_style: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -140,6 +142,7 @@ impl DepthBarSeries {
 
     pub fn with_style(mut self, style: DepthBarStyle) -> Self {
         self.style = style;
+        self.theme_style = false;
         self
     }
 
@@ -525,6 +528,13 @@ impl Series for DepthBarSeries {
 
     fn z_order(&self) -> u32 {
         self.z_order
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_style {
+            self.style.bid_color = scheme.depth_bid;
+            self.style.ask_color = scheme.depth_ask;
+        }
     }
 
     fn contributes_to_y_autoscale(&self) -> bool {

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.177.0-beta] — 2026-07-18
+
+### Added
+- **Theme-aware Plot rendering** (`SPEC-HAL-296`, `src/core/theme.rs`, `src/core/widget/mod.rs`, `src/plot/`) — Plot-owned surfaces, grid, axes, labels, crosshairs, selections, built-in tools, annotation defaults, viewport-volume chrome, and built-in series defaults now resolve from the active Halcyon theme while preserving complete consumer color/style authority. Runtime theme switches update Plot render generation and repaint the offscreen target; the dark palette retains its prior values, and the light palette uses a restrained off-white canvas with higher-contrast chrome and no default volume scrim. The showcase proves both themes with one Plot configuration while retaining its live buy/sell-ratio volume coloring. Gates: `plot_theme` 3/3; `plot_spatial_overlay` 1/1; `cargo check --example showcase`; `grip:verify changed refresh check`.
+
 ## [0.176.0-beta] — 2026-07-17
 
 ### Added

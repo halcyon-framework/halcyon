@@ -1,6 +1,8 @@
 // SPEC-HAL-297: Plot Tool System — trait, types, built-in tools.
 
 use crate::core::event::Modifiers;
+use crate::core::paint::Color;
+use crate::plot::PlotColorScheme;
 use crate::plot::series::candle::Vertex as OverlayVertex;
 use crate::plot::transform::Transform;
 
@@ -90,6 +92,12 @@ pub trait PlotTool: Send + Sync {
 
     fn deactivate(&mut self) {}
 
+    /// Resolve colors for built-in theme-managed tool affordances.
+    ///
+    /// Custom tools keep ownership of their own overlay colors unless they
+    /// explicitly implement this hook.
+    fn apply_color_scheme(&mut self, _scheme: &PlotColorScheme) {}
+
     fn overlay_vertices(
         &self,
         transform: &Transform,
@@ -138,6 +146,8 @@ pub struct MeasureTool {
     end_px: Option<(f32, f32)>,
     /// Custom label formatter. Receives a MeasureResult, returns the label string.
     formatter: Option<Box<dyn Fn(&MeasureResult) -> String + Send + Sync>>,
+    line_color: Color,
+    guide_color: Color,
 }
 
 impl MeasureTool {
@@ -148,6 +158,8 @@ impl MeasureTool {
             start_px: None,
             end_px: None,
             formatter: None,
+            line_color: Color::from_linear(1.0, 1.0, 1.0, 0.8),
+            guide_color: Color::from_linear(0.5, 0.5, 0.5, 0.4),
         }
     }
 
@@ -236,6 +248,11 @@ impl PlotTool for MeasureTool {
         self.clear();
     }
 
+    fn apply_color_scheme(&mut self, scheme: &PlotColorScheme) {
+        self.line_color = scheme.tool_overlay;
+        self.guide_color = scheme.tool_guide;
+    }
+
     fn gesture_label(&self) -> Option<(String, f32, f32)> {
         let (sx_w, sy_w) = self.start?;
         let (ex_w, ey_w) = self.end?;
@@ -298,7 +315,7 @@ impl PlotTool for MeasureTool {
         let ey = transform.y_to_px(ew_y);
 
         let mut verts = Vec::new();
-        let color = [1.0_f32, 1.0, 1.0, 0.8];
+        let color = self.line_color.to_array();
         let thickness = 1.0_f32;
 
         let dx = ex - sx;
@@ -353,7 +370,7 @@ impl PlotTool for MeasureTool {
         }
 
         // Horizontal + vertical guide lines
-        let guide_color = [0.5_f32, 0.5, 0.5, 0.4];
+        let guide_color = self.guide_color.to_array();
         let gt = 1.0_f32;
 
         // Horizontal guide at start_y
@@ -419,11 +436,15 @@ impl PlotTool for MeasureTool {
 pub struct HorizontalLineTool {
     /// World Y position during gesture (for preview line).
     preview_y: Option<f64>,
+    color: Color,
 }
 
 impl HorizontalLineTool {
     pub fn new() -> Self {
-        Self { preview_y: None }
+        Self {
+            preview_y: None,
+            color: Color::from_linear(0.8, 0.8, 0.8, 0.6),
+        }
     }
 }
 
@@ -470,6 +491,10 @@ impl PlotTool for HorizontalLineTool {
         self.preview_y = None;
     }
 
+    fn apply_color_scheme(&mut self, scheme: &PlotColorScheme) {
+        self.color = scheme.tool_horizontal_line;
+    }
+
     fn overlay_vertices(
         &self,
         transform: &Transform,
@@ -483,7 +508,7 @@ impl PlotTool for HorizontalLineTool {
 
         let y = transform.y_to_px(world_y);
         let mut verts = Vec::new();
-        let color = [0.8, 0.8, 0.8, 0.6];
+        let color = self.color.to_array();
         let thickness = 1.0_f32;
 
         let dash = 8.0_f32;
@@ -531,6 +556,8 @@ pub struct DrawRectTool {
     /// Logical pixel positions for minimum-size check.
     start_px: Option<(f32, f32)>,
     end_px: Option<(f32, f32)>,
+    fill_color: Color,
+    border_color: Color,
 }
 
 impl DrawRectTool {
@@ -540,6 +567,8 @@ impl DrawRectTool {
             end: None,
             start_px: None,
             end_px: None,
+            fill_color: Color::from_linear(0.3, 0.5, 1.0, 0.1),
+            border_color: Color::from_linear(0.3, 0.5, 1.0, 0.6),
         }
     }
 
@@ -614,6 +643,11 @@ impl PlotTool for DrawRectTool {
         self.clear();
     }
 
+    fn apply_color_scheme(&mut self, scheme: &PlotColorScheme) {
+        self.fill_color = scheme.tool_preview_fill;
+        self.border_color = scheme.tool_preview_border;
+    }
+
     fn overlay_vertices(
         &self,
         transform: &Transform,
@@ -641,8 +675,8 @@ impl PlotTool for DrawRectTool {
         let y2 = py1.max(py2);
 
         let mut verts = Vec::new();
-        let fill_color = [0.3_f32, 0.5, 1.0, 0.1];
-        let border_color = [0.3_f32, 0.5, 1.0, 0.6];
+        let fill_color = self.fill_color.to_array();
+        let border_color = self.border_color.to_array();
         let t = 1.0_f32;
 
         // Fill

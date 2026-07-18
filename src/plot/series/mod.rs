@@ -41,6 +41,7 @@ pub enum BookUpdateKind {
     },
 }
 
+use super::PlotColorScheme;
 use super::transform::Transform;
 
 /// SPEC-HAL-296 §7.2: Opt-in interaction capability for a Series.
@@ -100,6 +101,11 @@ pub trait Series: Send + Sync {
     /// Z-order within the Plot's render pass.
     /// Lower values render first (behind higher values).
     fn z_order(&self) -> u32;
+
+    /// Resolve theme-managed default colors before preparation.
+    ///
+    /// Explicit series styles and per-point colors remain authoritative.
+    fn apply_color_scheme(&mut self, _scheme: &PlotColorScheme) {}
 
     /// Hit-test a screen-space point against this series' data.
     /// Returns an opaque hit result for the series to interpret.

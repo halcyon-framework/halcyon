@@ -341,6 +341,7 @@ impl PlotRenderer {
         // Prepare visible series
         for (i, s) in self.series.iter_mut().enumerate() {
             if !params.hidden_series.contains(&i) {
+                s.apply_color_scheme(&params.color_scheme);
                 s.prepare(&self.gpu.device, &self.gpu.queue, &transform, viewport);
             }
         }

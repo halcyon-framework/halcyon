@@ -1916,11 +1916,31 @@ impl<'a> EventContext<'a> {
 pub struct UpdateContext<'a> {
     /// Animation capability — start/cancel transitions.
     animation: Option<crate::core::animation::AnimationContext<'a>>,
+    /// Active theme for this frame. Present for engine-driven updates.
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> UpdateContext<'a> {
     pub fn new(animation: Option<crate::core::animation::AnimationContext<'a>>) -> Self {
-        Self { animation }
+        Self {
+            animation,
+            theme: None,
+        }
+    }
+
+    pub(crate) fn with_theme(
+        animation: Option<crate::core::animation::AnimationContext<'a>>,
+        theme: &'a Theme,
+    ) -> Self {
+        Self {
+            animation,
+            theme: Some(theme),
+        }
+    }
+
+    /// Active application theme for engine-driven updates.
+    pub fn theme(&self) -> Option<&Theme> {
+        self.theme
     }
 
     /// Start an animation. Returns handle for later consumption

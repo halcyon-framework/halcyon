@@ -54,6 +54,10 @@ pub struct BarSeries {
     style: BarStyle,
     z: u32,
     auto_scale: bool,
+    theme_style: bool,
+    volume_ratios: Option<Vec<f32>>,
+    viewport_scrim_color: Color,
+    theme_viewport_scrim: bool,
 
     // GPU resources (created in init)
     pipeline: Option<wgpu::RenderPipeline>,
@@ -72,6 +76,10 @@ impl BarSeries {
             style: BarStyle::default(),
             z: 1,
             auto_scale: true,
+            theme_style: true,
+            volume_ratios: None,
+            viewport_scrim_color: Color::from_linear(0.0, 0.0, 0.0, 0.65),
+            theme_viewport_scrim: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -82,6 +90,26 @@ impl BarSeries {
 
     pub fn with_style(mut self, style: BarStyle) -> Self {
         self.style = style;
+        self.theme_style = false;
+        self.volume_ratios = None;
+        self
+    }
+
+    /// Set viewport-relative height while retaining the theme-derived bar color.
+    pub fn with_viewport_fraction(mut self, fraction: f32) -> Self {
+        self.style.viewport_fraction = Some(fraction);
+        self
+    }
+
+    /// Override the theme-derived scrim behind viewport-relative bars.
+    pub fn with_viewport_scrim_color(mut self, color: Color) -> Self {
+        self.viewport_scrim_color = color;
+        self.theme_viewport_scrim = false;
+        self
+    }
+
+    pub(crate) fn with_volume_ratios(mut self, ratios: Vec<f32>) -> Self {
+        self.volume_ratios = Some(ratios);
         self
     }
 
@@ -99,6 +127,16 @@ impl BarSeries {
 
     pub fn set_points(&mut self, points: Vec<BarPoint>) {
         self.points = points;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn color_for_test(&self) -> Color {
+        self.style.color
+    }
+
+    #[cfg(test)]
+    pub(crate) fn viewport_scrim_color_for_test(&self) -> Color {
+        self.viewport_scrim_color
     }
 
     /// Compute bar width in world units from the data interval.
@@ -147,10 +185,10 @@ impl BarSeries {
 
         let mut verts = Vec::with_capacity(self.points.len() * 6 + 6);
 
-        // Dark scrim behind viewport-relative bars
+        // Theme-resolved scrim behind viewport-relative bars.
         if let Some(frac) = viewport_mode {
             let scrim_top = viewport_height * (1.0 - frac);
-            let scrim_color = [0.0_f32, 0.0, 0.0, 0.65];
+            let scrim_color = self.viewport_scrim_color.to_array();
             verts.push(Vertex {
                 position: [0.0, scrim_top],
                 color: scrim_color,
@@ -383,6 +421,41 @@ impl Series for BarSeries {
 
     fn z_order(&self) -> u32 {
         self.z
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_viewport_scrim {
+            self.viewport_scrim_color = scheme.volume_scrim;
+        }
+
+        if self.theme_style {
+            self.style.color = scheme.bar;
+        }
+        if self.theme_style
+            && let Some(ratios) = &self.volume_ratios
+        {
+            for (point, ratio) in self.points.iter_mut().zip(ratios.iter().copied()) {
+                let (start, end, t) = if ratio >= 0.5 {
+                    (
+                        scheme.volume_neutral_bullish,
+                        scheme.volume_bullish,
+                        (ratio - 0.5) * 2.0,
+                    )
+                } else {
+                    (
+                        scheme.volume_bearish,
+                        scheme.volume_neutral_bearish,
+                        ratio * 2.0,
+                    )
+                };
+                point.color = Some(crate::core::paint::Color::from_linear(
+                    start.r + (end.r - start.r) * t,
+                    start.g + (end.g - start.g) * t,
+                    start.b + (end.b - start.b) * t,
+                    start.a + (end.a - start.a) * t,
+                ));
+            }
+        }
     }
 
     fn hit_test(&self, _x: f32, _y: f32, _transform: &Transform) -> Option<Box<dyn std::any::Any>> {

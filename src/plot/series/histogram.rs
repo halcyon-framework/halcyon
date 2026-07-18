@@ -43,6 +43,7 @@ pub struct HistogramSeries {
     style: HistogramStyle,
     z_order: u32,
     contributes_to_y: bool,
+    theme_style: bool,
 
     // GPU state
     pipeline: Option<wgpu::RenderPipeline>,
@@ -59,6 +60,7 @@ impl HistogramSeries {
             style: HistogramStyle::default(),
             z_order: 5,
             contributes_to_y: true,
+            theme_style: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -69,6 +71,7 @@ impl HistogramSeries {
 
     pub fn with_style(mut self, style: HistogramStyle) -> Self {
         self.style = style;
+        self.theme_style = false;
         self
     }
 
@@ -301,6 +304,13 @@ impl Series for HistogramSeries {
 
     fn z_order(&self) -> u32 {
         self.z_order
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_style {
+            self.style.positive_color = scheme.histogram_positive;
+            self.style.negative_color = scheme.histogram_negative;
+        }
     }
 
     fn contributes_to_y_autoscale(&self) -> bool {

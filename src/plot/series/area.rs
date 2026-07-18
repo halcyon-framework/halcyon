@@ -46,6 +46,7 @@ pub struct AreaSeries {
     style: AreaStyle,
     z_order: u32,
     contributes_to_y: bool,
+    theme_style: bool,
 
     // GPU state
     pipeline: Option<wgpu::RenderPipeline>,
@@ -62,6 +63,7 @@ impl AreaSeries {
             style: AreaStyle::default(),
             z_order: 5,
             contributes_to_y: true,
+            theme_style: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -72,6 +74,7 @@ impl AreaSeries {
 
     pub fn with_style(mut self, style: AreaStyle) -> Self {
         self.style = style;
+        self.theme_style = false;
         self
     }
 
@@ -410,6 +413,14 @@ impl Series for AreaSeries {
 
     fn z_order(&self) -> u32 {
         self.z_order
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_style {
+            self.style.fill_color = scheme.area_fill;
+            self.style.upper_line_color = Some(scheme.area_line);
+            self.style.lower_line_color = Some(scheme.area_line);
+        }
     }
 
     fn contributes_to_y_autoscale(&self) -> bool {

@@ -41,6 +41,7 @@ pub struct LineSeries {
     z: u32,
     auto_scale: bool,
     interaction: super::SeriesInteraction,
+    theme_style: bool,
 
     // GPU resources (created in init)
     pipeline: Option<wgpu::RenderPipeline>,
@@ -60,6 +61,7 @@ impl LineSeries {
             z: 10,
             auto_scale: true,
             interaction: super::SeriesInteraction::None,
+            theme_style: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -70,6 +72,7 @@ impl LineSeries {
 
     pub fn with_style(mut self, style: LineStyle) -> Self {
         self.style = style;
+        self.theme_style = false;
         self
     }
 
@@ -92,6 +95,11 @@ impl LineSeries {
 
     pub fn set_points(&mut self, points: Vec<LinePoint>) {
         self.points = points;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn color_for_test(&self) -> Color {
+        self.style.color
     }
 
     /// Build line segment quads from visible data points.
@@ -335,6 +343,12 @@ impl Series for LineSeries {
 
     fn z_order(&self) -> u32 {
         self.z
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_style {
+            self.style.color = scheme.line;
+        }
     }
 
     fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {

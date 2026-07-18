@@ -324,6 +324,7 @@ pub struct CandleSeries {
     // Colors
     up_color: [f32; 4],
     down_color: [f32; 4],
+    theme_colors: bool,
 }
 
 impl CandleSeries {
@@ -338,11 +339,29 @@ impl CandleSeries {
             instance_count: 0,
             up_color: [0.0, 1.0, 0.0, 1.0],   // green
             down_color: [1.0, 0.0, 0.0, 1.0], // red
+            theme_colors: true,
         }
+    }
+
+    /// Override the default theme-derived candle colors.
+    pub fn with_colors(
+        mut self,
+        up: crate::core::paint::Color,
+        down: crate::core::paint::Color,
+    ) -> Self {
+        self.up_color = up.to_array();
+        self.down_color = down.to_array();
+        self.theme_colors = false;
+        self
     }
 
     pub fn set_candles(&mut self, candles: Vec<RenderCandle>) {
         self.candles = candles;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn colors_for_test(&self) -> ([f32; 4], [f32; 4]) {
+        (self.up_color, self.down_color)
     }
 
     /// Get the overlay pipeline (for external crosshair/box rendering).
@@ -659,6 +678,13 @@ impl Series for CandleSeries {
 
     fn z_order(&self) -> u32 {
         0
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_colors {
+            self.up_color = scheme.candle_up.to_array();
+            self.down_color = scheme.candle_down.to_array();
+        }
     }
 
     fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {

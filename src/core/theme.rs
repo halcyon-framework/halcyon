@@ -1035,6 +1035,59 @@ pub struct GaugeColors {
     pub tick_label: Color,
 }
 
+/// Plot-specific semantic colors.
+///
+/// These tokens cover Plot-owned chrome and the default appearance of built-in
+/// series. Consumer-provided Plot schemes, series styles, and per-point colors
+/// remain authoritative.
+#[derive(Debug, Clone, Copy)]
+pub struct PlotColors {
+    pub background: Color,
+    pub grid: Color,
+    pub crosshair: Color,
+    pub synced_crosshair: Color,
+    pub label_text: Color,
+    pub label_background: Color,
+    pub info_title: Color,
+    pub info_data: Color,
+    pub info_label: Color,
+    pub crosshair_label_text: Color,
+    pub crosshair_label_background: Color,
+    pub selection_fill: Color,
+    pub selection_border: Color,
+    pub box_selection_border: Color,
+    pub tool: Color,
+    pub ghost_line: Color,
+    pub tool_overlay: Color,
+    pub tool_guide: Color,
+    pub tool_horizontal_line: Color,
+    pub tool_preview_fill: Color,
+    pub tool_preview_border: Color,
+    pub candle_up: Color,
+    pub candle_down: Color,
+    pub bar: Color,
+    pub line: Color,
+    pub marker_fill: Color,
+    pub marker_border: Color,
+    pub area_fill: Color,
+    pub area_line: Color,
+    pub histogram_positive: Color,
+    pub histogram_negative: Color,
+    pub depth_bid: Color,
+    pub depth_ask: Color,
+    pub volume_bearish: Color,
+    pub volume_neutral_bearish: Color,
+    pub volume_neutral_bullish: Color,
+    pub volume_bullish: Color,
+    pub volume_scrim: Color,
+    pub annotation_neutral: Color,
+    pub annotation_line: Color,
+    pub annotation_fill: Color,
+    pub annotation_text: Color,
+    pub info_up: Color,
+    pub info_down: Color,
+}
+
 /// SPEC-HAL-096 compliant hierarchical color specification.
 ///
 /// Colors are organized by semantic role using plural-named groups:
@@ -1059,6 +1112,7 @@ pub struct ColorSpec {
     pub scrollbars: ScrollbarColors,
     pub combo_box_input: ComboBoxInputColors,
     pub gauge: GaugeColors,
+    pub plot: PlotColors,
 }
 
 impl ColorSpec {
@@ -1170,6 +1224,52 @@ impl ColorSpec {
             tick: Color::from_hex(0x58585E),
             tick_label: Color::from_hex(0x8A8A90),
         };
+        let plot = PlotColors {
+            background: Color::BLACK,
+            grid: Color::from_srgb(0.25, 0.25, 0.25, 0.08),
+            crosshair: Color::from_srgb(0.8, 0.8, 0.8, 0.7),
+            synced_crosshair: Color::from_srgb(0.5, 0.5, 0.5, 0.5),
+            label_text: Color::from_srgb(0.8, 0.8, 0.8, 0.9),
+            label_background: Color::from_srgb(0.1, 0.1, 0.1, 0.7),
+            info_title: Color::from_srgb(0.9, 0.9, 0.9, 0.9),
+            info_data: Color::from_srgb(0.85, 0.85, 0.85, 0.85),
+            info_label: Color::from_srgb(0.5, 0.5, 0.5, 0.5),
+            crosshair_label_text: Color::from_srgb(1.0, 1.0, 1.0, 0.95),
+            crosshair_label_background: Color::from_srgb(0.15, 0.15, 0.2, 0.9),
+            selection_fill: Color::from_srgb(0.4, 0.8, 1.0, 0.12),
+            selection_border: Color::from_srgb(0.4, 0.85, 1.0, 0.5),
+            box_selection_border: Color::from_srgb(0.2, 0.5, 1.0, 0.5),
+            tool: Color::from_srgb(1.0, 1.0, 1.0, 0.9),
+            ghost_line: Color::from_srgb(0.5, 0.5, 0.5, 0.3),
+            tool_overlay: Color::from_linear(1.0, 1.0, 1.0, 0.8),
+            tool_guide: Color::from_linear(0.5, 0.5, 0.5, 0.4),
+            tool_horizontal_line: Color::from_linear(0.8, 0.8, 0.8, 0.6),
+            tool_preview_fill: Color::from_linear(0.3, 0.5, 1.0, 0.1),
+            tool_preview_border: Color::from_linear(0.3, 0.5, 1.0, 0.6),
+            candle_up: Color::from_linear(0.0, 1.0, 0.0, 1.0),
+            candle_down: Color::from_linear(1.0, 0.0, 0.0, 1.0),
+            bar: Color::from_srgb(0.3, 0.5, 1.0, 0.7),
+            line: Color::WHITE,
+            marker_fill: Color::WHITE,
+            marker_border: Color::TRANSPARENT,
+            area_fill: Color::from_srgb(0.3, 0.5, 1.0, 0.15),
+            area_line: Color::from_srgb(0.3, 0.5, 1.0, 0.4),
+            histogram_positive: Color::from_hex(0x2ECC71).with_alpha(0.7),
+            histogram_negative: Color::from_hex(0xF05454).with_alpha(0.7),
+            depth_bid: Color::from_hex(0x2ECC71).with_alpha(0.5),
+            depth_ask: Color::from_hex(0xF05454).with_alpha(0.5),
+            volume_bearish: Color::from_linear(0.7, 0.1, 0.0, 0.6),
+            volume_neutral_bearish: Color::from_linear(0.4, 0.3, 0.03, 0.6),
+            volume_neutral_bullish: Color::from_linear(0.4, 0.3, 0.12, 0.6),
+            volume_bullish: Color::from_linear(0.0, 0.8, 0.0, 0.6),
+            volume_scrim: Color::from_linear(0.0, 0.0, 0.0, 0.65),
+            annotation_neutral: Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+            annotation_line: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            annotation_fill: Color::from_srgb(0.5, 0.5, 0.5, 0.1),
+            annotation_text: Color::WHITE,
+            info_up: Color::from_srgb(0.18, 0.80, 0.44, 0.95),
+            info_down: Color::from_srgb(0.94, 0.33, 0.33, 0.95),
+        };
 
         Self {
             surfaces,
@@ -1183,6 +1283,7 @@ impl ColorSpec {
             scrollbars,
             combo_box_input,
             gauge,
+            plot,
         }
     }
 
@@ -1291,6 +1392,52 @@ impl ColorSpec {
             tick: Color::from_hex(0xB5B5B5),
             tick_label: Color::from_hex(0x555555),
         };
+        let plot = PlotColors {
+            background: Color::from_hex(0xFAFBFC),
+            grid: Color::from_hex(0xAEB7C2).with_alpha(0.32),
+            crosshair: Color::from_hex(0x3F4852).with_alpha(0.78),
+            synced_crosshair: Color::from_hex(0x66717D).with_alpha(0.58),
+            label_text: Color::from_hex(0x2B333B).with_alpha(0.96),
+            label_background: Color::from_hex(0xEEF1F4).with_alpha(0.97),
+            info_title: Color::from_hex(0x252C33).with_alpha(0.96),
+            info_data: Color::from_hex(0x303840).with_alpha(0.92),
+            info_label: Color::from_hex(0x56616C).with_alpha(0.82),
+            crosshair_label_text: typography.inverse.with_alpha(0.98),
+            crosshair_label_background: accents.primary.with_alpha(0.94),
+            selection_fill: accents.primary.with_alpha(0.12),
+            selection_border: accents.primary.with_alpha(0.55),
+            box_selection_border: accents.primary.with_alpha(0.65),
+            tool: accents.primary.with_alpha(0.9),
+            ghost_line: Color::from_hex(0x56616C).with_alpha(0.38),
+            tool_overlay: accents.primary.with_alpha(0.8),
+            tool_guide: Color::from_hex(0x56616C).with_alpha(0.48),
+            tool_horizontal_line: Color::from_hex(0x3F4852).with_alpha(0.68),
+            tool_preview_fill: accents.primary.with_alpha(0.1),
+            tool_preview_border: accents.primary.with_alpha(0.6),
+            candle_up: semantic.success,
+            candle_down: semantic.error,
+            bar: accents.primary.with_alpha(0.58),
+            line: accents.primary,
+            marker_fill: accents.primary,
+            marker_border: Color::TRANSPARENT,
+            area_fill: accents.primary.with_alpha(0.14),
+            area_line: accents.primary.with_alpha(0.5),
+            histogram_positive: semantic.success.with_alpha(0.72),
+            histogram_negative: semantic.error.with_alpha(0.72),
+            depth_bid: semantic.success.with_alpha(0.5),
+            depth_ask: semantic.error.with_alpha(0.5),
+            volume_bearish: semantic.error.with_alpha(0.5),
+            volume_neutral_bearish: typography.secondary.with_alpha(0.32),
+            volume_neutral_bullish: typography.secondary.with_alpha(0.32),
+            volume_bullish: semantic.success.with_alpha(0.5),
+            volume_scrim: Color::TRANSPARENT,
+            annotation_neutral: Color::from_hex(0x4F5B66).with_alpha(0.78),
+            annotation_line: Color::from_hex(0x303840).with_alpha(0.82),
+            annotation_fill: Color::from_hex(0x546271).with_alpha(0.06),
+            annotation_text: Color::from_hex(0x20262D),
+            info_up: semantic.success.with_alpha(0.95),
+            info_down: semantic.error.with_alpha(0.95),
+        };
 
         Self {
             surfaces,
@@ -1304,6 +1451,7 @@ impl ColorSpec {
             scrollbars,
             combo_box_input,
             gauge,
+            plot,
         }
     }
 }

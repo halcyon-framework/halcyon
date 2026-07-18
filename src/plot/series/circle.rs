@@ -204,6 +204,7 @@ pub struct CircleSeries {
     z: u32,
     auto_scale: bool,
     interaction: super::SeriesInteraction,
+    theme_style: bool,
 
     // GPU resources (created in init)
     pipeline: Option<wgpu::RenderPipeline>,
@@ -223,6 +224,7 @@ impl CircleSeries {
             z: 15,
             auto_scale: true,
             interaction: super::SeriesInteraction::None,
+            theme_style: true,
             pipeline: None,
             uniform_buffer: None,
             uniform_bind_group: None,
@@ -233,6 +235,7 @@ impl CircleSeries {
 
     pub fn with_style(mut self, style: CircleStyle) -> Self {
         self.style = style;
+        self.theme_style = false;
         self
     }
 
@@ -465,6 +468,13 @@ impl Series for CircleSeries {
 
     fn z_order(&self) -> u32 {
         self.z
+    }
+
+    fn apply_color_scheme(&mut self, scheme: &crate::plot::PlotColorScheme) {
+        if self.theme_style {
+            self.style.fill_color = scheme.marker_fill;
+            self.style.border_color = scheme.marker_border;
+        }
     }
 
     /// INV-296-SC5: Hit testing accounts for per-point radius.
