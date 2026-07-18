@@ -2,11 +2,14 @@ use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::paint::Color;
 use halcyon::core::widget_tree::NodeId;
+use halcyon::model::order_book::{BookLevel, BookSide, LevelClassification};
 use halcyon::plot::{
-    BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries, Plot,
-    PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotPath, PlotRegion, PlotStyledPath, PlotTag,
-    PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor, TagLine, ViewState,
+    BarPoint, BarSeries, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
+    MarketDetailLink, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotPath, PlotRegion,
+    PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor,
+    TagLine, ViewState,
 };
+use halcyon::widgets::AlignedOrderBook;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -38,6 +41,7 @@ fn rand_f64(state: &mut u64) -> f64 {
 struct LiveState {
     candles: Vec<RenderCandle>,
     volumes: Vec<BarPoint>,
+    ema: Vec<halcyon::plot::LinePoint>,
     rng: u64,
     last_candle: Instant,
     price: f64,
@@ -79,11 +83,13 @@ impl LiveState {
         }
 
         let volumes = Self::compute_volumes(&candles, &mut rng);
+        let ema = Self::compute_ema(&candles);
 
         let now = Instant::now();
         Self {
             candles,
             volumes,
+            ema,
             rng,
             last_candle: now,
             price,
@@ -256,9 +262,26 @@ fn spawn_ticker(
                     };
                     state.volumes.push(new_vol);
                     if tx
-                        .send(DataUpdate::ReplaceBarPoints {
+                        .send(DataUpdate::AppendBarPoint {
                             series_index: SERIES_VOL,
-                            points: state.volumes.clone(),
+                            point: new_vol,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+
+                    let previous_ema = state.ema.last().map(|point| point.y).unwrap_or(open);
+                    let k = 2.0 / (EMA_PERIOD as f64 + 1.0);
+                    let ema_point = halcyon::plot::LinePoint {
+                        x: (x_open + x_close) * 0.5,
+                        y: open * k + previous_ema * (1.0 - k),
+                    };
+                    state.ema.push(ema_point);
+                    if tx
+                        .send(DataUpdate::AppendLinePoint {
+                            series_index: SERIES_EMA,
+                            point: ema_point,
                         })
                         .is_err()
                     {
@@ -340,15 +363,23 @@ fn spawn_ticker(
                     }
                 }
 
-                let ema_points = LiveState::compute_ema(&state.candles);
-                if tx
-                    .send(DataUpdate::ReplaceLinePoints {
-                        series_index: SERIES_EMA,
-                        points: ema_points,
-                    })
-                    .is_err()
-                {
-                    break;
+                let previous_ema = if state.ema.len() > 1 {
+                    state.ema[state.ema.len() - 2].y
+                } else {
+                    candle.body_bottom
+                };
+                if let Some(current_ema) = state.ema.last_mut() {
+                    let k = 2.0 / (EMA_PERIOD as f64 + 1.0);
+                    current_ema.y = close * k + previous_ema * (1.0 - k);
+                    if tx
+                        .send(DataUpdate::UpdateLastLinePoint {
+                            series_index: SERIES_EMA,
+                            point: *current_ema,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
 
                 if tx
@@ -380,6 +411,33 @@ impl ShowcaseScreen {
         let live = LiveState::new();
         let view_state = live.view_state_for_latest();
         let _data_x_max = live.data_x_max();
+        let market_detail = MarketDetailLink::new(view_state.y_min, view_state.y_max);
+        let book_mid = live.price;
+        let book_tick = 0.005;
+        let bids = BookSide {
+            levels: (0..800)
+                .map(|index| BookLevel {
+                    price: book_mid - book_tick * (index + 1) as f64,
+                    quantity: 0.05 + ((index * 37 % 101) as f64 / 33.0),
+                    cumulative: 0.0,
+                    order_count: None,
+                    classification: LevelClassification::Normal,
+                    metadata: vec![format!("bid source level {}", index + 1)],
+                })
+                .collect(),
+        };
+        let asks = BookSide {
+            levels: (0..800)
+                .map(|index| BookLevel {
+                    price: book_mid + book_tick * (index + 1) as f64,
+                    quantity: 0.05 + ((index * 53 % 97) as f64 / 31.0),
+                    cumulative: 0.0,
+                    order_count: None,
+                    classification: LevelClassification::Normal,
+                    metadata: vec![format!("ask source level {}", index + 1)],
+                })
+                .collect(),
+        };
 
         let mut candle_series = CandleSeries::new();
         candle_series.set_candles(live.candles.clone());
@@ -391,8 +449,7 @@ impl ShowcaseScreen {
         vol_bars.set_points(live.volumes.clone());
 
         let mut ema_line = LineSeries::new().with_z_order(10);
-        let ema_points = LiveState::compute_ema(&live.candles);
-        ema_line.set_points(ema_points);
+        ema_line.set_points(live.ema.clone());
 
         let label_config = LabelConfig {
             font_size: 11.0,
@@ -416,6 +473,7 @@ impl ShowcaseScreen {
         let (plot, data_tx) = Plot::new()
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
+            .with_market_detail_link(market_detail.clone())
             .with_data_bounds(DataBounds {
                 x_min: None,
                 x_max: None,
@@ -427,7 +485,7 @@ impl ShowcaseScreen {
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
             .with_label_config(Some(label_config))
-            .with_title("MOCK \u{00b7} 1s \u{00b7} Theme defaults")
+            .with_title("MOCK \u{00b7} 1s \u{00b7} Optional aligned market detail")
             .with_price_level(PriceLevel {
                 id: 1,
                 y: 101.0,
@@ -601,7 +659,16 @@ impl ShowcaseScreen {
         self._plot_data_tx = Some(data_tx);
         self._plot_ticker_handle = Some(ticker_handle);
 
-        let plot_id = cx.tree.add_child(parent, Box::new(plot), None, 0);
+        let row_id = cx
+            .tree
+            .add_child(parent, Box::new(Flex::row().with_spacing(1.0)), None, 0);
+        cx.tree.set_flex(row_id, FlexParams::flexible(1.0));
+
+        let plot_id = cx.tree.add_child(row_id, Box::new(plot), None, 0);
         cx.tree.set_flex(plot_id, FlexParams::flexible(1.0));
+
+        let ladder = AlignedOrderBook::new(market_detail).with_book(bids, asks);
+        let ladder_id = cx.tree.add_child(row_id, Box::new(ladder), None, 0);
+        cx.tree.set_flex(ladder_id, FlexParams::fixed(300.0));
     }
 }

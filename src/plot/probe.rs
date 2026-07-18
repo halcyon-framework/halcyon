@@ -36,6 +36,9 @@ impl Probe {
 
     /// Set probe coordinates and source.
     pub fn set(&mut self, x: Option<f64>, y: Option<f64>, source: WidgetInternalId) {
+        if self.x == x && self.y == y && self.source == Some(source) {
+            return;
+        }
         self.x = x;
         self.y = y;
         self.source = Some(source);
@@ -44,6 +47,9 @@ impl Probe {
 
     /// Clear the probe (no active hover).
     pub fn clear(&mut self) {
+        if self.x.is_none() && self.y.is_none() && self.source.is_none() {
+            return;
+        }
         self.x = None;
         self.y = None;
         self.source = None;

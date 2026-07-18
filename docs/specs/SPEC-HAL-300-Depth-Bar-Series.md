@@ -528,6 +528,14 @@ classification. The Series doesn't know about order management.
 **INV-300-8:** BookSide.levels are sorted by the consumer.
 Bids: descending. Asks: ascending. The Series does not sort.
 
+**INV-300-9:** Pixel bucketing, when requested by an aligned market-detail
+projection, is presentation-only level-of-detail. It does not rewrite,
+reconcile, or replace the consumer's exact BookSide snapshot.
+
+**INV-300-10:** Visible-depth scaling is horizontal authority only. It must not
+change the linked price domain and uses a robust smoothed target rather than a
+single instantaneous maximum.
+
 ---
 
 # 11. Acceptance Criteria
@@ -550,6 +558,9 @@ Bids: descending. Asks: ascending. The Series does not sort.
 16. Auto-scale Y adjusts to visible price range
 17. Pan/zoom work correctly
 18. Consumer can wire hover to chart PriceLevels (SPEC-299)
+19. Dense aligned depth is bounded by visible pixel buckets
+20. Exact source price/quantity remains available for hover and click
+21. A transient large level does not instantly collapse all other visible bars
 
 ---
 
@@ -557,7 +568,6 @@ Bids: descending. Asks: ascending. The Series does not sort.
 
 - Automatic wall/iceberg/spoof detection (consumer analytics)
 - Order placement from the book (consumer action system)
-- Aggregation by tick size (consumer pre-processes)
+- Semantic aggregation by tick size (consumer pre-processes)
 - Historical depth replay (consumer manages snapshots)
 - DOM-style tabular display (use ListView, not Plot)
-- Level-of-detail for thousands of levels (future optimization)

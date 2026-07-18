@@ -51,8 +51,10 @@ No existing Halcyon widget serves the order book use case:
 
 ## 3.1 Widget, Not ListView
 
-The Order Book Widget is a standalone widget (`src/widgets/order_book.rs`).
-It reuses:
+The default Order Book Widget is a standalone widget
+(`src/widgets/order_book.rs`). Consumers may instead opt into
+`AlignedOrderBook` with a `MarketDetailLink`; this adds shared price projection
+without changing standalone behavior. The widgets reuse:
 
 - **ColumnModel** for column width/resize geometry
 - **Theme tokens** for text sizing, colors, spacing
@@ -519,7 +521,9 @@ own book state, reconcile updates, track history, or compute
 analytics. The consumer's book engine owns the data; the widget
 renders snapshots. No book logic in Halcyon.
 
-**INV-303-1:** Widget does NOT aggregate levels.
+**INV-303-1:** Standalone OrderBook does NOT aggregate levels. AlignedOrderBook
+may apply presentation-only price/pixel bucketing when exact levels are denser
+than the viewport; it retains the exact source snapshot for interaction.
 
 **INV-303-2:** Widget does NOT interpret clicks. Emits events.
 
@@ -546,6 +550,16 @@ renders snapshots. No book logic in Halcyon.
 **INV-303-13:** Cross-widget reflection is consumer-wired.
 
 **INV-303-14:** OwnOrder levels are regular BookLevels.
+
+**INV-303-15:** Aligned mode is explicit and optional. It reads the Plot-owned
+price authority and never pans, zooms, auto-centers, or writes that authority.
+
+**INV-303-16:** Aligned mode clips levels outside the visible domain and exposes
+bounded above/below quantity/count summaries.
+
+**INV-303-17:** Aligned projection work per viewport is bounded by source-index
+construction on snapshot replacement plus visible pixel buckets on price-domain
+changes. Repeated unchanged authority generations do no projection work.
 
 ---
 
@@ -574,6 +588,11 @@ renders snapshots. No book logic in Halcyon.
 21. BookLevel/BookSide shared with DepthBarSeries
 22. Consumer can wire hover → chart PriceLevels
 23. Consumer can wire classified levels → chart PriceLevels
+24. Standalone construction and scrolling remain unchanged
+25. Opt-in aligned mode shares exact Plot price coordinates
+26. Dense aligned levels are pixel-bucketed while hover/click reports exact source data
+27. Liquidity above and below the viewport is summarized explicitly
+28. Rapid snapshots plus repeated Plot zoom/pan do not form an invalidation/layout loop
 
 ---
 
@@ -612,7 +631,7 @@ Spoof styling. Cross-widget reflection examples.
 - Depth update reconciliation (consumer reconciles, widget renders)
 - Level history tracking (consumer tracks, widget renders current)
 - Wall/iceberg/spoof detection (consumer analytics, not Halcyon)
-- Aggregation logic (consumer pre-aggregates by tick size)
+- Semantic aggregation logic (consumer pre-aggregates by tick size)
 - Order placement (consumer action system)
 - Market trades feed (separate widget — SPEC-HAL-304)
 - Options chain (separate widget — future SPEC)

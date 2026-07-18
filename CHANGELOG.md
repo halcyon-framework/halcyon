@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.178.0-beta] — 2026-07-18
+
+### Added
+- **Optional Plot/order-book market-detail alignment** (`SPEC-HAL-296`, `SPEC-HAL-300`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — added the pure-data `MarketDetailLink`, Plot-owned shared price projection, and opt-in `AlignedOrderBook` while leaving standalone Plot and OrderBook behavior independent. The aligned ladder clips to the Plot Y domain, reports bounded above/below liquidity summaries, performs presentation-only pixel bucketing with exact source hover/click recovery, and smooths a robust horizontal depth scale independently from price. Unchanged axis publication is generation-neutral, repeated projection state is cached, snapshot bursts coalesce to one source-index rebuild per update, Plot render submissions deduplicate unchanged frame state, and the live showcase uses incremental candle/volume/EMA updates beside the aligned ladder. Gates: `market_detail` 6/6; `grip:verify package halcyon test market_detail refresh check build`.
+
 ## [0.177.0-beta] — 2026-07-18
 
 ### Added

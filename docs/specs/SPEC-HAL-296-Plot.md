@@ -1205,44 +1205,51 @@ let eth_plot = Plot::new()
 Pan on BTC → `AxisAuthority::pan()` → all three plots pick up the new
 X range → all re-render. Price axes are independent. Only time is linked.
 
-## 15.2 Shared Price Axis (Chart + OrderBook)
+## 15.2 Optional Market-Detail Alignment (Chart + OrderBook)
 
-An order book is a Plot where X = quantity, Y = price. It shares a
-Y-axis AxisAuthority with the candlestick chart so price levels align
-pixel-perfectly:
+Plot/order-book integration is optional. A standalone `Plot` and a standalone
+`OrderBook` retain independent coordinate and interaction authority.
+
+When a consumer explicitly creates a `MarketDetailLink`, the candlestick Plot
+owns the visible price domain and the aligned order-book ladder reads that same
+Y-axis `AxisAuthority`. Both surfaces derive their ephemeral vertical transform
+from the same range, axis kind, and viewport height, so identical prices map to
+identical Y positions. The link also carries a shared `Probe`; it is pure data
+and contains no widget references or callbacks.
 
 ```rust
-let price_axis = Arc::new(Mutex::new(AxisAuthority::new(p_min, p_max)));
-let probe = Arc::new(Mutex::new(Probe::new()));
+let market_detail = MarketDetailLink::new(p_min, p_max);
 
-// Candlestick chart: X = time, Y = price (shared)
+// Candlestick chart: owns visible time and price domains.
 let chart = Plot::new()
     .x_axis(Axis::time())
-    .y_axis(Axis::linear())
-    .with_shared_x(time_axis.clone())
-    .with_shared_y(price_axis.clone())
-    .with_probe(probe.clone())
-    .add_series(CandleSeries::new(candle_source))
-    .add_series(HeatmapSeries::new(depth_history_source));
+    .with_market_detail_link(market_detail.clone())
+    .add_series(CandleSeries::new(candle_source));
 
-// Order book: X = quantity (local), Y = price (shared with chart)
-let orderbook = Plot::new()
-    .x_axis(Axis::linear())           // quantity — local, not shared
-    .y_axis(Axis::linear())
-    .with_shared_y(price_axis.clone()) // same price authority!
-    .with_probe(probe.clone())         // same probe!
-    .add_series(DepthBarSeries::new(orderbook_source));
+// Order book: reads price from the Plot link; quantity scaling stays local.
+let orderbook = AlignedOrderBook::new(market_detail)
+    .with_book(bids, asks);
 ```
 
 Pan price on the chart (vertical pan) → `price_axis` authority updates →
 order book picks up the new Y range → both scroll together. The chart's
-X axis (time) and the order book's X axis (quantity) are completely
-independent.
+X axis (time) and the order book's horizontal depth scale are completely
+independent. Horizontal time pan/zoom can affect the ladder only if Plot
+auto-ranging intentionally changes the visible Y domain.
 
 Hover the order book at price 105.2 → Probe writes `y: Some(105.2)` →
 chart renders a horizontal highlight at 105.2. Hover the chart at
 (time T, price P) → Probe writes `x: Some(T), y: Some(P)` → order book
 highlights the level nearest to P.
+
+Levels outside the visible price domain are clipped. The aligned ladder reports
+bounded aggregate quantity/count summaries above and below the viewport.
+When source levels are denser than the configured pixel bucket height, aligned
+mode performs presentation-only price/pixel bucketing. Source `BookSide` data
+is never rewritten, and hover/click resolves the nearest exact source level.
+The horizontal depth scale is separately smoothed from a robust visible-depth
+target so one transient outlier does not rescale the price coordinate or cause
+frame-to-frame flicker.
 
 ## 15.3 Full Trading Layout Example
 
@@ -1357,6 +1364,18 @@ beyond source ID for self-suppression. No callbacks. Constitutional.
 independently. X and Y authorities are separate instances. A Plot can
 share X only, Y only, both, or neither.
 
+**INV-296-11:** Market-detail alignment is explicit and optional. The Plot is
+the sole writer of the linked visible price domain; an aligned order book is a
+read-only projection of that domain. Standalone Plot and OrderBook behavior is
+unchanged.
+
+**INV-296-12:** Linked price projection and horizontal depth scaling are
+separate authorities. Time-axis changes do not directly invalidate or rescale
+book depth.
+
+**INV-296-13:** Re-publishing an unchanged linked axis range is a no-op. Rapid
+update/zoom cycles must not create an invalidation or layout feedback loop.
+
 **INV-296-SEL1:** Plot never stores "selected" state on GPU primitives.
 Selection is consumer-owned. Visual appearance of selected objects is
 controlled by the consumer through body_color/border_color.
@@ -1410,6 +1429,12 @@ modify Series data. It is overlay-only.
 26. Consumer receives PlotSelectionEvent during handle_event phase
 27. Selection visual appearance is controlled by consumer colors
 28. Escape clears all selections
+29. Explicit market-detail composition maps identical prices to identical Y pixels
+30. Vertical Plot pan/zoom updates the aligned ladder without ladder-owned Y mutation
+31. Horizontal Plot zoom leaves the ladder unchanged unless Plot auto-range changes Y
+32. Dense visible book levels produce bounded pixel buckets with exact source hover
+33. Offscreen liquidity is represented by bounded above/below summaries
+34. Repeated unchanged axis publication does not advance generation or trigger repaint
 
 ---
 

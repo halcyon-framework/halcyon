@@ -12,6 +12,7 @@ pub mod axis_authority;
 pub mod color_scheme;
 pub mod grid;
 pub mod hit_proxy;
+pub mod market_detail;
 pub mod price_level;
 pub mod probe;
 pub mod render_pool;
@@ -30,6 +31,10 @@ use series::circle::CircleVertex;
 pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
 pub use color_scheme::PlotColorScheme;
+pub use market_detail::{
+    LiquiditySummary, MarketDetailConfig, MarketDetailLink, MarketDetailProjection,
+    MarketDetailProjector, ProjectedBookLevel, VisibleDepthScale,
+};
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
 pub use router::PlotRouter;
@@ -51,7 +56,7 @@ pub use spatial::{
     PlotProjectionContext, PlotProjectionIntent, PlotProjectionKey, PlotProjectionSession,
     PlotSpatialAdapter, PlotSpatialSnapshot,
 };
-pub use transform::Transform;
+pub use transform::{PriceTransform, Transform};
 pub use view_state::ViewState;
 
 pub use price_level::{
@@ -296,6 +301,11 @@ pub enum DataUpdate {
         series_index: usize,
         point: BarPoint,
     },
+    /// Append a bar point.
+    AppendBarPoint {
+        series_index: usize,
+        point: BarPoint,
+    },
     /// Replace all bar points.
     ReplaceBarPoints {
         series_index: usize,
@@ -371,6 +381,21 @@ struct SeriesDragState {
     series_index: usize,
     _initial_hit_x: f32,
     _initial_hit_y: f32,
+}
+
+#[derive(Clone, PartialEq)]
+struct RenderSubmissionKey {
+    state_generation: u64,
+    view_state: ViewState,
+    x_axis_kind: AxisKind,
+    y_axis_kind: AxisKind,
+    texture_width: u32,
+    texture_height: u32,
+    scale_factor: f32,
+    crosshair_pos: Option<(f32, f32)>,
+    box_selection: Option<(f32, f32, f32, f32)>,
+    probe_generation: u64,
+    selection_signature: u64,
 }
 
 /// SPEC-HAL-296: Coordinate-authority rendering surface.
@@ -455,6 +480,10 @@ pub struct Plot {
     renderer: Option<Arc<Mutex<PlotRenderer>>>,
     /// Generation counter — bumped on any state change.
     render_generation: u64,
+    /// Monotonic worker-job generation, advanced only for distinct submissions.
+    submission_generation: u64,
+    /// Last state submitted to the render pool.
+    last_submission: Option<RenderSubmissionKey>,
     /// Hit-test proxies — main-thread data for interaction.
     hit_entries: Vec<hit_proxy::HitTestEntry>,
     /// Texture dimensions (needed on main thread for transforms).
@@ -596,6 +625,8 @@ impl Plot {
             render_pool: None,
             renderer: None,
             render_generation: 0,
+            submission_generation: 0,
+            last_submission: None,
             hit_entries: Vec::new(),
             texture_width: 0,
             texture_height: 0,
@@ -676,6 +707,19 @@ impl Plot {
     /// Share a coordinate probe for cross-widget hover feedback.
     pub fn with_probe(mut self, probe: Arc<Mutex<Probe>>) -> Self {
         self.probe = Some(probe);
+        self
+    }
+
+    /// Opt into Plot-owned price alignment with market-detail projections.
+    pub fn with_market_detail_link(mut self, link: MarketDetailLink) -> Self {
+        let price_axis = link.price_axis();
+        if let Ok(mut authority) = price_axis.lock() {
+            authority.set_range(self.view_state.y_min, self.view_state.y_max);
+            self.cached_y_generation = authority.generation();
+        }
+        self.y_axis = Axis::new(link.price_axis_kind());
+        self.shared_y = Some(price_axis);
+        self.probe = Some(link.probe());
         self
     }
 
@@ -1566,6 +1610,23 @@ impl Plot {
                     }
                 }
             }
+            DataUpdate::AppendBarPoint {
+                series_index,
+                point,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Bar { ref mut points } = entry.proxy {
+                        points.push(point);
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.append_data(Box::new(point));
+                        }
+                    }
+                }
+            }
             DataUpdate::ReplaceBarPoints {
                 series_index,
                 points,
@@ -1930,9 +1991,37 @@ impl Plot {
             return;
         }
 
-        self.render_generation += 1;
-
         let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+        let probe_generation = self
+            .probe
+            .as_ref()
+            .and_then(|probe| probe.lock().ok().map(|probe| probe.generation()))
+            .unwrap_or(0);
+        let selection_signature = self.object_selection.iter().fold(0_u64, |hash, selection| {
+            hash.rotate_left(9)
+                ^ selection.series_index as u64
+                ^ selection.world_x.to_bits().rotate_left(21)
+                ^ selection.world_y.to_bits().rotate_left(43)
+        });
+        let submission = RenderSubmissionKey {
+            state_generation: self.render_generation,
+            view_state: self.view_state.clone(),
+            x_axis_kind: self.x_axis.kind,
+            y_axis_kind: self.y_axis.kind,
+            texture_width: self.texture_width,
+            texture_height: self.texture_height,
+            scale_factor: sf,
+            crosshair_pos: self.crosshair_pos,
+            box_selection: self.box_selection,
+            probe_generation,
+            selection_signature,
+        };
+        if self.last_submission.as_ref() == Some(&submission) {
+            return;
+        }
+        self.last_submission = Some(submission);
+        self.submission_generation = self.submission_generation.wrapping_add(1);
+
         let crosshair_suppressed = self.is_crosshair_suppressed();
         let synced_crosshair_px = self.compute_synced_crosshair(w, h);
 
@@ -1986,7 +2075,7 @@ impl Plot {
         pool.submit(
             renderer,
             params,
-            self.render_generation,
+            self.submission_generation,
             self.rendered_view_state.clone(),
         );
     }
@@ -3852,18 +3941,25 @@ impl Widget for Plot {
 
             self.auto_scale_y(self.y_padding);
             self.constrain_to_bounds();
+            self.push_to_authorities();
         }
 
         // Smooth price level display positions
         let speed = 8.0_f64;
         let alpha = 1.0 - (-speed * dt as f64).exp();
         let drag_id = self.level_drag.as_ref().map(|d| d.level_id);
+        let mut price_level_moved = false;
         for level in &mut self.price_levels {
+            let previous = level.display_y;
             if drag_id == Some(level.id) {
                 level.display_y = level.y;
             } else {
                 level.display_y += (level.y - level.display_y) * alpha;
             }
+            price_level_moved |= level.display_y != previous;
+        }
+        if price_level_moved {
+            self.render_generation = self.render_generation.wrapping_add(1);
         }
 
         if self.gpu_initialized {

@@ -6,6 +6,46 @@
 
 use super::{axis::AxisKind, view_state::ViewState};
 
+/// Ephemeral price ↔ vertical-pixel transform shared by Plot and aligned
+/// market-detail projections.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PriceTransform {
+    pub min: f64,
+    pub max: f64,
+    pub kind: AxisKind,
+    pub height_px: f32,
+}
+
+impl PriceTransform {
+    pub fn new(min: f64, max: f64, kind: AxisKind, height_px: f32) -> Self {
+        Self {
+            min,
+            max,
+            kind,
+            height_px,
+        }
+    }
+
+    #[inline]
+    pub fn price_to_px(&self, price: f64) -> Option<f32> {
+        let normalized = axis_to_normalized(price, self.min, self.max, self.kind)?;
+        Some(((1.0 - normalized) * self.height_px as f64) as f32)
+    }
+
+    #[inline]
+    pub fn px_to_price(&self, py: f32) -> Option<f64> {
+        if self.height_px <= 0.0 || !py.is_finite() {
+            return None;
+        }
+        normalized_to_axis(
+            1.0 - (py / self.height_px) as f64,
+            self.min,
+            self.max,
+            self.kind,
+        )
+    }
+}
+
 /// SPEC-HAL-296: Ephemeral world ↔ screen transform.
 ///
 /// INV-296-TR1: Normalizes relative distances, not absolute values.
@@ -84,8 +124,7 @@ impl Transform {
     /// World Y → screen pixel, returning None for invalid log-domain values.
     #[inline]
     pub fn y_to_px_checked(&self, y: f64) -> Option<f32> {
-        let normalized = axis_to_normalized(y, self.y_min, self.y_max, self.y_kind)?;
-        Some(((1.0 - normalized) * self.height_px as f64) as f32)
+        self.price_transform().price_to_px(y)
     }
 
     /// World point → screen pixel, returning None if either axis cannot map it.
@@ -111,15 +150,7 @@ impl Transform {
     /// Screen pixel → world Y, returning None for invalid transform domains.
     #[inline]
     pub fn px_to_y_checked(&self, py: f32) -> Option<f64> {
-        if self.height_px <= 0.0 || !py.is_finite() {
-            return None;
-        }
-        normalized_to_axis(
-            1.0 - (py / self.height_px) as f64,
-            self.y_min,
-            self.y_max,
-            self.y_kind,
-        )
+        self.price_transform().px_to_price(py)
     }
 
     /// X-axis span in world units.
@@ -132,6 +163,11 @@ impl Transform {
     #[inline]
     pub fn y_span(&self) -> f64 {
         self.y_max - self.y_min
+    }
+
+    #[inline]
+    pub fn price_transform(&self) -> PriceTransform {
+        PriceTransform::new(self.y_min, self.y_max, self.y_kind, self.height_px)
     }
 }
 

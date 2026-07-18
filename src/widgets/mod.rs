@@ -15,6 +15,7 @@
 // =============================================================================
 
 pub mod action_palette;
+pub mod aligned_order_book;
 pub mod auxiliary_text;
 pub mod breadcrumbs;
 pub mod busy_indicator;
@@ -97,6 +98,7 @@ pub mod trigger_chrome;
 
 // SPEC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
+pub use aligned_order_book::AlignedOrderBook;
 pub use auxiliary_text::AuxiliaryText;
 
 // Experimental layout exclusion flow container.

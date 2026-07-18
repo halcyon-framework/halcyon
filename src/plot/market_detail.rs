@@ -1,0 +1,415 @@
+// SPEC-HAL-296 §15.2: Optional Plot/order-book market-detail alignment.
+
+use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
+use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
+use std::sync::{Arc, Mutex};
+
+/// Pure-data opt-in link between a price-owning Plot and aligned projections.
+#[derive(Clone)]
+pub struct MarketDetailLink {
+    price_axis: Arc<Mutex<AxisAuthority>>,
+    probe: Arc<Mutex<Probe>>,
+    price_axis_kind: AxisKind,
+}
+
+impl MarketDetailLink {
+    pub fn new(price_min: f64, price_max: f64) -> Self {
+        Self::with_axis_kind(price_min, price_max, AxisKind::Linear)
+    }
+
+    pub fn with_axis_kind(price_min: f64, price_max: f64, price_axis_kind: AxisKind) -> Self {
+        Self {
+            price_axis: Arc::new(Mutex::new(AxisAuthority::new(price_min, price_max))),
+            probe: Arc::new(Mutex::new(Probe::new())),
+            price_axis_kind,
+        }
+    }
+
+    pub fn price_range(&self) -> (f64, f64) {
+        self.price_axis
+            .lock()
+            .map(|axis| axis.range())
+            .unwrap_or((f64::NAN, f64::NAN))
+    }
+
+    pub fn price_axis_kind(&self) -> AxisKind {
+        self.price_axis_kind
+    }
+
+    pub(crate) fn price_axis(&self) -> Arc<Mutex<AxisAuthority>> {
+        self.price_axis.clone()
+    }
+
+    pub(crate) fn probe(&self) -> Arc<Mutex<Probe>> {
+        self.probe.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_price_range_for_test(&self, min: f64, max: f64) {
+        if let Ok(mut axis) = self.price_axis.lock() {
+            axis.set_range(min, max);
+        }
+    }
+}
+
+/// Presentation-only aligned ladder projection policy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MarketDetailConfig {
+    /// Minimum vertical bucket height. Output rows are bounded by viewport pixels.
+    pub min_bucket_height: f32,
+    /// Robust visible-depth percentile used as the horizontal scale target.
+    pub depth_percentile: f32,
+    /// Rate used when visible depth grows.
+    pub scale_attack: f32,
+    /// Rate used when visible depth falls.
+    pub scale_release: f32,
+}
+
+impl Default for MarketDetailConfig {
+    fn default() -> Self {
+        Self {
+            min_bucket_height: 14.0,
+            depth_percentile: 0.90,
+            scale_attack: 12.0,
+            scale_release: 3.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiquiditySummary {
+    pub level_count: usize,
+    pub quantity: f64,
+}
+
+impl Default for LiquiditySummary {
+    fn default() -> Self {
+        Self {
+            level_count: 0,
+            quantity: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectedBookLevel {
+    pub side: BookSideKind,
+    pub price: f64,
+    pub quantity: f64,
+    pub source_level_count: usize,
+    pub y: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MarketDetailProjection {
+    pub levels: Vec<ProjectedBookLevel>,
+    pub above: LiquiditySummary,
+    pub below: LiquiditySummary,
+}
+
+#[derive(Default)]
+struct SideIndex {
+    levels: Vec<BookLevel>,
+    prefix_quantity: Vec<f64>,
+}
+
+impl SideIndex {
+    fn replace(&mut self, side: BookSide) {
+        self.levels = side.levels;
+        self.levels.sort_by(|a, b| a.price.total_cmp(&b.price));
+        self.prefix_quantity.clear();
+        self.prefix_quantity.reserve(self.levels.len() + 1);
+        self.prefix_quantity.push(0.0);
+        for level in &self.levels {
+            let next =
+                self.prefix_quantity.last().copied().unwrap_or(0.0) + level.quantity.max(0.0);
+            self.prefix_quantity.push(next);
+        }
+    }
+
+    fn lower_bound(&self, price: f64) -> usize {
+        self.levels.partition_point(|level| level.price < price)
+    }
+
+    fn upper_bound(&self, price: f64) -> usize {
+        self.levels.partition_point(|level| level.price <= price)
+    }
+
+    fn quantity(&self, start: usize, end: usize) -> f64 {
+        self.prefix_quantity[end] - self.prefix_quantity[start]
+    }
+
+    fn summary(&self, start: usize, end: usize) -> LiquiditySummary {
+        LiquiditySummary {
+            level_count: end.saturating_sub(start),
+            quantity: self.quantity(start, end),
+        }
+    }
+
+    fn nearest(&self, price: f64, min: f64, max: f64) -> Option<&BookLevel> {
+        let start = self.lower_bound(min);
+        let end = self.upper_bound(max);
+        if start >= end {
+            return None;
+        }
+        let insertion =
+            self.levels[start..end].partition_point(|level| level.price < price) + start;
+        let upper = self
+            .levels
+            .get(insertion)
+            .filter(|level| level.price <= max);
+        let lower = insertion
+            .checked_sub(1)
+            .and_then(|index| self.levels.get(index))
+            .filter(|level| level.price >= min);
+        match (lower, upper) {
+            (Some(a), Some(b)) => {
+                if (price - a.price).abs() <= (b.price - price).abs() {
+                    Some(a)
+                } else {
+                    Some(b)
+                }
+            }
+            (Some(level), None) | (None, Some(level)) => Some(level),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Indexed exact book snapshot plus bounded viewport projection.
+#[derive(Default)]
+pub struct MarketDetailProjector {
+    bids: SideIndex,
+    asks: SideIndex,
+    source_generation: u64,
+    projection_count: u64,
+}
+
+impl MarketDetailProjector {
+    pub fn replace_book(&mut self, bids: BookSide, asks: BookSide) {
+        self.bids.replace(bids);
+        self.asks.replace(asks);
+        self.source_generation = self.source_generation.wrapping_add(1);
+    }
+
+    pub fn replace_bids(&mut self, bids: BookSide) {
+        self.bids.replace(bids);
+        self.source_generation = self.source_generation.wrapping_add(1);
+    }
+
+    pub fn replace_asks(&mut self, asks: BookSide) {
+        self.asks.replace(asks);
+        self.source_generation = self.source_generation.wrapping_add(1);
+    }
+
+    pub fn source_generation(&self) -> u64 {
+        self.source_generation
+    }
+
+    pub fn projection_count(&self) -> u64 {
+        self.projection_count
+    }
+
+    pub fn project(
+        &mut self,
+        transform: PriceTransform,
+        config: MarketDetailConfig,
+    ) -> MarketDetailProjection {
+        self.projection_count = self.projection_count.wrapping_add(1);
+        let mut projection = MarketDetailProjection::default();
+        project_side(
+            &self.bids,
+            BookSideKind::Bid,
+            transform,
+            config,
+            &mut projection,
+        );
+        project_side(
+            &self.asks,
+            BookSideKind::Ask,
+            transform,
+            config,
+            &mut projection,
+        );
+        projection.levels.sort_by(|a, b| {
+            a.y.total_cmp(&b.y)
+                .then_with(|| side_rank(a.side).cmp(&side_rank(b.side)))
+        });
+        projection
+    }
+
+    pub fn nearest_exact(
+        &self,
+        side: BookSideKind,
+        price: f64,
+        visible_min: f64,
+        visible_max: f64,
+    ) -> Option<&BookLevel> {
+        match side {
+            BookSideKind::Bid => &self.bids,
+            BookSideKind::Ask => &self.asks,
+        }
+        .nearest(price, visible_min, visible_max)
+    }
+}
+
+fn side_rank(side: BookSideKind) -> u8 {
+    match side {
+        BookSideKind::Bid => 0,
+        BookSideKind::Ask => 1,
+    }
+}
+
+fn add_summary(target: &mut LiquiditySummary, source: LiquiditySummary) {
+    target.level_count += source.level_count;
+    target.quantity += source.quantity;
+}
+
+fn project_side(
+    side: &SideIndex,
+    side_kind: BookSideKind,
+    transform: PriceTransform,
+    config: MarketDetailConfig,
+    output: &mut MarketDetailProjection,
+) {
+    if side.levels.is_empty() || transform.height_px <= 0.0 {
+        return;
+    }
+
+    let visible_start = side.lower_bound(transform.min);
+    let visible_end = side.upper_bound(transform.max);
+    add_summary(&mut output.below, side.summary(0, visible_start));
+    add_summary(
+        &mut output.above,
+        side.summary(visible_end, side.levels.len()),
+    );
+    if visible_start >= visible_end {
+        return;
+    }
+
+    let bucket_height = config.min_bucket_height.max(1.0);
+    let bucket_count = (transform.height_px / bucket_height).ceil().max(1.0) as usize;
+    let visible_count = visible_end - visible_start;
+
+    if visible_count <= bucket_count {
+        for level in &side.levels[visible_start..visible_end] {
+            if let Some(y) = transform.price_to_px(level.price) {
+                output.levels.push(ProjectedBookLevel {
+                    side: side_kind,
+                    price: level.price,
+                    quantity: level.quantity.max(0.0),
+                    source_level_count: 1,
+                    y: (y - bucket_height * 0.5).clamp(0.0, transform.height_px),
+                    height: bucket_height.min(transform.height_px),
+                });
+            }
+        }
+        return;
+    }
+
+    for bucket in 0..bucket_count {
+        let y_top = bucket as f32 * bucket_height;
+        let y_bottom = ((bucket + 1) as f32 * bucket_height).min(transform.height_px);
+        let Some(price_high) = transform.px_to_price(y_top) else {
+            continue;
+        };
+        let Some(price_low) = transform.px_to_price(y_bottom) else {
+            continue;
+        };
+        let start = side
+            .lower_bound(price_low.min(price_high))
+            .max(visible_start);
+        let high = price_low.max(price_high);
+        let end = if bucket == 0 {
+            side.upper_bound(high)
+        } else {
+            side.lower_bound(high)
+        }
+        .min(visible_end);
+        if start >= end {
+            continue;
+        }
+        let quantity = side.quantity(start, end);
+        let representative_price = if quantity > 0.0 {
+            side.levels[start..end]
+                .iter()
+                .map(|level| level.price * level.quantity.max(0.0))
+                .sum::<f64>()
+                / quantity
+        } else {
+            (side.levels[start].price + side.levels[end - 1].price) * 0.5
+        };
+        output.levels.push(ProjectedBookLevel {
+            side: side_kind,
+            price: representative_price,
+            quantity,
+            source_level_count: end - start,
+            y: y_top,
+            height: (y_bottom - y_top).max(1.0),
+        });
+    }
+}
+
+/// Smoothed horizontal visible-depth scale. It has no price-axis authority.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VisibleDepthScale {
+    current: f64,
+    target: f64,
+}
+
+impl Default for VisibleDepthScale {
+    fn default() -> Self {
+        Self {
+            current: 1.0,
+            target: 1.0,
+        }
+    }
+}
+
+impl VisibleDepthScale {
+    pub fn current(&self) -> f64 {
+        self.current.max(f64::EPSILON)
+    }
+
+    pub fn set_visible_levels(
+        &mut self,
+        levels: &[ProjectedBookLevel],
+        config: MarketDetailConfig,
+    ) {
+        let mut quantities: Vec<f64> = levels
+            .iter()
+            .map(|level| level.quantity)
+            .filter(|quantity| quantity.is_finite() && *quantity > 0.0)
+            .collect();
+        if quantities.is_empty() {
+            self.target = 1.0;
+            return;
+        }
+        quantities.sort_by(f64::total_cmp);
+        let percentile = config.depth_percentile.clamp(0.5, 1.0);
+        let index = ((quantities.len() - 1) as f32 * percentile).floor() as usize;
+        let median = quantities[(quantities.len() - 1) / 2];
+        self.target = quantities[index].min(median * 4.0).max(f64::EPSILON);
+        if !self.current.is_finite() || self.current <= 0.0 {
+            self.current = self.target;
+        }
+    }
+
+    pub fn advance(&mut self, dt: f32, config: MarketDetailConfig) -> bool {
+        let rate = if self.target > self.current {
+            config.scale_attack
+        } else {
+            config.scale_release
+        }
+        .max(0.0);
+        let alpha = 1.0 - (-rate * dt.max(0.0)).exp();
+        let previous = self.current;
+        self.current += (self.target - self.current) * alpha as f64;
+        (self.current - previous).abs() > self.current.abs().max(1.0) * 1e-6
+    }
+
+    pub fn settled(&self) -> bool {
+        (self.current - self.target).abs() <= self.current.abs().max(1.0) * 1e-4
+    }
+}

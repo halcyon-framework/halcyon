@@ -44,6 +44,9 @@ impl AxisAuthority {
 
     /// Set the range explicitly.
     pub fn set_range(&mut self, min: f64, max: f64) {
+        if self.min == min && self.max == max {
+            return;
+        }
         self.min = min;
         self.max = max;
         self.generation += 1;
