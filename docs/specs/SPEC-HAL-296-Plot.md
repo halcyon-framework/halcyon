@@ -1237,6 +1237,11 @@ X axis (time) and the order book's horizontal depth scale are completely
 independent. Horizontal time pan/zoom can affect the ladder only if Plot
 auto-ranging intentionally changes the visible Y domain.
 
+The linked composition does not change Plot navigation gestures or install an
+X-axis authority. Primary-drag on Plot background pans time only and preserves
+the normal Y auto-range policy. Space+primary-drag performs free X/Y pan and
+publishes the resulting Plot-owned Y range to the aligned ladder.
+
 Hover the order book at price 105.2 → Probe writes `y: Some(105.2)` →
 chart renders a horizontal highlight at 105.2. Hover the chart at
 (time T, price P) → Probe writes `x: Some(T), y: Some(P)` → order book
@@ -1244,9 +1249,11 @@ highlights the level nearest to P.
 
 Levels outside the visible price domain are clipped. The aligned ladder reports
 bounded aggregate quantity/count summaries above and below the viewport.
-When source levels are denser than the configured pixel bucket height, aligned
-mode performs presentation-only price/pixel bucketing. Source `BookSide` data
-is never rewritten, and hover/click resolves the nearest exact source level.
+Aligned mode always projects source levels into configured vertical pixel
+buckets. This prevents sparse near-mid snapshots from producing overlapping
+fixed-height rows when the Plot owns a wide price domain, while also bounding
+dense snapshots. Source `BookSide` data is never rewritten, and hover/click
+resolves the nearest exact source level.
 The horizontal depth scale is separately smoothed from a robust visible-depth
 target so one transient outlier does not rescale the price coordinate or cause
 frame-to-frame flicker.

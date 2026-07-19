@@ -313,6 +313,7 @@ fn spawn_ticker(
                 }
 
                 let candle_is_up = candle.is_up;
+                let candle_body_bottom = candle.body_bottom;
                 let candle_snapshot = candle.clone();
                 let bar_idx = (state.candles.len() - 1) as u64;
 
@@ -366,7 +367,7 @@ fn spawn_ticker(
                 let previous_ema = if state.ema.len() > 1 {
                     state.ema[state.ema.len() - 2].y
                 } else {
-                    candle.body_bottom
+                    candle_body_bottom
                 };
                 if let Some(current_ema) = state.ema.last_mut() {
                     let k = 2.0 / (EMA_PERIOD as f64 + 1.0);
@@ -415,7 +416,7 @@ impl ShowcaseScreen {
         let book_mid = live.price;
         let book_tick = 0.005;
         let bids = BookSide {
-            levels: (0..800)
+            levels: (0..24)
                 .map(|index| BookLevel {
                     price: book_mid - book_tick * (index + 1) as f64,
                     quantity: 0.05 + ((index * 37 % 101) as f64 / 33.0),
@@ -427,7 +428,7 @@ impl ShowcaseScreen {
                 .collect(),
         };
         let asks = BookSide {
-            levels: (0..800)
+            levels: (0..24)
                 .map(|index| BookLevel {
                     price: book_mid + book_tick * (index + 1) as f64,
                     quantity: 0.05 + ((index * 53 % 97) as f64 / 31.0),
@@ -485,7 +486,9 @@ impl ShowcaseScreen {
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))
             .with_label_config(Some(label_config))
-            .with_title("MOCK \u{00b7} 1s \u{00b7} Optional aligned market detail")
+            .with_title(
+                "MOCK \u{00b7} 1s \u{00b7} Drag: time pan \u{00b7} Space+drag: time/price pan",
+            )
             .with_price_level(PriceLevel {
                 id: 1,
                 y: 101.0,

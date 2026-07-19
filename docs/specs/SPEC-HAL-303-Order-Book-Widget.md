@@ -522,8 +522,9 @@ analytics. The consumer's book engine owns the data; the widget
 renders snapshots. No book logic in Halcyon.
 
 **INV-303-1:** Standalone OrderBook does NOT aggregate levels. AlignedOrderBook
-may apply presentation-only price/pixel bucketing when exact levels are denser
-than the viewport; it retains the exact source snapshot for interaction.
+applies presentation-only pixel bucketing whenever exact levels share a
+vertical pixel bucket, including sparse near-mid snapshots in a wide Plot price
+domain; it retains the exact source snapshot for interaction.
 
 **INV-303-2:** Widget does NOT interpret clicks. Emits events.
 
@@ -593,6 +594,7 @@ changes. Repeated unchanged authority generations do no projection work.
 26. Dense aligned levels are pixel-bucketed while hover/click reports exact source data
 27. Liquidity above and below the viewport is summarized explicitly
 28. Rapid snapshots plus repeated Plot zoom/pan do not form an invalidation/layout loop
+29. Sparse aligned levels that collide in screen space are bucketed into non-overlapping rows
 
 ---
 

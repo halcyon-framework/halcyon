@@ -2970,6 +2970,44 @@ impl Plot {
         self.ensure_log_axis_domains();
     }
 
+    fn pan_drag_delta(&mut self, dx: f32, dy: f32, width: f32, height: f32, free_pan: bool) {
+        if width <= 0.0 || height <= 0.0 {
+            return;
+        }
+
+        if free_pan {
+            let world_dx = -(dx as f64 / width as f64) * self.view_state.x_span();
+            let world_dy = (dy as f64 / height as f64) * self.view_state.y_span();
+            self.view_state.pan(world_dx, world_dy);
+            self.view_state.follow_latest = false;
+            self.manual_y = true;
+            self.constrain_to_bounds();
+            self.push_to_authorities();
+        } else if dx.abs() > 0.0 {
+            let prev_x_min = self.view_state.x_min;
+            let world_dx = -(dx as f64 / width as f64) * self.view_state.x_span();
+            self.view_state.pan(world_dx, 0.0);
+            self.view_state.follow_latest = false;
+            self.constrain_to_bounds();
+            if self.view_state.x_min != prev_x_min {
+                self.auto_scale_y(self.y_padding);
+            }
+            self.push_to_authorities();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pan_drag_for_test(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        width: f32,
+        height: f32,
+        free_pan: bool,
+    ) {
+        self.pan_drag_delta(dx, dy, width, height, free_pan);
+    }
+
     /// Sync view state from shared axis authorities.
     ///
     /// Called at the start of each frame. If a shared authority has been
@@ -4312,30 +4350,7 @@ impl Widget for Plot {
                                             let dx = lx - prev_x;
                                             let dy = ly - prev_y;
 
-                                            if self.space_held {
-                                                // Space+drag: free pan (both X and Y)
-                                                let world_dx = -(dx as f64 / w as f64)
-                                                    * self.view_state.x_span();
-                                                let world_dy = (dy as f64 / h as f64)
-                                                    * self.view_state.y_span();
-                                                self.view_state.pan(world_dx, world_dy);
-                                                self.view_state.follow_latest = false;
-                                                self.manual_y = true;
-                                                self.constrain_to_bounds();
-                                                self.push_to_authorities();
-                                            } else if dx.abs() > 0.0 {
-                                                // Normal drag: X-only pan + auto-scale Y
-                                                let prev_x_min = self.view_state.x_min;
-                                                let world_dx = -(dx as f64 / w as f64)
-                                                    * self.view_state.x_span();
-                                                self.view_state.pan(world_dx, 0.0);
-                                                self.view_state.follow_latest = false;
-                                                self.constrain_to_bounds();
-                                                if self.view_state.x_min != prev_x_min {
-                                                    self.auto_scale_y(self.y_padding);
-                                                }
-                                                self.push_to_authorities();
-                                            }
+                                            self.pan_drag_delta(dx, dy, w, h, self.space_held);
                                         }
                                     }
                                     self.drag_prev_pos = Some((lx, ly));

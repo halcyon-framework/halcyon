@@ -290,24 +290,6 @@ fn project_side(
 
     let bucket_height = config.min_bucket_height.max(1.0);
     let bucket_count = (transform.height_px / bucket_height).ceil().max(1.0) as usize;
-    let visible_count = visible_end - visible_start;
-
-    if visible_count <= bucket_count {
-        for level in &side.levels[visible_start..visible_end] {
-            if let Some(y) = transform.price_to_px(level.price) {
-                output.levels.push(ProjectedBookLevel {
-                    side: side_kind,
-                    price: level.price,
-                    quantity: level.quantity.max(0.0),
-                    source_level_count: 1,
-                    y: (y - bucket_height * 0.5).clamp(0.0, transform.height_px),
-                    height: bucket_height.min(transform.height_px),
-                });
-            }
-        }
-        return;
-    }
-
     for bucket in 0..bucket_count {
         let y_top = bucket as f32 * bucket_height;
         let y_bottom = ((bucket + 1) as f32 * bucket_height).min(transform.height_px);

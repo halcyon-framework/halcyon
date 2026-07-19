@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.178.1-beta] — 2026-07-19
+
+### Fixed
+- **Aligned market-detail sparse-level projection** (`SPEC-HAL-296`, `SPEC-HAL-300`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — aligned ladders now apply bounded presentation-only vertical pixel buckets even when a sparse snapshot occupies only a few pixels inside a wide Plot-owned price range, eliminating overlapping fixed-height bars without changing the authoritative `BookSide` snapshot or exact hover/click recovery. Bid and ask price labels stay on their own side of the center line and quantity labels are omitted when the available half-width cannot keep them disjoint. Linked Plot regression coverage proves that primary-drag retains local time pan and Space+primary-drag retains free time/price pan with Y publication to the ladder; the showcase now uses a sparse symmetric near-mid book and states both gestures. Gates: `market_detail`; `grip:verify package halcyon test market_detail refresh check build`.
+
 ## [0.178.0-beta] — 2026-07-18
 
 ### Added

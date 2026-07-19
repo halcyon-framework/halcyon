@@ -334,21 +334,24 @@ impl Widget for AlignedOrderBook {
                 };
                 let (price_width, _) = cx.text_engine.measure(&price, font_size.max(8.0));
                 let price_run = cx.text_engine.shape(&price, font_size.max(8.0));
-                cx.text_engine.draw(
-                    &price_run,
-                    center_x - price_width * 0.5,
-                    text_y,
-                    color,
-                    cx.scene,
-                );
                 let quantity_run = cx.text_engine.shape(&quantity, font_size.max(8.0));
                 let (quantity_width, _) = cx.text_engine.measure(&quantity, font_size.max(8.0));
+                let price_x = match level.side {
+                    BookSideKind::Bid => center_x - price_width - 4.0,
+                    BookSideKind::Ask => center_x + 4.0,
+                };
                 let quantity_x = match level.side {
                     BookSideKind::Bid => rect.x + 4.0,
                     BookSideKind::Ask => rect.x + rect.width - quantity_width - 4.0,
                 };
-                cx.text_engine
-                    .draw(&quantity_run, quantity_x, text_y, text_color, cx.scene);
+                if price_width + 8.0 <= half_width {
+                    cx.text_engine
+                        .draw(&price_run, price_x, text_y, color, cx.scene);
+                }
+                if price_width + quantity_width + 12.0 <= half_width {
+                    cx.text_engine
+                        .draw(&quantity_run, quantity_x, text_y, text_color, cx.scene);
+                }
             }
         }
 

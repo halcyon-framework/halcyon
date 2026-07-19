@@ -2,7 +2,7 @@ use crate::core::paint::Color;
 use crate::core::widget::{UpdateContext, Widget};
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
 use crate::plot::{
-    AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector,
+    AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
     PriceTransform, Transform, ViewState, VisibleDepthScale,
 };
 use crate::widgets::AlignedOrderBook;
@@ -92,6 +92,69 @@ fn dense_projection_is_pixel_bounded_and_retains_exact_hover_source() {
         .expect("visible ask source level");
     assert_eq!(exact.price, 100.037);
     assert_eq!(exact.metadata, vec!["ask-36"]);
+}
+
+#[test]
+fn sparse_near_mid_levels_are_pixel_bucketed_without_row_collisions() {
+    let (bids, asks) = dense_book(100.0, 12, 0.01);
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_book(bids, asks);
+    let config = MarketDetailConfig {
+        min_bucket_height: 14.0,
+        ..MarketDetailConfig::default()
+    };
+    let projection = projector.project(
+        PriceTransform::new(50.0, 150.0, AxisKind::Linear, 280.0),
+        config,
+    );
+
+    assert_eq!(projection.levels.len(), 2);
+    assert!(
+        projection
+            .levels
+            .iter()
+            .all(|level| level.source_level_count == 12)
+    );
+    for side in [BookSideKind::Bid, BookSideKind::Ask] {
+        let mut rows: Vec<_> = projection
+            .levels
+            .iter()
+            .filter(|level| level.side == side)
+            .collect();
+        rows.sort_by(|a, b| a.y.total_cmp(&b.y));
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0].y + pair[0].height <= pair[1].y)
+        );
+    }
+
+    let exact = projector
+        .nearest_exact(BookSideKind::Bid, 99.941, 50.0, 150.0)
+        .expect("exact source level remains available");
+    assert_eq!(exact.price, 99.94);
+    assert_eq!(exact.metadata, vec!["bid-5"]);
+}
+
+#[test]
+fn market_detail_link_preserves_plot_time_and_free_pan_gestures() {
+    let link = MarketDetailLink::new(90.0, 110.0);
+    let mut plot = Plot::new()
+        .with_view_state(ViewState::new(0.0, 100.0, 90.0, 110.0))
+        .with_market_detail_link(link.clone());
+
+    plot.pan_drag_for_test(20.0, 10.0, 200.0, 100.0, false);
+    assert_eq!(plot.view_state().x_min, -10.0);
+    assert_eq!(plot.view_state().x_max, 90.0);
+    assert_eq!(plot.view_state().y_min, 90.0);
+    assert_eq!(plot.view_state().y_max, 110.0);
+    assert_eq!(link.price_range(), (90.0, 110.0));
+
+    plot.pan_drag_for_test(0.0, 10.0, 200.0, 100.0, true);
+    assert_eq!(plot.view_state().x_min, -10.0);
+    assert_eq!(plot.view_state().x_max, 90.0);
+    assert_eq!(plot.view_state().y_min, 92.0);
+    assert_eq!(plot.view_state().y_max, 112.0);
+    assert_eq!(link.price_range(), (92.0, 112.0));
 }
 
 #[test]
