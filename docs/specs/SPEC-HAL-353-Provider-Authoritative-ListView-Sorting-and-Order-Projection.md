@@ -126,7 +126,38 @@ applied. Requested state must never be presented as applied state.
 
 ### 2.5 Order revision and order window
 
-An `OrderRevision` identifies one provider-confirmed ordered RowId projection.
+Two explicit provider identities scope row and order testimony:
+
+```text
+RowIdentityDomainId
+OrderUniverseId {
+    row_identity_domain_id: RowIdentityDomainId,
+    lifetime: checked non-reused provider-local identity,
+}
+
+OrderRevision {
+    order_universe_id: OrderUniverseId,
+    sequence: checked non-reused revision within that universe,
+}
+```
+
+`RowIdentityDomainId` defines the semantic namespace in which a `RowId` keeps
+its meaning. Provider/adapter replacement may retain it only when every surviving
+`RowId` still denotes the same semantic row. Changing it is authoritative
+identity-domain replacement and kills every prior RowId identity.
+
+`OrderUniverseId` defines one serialized ordered-universe/request-lane lifetime.
+It is newly allocated whenever provider replacement, query replacement, or lane
+reconstruction can allow an old asynchronous response to coexist with new work.
+It is never reused while a response from an earlier universe can reach the same
+consumer. Numeric allocation is checked and rejects exhaustion rather than
+wrapping. A new order universe may retain the same `RowIdentityDomainId`.
+
+An `OrderRevision` identifies one provider-confirmed ordered RowId projection
+inside that explicit order universe. Its sequence is never rebound during the
+universe lifetime. Publication and invalidation transport preserve distinct full
+revisions in provider publication order. Only repeated delivery of the identical
+`(OrderUniverseId, sequence)` may be deduplicated.
 
 An **order window** is a bounded sequence of RowIds for an ordinal range within one explicit revision. Its ordinal range
 is a virtualization transport coordinate, not row identity and not a stable public API.
@@ -146,13 +177,20 @@ OrderWindow {
 
 order_window(OrderWindowRequest) -> ValueState<OrderWindow>
 locate_row(revision, RowId) -> ValueState<optional ephemeral ordinal>
+removal_neighbor(revision, removed RowId) -> ValueState<optional surviving RowId>
 ```
 
-Windows from different revisions must never be merged. A stale-window response is discarded.
+Windows from different revisions or order universes must never be merged. A
+response whose complete `OrderRevision` does not match the consumer's current
+revision is stale and is discarded. A numerically equal sequence from another
+`OrderUniverseId` is not equal testimony.
 `Ready(OrderWindow)` may be shorter than requested or empty at a confirmed finite end. `Pending`, `Denied`, `Error`,
 and `Missing` do not testify to an empty order and never authorize retention of rows from another revision.
 `LocateRow` exists so identity-sticky focus, reveal, and range mechanics can find the current provider position without a
 complete RowId map.
+`removal_neighbor` is the provider-authoritative, identity-returning recovery
+operation defined by SPEC-HAL-188; it never exposes the removed row's former
+ordinal.
 
 ---
 
@@ -169,47 +207,139 @@ SetDirection(SortKey, direction, Replace | Additive)
 RemoveTerm(SortKey)
 ClearToBaseline(BaselineOrderId)
 ApplySpec(SortSpec)
-CancelPending(SortRequestId)
 ```
 
-The data layer resolves each operation against its latest confirmed applied snapshot.
+Cancellation uses the separate `cancel_sort(SortRequestId)` seam in
+SPEC-HAL-188; it is not a second `SortOperation` accepted by `request_sort`.
+
+The data layer owns one serialized request lane per ordered universe. During
+submission, before deciding acceptance, it resolves each relative operation against its provider-owned intent
+base: the newest effective pending `requested_spec`, if one exists, otherwise
+the latest confirmed applied snapshot. It immediately lowers that operation to
+one absolute requested `SortSpec`. ListView never computes or stores this chain.
 
 `ApplySpec` exists for restored preferences, host commands, and programmatic query construction. It does not authorize
 ListView to declare the spec applied.
 
-### 3.2 Outcomes
+### 3.2 Lane testimony and outcomes
 
-Every request has a stable `SortRequestId` and yields one of:
+Every request has a stable `SortRequestId` composed from the current
+`OrderUniverseId` plus a checked, non-reused submission sequence in that
+universe. Its provider-local order is the submission order. Every immediate or
+later outcome carries the complete post-operation lane testimony:
 
 ```text
-Applied { request_id, snapshot }
-Pending { request_id, current_snapshot }
-Rejected { request_id, reason, current_snapshot }
-Unsupported { request_id, current_snapshot }
+PendingSortSnapshot {
+    request_id: SortRequestId,
+    requested_spec: SortSpec,
+}
+
+SortControlSnapshot {
+    confirmed: AppliedSortSnapshot,
+    effective_pending: Option<PendingSortSnapshot>,
+}
+
+SortRequestOutcome {
+    request_id: SortRequestId,
+    requested_spec: SortSpec,
+    disposition: Applied | Pending | Rejected(reason) | Unsupported | Stale,
+    state: SortControlSnapshot,
+}
 ```
 
-- `Applied` publishes the confirmed snapshot and its order revision.
-- `Pending` leaves the last confirmed snapshot authoritative.
-- `Rejected` and `Unsupported` leave the last confirmed snapshot authoritative.
-- A pending request may later resolve through an applied/rejected outcome and provider invalidation.
-- Outcomes that reference an older request or order revision must not overwrite newer confirmed testimony.
+- `Applied` is accepted, installs the actual provider-normalized confirmed
+  snapshot, clears the effective pending slot, and makes every older unconfirmed
+  completion stale.
+- `Pending` is accepted and installs exactly its `(request_id, requested_spec)`
+  as the sole effective pending target while leaving `state.confirmed`
+  authoritative.
+- An immediate `Rejected` or `Unsupported` request is not accepted and does not
+  replace an already effective pending target. Its `state` reports that
+  unchanged target.
+- A later `Rejected`/`Unsupported` resolution for the current effective pending
+  request clears that slot and retains the confirmed snapshot. No superseded
+  request resumes.
+- A completion for a superseded request has disposition `Stale` and reports the
+  unchanged current lane state.
+- A pending request may later resolve through a second outcome with the same
+  request ID. Any applied order change also follows the revision invalidation
+  path.
+
+A newly accepted `Pending` or `Applied` request supersedes every older
+unconfirmed request. A rejected or unsupported submission does not. A newly
+accepted pending request becomes the sole effective pending target for
+presentation and publication.
+The provider may continue obsolete backend work, but an older completion is
+stale and cannot publish applied state. Because each new relative operation is
+resolved against the prior effective pending target, rapid additive input is
+deterministic: from the baseline, pending Shift+A followed by Shift+B produces
+the absolute pending chain `[A, B]`, regardless of backend completion order. The
+newer absolute request is validated as a complete spec and may apply even if the
+superseded request fails independently.
+
+Replacing the `OrderUniverseId` atomically retires the old request lane, clears
+its effective pending slot, and publishes a confirmed snapshot whose
+`OrderRevision` names the new universe. Every old window, locate/removal response,
+sort outcome, cancellation, and invalidation remains tagged with the old
+universe and is discarded at the adapter boundary; it cannot be reclassified as
+current merely because a sequence value is reused. Runtime persistence-origin
+records for the retired universe are dropped without a write. If the persisted
+preference still applies to the new data/query scope, restoration is a new
+`ApplySpec` request with a new `SortRequestId`.
 
 **INV-353-REQUEST-1:** A request is not proof of application.
 
 **INV-353-REQUEST-2:** ListView may display pending feedback, but its direction arrows and priority badges must continue
 to represent the confirmed applied snapshot.
 
-**INV-353-REQUEST-3:** A later request may supersede an earlier pending request only through provider-defined request
-sequencing or cancellation. ListView must not fabricate cancellation by rolling back local state.
+**INV-353-REQUEST-3:** Supersession and cancellation are provider-owned request-lane operations. ListView must not fabricate sequencing, a pending target chain, or cancellation by rolling back local state.
+
+**INV-353-REQUEST-4:** ListView projects pending feedback only from
+`SortControlSnapshot::effective_pending`. It must not reconstruct lane history
+from callbacks or assume that the newest submitted request superseded an older
+pending request.
 
 ### 3.3 Cancellation
 
-Cancellation applies only to a pending `SortRequestId`.
+Successful cancellation applies only to the current effective pending
+`SortRequestId`; attempts against other issued/current-universe or unknown IDs
+return the non-mutating dispositions below.
 
-- If cancellation succeeds, the last confirmed applied snapshot remains active.
-- If the request has already applied, cancellation fails or is a no-op.
+```text
+CancelOutcome {
+    request_id: SortRequestId,
+    disposition:
+        Cancelled
+        | NotCurrent
+        | AlreadyResolved(Applied | Rejected | Unsupported | Stale | Cancelled)
+        | Unsupported
+        | Unknown,
+    state: SortControlSnapshot,
+}
+```
+
+- Every cancellation result carries the complete post-operation lane testimony.
+- If cancellation succeeds, disposition is `Cancelled`; the provider clears the complete unconfirmed lane,
+  marks every older in-flight completion stale, and the last confirmed applied
+  snapshot remains active.
+- Cancelling an older superseded request returns `NotCurrent` and
+  cannot alter the current effective pending target.
+- An issued request that has already reached any terminal disposition returns
+  `AlreadyResolved(terminal_disposition)`, including immediate/later rejection,
+  unsupported, stale, applied, and an earlier successful cancellation. The
+  serialized provider lane must deliver/process that request's terminal lane
+  result—its terminal `SortRequestOutcome`, or its first successful
+  `CancelOutcome`—before exposing `AlreadyResolved`. The repeated cancellation
+  result is read-only confirmation and cannot recreate a retired
+  persistence-origin record or apply the terminal transition twice. If terminal resolution races
+  cancellation, the lane linearizes exactly one first: resolution followed by
+  `AlreadyResolved`, or successful `Cancelled`; both cannot win.
+- `Unsupported` applies only when the named request is the current effective
+  pending request but the provider cannot cancel it; lane state is unchanged.
+- An ID not issued by the current `OrderUniverseId`, including any ID from a
+  retired universe, returns `Unknown` without mutation. It is not treated as a
+  current, superseded, or resolved request in the current lane.
 - Returning to a prior applied order requires a new sort request.
-- Providers that cannot cancel must report that fact; cancellation is not assumed.
 
 ### 3.4 Clear and reset
 
@@ -231,7 +361,7 @@ No operation restores a ListView-cached "original order."
 
 Pointer click, tap, and unmodified keyboard activation map to `CycleReplace(key)`.
 
-Against the provider's confirmed applied snapshot:
+Against the provider-owned intent base defined in Section 3.1:
 
 1. If the key is absent, request a one-term ascending chain.
 2. If the key is ascending, request a one-term descending chain.
@@ -280,6 +410,23 @@ substitute for the other.
 
 ### 5.2 Provider capability testimony
 
+Capability testimony has both per-key and complete-chain forms:
+
+```text
+SortChainCapability {
+    additive_supported: bool,
+    max_terms: positive bounded integer,
+}
+
+validate_sort_spec(SortSpec) -> Valid | Invalid(reason) | Pending
+```
+
+`max_terms` bounds the complete explicit term chain. `additive_supported ==
+false` means replace operations may still be lawful, but additive gestures and
+commands are unavailable. The whole-spec validation seam is advisory preflight
+for programmatic/restored absolute specs; `request_sort` remains the final
+authority because policy may change between validation and submission.
+
 For every exposed key, provider capability must declare enough information to determine:
 
 - supported directions;
@@ -293,6 +440,13 @@ For every exposed key, provider capability must declare enough information to de
 Capabilities may change. A capability invalidation requires re-querying capability testimony and revalidating future
 requests. It does not silently rewrite the confirmed applied spec; any forced provider fallback must arrive as a new
 confirmed snapshot/order revision.
+
+ListView may expose additive affordance only when the provider's chain
+capability permits it. At maximum term count, additive activation of an absent
+key is unavailable, while an existing term remains available for its lawful
+direction toggle or removal because those operations do not increase the chain.
+Cross-key compatibility is never inferred from per-key flags: the provider
+validates each complete absolute candidate and may still reject it atomically.
 
 ### 5.3 Sensitive and display-only values
 
@@ -340,14 +494,43 @@ Provider-side execution alone is insufficient if every order change requires ful
 
 When accepted sorting changes the provider-confirmed order:
 
-1. the provider publishes a new `OrderRevision` and applied sort snapshot;
-2. the adapter invalidates all cached windows from the prior revision;
-3. the substrate bumps `base_row_order_epoch` exactly once for the new revision;
-4. virtualization requests only the bounded RowId windows it needs;
-5. focus and selection remain identity-based and are reconciled by `RowId`.
+1. the provider sends the new `OrderRevision`, applied sort snapshot, and exactly
+   one self-contained matching replacement invalidation through the serialized
+   adapter lane. A request-origin event names its `SortRequestId`; a
+   provider-origin event explicitly names no request;
+2. the adapter stages incomplete testimony and atomically adopts the transition
+   only when the applied snapshot and invalidation name the same current full
+   revision;
+3. that adoption invalidates every cached prior-revision window, bumps
+   `base_row_order_epoch` exactly once, and exposes the new confirmed header/body
+   projection as one state change;
+4. virtualization requests only the bounded RowId windows it needs and projects
+   pending/empty state rather than prior-revision rows until they arrive;
+5. within an unchanged `RowIdentityDomainId`, focus and selection remain
+   identity-based and are reconciled by `RowId`.
 
-`BaseOrderReplaced` remains the compatibility meaning for "the provider order revision changed." It does not authorize
-or require a full replacement vector at the widget boundary.
+The adapter must not expose a new confirmed sort snapshot to ListView, host
+projection, or persistence while its `order_revision` differs from the adopted
+body revision. Whichever half arrives first remains staged and invisible. A
+mismatched request ID/revision/snapshot pair is invalid provider testimony. A
+provider-origin event is complete by itself because it embeds the exact applied
+snapshot for that revision; the adapter must not re-query a later current
+snapshot. An `Applied` outcome that retains
+the already adopted revision may change normalized/exactness testimony without a
+replacement invalidation or epoch bump because the ordered RowId projection did
+not change.
+
+`RowIdentityDomainId` is the adapter/substrate container lifetime; it is not
+duplicated into every focus or selection entry. If an order replacement changes
+that domain, every RowId-keyed focus, selection, edit, cache, binding, and
+realized-widget state from the retired domain is cleared before the replacement
+domain becomes consumable. Equal raw RowId values across domains do not survive
+that boundary.
+
+`BaseOrderReplaced { revision, .. }` remains the revision-bearing compatibility
+meaning for "the provider order revision changed." It does not authorize or
+require a full replacement vector at the widget boundary, and a revisionless
+compatibility event is not lawful for this contract.
 
 ### 7.2 Window constraints
 
@@ -367,13 +550,20 @@ or require a full replacement vector at the widget boundary.
 The current `DataSource::row_ids() -> &[RowId]`, adapter-owned complete `Vec<RowId>`, ListView-owned complete
 `Vec<RowId>`, and whole-topology rebuild path are not conforming implementations of this section for a large, remote,
 unknown, or streaming universe. Implementation work governed by this SPEC must replace that path with revision-scoped
-bounded order access; it must not preserve full materialization as the canonical API for compatibility convenience.
+bounded order access; it must not preserve full materialization as the canonical API for compatibility convenience. The
+live revisionless `BaseOrderReplaced` unit event is likewise compatibility testimony only and must migrate to one of the
+revision-bearing replacement variants in SPEC-HAL-188 before claiming exact per-revision invalidation.
 
 **INV-353-SCALE-1:** Sort memory and invalidation cost at the presentation boundary must be bounded by active cached
 windows and realized state, not total row count.
 
 **INV-353-SCALE-2:** A million-row provider must not require a million-RowId widget snapshot to apply or display a
 sort.
+
+Concrete row/cell widget residency is likewise bounded by the visible window,
+declared overscan, interaction pins, and an explicit finite realization cache
+under SPEC-HAL-189. Stable RowId identity does not authorize one retained widget
+instance per provider row.
 
 ---
 
@@ -384,16 +574,25 @@ sort.
 User-originated sort requests must not begin while inline editing is active. The interaction may be unavailable or
 explicitly rejected until the edit commits or cancels; ListView must not maintain a hidden deferred-sort queue.
 
-Provider order changes caused externally remain data invalidations and are reconciled by `RowId`. They must not commit,
-cancel, or retarget an edit by index. Existing edit-session authority decides whether an externally removed or denied
-cell cancels the edit.
+Provider order changes caused externally remain data invalidations and, while
+`RowIdentityDomainId` is unchanged, are reconciled by `RowId`. They must not
+commit, cancel, or retarget an edit by index. Existing edit-session authority
+decides whether an externally removed or denied cell cancels the edit. A changed
+identity domain retires all old-domain RowId-keyed state under §7.1 rather than
+running per-row removal recovery.
 
 ### 8.2 Selection and focus
 
 - Sorting must not clear selection implicitly.
-- Focus and selection membership remain attached to surviving RowIds.
+- Within one unchanged identity domain, focus and selection membership remain
+  attached to surviving RowIds.
 - No cached index, anchor ordinal, or realized slot may survive an order revision as semantic state.
 - If a focused/selected RowId is no longer in the provider universe, existing removal reconciliation applies.
+- Removal reconciliation is provider-authoritative under SPEC-HAL-188:
+  selection drops the confirmed-missing identity immediately; focus clears the
+  missing identity and may move only to a `Ready(Some(RowId))` result from
+  `removal_neighbor` for the still-current revision. No cached ordinal or local
+  neighbor scan is a fallback.
 - If `LocateRow` or a required order window is pending, a navigation or range-selection intent is not accepted yet:
   focus/selection and their versions remain unchanged, and the intent may be retried after provider invalidation.
 
@@ -441,17 +640,71 @@ Only the second and third forms are persistence inputs. Neither becomes applied 
 - A later provider response changes order only through the normal confirmed revision path; persistence code must not
   mutate live row order directly.
 
-### 9.4 Persistence key
+### 9.4 Preference write policy
+
+The persisted value is the next requested preference, never a record of applied
+outcome. Session and durable stores follow the same deterministic transitions:
+
+- except for the reset-origin suppression below, an accepted `Pending` outcome writes its provider-resolved absolute
+  `state.effective_pending.requested_spec`;
+- except for that suppression, an accepted `Applied` outcome writes only after
+  its matching order revision is adopted (or when that revision was already
+  adopted), and writes only the serializable normalized `state.confirmed.spec`,
+  excluding exactness, revision, request ID, and outcome;
+- except for restore-origin `Rejected`/`Unsupported` and reset-origin suppression,
+  an immediate `Rejected`, `Unsupported`, or `Stale` outcome does not overwrite
+  the existing preference or the preference for an older still-effective pending
+  request;
+- except for restore-origin `Rejected`/`Unsupported` or reset-origin suppression,
+  later rejection/unsupported resolution of the current effective pending
+  request, or successful cancellation of it, writes the current confirmed
+  snapshot's serializable `spec`, because no unconfirmed request remains capable
+  of applying;
+- a provider-originated fallback or order change that was not caused by a user,
+  host, restore, or reset request does not overwrite user preference;
+- immediate or later `Rejected` or `Unsupported` resolution of a restored
+  persisted spec removes that stored payload so startup does not retry a request
+  the current persistence scope cannot fulfill. A `Stale` restore caused by
+  order-universe replacement does not delete the preference; its retired origin
+  record is dropped and restoration may be resubmitted in the new universe;
+- ordinary `ClearToBaseline` is a user preference and, once accepted, stores the
+  resulting empty-term baseline spec;
+- `Reset persisted preference` deletes the stored payload before submitting
+  `ClearToBaseline` with write suppression keyed to that request ID. The
+  suppression covers its immediate and later Pending, Applied, Rejected,
+  Unsupported, Stale, and cancellation outcomes. Runtime lane state still
+  changes normally, but no outcome recreates the preference that was explicitly
+  reset.
+
+Persistence write failure is isolated from provider authority: it reports a
+preference-storage error but does not cancel, reinterpret, or roll back the sort
+lane. The preference controller keys all later outcomes by `SortRequestId` and
+retains an ephemeral `Normal | RestoreOrigin | ResetSuppressed` write mode for
+each request that can produce a later outcome. That mode and request ID are
+removed after the terminal persistence transition and are never durable state.
+An `Applied` outcome naming a not-yet-adopted revision retains its origin record
+while the adapter stages it; persistence processing and record removal occur only
+when the matching revision event commits confirmed-order adoption. The controller uses
+only that origin mode plus the complete `SortControlSnapshot`; it does not infer
+acceptance from submission order. `AlreadyResolved` performs no preference write
+because the terminal sort outcome or first successful cancellation is causally
+delivered first; it also cannot consume an origin record retained for staged
+confirmed-order adoption. Order-universe
+replacement retires every old-universe origin record without a write; only a new
+restore request may establish origin state in the new lane.
+
+### 9.5 Persistence key
 
 The host-supplied key must identify the application namespace, widget/view identity, and data/query scope strongly enough
 that an unrelated data universe cannot accidentally consume the preference. The `BaselineOrderId` and stable sort keys
 inside the payload provide additional validation but do not repair an incorrectly scoped key.
 
-### 9.5 Forbidden persisted state
+### 9.6 Forbidden persisted state
 
 The following must not be persisted as sorting truth:
 
 - applied `OrderRevision`;
+- `RowIdentityDomainId` or `OrderUniverseId` runtime identity;
 - pending `SortRequestId`;
 - RowId order or order windows;
 - indices or priority derived from header widgets;
@@ -522,21 +775,47 @@ Implementing manual drag ordering as a comparator, special sort key, index swap,
 Implementation governed by this SPEC must verify at least:
 
 1. Plain activation produces the canonical replace cycle.
-2. Shift activation appends, toggles, and removes terms without corrupting priority.
+2. Shift activation appends, toggles, and removes terms without corrupting priority, including multiple inputs while an earlier request is pending.
 3. Clear requests the named baseline and does not restore a cached startup vector.
-4. Pending, rejected, unsupported, stale, cancelled, and applied outcomes preserve confirmed-state truth.
+4. Pending, rejected, unsupported, stale, cancelled, and applied outcomes carry
+   complete lane testimony and preserve confirmed-state truth, including A
+   pending → B immediate reject, A pending → B pending → B later reject, and
+   cancellation of current, superseded, every terminally resolved disposition,
+   repeated cancellation, unsupported-current, foreign-universe, and unknown
+   IDs. Resolve-versus-cancel races linearize once and deliver terminal testimony
+   before `AlreadyResolved`.
 5. Hidden active sort keys remain active and recover their indicators when shown.
-6. Provider and view capability intersection suppresses unsupported/denied affordances.
+6. Provider and view capability intersection suppresses unsupported/denied
+   affordances. Additive affordance also honors chain-level support and maximum
+   term count; complete cross-key incompatibility rejects atomically.
 7. Custom sort IDs and parameters are provider-validated and serializable.
 8. Sorting does not clear RowId-based selection or retarget focus by index.
-9. Every new order revision causes exactly one base-order epoch transition.
-10. Stale windows are discarded and windows from different revisions are never merged.
+9. Every new order revision causes exactly one base-order epoch transition, and
+   delayed distinct revision events cannot collapse into a revisionless re-query.
+   A new confirmed header/persistence snapshot is not exposed until its matching
+   revision event atomically adopts the body projection; mismatched or incomplete
+   request-origin pairs expose neither half. Provider-origin events independently
+   embed and adopt their exact revision snapshot, including queued R1 then R2.
+10. Stale windows are discarded and windows from different revisions are never
+    merged. Reused numeric sequences from a retired `OrderUniverseId` cannot
+    collide with the current lane. Changing `RowIdentityDomainId` kills every
+    prior RowId and clears all RowId-keyed selection, focus, edit, cache, binding,
+    and realized-widget state before equal raw IDs from the new domain are
+    accepted. Every non-order invalidation from a retired universe is discarded
+    before dirtying or reconciliation, including events containing raw IDs reused
+    by the current universe.
 11. Identity-to-ordinal lookup supports focus/navigation after sorting without a complete RowId map.
-12. A large synthetic provider can sort and navigate without a complete RowId snapshot in adapter, substrate, or
-    ListView memory.
+12. A large synthetic provider can sort and navigate without a complete RowId
+    snapshot in adapter, substrate, or ListView memory and can traverse the
+    universe without concrete widget count growing with total extent.
 13. Session restoration resubmits the requested spec after screen recreation.
 14. Durable restoration resubmits and validates the requested spec after process restart.
-15. Invalid persisted specs fail as a unit and leave the provider baseline authoritative.
+15. Invalid persisted specs fail as a unit and leave the provider baseline
+    authoritative. Rejected or unsupported restores are removed, accepted
+    pending and revision-adopted applied requests update only requested
+    preference, cancellation/later
+    rejection/unsupported resolution returns persistence to confirmed spec, and
+    reset leaves no saved preference.
 16. Active editing blocks user-originated sort requests without a local deferred-sort queue.
 17. No ListView path installs or invokes `RowComparator` to fulfill a data-layer sort request.
 
@@ -546,8 +825,11 @@ Implementation governed by this SPEC must verify at least:
 
 This SPEC is implemented only when:
 
-- the data contract exposes baseline identity, sort capabilities, semantic requests/outcomes, confirmed applied state,
-  order revision, bounded RowId windows, and identity-to-ordinal lookup;
+- the data contract exposes baseline identity, per-key and chain sort
+  capabilities, complete lane outcomes/cancellation testimony, confirmed applied
+  state, explicit row-identity/order-universe lifetimes, non-reused compound
+  order revision, bounded RowId windows,
+  identity-to-ordinal lookup, and identity-returning removal recovery;
 - ListView routes pointer, keyboard, menu, clear, cancel, and restored-preference operations through the adapter;
 - headers project confirmed multi-column state and distinct pending feedback;
 - provider order replacement invalidates bounded windows and bumps substrate epoch exactly once;

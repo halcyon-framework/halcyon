@@ -5,25 +5,29 @@
 **Scope:** ListView, TreeView, Grid, PropertyEditor, all TabularSubstrate consumers
 **Parent:** SPEC-HAL-187, SPEC-HAL-188
 **Depends on:** SPEC-HAL-164 (TabularSubstrate), SPEC-HAL-187 (Lock-In Laws), SPEC-HAL-188 (Data Contracts)
-**Non-Goals:** Rendering details, styling, editor behavior, virtualization strategy
+**Non-Goals:** Rendering details, styling, editor behavior, concrete cache-eviction algorithm
 
 ---
 
 ## 1. Purpose
 
-To formally lock the architectural decision that:
+To formally lock the architectural decision that row and cell semantic identity
+is stable, while concrete widget instances form a bounded realization cache:
 
-**Row and cell widgets are reused by identity and updated via dirty-flagging.
-Recreation is permitted ONLY when identity dies.**
+**A resident row or cell widget is reused by identity and updated via
+dirty-flagging. An unpinned offscreen instance may be evicted when its
+realization residency ends; eviction never ends or changes RowId/ColumnId
+identity.**
 
 This SPEC exists to prevent:
 
-- accidental widget recreation
+- accidental widget churn within the realized/pinned set
 - identity churn
 - broken nested widgets
-- scroll-induced rebuilds
+- scroll-induced rebuilds inside the retained realization set
 - reorder-induced rebuilds
 - lazy "just rebuild" compromises
+- widget memory proportional to total provider extent
 
 ---
 
@@ -39,11 +43,17 @@ These are not suggestions. They are architectural invariants. Violation is not a
 
 ### 3.1 Row Identity
 
-**INV-189-ROW-IDENTITY:** A row widget is uniquely identified by **RowId**.
+**INV-189-ROW-IDENTITY:** Globally, row identity is scoped by
+**(RowIdentityDomainId, RowId)**. One RowHost is bound to exactly one current
+identity domain, so `RowId` remains its sole per-row key and at most one concrete
+resident instance may exist for that RowId. The host-level domain is provider
+testimony from SPEC-HAL-188/353, never identity inferred from adapter object
+address or RowId reuse.
 
 **INV-189-ROW-STABLE:** RowId is stable for the lifetime of the row.
 
-**INV-189-ROW-REUSE:** Row widgets MUST be reused across ALL of the following:
+**INV-189-ROW-REUSE:** While a RowId remains realized or interaction-pinned, its
+row widget MUST be reused across ALL of the following:
 
 - scroll
 - reorder
@@ -53,9 +63,12 @@ These are not suggestions. They are architectural invariants. Violation is not a
 
 ### 3.2 Cell Identity
 
-**INV-189-CELL-IDENTITY:** A cell widget is uniquely identified by **(RowId, ColumnId)**.
+**INV-189-CELL-IDENTITY:** Globally, cell identity is scoped by
+**(RowIdentityDomainId, RowId, ColumnId)**. Inside a host already bound to that
+domain, `(RowId, ColumnId)` remains the sole per-cell key.
 
-**INV-189-CELL-REUSE:** Cell widgets MUST be reused across ALL of the following:
+**INV-189-CELL-REUSE:** While its owning row and cell remain realized or
+interaction-pinned, a cell widget MUST be reused across ALL of the following:
 
 - scroll
 - reorder
@@ -63,18 +76,32 @@ These are not suggestions. They are architectural invariants. Violation is not a
 - policy updates
 - geometry changes
 
-### 3.3 Identity Death (ONLY valid recreation triggers)
+### 3.3 Identity Death and Realization Residency
 
-**INV-189-RECREATION:** Widget recreation is permitted ONLY when identity dies.
+**INV-189-RECREATION:** Recreation of a still-resident or interaction-pinned
+widget is permitted only when identity dies. A different concrete instance may
+be created after a lawful offscreen, unpinned residency eviction; that is a new
+realization of the same semantic identity, not identity death.
 
 Valid identity death triggers (exhaustive list):
 
-- `BaseOrderReplaced`
 - RowId removal
 - ColumnId removal (future)
-- Full data source replacement
+- A provider-confirmed change of `RowIdentityDomainId`
 
-**All other cases MUST use reuse + dirty flags.**
+`OrderProjectionReplaced { revision, .. }` and compatibility
+`BaseOrderReplaced { revision, .. }` always invalidate revision-scoped order/ordinal
+state. When the new revision retains the same `RowIdentityDomainId`, surviving
+RowIds that remain realized or pinned retain their row and cell widget instances;
+only identities whose absence the data authority confirms die, either through
+optional current-universe `RowsRemoved { universe, .. }` detail or subsequent RowId re-resolution. When the new
+revision changes `RowIdentityDomainId`, every prior row/cell identity dies as one
+authoritative domain replacement even if raw RowId values repeat. A provider or
+adapter instance change with the same domain ID is not identity death, while an
+instance change without explicit domain testimony is non-conforming.
+
+For a resident instance, all non-death updates MUST use reuse + dirty flags.
+Offscreen eviction is lawful only under the bounded residency law in §7.
 
 ---
 
@@ -84,14 +111,15 @@ Valid identity death triggers (exhaustive list):
 
 | Forbidden Behavior | Why |
 |---|---|
-| Recreating widgets on scroll | Identity survives scroll |
-| Recreating widgets on reorder | Identity survives reorder |
-| Recreating widgets on visibility change | Identity survives visibility |
+| Recreating a widget that remains inside the realized/overscan set during scroll | Its residency survives |
+| Recreating a retained widget on reorder | Reorder does not end residency |
+| Recreating a resident widget on policy-driven visibility change | Use reuse or lawful residency eviction |
 | Recreating widgets on value change | Use BindingDirty |
 | Recreating widgets on policy change | Use PolicyDirty |
 | Keying widgets by index | Index is ephemeral |
 | Keying widgets by visible position | Position is ephemeral |
-| Evicting widgets due to viewport exit | Identity survives viewport |
+| Evicting a focused, captured, editing, IME-owning, or otherwise interaction-pinned widget | Live interaction requires residency |
+| Retaining one concrete widget per RowId in the provider universe | Instance memory would scale with total extent |
 | Diff-based index recovery logic | SPEC-HAL-187 forbids this |
 
 Any code performing the above is invalid by definition.
@@ -139,6 +167,11 @@ Any code performing the above is invalid by definition.
 
 This is a performance invariant.
 
+Dirty flags apply to concrete resident instances. An unresident identity has no
+widget-local dirty record; a later realization resolves current binding, policy,
+geometry, and presentation state from their authoritative owners. RowHost MUST
+NOT replace unbounded widget retention with an unbounded offscreen dirty map.
+
 ---
 
 ## 6. Dirty Propagation Law
@@ -154,15 +187,23 @@ This is a performance invariant.
 
 ### 6.2 Mapping Rules
 
-**INV-189-CELLS-INVALIDATED:** `CellsInvalidated` → `BindingDirty` for affected (RowId, ColumnId).
+**INV-189-CELLS-INVALIDATED:** current-universe `CellsInvalidated { universe, .. }` → `BindingDirty` for affected (RowId, ColumnId).
 
-**INV-189-POLICY-INVALIDATED:** `PolicyInvalidated` → `PolicyDirty`.
+**INV-189-POLICY-INVALIDATED:** current-universe `PolicyInvalidated { universe, .. }` → `PolicyDirty`.
 
-**INV-189-EXTENT-CHANGED:** `ExtentChanged` → NO rebuild. May imply `GeometryDirty`.
+**INV-189-EXTENT-CHANGED:** current-universe `ExtentChanged { universe }` → NO rebuild. May imply `GeometryDirty`.
 
-**INV-189-BASE-ORDER-REPLACED:** `BaseOrderReplaced` → Identity death → Full teardown + rebuild (the ONLY allowed rebuild path).
+**INV-189-BASE-ORDER-REPLACED:** `OrderProjectionReplaced { revision, .. }` or
+compatibility `BaseOrderReplaced { revision, .. }` invalidates prior-revision order
+windows, ordinal mappings, and geometry derived from them. With an unchanged
+`RowIdentityDomainId`, it does not recreate widgets for surviving RowIds and the
+event alone does not testify which identities were removed. With a changed
+domain ID, it testifies that the complete old identity domain died and requires
+teardown of every resident/pinned widget keyed by that domain before any repeated
+raw RowId is realized under the new domain.
 
-No other path may cause recreation.
+No data/policy/order invalidation path may recreate a retained resident instance.
+Lawful offscreen residency eviction remains governed only by §7.
 
 ---
 
@@ -172,26 +213,40 @@ No other path may cause recreation.
 
 | Requirement | Reason |
 |---|---|
-| Keyed strictly by `RowId` | Identity stability |
+| Host bound to one `RowIdentityDomainId`; entries keyed strictly by `RowId` | Identity stability without duplicating the domain on every entry |
 | No index storage | Index is ephemeral |
-| No visibility-based eviction | Identity survives visibility |
-| No scroll-based eviction | Identity survives scroll |
-| No reorder-based eviction | Identity survives reorder |
-| Cleared ONLY on identity death | Reuse, not recreate |
+| Bounded by visible rows, declared overscan, interaction pins, and an explicit finite cache budget | Instance memory must not scale with total extent |
+| No eviction while a widget is visible, in overscan, or interaction-pinned | Live realization and interaction survive |
+| Deterministic eviction of offscreen, unpinned instances is permitted | Semantic identity is not instance residency |
+| No reorder-based eviction of retained instances | Reorder does not end residency |
+| Immediate removal on identity death | Dead identities cannot remain interactive |
 
-**RowHost is an identity cache, not a view cache.**
+**RowHost is a bounded realization cache keyed by identity, not an identity
+owner.** Selection, focus, provider membership, edit-session authority, and any
+state required to survive eviction live in their current-domain-scoped RowId-keyed owning systems, not
+inside the concrete row widget. Widget instance handles or generations must
+never be treated as data identity.
+
+An interaction pin exists only while an authority requires continuity of that
+concrete instance: active focus, pointer capture, edit/IME session, or another
+declared in-flight interaction with equivalent continuity requirements. Pins are
+released when that authority ends. Selection alone, historical interaction, or
+mere RowId existence does not pin residency.
 
 ---
 
 ## 8. Cell Hosting Law
 
-**INV-189-CELLHOST:** Cell widgets are owned by a dedicated host keyed by **(RowId, ColumnId)**.
+**INV-189-CELLHOST:** Cell widgets are owned by a dedicated host bound to the
+current `RowIdentityDomainId` and keyed internally by **(RowId, ColumnId)**.
 
 Cell widgets:
 
 - Inherit row identity stability
 - Follow the same dirty-flag discipline
-- MUST survive: scroll, reorder, partial invalidation
+- MUST survive reorder and partial invalidation while resident
+- MAY be evicted only with a lawfully evicted owning row, or independently under
+  an explicit bounded cell-realization policy when unpinned and offscreen
 
 Ownership must be explicit and centralized.
 
@@ -199,14 +254,15 @@ Ownership must be explicit and centralized.
 
 ## 9. Nested Widget Guarantee
 
-**INV-189-NESTED:** Any widget nested inside a row or cell MUST satisfy:
+**INV-189-NESTED:** Any widget nested inside a resident row or cell MUST satisfy:
 
 | Guarantee | Meaning |
 |---|---|
-| Preserve identity across scroll | Nested widget survives scroll |
-| Preserve identity across reorder | Nested widget survives reorder |
+| Preserve its instance across scroll while resident/pinned | No churn inside the realization set |
+| Preserve its instance across reorder while resident/pinned | Reorder does not end residency |
 | NOT be recreated due to dirtiness | Use dirty flags instead |
-| Recreated ONLY if owning RowId/ColumnId dies | Identity death is the only trigger |
+| Externalize state that must survive lawful eviction | Re-realization cannot erase semantic state |
+| Never evict during active nested interaction | Capture/edit/IME and equivalent state pin residency |
 
 This guarantee is required for:
 
@@ -222,10 +278,18 @@ This guarantee is required for:
 **INV-189-TESTS:** Implementations MUST include tests proving:
 
 - Row widgets survive reorder
-- Row widgets survive scroll
-- Cell widgets survive invalidation
-- Nested widgets survive reorder + scroll
-- Widgets are recreated ONLY on identity death
+- Row widgets inside the realized/overscan or interaction-pinned set survive scroll
+- Resident cell widgets survive invalidation
+- Nested widgets survive reorder + scroll while resident/pinned
+- Row and cell widgets for resident/pinned surviving RowIds survive order-revision replacement
+- An `OrderUniverseId` replacement with the same `RowIdentityDomainId` preserves
+  resident/pinned surviving widgets, while a domain-ID replacement kills all old
+  widget identities even when raw RowIds repeat
+- Offscreen unpinned eviction and re-realization preserve current-domain-scoped
+  RowId-keyed semantic state
+- Traversal across a million-row synthetic universe keeps concrete row/cell
+  instance count within the declared realization/cache bound
+- Resident/pinned widgets are recreated only on identity death
 
 Tests are not optional documentation. **They are enforcement.**
 
@@ -235,7 +299,8 @@ Tests are not optional documentation. **They are enforcement.**
 
 This SPEC is binding.
 
-Future work must build on it. Shortcuts, exceptions, or "temporary" rebuilds are violations.
+Future work must build on it. Shortcuts, unbounded identity caches, and
+"temporary" resident-widget rebuilds are violations.
 
 If a future feature requires breaking this law, a new SPEC must:
 

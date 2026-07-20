@@ -86,7 +86,8 @@ ListView MUST NOT persist:
 * widget identity
 * virtualization realization state
 * confirmed applied sort outcome
-* `OrderRevision` or pending `SortRequestId`
+* `RowIdentityDomainId`, `OrderUniverseId`, `OrderRevision`, or pending
+  `SortRequestId`
 * RowId order, order windows, or comparator/callback identity
 
 These states are ephemeral or substrate-governed.
@@ -117,6 +118,42 @@ For sort preference specifically:
 * provider validation and execution MAY remain pending after submission;
 * later completion changes order only through the normal confirmed order-revision invalidation path;
 * persistence code MUST NOT apply a RowId order when the provider response arrives.
+
+Preference writes are driven only by complete provider lane testimony under
+SPEC-HAL-353:
+
+* except for an explicit reset-origin request, accepted `Pending` writes the provider-resolved absolute requested spec;
+* except for that reset-origin request, accepted `Applied` writes the
+  provider-normalized confirmed spec only when its matching order revision is
+  adopted (or is already the adopted revision), never its exactness, revision,
+  request ID, or outcome;
+* except for restored-payload rejection/unsupported testimony or reset-origin
+  suppression, immediate rejection/unsupported/stale testimony does not
+  overwrite an existing preference;
+* except for restored-payload rejection/unsupported testimony or reset-origin
+  suppression, later rejection/unsupported resolution or successful cancellation
+  of the current pending request writes the current confirmed spec;
+* immediate or later rejection/unsupported resolution of a restored payload
+  removes it, while stale testimony caused by order-universe replacement preserves
+  the preference for a new restore request; an explicit
+  persistence reset suppresses every outcome of the baseline request issued by
+  that reset from re-writing the preference;
+* provider-originated fallback outside a preference request does not overwrite
+  the user's stored preference;
+* replacement of `OrderUniverseId` drops only old runtime request-origin records;
+  it does not write a preference. Reapplying a still-scoped saved preference is a
+  new restore-origin request in the new universe;
+* `AlreadyResolved` performs no preference write: the serialized provider lane
+  delivers and records the request's terminal sort outcome or first successful
+  cancellation first, and persistence policy applies that recorded terminal
+  result exactly once. Applying it from `AlreadyResolved` would duplicate the
+  transition. A resolution/cancellation race linearizes as either that
+  terminal outcome followed by `AlreadyResolved`, or one successful
+  cancellation, never both. An `Applied` outcome waiting for matching
+  order-revision adoption retains its ephemeral origin record; `AlreadyResolved`
+  cannot consume it before that adoption applies the one persistence transition.
+
+Storage failure is advisory and MUST NOT alter provider runtime state.
 
 An asynchronous first provider projection is data arrival, not permission to apply persistence mid-interaction.
 
@@ -217,7 +254,8 @@ The following are architecturally illegal:
 * silently coercing illegal persisted values
 * persisting comparator/provider mode selection
 * treating requested sorting as confirmed applied sorting
-* restoring an applied RowId sequence or order revision
+* restoring an applied RowId sequence, runtime row/order-universe identity, or
+  order revision
 * using `NavigationHost` as a general ListView preference store
 
 Any occurrence is an SPEC violation.
@@ -234,7 +272,10 @@ SPEC-HAL-185 is satisfied when:
 * focus/selection are never restored
 * invalid persisted data is safely ignored
 * restored sorting is submitted as one provider-validated `SortSpec` request before the initial ordered projection
-* no applied sort outcome, order revision, RowId order, or comparator identity is persisted
+* preference writes and reset/rejection/cancellation transitions follow the
+  complete-lane policy in §5 and SPEC-HAL-353 §9.4
+* no applied sort outcome, row/order-universe runtime identity, order revision,
+  RowId order, or comparator identity is persisted
 
 ---
 

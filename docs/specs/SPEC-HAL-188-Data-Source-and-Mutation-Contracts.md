@@ -88,7 +88,7 @@ enum ValueState<T> {
 - `Pending` — Value is not yet available; may arrive later.
 - `Denied` — Value exists but access is forbidden. Reason is advisory.
 - `Error` — Read failed. Error is advisory.
-- `Missing` — The requested value is absent. For a cell, the row exists but the cell has no value. For an order window, the requested revision/window is no longer available; this is not testimony that the current universe is empty.
+- `Missing` — The requested value is absent. For a cell, the row exists but the cell has no value. For an order window, the requested revision/window is no longer available; this is not testimony that the current universe is empty. For `removal_neighbor`, the provider no longer has the former-position testimony required to choose a survivor.
 
 **Rules:**
 
@@ -111,11 +111,22 @@ Defines what rows exist, their stable identities, and universe characteristics.
 
 ```rust
 trait RowUniverse {
+    fn identity(&self) -> RowUniverseIdentity;
     fn order_revision(&self) -> OrderRevision;
     fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow>;
     fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>>;
+    fn removal_neighbor(
+        &self,
+        revision: OrderRevision,
+        removed_row: RowId,
+    ) -> ValueState<Option<RowId>>;
     fn extent(&self) -> Extent;
     fn mode(&self) -> UniverseMode;
+}
+
+struct RowUniverseIdentity {
+    row_identity_domain_id: RowIdentityDomainId,
+    order_universe_id: OrderUniverseId,
 }
 
 struct OrderWindowRequest {
@@ -135,6 +146,28 @@ struct OrderWindow {
 
 **Rules:**
 
+- `RowIdentityDomainId` scopes the semantic meaning of every `RowId`.
+  Provider/adapter replacement may retain it only when surviving RowIds retain
+  exactly the same meaning. A changed identity-domain ID kills every prior RowId.
+- `OrderUniverseId` scopes one ordered projection/request-lane lifetime and names
+  its `RowIdentityDomainId`. It changes whenever old asynchronous work could
+  coexist with a replacement provider, query, or reconstructed lane, even when
+  RowId identity remains stable.
+- `OrderRevision` contains the current `OrderUniverseId`; all window, locate, and
+  removal-neighbor responses are therefore lifetime-scoped without a separate
+  ambient provider-generation check.
+- `identity().row_identity_domain_id`, the domain embedded in
+  `identity().order_universe_id`, and the domain/universe embedded in
+  `order_revision()` must match exactly. Any mismatch is invalid provider
+  testimony and authorizes no data reuse.
+- `RowIdentityDomainId` is a container-lifetime scope, not a field that must be
+  duplicated into every selection, focus, edit, cache, or widget key. Inside one
+  adapter/substrate instance bound to one current identity domain, `RowId`
+  remains the sole per-row key and `(RowId, ColumnId)` remains the sole per-cell
+  key as required by the tabular substrate contracts. On identity-domain change,
+  the consumer must clear every such RowId-keyed selection, focus, edit, cache,
+  and widget state before accepting IDs from the replacement domain. Equal raw
+  RowId values across the boundary do not survive by equality.
 - Order is provider-defined.
 - Replacement of the RowId sequence is a base-order replacement (SPEC-HAL-187).
 - No partial reorders.
@@ -142,7 +175,17 @@ struct OrderWindow {
 - `Ready(OrderWindow)` may contain fewer rows than requested and may be empty at a confirmed finite end. `Pending`, `Denied`, `Error`, and `Missing` must not be interpreted as an empty universe or as permission to reuse rows from another revision.
 - `locate_row` resolves stable identity to an ephemeral ordinal in one revision without requiring full order
   materialization; `Pending` is lawful.
-- A response whose revision no longer matches the provider's confirmed revision is stale and MUST be discarded.
+- `removal_neighbor` is the sole provider-authoritative focus-recovery seam after
+  absence of `removed_row` has been confirmed. Against the supplied current
+  revision, it returns the surviving row nearest the removed row's former
+  provider position, choosing the successor before the predecessor when both
+  are equally near. The provider may retain an internal tombstone/rank to answer;
+  no former or current ordinal escapes this operation. `Ready(None)` means no
+  survivor exists. `Pending`, `Denied`, `Error`, and `Missing` authorize no local
+  fallback.
+- A response whose complete revision, including `OrderUniverseId`, no longer
+  matches the provider's confirmed revision is stale and MUST be discarded.
+  Equal numeric revision sequences in different universes never compare equal.
 - Consumers MUST NOT require or accumulate a complete RowId sequence as the canonical path.
 
 **Virtualization note:**
@@ -335,7 +378,8 @@ struct Capabilities {
 
 - Capabilities are advisory to UI behavior.
 - Backend enforcement may still occur.
-- Capabilities MAY change over time; changes emit `PolicyInvalidated`.
+- Capabilities MAY change over time; changes emit
+  `PolicyInvalidated { universe, scope }` for the exact current universe.
 - `!visible` implies `!readable`, `!editable`, `!committable`.
 - `redacted` is orthogonal to readable: value may be read but displayed masked.
 
@@ -364,13 +408,30 @@ trait DataInvalidation {
 
 ```rust
 enum InvalidationEvent {
-    OrderProjectionReplaced { revision: OrderRevision },
-    BaseOrderReplaced,
-    RowsAdded { rows: Vec<RowId> },
-    RowsRemoved { rows: Vec<RowId> },
-    CellsInvalidated { rows: Vec<RowId>, columns: ColumnScope },
-    PolicyInvalidated { scope: PolicyScope },
-    ExtentChanged,
+    OrderProjectionReplaced {
+        revision: OrderRevision,
+        applied_sort: AppliedSortSnapshot,
+        origin: OrderTransitionOrigin,
+    },
+    BaseOrderReplaced {
+        revision: OrderRevision,
+        applied_sort: AppliedSortSnapshot,
+        origin: OrderTransitionOrigin,
+    },
+    RowsAdded { universe: OrderUniverseId, rows: Vec<RowId> },
+    RowsRemoved { universe: OrderUniverseId, rows: Vec<RowId> },
+    CellsInvalidated {
+        universe: OrderUniverseId,
+        rows: Vec<RowId>,
+        columns: ColumnScope,
+    },
+    PolicyInvalidated { universe: OrderUniverseId, scope: PolicyScope },
+    ExtentChanged { universe: OrderUniverseId },
+}
+
+enum OrderTransitionOrigin {
+    Provider,
+    SortRequest(SortRequestId),
 }
 
 enum ColumnScope {
@@ -388,36 +449,77 @@ enum PolicyScope {
 
 **Semantic definitions:**
 
-- `OrderProjectionReplaced` — The provider-confirmed RowId order revision changed. This is the revision-bearing canonical
+- `OrderProjectionReplaced { revision, applied_sort, origin }` — The provider-confirmed RowId order revision changed. This is the revision-bearing canonical
   event for SPEC-HAL-353 consumers and MUST trigger one epoch bump.
-- `BaseOrderReplaced` — The RowId sequence has been replaced. MUST trigger epoch bump (SPEC-HAL-187 INV-ROW-BASE-REPLACE).
-  This variant is retained as compatibility testimony; the consumer re-queries `order_revision`.
-- `RowsAdded` — New rows exist. Optional membership detail; if confirmed order changes, an order-replacement event is
+- `BaseOrderReplaced { revision, applied_sort, origin }` — Compatibility naming for a provider-confirmed
+  RowId-order replacement. It carries the exact revision observed at emission
+  and MUST trigger the same deduplicated epoch transition as
+  `OrderProjectionReplaced` (SPEC-HAL-187 INV-ROW-BASE-REPLACE). A revisionless
+  unit variant and delayed `order_revision()` re-query are non-conforming because
+  multiple queued transitions cannot then be attributed exactly.
+- `RowsAdded { universe, .. }` — New rows exist in the named universe. Optional membership detail; if confirmed order changes, an order-replacement event is
   still required.
-- `RowsRemoved` — Rows no longer exist. Optional membership detail; if confirmed order changes, an order-replacement
+- `RowsRemoved { universe, .. }` — Rows no longer exist in the named universe. Optional membership detail; if confirmed order changes, an order-replacement
   event is still required.
-- `CellsInvalidated` — Specific cell values have changed. UI must re-read.
-- `PolicyInvalidated` — Capabilities have changed. UI must re-query.
-- `ExtentChanged` — Extent testimony changed without a known membership/order change, such as a bound or estimate
+- `CellsInvalidated { universe, .. }` — Specific cell values in the named universe have changed. UI must re-read.
+- `PolicyInvalidated { universe, .. }` — Capabilities in the named universe have changed. UI must re-query.
+- `ExtentChanged { universe }` — Extent testimony in the named universe changed without a known membership/order change, such as a bound or estimate
   refinement. An exact membership change still requires order replacement.
 
 **Rules:**
 
 - Consumers MUST treat invalidation as advisory.
+- Every invalidation is lifetime-scoped at emission. Order-replacement variants
+  carry an `OrderRevision`, the exact `AppliedSortSnapshot` for that revision,
+  and whether the transition came from provider activity or one named
+  `SortRequestId`; every other variant carries its exact
+  `OrderUniverseId`. The adapter compares that full universe identity before
+  dirtying, re-reading, clearing, removing, or otherwise reconciling state. An
+  event from a retired universe is discarded completely, even when its numeric
+  sequence or raw RowIds equal current values. Ambient `identity()` or
+  `order_revision()` re-query must not be used to retrofit an untagged event.
 - Consumers MUST re-resolve by RowId after any invalidation.
 - Any event that changes provider-confirmed order MUST be represented by exactly one of
-  `OrderProjectionReplaced { revision }` or compatibility `BaseOrderReplaced`.
+  `OrderProjectionReplaced { revision, .. }` or compatibility
+  `BaseOrderReplaced { revision, .. }`.
 - A provider MUST NOT emit both variants for the same order transition.
-- `RowsAdded` / `RowsRemoved` may accompany, but never replace, the one required order-replacement event when membership
+- Every replacement event must satisfy
+  `applied_sort.order_revision == revision`. `SortRequest(request_id)` must name
+  the exact `Applied` request outcome that produced the transition and share its
+  complete confirmed snapshot; `Provider` means no sort-request outcome is
+  required. A mismatch is invalid testimony and commits nothing.
+- Invalidation transport MUST preserve distinct order revisions in provider
+  publication order and MUST NOT coalesce R1 and R2 into one revisionless signal.
+  Repeated delivery of the same revision is deduplicated by revision identity.
+- An `OrderRevision` contains the explicit `OrderUniverseId` plus a sequence
+  that is never rebound to a different confirmed projection during that
+  universe. The universe identity is non-reused while prior callbacks can reach
+  the consumer; sequence allocation is checked and non-reusing within it. A
+  numeric representation rejects exhaustion rather than wrapping. This makes
+  repeated delivery of one full revision distinguishable from both a later
+  transition and a replacement lane that restarts its numeric sequence.
+- A change of `OrderUniverseId` is itself an order transition and must publish
+  one revision-bearing replacement event. A change of its embedded
+  `RowIdentityDomainId` additionally kills all prior RowId identity; optional
+  `RowsRemoved { universe, .. }` detail is not required to enumerate that
+  complete death set.
+- Before publishing a replacement identity domain as consumable, the adapter and
+  substrate clear every RowId-keyed selection, focus, edit, window, ordinal,
+  binding, and realized-widget state from the retired domain. This is one
+  container-lifetime reset, not per-row removal recovery, and raw RowId equality
+  across domains authorizes no retention.
+- Current-universe `RowsAdded` / `RowsRemoved` may accompany, but never replace, the one required order-replacement event when membership
   changes the confirmed ordered projection.
-- `CellsInvalidated` with empty rows means "all rows" for specified columns.
+- Current-universe `CellsInvalidated` with empty rows means "all rows" for specified columns.
 - `Snapshot` universes MUST NOT emit data-origin events. They MAY emit an order-replacement event only for an explicit
   accepted query request as defined in §5.3.
 
 **Epoch binding:**
 
 - Every new confirmed `OrderRevision` MUST cause TabularSubstrate to bump `base_row_order_epoch` exactly once.
-- Compatibility `BaseOrderReplaced` MUST re-query the current revision and produce that same one-bump transition.
+- Both revision-bearing replacement variants carry the revision that produces
+  that one-bump transition; neither consumer nor compatibility bridge re-queries
+  a later current revision to infer event identity.
 - All cached RowId windows and RowId → ordinal mappings from prior revisions MUST be invalidated on epoch bump.
 
 ---
@@ -433,9 +535,13 @@ A sortable universe exposes the conceptual capabilities below through the adapte
 
 ```text
 OrderControl {
+    order_universe() -> OrderUniverseId
     baseline() -> BaselineOrderId
     sort_capability(SortKey) -> SortCapability
+    sort_chain_capability() -> SortChainCapability
+    validate_sort_spec(SortSpec) -> SortSpecValidation
     applied_sort() -> AppliedSortSnapshot
+    sort_control_snapshot() -> SortControlSnapshot
     request_sort(SortOperation) -> SortRequestOutcome
     cancel_sort(SortRequestId) -> CancelOutcome
 }
@@ -472,20 +578,59 @@ It does not own sort execution or a second effective order.
 ### 10.4 Request flow
 
 1. ListView maps raw input or host commands to a semantic sort operation.
-2. DataAdapter forwards the operation to `OrderControl`.
-3. The data layer reports applied, pending, rejected, or unsupported with the current confirmed snapshot.
-4. If a confirmed order changes, the data layer publishes a new revision and one order-replacement invalidation.
-5. The adapter invalidates old windows; the substrate bumps epoch once and requests needed windows for the new revision.
-6. ListView renders only the confirmed applied snapshot and separately projected pending state.
+2. DataAdapter forwards the operation to `OrderControl`; cancellation calls the
+   distinct `cancel_sort` seam and is not encoded as a `SortOperation`.
+3. The data layer resolves the operation against its newest provider-owned
+   effective pending target, or the confirmed snapshot when no request is
+   pending, and reports one complete post-operation `SortControlSnapshot` with
+   the outcome. Immediate rejection/unsupported testimony does not supersede an
+   already effective pending request. A later terminal rejection of the current
+   pending request clears it; superseded requests never resume. Cancellation of
+   an already terminal request reports that terminal disposition only after its
+   terminal `SortRequestOutcome`, or its first successful `CancelOutcome`, has
+   been delivered through the same serialized lane.
+4. If a sort request changes confirmed order, the data layer sends its `Applied`
+   outcome and exactly one matching `SortRequest(request_id)` revision event
+   through the serialized adapter lane. The event contains the exact applied
+   snapshot. The adapter stages whichever testimony arrives first and rejects a
+   mismatched request ID, revision, universe, or confirmed snapshot. A
+   provider-originated event carries `Provider` and is complete without a request
+   outcome.
+5. Once a request-origin pair is complete, or one valid provider-origin event is
+   available, the adapter
+   performs one non-interleavable confirmed-order adoption: invalidate old
+   windows, bump the substrate epoch once, install the new confirmed sort
+   projection, and request needed windows for that revision. Until this commit,
+   the prior confirmed header/body projection remains authoritative. After it,
+   old-revision rows may not remain presented under the new header; missing new
+   windows project pending/empty state rather than old rows.
+6. An `Applied` outcome whose confirmed `OrderRevision` equals the already
+   adopted revision may update confirmed sort testimony without another
+   invalidation or epoch bump. ListView otherwise renders only atomically adopted
+   confirmed state plus separately projected pending state.
 
 ### 10.5 Rules
 
 - Sort/filter requests are requests, not commands.
+- One provider-local serialized request lane owns sort submission order,
+  pending-target derivation, supersession, and cancellation under SPEC-HAL-353.
+  Rapid relative operations must not be independently resolved against the same
+  stale confirmed snapshot.
+- `SortRequestId` contains the lane's `OrderUniverseId`. Replacing that universe
+  atomically retires pending work and causes every old callback/cancellation to
+  fail the full identity check before it reaches current lane or persistence
+  state.
 - The data layer may execute server-side, client-side, or hybrid without changing UI authority.
 - Approximation is lawful only when declared by capability and confirmed applied testimony.
 - Reinterpretation or partial application MUST return the actual applied state; requested state is never assumed.
 - An invalid persisted multi-column sort request is rejected as a unit under SPEC-HAL-353.
 - Any accepted change affecting confirmed order MUST publish a new `OrderRevision` and exactly one replacement event.
+- A new confirmed sort snapshot whose revision differs from the adapter's adopted
+  revision MUST NOT be exposed to header, persistence, or host projection before
+  the matching replacement event commits the confirmed-order adoption above.
+  Provider-originated order changes use the event's embedded applied snapshot;
+  re-querying a later current snapshot is forbidden because distinct queued
+  revisions must remain independently adoptable in publication order.
 - Neither ListView nor the substrate may assume a request applied before provider confirmation.
 
 ### 10.6 Forbidden
@@ -495,6 +640,8 @@ It does not own sort execution or a second effective order.
 - Rebuilding a full RowId universe as the required response to an order revision.
 - Dual authority: provider order plus independently computed local order.
 - Persisting confirmed order, order revision, or RowId windows as a sort preference.
+- Comparing or deduplicating revisions/request IDs by numeric sequence while
+  ignoring their `OrderUniverseId`.
 
 ---
 
@@ -519,14 +666,20 @@ When capabilities change for focused cell:
 - If `!visible`: move focus to nearest visible row (by RowId traversal).
 - If `!readable`: display denied state, remain focused.
 
-### 11.3 Row Disappears During Edit
+### 11.3 Row Disappears
 
-When edited row is removed:
+When any row is confirmed removed:
 
-- Edit session is implicitly cancelled.
-- Focus moves to nearest surviving row (by RowId traversal).
+- An edit session on that row is implicitly cancelled; unrelated edit sessions are unchanged.
+- Selection removes the disappeared RowId immediately.
+- If it was focused, focus is first cleared, then the consumer calls
+  `removal_neighbor(current_revision, removed_row)`. Only
+  `Ready(Some(surviving_row_id))` may establish replacement focus, after that
+  identity is revalidated against the still-current revision.
+- `Ready(None)`, `Pending`, `Denied`, `Error`, `Missing`, or a stale-revision
+  response leaves focus empty. Pending recovery may be retried after provider
+  invalidation; it must not retain the removed focus target meanwhile.
 - UI MUST NOT crash or enter undefined state.
-- Selection removes the disappeared row.
 
 ### 11.4 Backend Rejects Commit
 
@@ -541,6 +694,8 @@ When `commit` returns `Rejected`:
 
 - All error handling is RowId-based.
 - Index-based recovery is forbidden.
+- Local neighbor scans and cached former ordinals are forbidden removal-recovery
+  authority.
 - UI MUST NOT assume contiguous indices after error.
 - Partial failures do not corrupt unaffected state.
 
@@ -581,6 +736,8 @@ All contracts in this SPEC are virtualization-compatible by design.
 - requests bounded windows by `OrderRevision` and ephemeral ordinal range
 - resolves a focused/anchored RowId to a revision-scoped ordinal through `locate_row` when neighbor/range access requires
   it
+- requests `removal_neighbor` when provider-confirmed identity removal requires
+  focus recovery, without materializing or retaining the surrounding order
 - never persists RowId ↔ ordinal mappings across revisions
 - re-queries data lazily per frame
 - handles `Unknown` and `Streaming` extents
@@ -601,6 +758,8 @@ The following are architecturally illegal:
 - caching visible index lists across epochs
 - caching or reconstructing a complete ordered RowId universe as the canonical windowing mechanism
 - using a window ordinal without its `OrderRevision`
+- accepting a window, locate/removal response, sort outcome, or cancellation
+  from a retired `OrderUniverseId`
 - assuming `Exact` extent means materialized
 - mixed Live/Snapshot behavior
 
@@ -654,9 +813,12 @@ Used for error-path testing.
 This SPEC is satisfied when it contains explicit normative definitions for:
 
 - ValueState model (§4)
-- Invalidation event taxonomy including BaseOrderReplaced → epoch (§9)
-- OrderControl contract including baseline, sort request/outcome, and confirmed snapshot (§10), composed with
-  RowUniverse revision/window/identity-location access (§5)
+- Invalidation event taxonomy including self-contained revision-bearing
+  BaseOrderReplaced → epoch testimony and universe-scoped non-order events (§9)
+- OrderControl contract including baseline, per-key/chain capability, whole-spec
+  validation, complete lane/cancellation outcomes, and confirmed snapshot (§10), composed with
+  explicit row-identity/order-universe lifetime, revision/window,
+  identity-location, and removal-recovery access (§5)
 - Capability model: visibility, readability, editability, committability, redaction (§8)
 - Edit lifecycle: begin_edit, propose, commit, cancel (§7.2)
 - Sort/filter authority boundary (§10)
@@ -668,7 +830,13 @@ This SPEC is satisfied when it contains explicit normative definitions for:
 And when:
 
 - All data access is RowId-based
+- RowId remains the sole internal row key within one bound
+  `RowIdentityDomainId`, while replacement of that domain atomically clears all
+  RowId-keyed consumer state before repeated raw IDs can be accepted
 - Order enumeration ordinals are bounded and revision-scoped; all semantic row access remains RowId-based
+- Retired-universe invalidations cannot dirty or reconcile current state, and a
+  confirmed sort/header snapshot cannot precede adoption of its exact body
+  revision
 - Read, write, capability, invalidation are separable
 - No API requires full materialization
 - ListView remains a pure consumer
