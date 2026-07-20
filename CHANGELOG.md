@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.180.1-beta] — 2026-07-20
+
+### Fixed
+- **Reference-attached grouped order-book rows** (`SPEC-HAL-296`, `SPEC-HAL-300`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — an opted-in presented Plot reference now anchors the aligned grouping grid as an exact bucket boundary, so adjacent bid/ask groups move with the shared line instead of letting it slide through a fixed absolute range. Each row displays one grouped midpoint price rather than a changing lower–upper range; typed aggregation bounds and exact source levels remain available internally for projection evidence and interaction. Axis, reference, and row projection consume one immutable presentation snapshot, reference-generation invalidation remains bounded and generation-neutral when unchanged, unreferenced projection retains global nice-step anchoring, and standalone order books are unchanged.
+
 ## [0.180.0-beta] — 2026-07-20
 
 ### Changed

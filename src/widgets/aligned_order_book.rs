@@ -9,6 +9,7 @@ use crate::core::widget::{
 };
 use crate::core::widget_tree::NodeId;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
+use crate::plot::market_detail::MarketDetailPresentedSnapshot;
 use crate::plot::{
     MarketDetailConfig, MarketDetailLink, MarketDetailProjection, MarketDetailProjector,
     PriceLevelLine, PriceTransform, ProjectedBookLevel, VisibleDepthScale,
@@ -29,11 +30,7 @@ fn projected_quantity_label(config: &OrderBookConfig, level: &ProjectedBookLevel
 }
 
 fn projected_price_label(config: &OrderBookConfig, level: &ProjectedBookLevel) -> String {
-    format!(
-        "{}–{}",
-        format_price(config, level.price_range.min),
-        format_price(config, level.price_range.max)
-    )
+    format_price(config, level.price)
 }
 
 /// Optional ladder projection whose Y coordinates are owned by a linked Plot.
@@ -144,46 +141,63 @@ impl AlignedOrderBook {
         self.link.presented_axis_snapshot()
     }
 
+    fn presented_snapshot(&self) -> Option<MarketDetailPresentedSnapshot> {
+        self.link.presented_snapshot()
+    }
+
+    fn project_snapshot(&self, snapshot: MarketDetailPresentedSnapshot) -> MarketDetailProjection {
+        self.projector.project_with_reference_anchor(
+            PriceTransform::new(
+                snapshot.price_min,
+                snapshot.price_max,
+                self.link.price_axis_kind(),
+                self.viewport_height,
+            ),
+            self.projection_config,
+            snapshot.reference_line.map(|reference| reference.price),
+        )
+    }
+
     fn reproject_if_needed(&mut self, force: bool) {
         if self.viewport_height <= 0.0 {
             return;
         }
-        let Some((axis_generation, min, max)) = self.axis_snapshot() else {
+        let Some(snapshot) = self.presented_snapshot() else {
             return;
         };
         let source_generation = self.projector.source_generation();
         if !force
-            && self.cached_axis_generation == Some(axis_generation)
+            && self.cached_axis_generation == Some(snapshot.axis_generation)
+            && self.cached_reference_generation == snapshot.reference_generation
             && self.projected_source_generation == source_generation
         {
             return;
         }
 
-        self.projection = self.projector.project(
-            PriceTransform::new(min, max, self.link.price_axis_kind(), self.viewport_height),
-            self.projection_config,
-        );
+        self.projection = self.project_snapshot(snapshot);
         self.depth_scale
             .set_visible_levels(&self.projection.levels, self.projection_config);
-        self.cached_axis_generation = Some(axis_generation);
+        self.cached_axis_generation = Some(snapshot.axis_generation);
+        self.cached_reference_generation = snapshot.reference_generation;
         self.projected_source_generation = source_generation;
     }
 
-    fn projection_for_presented_frame(&self) -> Cow<'_, MarketDetailProjection> {
-        let Some((axis_generation, min, max)) = self.axis_snapshot() else {
+    fn projection_for_presented_frame(
+        &self,
+        snapshot: Option<MarketDetailPresentedSnapshot>,
+    ) -> Cow<'_, MarketDetailProjection> {
+        let Some(snapshot) = snapshot else {
             return Cow::Borrowed(&self.projection);
         };
         let source_generation = self.projector.source_generation();
-        if self.cached_axis_generation == Some(axis_generation)
+        if self.cached_axis_generation == Some(snapshot.axis_generation)
+            && self.cached_reference_generation == snapshot.reference_generation
             && self.projected_source_generation == source_generation
         {
             return Cow::Borrowed(&self.projection);
         }
 
-        Cow::Owned(self.projector.project(
-            PriceTransform::new(min, max, self.link.price_axis_kind(), self.viewport_height),
-            self.projection_config,
-        ))
+        Cow::Owned(self.project_snapshot(snapshot))
     }
 
     fn exact_level_at(&self, x: f32, y: f32) -> Option<(BookSideKind, BookLevel)> {
@@ -235,16 +249,34 @@ impl AlignedOrderBook {
         true
     }
 
-    fn reference_line_y(&self, price: f64, height: f32) -> Option<f32> {
-        let (_, min, max) = self.axis_snapshot()?;
-        PriceTransform::new(min, max, self.link.price_axis_kind(), height).price_to_px(price)
+    fn reference_line_y(
+        &self,
+        price: f64,
+        height: f32,
+        snapshot: MarketDetailPresentedSnapshot,
+    ) -> Option<f32> {
+        PriceTransform::new(
+            snapshot.price_min,
+            snapshot.price_max,
+            self.link.price_axis_kind(),
+            height,
+        )
+        .price_to_px(price)
     }
 
-    fn paint_reference_line(&self, cx: &mut PaintContext, rect: RectF) {
-        let Some(reference) = self.link.reference_line() else {
+    fn paint_reference_line(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        snapshot: Option<MarketDetailPresentedSnapshot>,
+    ) {
+        let Some(snapshot) = snapshot else {
             return;
         };
-        let Some(y) = self.reference_line_y(reference.price, rect.height) else {
+        let Some(reference) = snapshot.reference_line else {
+            return;
+        };
+        let Some(y) = self.reference_line_y(reference.price, rect.height, snapshot) else {
             return;
         };
         let unit = cx.one_px();
@@ -317,13 +349,15 @@ impl AlignedOrderBook {
 
     #[cfg(test)]
     pub(crate) fn reference_line_y_for_test(&self, height: f32) -> Option<f32> {
-        let reference = self.link.reference_line()?;
-        self.reference_line_y(reference.price, height)
+        let snapshot = self.presented_snapshot()?;
+        let reference = snapshot.reference_line?;
+        self.reference_line_y(reference.price, height, snapshot)
     }
 
     #[cfg(test)]
     pub(crate) fn presented_projection_for_test(&self) -> MarketDetailProjection {
-        self.projection_for_presented_frame().into_owned()
+        self.projection_for_presented_frame(self.presented_snapshot())
+            .into_owned()
     }
 }
 
@@ -367,7 +401,9 @@ impl Widget for AlignedOrderBook {
         }
         self.reproject_if_needed(false);
         self.depth_scale.advance(dt, self.projection_config);
-        self.cached_reference_generation = self.link.reference_generation();
+        if self.viewport_height <= 0.0 {
+            self.cached_reference_generation = self.link.reference_generation();
+        }
     }
 
     fn needs_animation(&self) -> bool {
@@ -397,7 +433,8 @@ impl Widget for AlignedOrderBook {
         let metrics = cx.text_engine.font_metrics(font_size.max(8.0));
         let text_color = cx.theme.colors.typography.primary;
         let secondary = cx.theme.colors.typography.secondary;
-        let projection = self.projection_for_presented_frame();
+        let presented_snapshot = self.presented_snapshot();
+        let projection = self.projection_for_presented_frame(presented_snapshot);
 
         for level in &projection.levels {
             let y = rect.y + level.y;
@@ -449,12 +486,16 @@ impl Widget for AlignedOrderBook {
             }
         }
 
-        self.paint_reference_line(cx, rect);
+        self.paint_reference_line(cx, rect, presented_snapshot);
 
         if let Some((_, price)) = self.hovered {
-            if let Some((_, min, max)) = self.axis_snapshot() {
-                let transform =
-                    PriceTransform::new(min, max, self.link.price_axis_kind(), rect.height);
+            if let Some(snapshot) = presented_snapshot {
+                let transform = PriceTransform::new(
+                    snapshot.price_min,
+                    snapshot.price_max,
+                    self.link.price_axis_kind(),
+                    rect.height,
+                );
                 if let Some(y) = transform.price_to_px(price) {
                     cx.scene.push_rect(
                         RectF::new(rect.x, rect.y + y, rect.width, 1.0),

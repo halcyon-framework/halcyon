@@ -522,14 +522,16 @@ analytics. The consumer's book engine owns the data; the widget
 renders snapshots. No book logic in Halcyon.
 
 **INV-303-1:** Standalone OrderBook does NOT aggregate levels. AlignedOrderBook
-applies presentation-only deterministic price-range bucketing whenever exact
+applies presentation-only deterministic grouped-price bucketing whenever exact
 levels share the configured minimum screen density, including sparse near-mid
-snapshots in a wide Plot price domain. The range interval is a Plot-style nice
-axis step derived from the presented price transform and is globally anchored,
-not quantity-weighted or reference-relative. A projected row labels its stable
-formatted price range and already-aggregated quantity without exposing
-source-level count as a quantity multiplier. The exact source snapshot remains
-available for interaction.
+snapshots in a wide Plot price domain. The interval is a Plot-style nice axis
+step derived from the presented price transform. Its grid is globally anchored
+without a nominated reference and anchored to the completed reference price
+when the consumer opts into one. A projected row labels one formatted grouped
+price and its already-aggregated quantity without exposing range notation or
+source-level count as a quantity multiplier. Internal aggregation bounds and
+the exact source snapshot remain available for projection evidence and
+interaction.
 
 **INV-303-2:** Widget does NOT interpret clicks. Emits events.
 
@@ -565,7 +567,8 @@ bounded above/below quantity/count summaries.
 
 **INV-303-17:** Aligned projection work per viewport is bounded by source-index
 construction on snapshot replacement plus visible pixel buckets on price-domain
-changes. Repeated unchanged authority generations do no projection work.
+or linked-reference changes. Repeated unchanged authority generations do no
+projection work.
 When sibling traversal lets `AlignedOrderBook::update` precede Plot's completed
 frame publication, paint performs at most one bounded projection from the existing
 source index for the newly presented axis generation. This prevents a stale cached
@@ -590,14 +593,16 @@ axis generation while the reference paints from the completed generation. This
 does not synchronize or interpolate authoritative book-snapshot prices with
 candles, and it does not change horizontal quantity-scale animation.
 
-**INV-303-20:** An aligned projected row's stable identity is
-`(BookSideKind, price_range)`. Its range boundaries are global multiples of the
-smallest Plot-style `1/2/5 × 10ⁿ` axis step that satisfies
-`MarketDetailConfig::min_bucket_height` in the presented transform. Source
-quantity and ordering cannot move or rename the range. The row's deterministic
-price anchor is the axis-coordinate midpoint, so it maps through the same
-`PriceTransform` as Plot prices and the optional reference. A change of derived
-step during price zoom is an intentional regrouping boundary.
+**INV-303-20:** An aligned projected row's grouped price is the
+axis-coordinate midpoint of an internal aggregation interval using the smallest
+Plot-style `1/2/5 × 10ⁿ` step that satisfies
+`MarketDetailConfig::min_bucket_height` in the presented transform. It maps
+through the same `PriceTransform` as Plot prices. Without a reference, interval
+boundaries use global axis multiples. With an opted-in reference, that exact
+presented price is an interval boundary, so adjacent grouped rows meet the
+reference rather than straddling it. Source quantity and ordering cannot move
+the group while its step and anchor are unchanged. A new reference generation
+or derived step is an intentional bounded regrouping boundary.
 
 ---
 
@@ -635,8 +640,9 @@ step during price zoom is an intentional regrouping boundary.
 30. Projected quantity labels omit source-level multiplicity, and an opt-in Plot
     reference level continues through the aligned ladder with matching Y, color,
     line style, and same-application-frame current-price timing
-31. Projected rows show stable formatted price ranges whose identity is unchanged
-    by source quantity churn while exact source levels remain available for interaction
+31. Projected rows show one formatted grouped price, never an aggregation range;
+    with an opted-in reference, adjacent rows meet that exact shared line while
+    exact source levels remain available for interaction
 
 ---
 

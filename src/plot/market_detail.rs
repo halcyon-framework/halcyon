@@ -21,6 +21,15 @@ struct MarketDetailPresentation {
     reference_generation: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MarketDetailPresentedSnapshot {
+    pub axis_generation: u64,
+    pub price_min: f64,
+    pub price_max: f64,
+    pub reference_generation: u64,
+    pub reference_line: Option<MarketDetailReferenceLine>,
+}
+
 /// Pure-data opt-in link between a price-owning Plot and aligned projections.
 #[derive(Clone)]
 pub struct MarketDetailLink {
@@ -67,6 +76,7 @@ impl MarketDetailLink {
         self.probe.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn reference_line(&self) -> Option<MarketDetailReferenceLine> {
         self.presentation
             .lock()
@@ -94,6 +104,19 @@ impl MarketDetailLink {
         self.presentation.lock().ok().map(|presentation| {
             let (min, max) = presentation.price_axis.range();
             (presentation.price_axis.generation(), min, max)
+        })
+    }
+
+    pub(crate) fn presented_snapshot(&self) -> Option<MarketDetailPresentedSnapshot> {
+        self.presentation.lock().ok().map(|presentation| {
+            let (price_min, price_max) = presentation.price_axis.range();
+            MarketDetailPresentedSnapshot {
+                axis_generation: presentation.price_axis.generation(),
+                price_min,
+                price_max,
+                reference_generation: presentation.reference_generation,
+                reference_line: presentation.reference_line,
+            }
         })
     }
 
@@ -178,9 +201,9 @@ pub struct ProjectedPriceRange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectedBookLevel {
     pub side: BookSideKind,
-    /// Deterministic axis-coordinate midpoint of `price_range`.
+    /// Single operator-facing grouped price at the row's axis-coordinate midpoint.
     pub price: f64,
-    /// Stable grouped-row identity while the derived nice interval is unchanged.
+    /// Internal aggregation bounds retained for projection evidence and interaction.
     pub price_range: ProjectedPriceRange,
     pub quantity: f64,
     pub source_level_count: usize,
@@ -303,9 +326,18 @@ impl MarketDetailProjector {
         transform: PriceTransform,
         config: MarketDetailConfig,
     ) -> MarketDetailProjection {
+        self.project_with_reference_anchor(transform, config, None)
+    }
+
+    pub(crate) fn project_with_reference_anchor(
+        &self,
+        transform: PriceTransform,
+        config: MarketDetailConfig,
+        reference_price: Option<f64>,
+    ) -> MarketDetailProjection {
         self.projection_count.fetch_add(1, Ordering::Relaxed);
         let mut projection = MarketDetailProjection::default();
-        let Some(bucket_grid) = PriceBucketGrid::new(transform, config) else {
+        let Some(bucket_grid) = PriceBucketGrid::new(transform, config, reference_price) else {
             return projection;
         };
         project_side(
@@ -364,7 +396,11 @@ struct PriceBucketGrid {
 }
 
 impl PriceBucketGrid {
-    fn new(transform: PriceTransform, config: MarketDetailConfig) -> Option<Self> {
+    fn new(
+        transform: PriceTransform,
+        config: MarketDetailConfig,
+        reference_price: Option<f64>,
+    ) -> Option<Self> {
         if transform.height_px <= 0.0 {
             return None;
         }
@@ -378,7 +414,13 @@ impl PriceBucketGrid {
         let bucket_height = config.min_bucket_height.max(1.0);
         let rough_step = axis_span * bucket_height as f64 / transform.height_px as f64;
         let step = nice_step_at_least(rough_step)?;
-        let first_axis = (axis_min / step).floor() * step;
+        let reference_axis = reference_price
+            .and_then(|price| transform.price_to_axis_coordinate(price))
+            .filter(|axis| axis.is_finite());
+        let first_axis = reference_axis.map_or_else(
+            || (axis_min / step).floor() * step,
+            |reference_axis| reference_axis + ((axis_min - reference_axis) / step).floor() * step,
+        );
         if !first_axis.is_finite() {
             return None;
         }

@@ -251,7 +251,7 @@ fn sparse_near_mid_levels_are_pixel_bucketed_without_row_collisions() {
 }
 
 #[test]
-fn projected_quantity_label_omits_internal_source_level_multiplicity() {
+fn projected_group_labels_show_one_price_and_omit_internal_multiplicity() {
     let (bids, asks) = dense_book(100.0, 12, 0.01);
     let link = MarketDetailLink::new(50.0, 150.0);
     let mut ladder = AlignedOrderBook::new(link).with_book(bids, asks);
@@ -266,12 +266,56 @@ fn projected_quantity_label_omits_internal_source_level_multiplicity() {
 
     let label = ladder.quantity_label_for_test(&bucket);
     assert!(!label.contains('×'));
+    let price_label = ladder.price_label_for_test(&bucket);
+    assert_eq!(price_label, format!("{:.2}", bucket.price));
+    assert!(!price_label.contains('–'));
+}
+
+#[test]
+fn linked_reference_is_the_boundary_between_adjacent_grouped_rows() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    link.set_reference_line(Some(MarketDetailReferenceLine {
+        price: 100.13,
+        color: Color::from_hex(0x0B6EFD),
+        line_style: PriceLevelLine::Solid,
+    }));
+    let mut ladder = AlignedOrderBook::new(link).with_book(
+        BookSide {
+            levels: vec![level(100.01, 1.0, "bid-low"), level(100.12, 2.0, "bid")],
+        },
+        BookSide {
+            levels: vec![level(100.14, 3.0, "ask"), level(100.29, 4.0, "ask-high")],
+        },
+    );
+    ladder.project_viewport_for_test(300.0, 200.0);
+
+    let line_y = ladder
+        .reference_line_y_for_test(200.0)
+        .expect("linked reference Y");
+    let bid = ladder
+        .projection()
+        .levels
+        .iter()
+        .find(|row| row.side == BookSideKind::Bid)
+        .expect("grouped bid below reference");
+    let ask = ladder
+        .projection()
+        .levels
+        .iter()
+        .find(|row| row.side == BookSideKind::Ask)
+        .expect("grouped ask above reference");
+
+    assert!((bid.price_range.max - 100.13).abs() < 1e-10);
+    assert!((ask.price_range.min - 100.13).abs() < 1e-10);
+    assert!((bid.y - line_y).abs() < 1e-4);
+    assert!((ask.y + ask.height - line_y).abs() < 1e-4);
     assert_eq!(
-        ladder.price_label_for_test(&bucket),
-        format!(
-            "{:.2}–{:.2}",
-            bucket.price_range.min, bucket.price_range.max
-        )
+        ladder.price_label_for_test(bid),
+        format!("{:.2}", bid.price)
+    );
+    assert_eq!(
+        ladder.price_label_for_test(ask),
+        format!("{:.2}", ask.price)
     );
 }
 
@@ -494,6 +538,37 @@ fn aligned_book_repaints_when_completed_reference_publication_changes() {
 }
 
 #[test]
+fn reference_reanchoring_projects_once_per_observed_generation() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    link.set_reference_line(Some(MarketDetailReferenceLine {
+        price: 100.0,
+        color: Color::from_hex(0x0B6EFD),
+        line_style: PriceLevelLine::Solid,
+    }));
+    let mut ladder = AlignedOrderBook::new(link.clone()).with_book(
+        BookSide {
+            levels: vec![level(99.91, 2.0, "bid")],
+        },
+        BookSide {
+            levels: vec![level(100.14, 3.0, "ask")],
+        },
+    );
+    ladder.project_viewport_for_test(300.0, 200.0);
+    let initial_count = ladder.projection_count();
+
+    link.set_reference_line(Some(MarketDetailReferenceLine {
+        price: 100.13,
+        color: Color::from_hex(0x0B6EFD),
+        line_style: PriceLevelLine::Solid,
+    }));
+    ladder.poll_projection_for_test();
+    assert_eq!(ladder.projection_count(), initial_count + 1);
+
+    ladder.poll_projection_for_test();
+    assert_eq!(ladder.projection_count(), initial_count + 1);
+}
+
+#[test]
 fn market_detail_link_preserves_plot_time_and_free_pan_gestures() {
     let link = MarketDetailLink::new(90.0, 110.0);
     let mut plot = Plot::new()
@@ -605,7 +680,7 @@ fn aligned_mode_preserves_explicit_consumer_side_colors() {
             y: 0.0,
             height: 14.0,
         }),
-        "99.5–100.5"
+        "100.0"
     );
 }
 
