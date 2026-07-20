@@ -622,6 +622,44 @@ fn aligned_hover_emits_local_events_without_publishing_a_shared_probe() {
 }
 
 #[test]
+fn aligned_hover_tracks_the_projected_row_and_leaves_real_liquidity_gaps_empty() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    let mut ladder = AlignedOrderBook::new(link).with_bids(BookSide {
+        levels: vec![level(99.2, 1.0, "low"), level(99.8, 2.0, "high")],
+    });
+    ladder.project_viewport_for_test(200.0, 200.0);
+
+    let mut rows: Vec<_> = ladder
+        .presented_projection_for_test()
+        .levels
+        .into_iter()
+        .filter(|row| row.side == BookSideKind::Bid)
+        .collect();
+    rows.sort_by(|left, right| left.y.total_cmp(&right.y));
+    assert_eq!(rows.len(), 2);
+
+    let hovered_y = rows[0].y + rows[0].height * 0.5;
+    assert!(ladder.hover_at_for_test(40.0, hovered_y));
+    let hovered = ladder
+        .hovered_projected_level_for_test()
+        .expect("hovered projected row");
+    assert_eq!(hovered.price_range, rows[0].price_range);
+
+    let gap_top = rows[0].y + rows[0].height;
+    let gap_bottom = rows[1].y;
+    assert!(gap_bottom > gap_top);
+    assert!(ladder.hover_at_for_test(40.0, (gap_top + gap_bottom) * 0.5));
+    assert!(ladder.hovered_projected_level_for_test().is_none());
+    assert!(matches!(
+        ladder.take_events().as_slice(),
+        [
+            crate::widgets::order_book::OrderBookEvent::LevelHoverEnter { .. },
+            crate::widgets::order_book::OrderBookEvent::LevelHoverLeave
+        ]
+    ));
+}
+
+#[test]
 fn aligned_wheel_pan_is_coalesced_and_consumed_by_the_plot_owner() {
     let link = MarketDetailLink::new(90.0, 110.0);
     let mut plot = Plot::new()

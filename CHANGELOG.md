@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.181.1-beta] — 2026-07-20
+
+### Fixed
+- **Aligned order-book row hover** (`SPEC-HAL-296`, `SPEC-HAL-303`, `src/widgets/aligned_order_book.rs`) — aligned levels now paint the active theme's local row-hover affordance on the exact bid/ask projected row under the pointer. Real empty liquidity gaps remain unhighlighted instead of resolving to a distant nearest level; exact hover events, explicit cross-widget reflection, selection precedence, and standalone OrderBook behavior are unchanged.
+
 ## [0.181.0-beta] — 2026-07-20
 
 ### Added

@@ -248,6 +248,36 @@ impl AlignedOrderBook {
             .map(|level| (side, level))
     }
 
+    fn hover_level_at(&self, x: f32, y: f32) -> Option<(BookSideKind, BookLevel)> {
+        if self.viewport_width <= 0.0 || self.viewport_height <= 0.0 {
+            return None;
+        }
+        let snapshot = self.presented_snapshot()?;
+        let side = if x < self.viewport_width * 0.5 {
+            BookSideKind::Bid
+        } else {
+            BookSideKind::Ask
+        };
+        let projection = self.projection_for_presented_frame(Some(snapshot));
+        let projected = projection
+            .levels
+            .iter()
+            .find(|level| level.side == side && y >= level.y && y < level.y + level.height)?;
+        let transform = PriceTransform::new(
+            snapshot.price_min,
+            snapshot.price_max,
+            self.link.price_axis_kind(),
+            self.viewport_height,
+        );
+        let price = transform.px_to_price(y)?;
+        let min = projected.price_range.min.max(snapshot.price_min);
+        let max = projected.price_range.max.min(snapshot.price_max);
+        self.projector
+            .nearest_exact(side, price, min, max)
+            .cloned()
+            .map(|level| (side, level))
+    }
+
     fn set_hover(&mut self, next: Option<(BookSideKind, BookLevel)>) -> bool {
         let next_key = next.as_ref().map(|(side, level)| (*side, level.price));
         if self.hovered == next_key {
@@ -270,30 +300,41 @@ impl AlignedOrderBook {
         true
     }
 
+    fn projected_level_for_exact<'a>(
+        &self,
+        projection: &'a MarketDetailProjection,
+        side: BookSideKind,
+        price: f64,
+    ) -> Option<&'a ProjectedBookLevel> {
+        self.projector.exact_level(side, price)?;
+        projection
+            .levels
+            .iter()
+            .filter(|level| level.side == side)
+            .find(|level| price >= level.price_range.min && price < level.price_range.max)
+            .or_else(|| {
+                projection
+                    .levels
+                    .iter()
+                    .filter(|level| level.side == side)
+                    .find(|level| price >= level.price_range.min && price <= level.price_range.max)
+            })
+    }
+
     fn selected_projected_level<'a>(
         &self,
         projection: &'a MarketDetailProjection,
     ) -> Option<&'a ProjectedBookLevel> {
         let selection = self.selection?;
-        self.projector
-            .exact_level(selection.side, selection.price)?;
-        projection
-            .levels
-            .iter()
-            .filter(|level| level.side == selection.side)
-            .find(|level| {
-                selection.price >= level.price_range.min && selection.price < level.price_range.max
-            })
-            .or_else(|| {
-                projection
-                    .levels
-                    .iter()
-                    .filter(|level| level.side == selection.side)
-                    .find(|level| {
-                        selection.price >= level.price_range.min
-                            && selection.price <= level.price_range.max
-                    })
-            })
+        self.projected_level_for_exact(projection, selection.side, selection.price)
+    }
+
+    fn hovered_projected_level<'a>(
+        &self,
+        projection: &'a MarketDetailProjection,
+    ) -> Option<&'a ProjectedBookLevel> {
+        let (side, price) = self.hovered?;
+        self.projected_level_for_exact(projection, side, price)
     }
 
     fn reference_line_y(
@@ -409,8 +450,14 @@ impl AlignedOrderBook {
 
     #[cfg(test)]
     pub(crate) fn hover_at_for_test(&mut self, x: f32, y: f32) -> bool {
-        let next = self.exact_level_at(x, y);
+        let next = self.hover_level_at(x, y);
         self.set_hover(next)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hovered_projected_level_for_test(&self) -> Option<ProjectedBookLevel> {
+        let projection = self.projection_for_presented_frame(self.presented_snapshot());
+        self.hovered_projected_level(&projection).cloned()
     }
 
     #[cfg(test)]
@@ -516,6 +563,9 @@ impl Widget for AlignedOrderBook {
         let selected_range = self
             .selected_projected_level(&projection)
             .map(|level| (level.side, level.price_range.clone()));
+        let hovered_range = self
+            .hovered_projected_level(&projection)
+            .map(|level| (level.side, level.price_range.clone()));
 
         for level in &projection.levels {
             let y = rect.y + level.y;
@@ -533,20 +583,29 @@ impl Widget for AlignedOrderBook {
                 BookSideKind::Bid => center_x - bar_width,
                 BookSideKind::Ask => center_x,
             };
-            if selected_range
+            let is_selected = selected_range
                 .as_ref()
-                .is_some_and(|(side, range)| *side == level.side && *range == level.price_range)
-            {
-                let selection_x = match level.side {
+                .is_some_and(|(side, range)| *side == level.side && *range == level.price_range);
+            let is_hovered = hovered_range
+                .as_ref()
+                .is_some_and(|(side, range)| *side == level.side && *range == level.price_range);
+            if is_hovered || is_selected {
+                let highlight_x = match level.side {
                     BookSideKind::Bid => rect.x,
                     BookSideKind::Ask => center_x,
                 };
                 cx.scene.push_rect(
-                    RectF::new(selection_x, y, half_width, height),
-                    cx.theme.colors.list.row_selected,
+                    RectF::new(highlight_x, y, half_width, height),
+                    if is_selected {
+                        cx.theme.colors.list.row_selected
+                    } else {
+                        cx.theme.colors.list.row_hover
+                    },
                     LAYER_CONTENT + 1,
                     None,
                 );
+            }
+            if is_selected {
                 let indicator_x = match level.side {
                     BookSideKind::Bid => rect.x,
                     BookSideKind::Ask => rect.x + rect.width - 2.0,
@@ -634,7 +693,7 @@ impl Widget for AlignedOrderBook {
         match pointer.kind {
             PointerEventKind::Move => {
                 let (x, y) = pointer.local_pos;
-                self.set_hover(self.exact_level_at(x, y))
+                self.set_hover(self.hover_level_at(x, y))
             }
             PointerEventKind::Down => {
                 if pointer.button != Some(PointerButton::Primary) {

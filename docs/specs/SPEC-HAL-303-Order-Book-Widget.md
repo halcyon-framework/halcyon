@@ -277,7 +277,10 @@ book change.
 
 ## 5.4 Hover Highlight
 
-Hovered row: white at 5% alpha overlay on the entire row.
+Hovered row: the active theme's `list.row_hover` overlay on the entire row.
+Aligned mode applies the overlay only to the bid/ask half containing the exact
+source level under the pointer. Empty projected price intervals remain
+unhighlighted.
 
 ---
 
@@ -611,9 +614,11 @@ reference rather than straddling it. Source quantity and ordering cannot move
 the group while its step and anchor are unchanged. A new reference generation
 or derived step is an intentional bounded regrouping boundary.
 
-**INV-303-21:** Aligned hover is local and event-producing. It neither paints
-a horizontal guide nor automatically writes `MarketDetailLink`'s shared Probe.
-Cross-widget hover reflection remains an explicit consumer composition.
+**INV-303-21:** Aligned hover is local and event-producing. It paints the
+active-theme row-hover affordance only for a projected level row under the
+pointer; empty intervals do not resolve to a distant source level. It neither
+paints a horizontal guide nor automatically writes `MarketDetailLink`'s shared
+Probe. Cross-widget hover reflection remains an explicit consumer composition.
 
 **INV-303-22:** Enabled wheel input over `AlignedOrderBook` writes only a
 bounded, coalesced price-pan intent to `MarketDetailLink`. Plot consumes that
@@ -669,7 +674,9 @@ synthesize fills to remove real market gaps.
 31. Projected rows show one formatted grouped price, never an aggregation range;
     with an opted-in reference, adjacent rows meet that exact shared line while
     exact source levels remain available for interaction
-32. Ordinary aligned hover emits exact events without a horizontal guide or shared-Probe write
+32. Ordinary aligned hover paints the active-theme projected-row affordance and
+    emits exact events without highlighting empty gaps, drawing a horizontal
+    guide, or writing the shared Probe
 33. Enabled aligned wheel input pans the Plot-owned Y domain through bounded coalesced intent
 34. Primary click persists exact-source aligned selection without price-grid inference
 35. Empty source-price intervals remain visible gaps rather than stretched rows

@@ -1281,10 +1281,12 @@ boundary. The ladder never writes `AxisAuthority`. Consumers may disable this
 gesture with `AlignedOrderBook::with_wheel_price_pan(false)`, in which case the
 ladder does not claim wheel routing.
 
-Ordinary aligned-book hover remains local: it emits exact
-`LevelHoverEnter`/`LevelHoverLeave` events but does not write the shared
-`Probe` or draw a horizontal guide. A consumer that explicitly wants
-cross-widget hover reflection wires those events to a Probe or PriceLevel.
+Ordinary aligned-book hover remains local: the projected row under the pointer
+uses the active theme's row-hover affordance and emits exact
+`LevelHoverEnter`/`LevelHoverLeave` events, but does not write the shared
+`Probe` or draw a horizontal guide. Empty price intervals do not resolve to a
+distant nearest level. A consumer that explicitly wants cross-widget hover
+reflection wires those events to a Probe or PriceLevel.
 
 Primary click resolves the nearest exact visible source level on the clicked
 bid/ask side, records a presentation-only `AlignedOrderBookSelection { side,
