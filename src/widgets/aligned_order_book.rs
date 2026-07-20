@@ -132,10 +132,7 @@ impl AlignedOrderBook {
     }
 
     fn axis_snapshot(&self) -> Option<(u64, f64, f64)> {
-        self.link.price_axis().lock().ok().map(|axis| {
-            let (min, max) = axis.range();
-            (axis.generation(), min, max)
-        })
+        self.link.presented_axis_snapshot()
     }
 
     fn reproject_if_needed(&mut self, force: bool) {

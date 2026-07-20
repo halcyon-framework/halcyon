@@ -96,6 +96,7 @@ pub(crate) struct PlotRenderer {
     // Data series
     series: Vec<Box<dyn Series>>,
     series_generation: u64,
+    presentation_pending: bool,
 
     // Generation counter for stale-job skipping
     last_rendered_gen: u64,
@@ -301,6 +302,7 @@ impl PlotRenderer {
             circle_bind_group,
             series,
             series_generation: 0,
+            presentation_pending: false,
             last_rendered_gen: 0,
         })
     }
@@ -325,6 +327,10 @@ impl PlotRenderer {
 
     /// Render one frame to the offscreen texture.
     pub(crate) fn render(&mut self, params: &RenderParams) -> bool {
+        if self.presentation_pending {
+            return false;
+        }
+
         let viewport = PhysicalRect {
             x: 0,
             y: 0,
@@ -1023,9 +1029,13 @@ impl PlotRenderer {
             }
         }
 
-        self.render_pass
-            .as_mut()
-            .is_some_and(|render_pass| render_pass.submit_and_swap(frame).is_ok())
+        let submitted = self.render_pass.as_mut().is_some_and(|render_pass| {
+            render_pass
+                .submit_and_swap_deferred_registration(frame)
+                .is_ok()
+        });
+        self.presentation_pending = submitted;
+        submitted
     }
 
     pub(crate) fn last_rendered_generation(&self) -> u64 {
@@ -1043,6 +1053,23 @@ impl PlotRenderer {
 
     pub(crate) fn series_generation(&self) -> u64 {
         self.series_generation
+    }
+
+    pub(crate) fn presentation_pending(&self) -> bool {
+        self.presentation_pending
+    }
+
+    pub(crate) fn present_pending_frame(&mut self) -> CustomRenderPassResult<bool> {
+        if !self.presentation_pending {
+            return Ok(false);
+        }
+        let render_pass = self
+            .render_pass
+            .as_ref()
+            .ok_or(crate::renderer::custom_render_pass::CustomRenderPassError::Destroyed)?;
+        render_pass.queue_front_registration()?;
+        self.presentation_pending = false;
+        Ok(true)
     }
 
     pub(crate) fn destroy_deferred(&mut self) {

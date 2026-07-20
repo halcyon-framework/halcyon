@@ -495,6 +495,8 @@ pub struct Plot {
     /// ViewState that the worker last rendered. Used by paint_axis_labels
     /// to keep labels in sync with the texture content.
     rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+    /// Completed worker frame waiting for UI-thread texture/link presentation.
+    completed_render: Arc<Mutex<Option<render_pool::CompletedRenderPublication>>>,
 
     // Crosshair + box selection (input state — stays on Plot)
     crosshair_pos: Option<(f32, f32)>,
@@ -637,6 +639,7 @@ impl Plot {
             texture_width: 0,
             texture_height: 0,
             rendered_view_state: Arc::new(Mutex::new(None)),
+            completed_render: Arc::new(Mutex::new(None)),
             texture_id: id.raw(),
             gpu_initialized: false,
             label_config: Some(LabelConfig::default()),
@@ -726,6 +729,7 @@ impl Plot {
             authority.set_range(self.view_state.y_min, self.view_state.y_max);
             self.cached_y_generation = authority.generation();
         }
+        link.set_presented_price_range(self.view_state.y_min, self.view_state.y_max);
         self.y_axis = Axis::new(link.price_axis_kind());
         self.shared_y = Some(price_axis);
         self.probe = Some(link.probe());
@@ -2061,8 +2065,39 @@ impl Plot {
         self.do_render();
     }
 
+    fn present_completed_render(&mut self) {
+        let Some(renderer) = self.renderer.as_ref() else {
+            return;
+        };
+        let completed = {
+            let Ok(mut renderer) = renderer.lock() else {
+                return;
+            };
+            let Ok(mut completed) = self.completed_render.lock() else {
+                return;
+            };
+            if completed.is_none() {
+                return;
+            }
+            match renderer.present_pending_frame() {
+                Ok(true) => completed.take(),
+                Ok(false) | Err(_) => return,
+            }
+        };
+        let Some(completed) = completed else {
+            return;
+        };
+        let generation = completed.generation;
+        completed.publish(&self.rendered_view_state);
+        if generation < self.submission_generation {
+            self.last_submission = None;
+        }
+    }
+
     /// Build RenderParams from current Plot state and submit to pool.
     fn do_render(&mut self) {
+        self.present_completed_render();
+
         let pool = match &self.render_pool {
             Some(p) => p,
             None => return,
@@ -2172,7 +2207,7 @@ impl Plot {
             params,
             self.submission_generation,
             series_generation,
-            self.rendered_view_state.clone(),
+            self.completed_render.clone(),
             market_detail_publication,
         );
     }
@@ -3158,6 +3193,11 @@ impl Plot {
             if let Ok(mut auth) = authority.lock() {
                 auth.set_range(self.view_state.y_min, self.view_state.y_max);
             }
+        }
+        if !self.gpu_initialized
+            && let Some(link) = self.market_detail_link.as_ref()
+        {
+            link.set_presented_price_range(self.view_state.y_min, self.view_state.y_max);
         }
     }
 
@@ -5109,7 +5149,17 @@ impl Widget for Plot {
     }
 
     fn needs_animation(&self) -> bool {
-        self.gpu_initialized && !self.hit_entries.is_empty()
+        let render_work_outstanding = self.renderer.as_ref().is_some_and(|renderer| match renderer
+            .try_lock()
+        {
+            Ok(renderer) => {
+                renderer.presentation_pending()
+                    || renderer.last_rendered_generation() < self.submission_generation
+            }
+            Err(std::sync::TryLockError::WouldBlock) => true,
+            Err(std::sync::TryLockError::Poisoned(_)) => false,
+        });
+        self.gpu_initialized && (!self.hit_entries.is_empty() || render_work_outstanding)
     }
 
     fn capture_eligible(&self) -> bool {

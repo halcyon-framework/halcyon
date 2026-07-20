@@ -107,6 +107,7 @@ Halcyon has the finalized display-side substrate and custom-render lifecycle:
 | Image pipeline | The existing image pipeline samples registered `TextureView`s | `WgpuRenderer::image_pipeline` and registered `ImageTextureEntry` table |
 | Generic custom-render lifecycle | Init, resize, render, register, unregister, and destroy are implemented for any custom-render widget | `src/renderer/custom_render_pass.rs` |
 | Double buffering | Widget-owned front/back textures isolate Halcyon sampling from widget rendering; submit happens before swap | `src/renderer/custom_render_pass.rs` |
+| Presentation-coupled registration | A custom renderer may defer front registration until its UI-thread owner can publish associated presentation state in the same application frame | `src/renderer/custom_render_pass.rs`, `src/plot/` |
 | Registration ownership enforcement | Pending unregisters retain old textures until renderer drain; stale pending registrations are discarded on immediate register, resize, and destroy | `src/renderer/custom_render_pass.rs`, `src/renderer/wgpu_renderer.rs` |
 | Plot integration | Plot consumes `CustomRenderPass` for offscreen texture lifecycle | `src/plot/renderer.rs`, `src/plot/mod.rs`, `src/plot/render_pool.rs` |
 | Acceptance coverage | Tests cover registration, offscreen render readback, custom WGSL output, resize, double-buffer swap, unregister-before-drop, stale pending registration cleanup, clipping, z-order, and surrounding scene composition | `src/tests/custom_render_pass.rs` |
@@ -466,6 +467,14 @@ render widget as input.
 `GpuResources` is `Send + Sync` because `Arc<Device>` and `Arc<Queue>`
 are `Send + Sync`. The widget can perform GPU work on any thread.
 
+**INV-295-8: Presentation-Coupled Registration**
+
+When sibling scene primitives must correspond to one custom-rendered frame, the
+worker may submit and swap without exposing the new front texture. The UI-thread
+owner then queues that front registration and publishes the associated pure-data
+presentation snapshot before sibling paint. No later worker frame may reuse the
+registered texture as a back buffer while presentation is pending.
+
 ---
 
 # 8. What the Chart Renderer Becomes
@@ -592,3 +601,4 @@ pipelines, or custom render passes.
 14. Axis labels rendered via PaintSink composite above the image quad
 15. Texture resize on layout change works without artifacts
 16. Windows without offscreen-rendering widgets allocate no custom-render textures, custom pipelines, or custom render passes
+17. Presentation-coupled custom frames expose their front texture and sibling pure-data state in one application frame

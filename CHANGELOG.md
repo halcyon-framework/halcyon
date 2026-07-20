@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.179.4-beta] — 2026-07-20
+
+### Fixed
+- **Same-frame aligned market-detail presentation** (`SPEC-HAL-295`, `SPEC-HAL-296`, `SPEC-HAL-299`, `SPEC-HAL-303`, `src/renderer/custom_render_pass.rs`, `src/plot/`, `src/widgets/aligned_order_book.rs`) — Plot workers now leave completed front-texture registration pending until Plot's next UI update, where the texture, rendered ViewState, Plot-owned presented Y-domain, and optional linked PriceLevel reference are committed together before sibling paint. `AlignedOrderBook` therefore uses the exact transform and reference belonging to the visible Plot frame, with no one-frame catch-up. Pending presentation prevents either double-buffer texture from being reused early. The opt-in API, pure-data `MarketDetailLink`, explicit styling, and standalone widgets are unchanged.
+
 ## [0.179.3-beta] — 2026-07-20
 
 ### Fixed

@@ -689,8 +689,9 @@ price-level easing: Plot renders and publishes the selected level's authoritativ
 `y`, resolved theme-or-explicit color, and `PriceLevelLine` style as pure data so
 the Plot line, current candle, and linked line cannot acquire separate animation
 timelines. Series mutation and overlay parameters must share one render
-generation, and linked publication occurs only after that frame swaps. The linked
-widget neither owns nor mutates the level.
+generation. The UI-thread presentation latch publishes the level, the matching
+Plot front texture, and its rendered Y-domain together before sibling paint. The
+linked widget neither owns nor mutates the level.
 
 ---
 
@@ -718,7 +719,7 @@ widget neither owns nor mutates the level.
 20. Tag text uses glyph atlas (same quality as axis labels)
 21. A nominated linked market-detail PriceLevel uses the same Y coordinate,
     resolved color, and line style in the aligned surface after the matching Plot
-    frame completes
+    frame is presented
 
 ---
 

@@ -1211,20 +1211,22 @@ Plot/order-book integration is optional. A standalone `Plot` and a standalone
 `OrderBook` retain independent coordinate and interaction authority.
 
 When a consumer explicitly creates a `MarketDetailLink`, the candlestick Plot
-owns the visible price domain and the aligned order-book ladder reads that same
-Y-axis `AxisAuthority`. Both surfaces derive their ephemeral vertical transform
-from the same range, axis kind, and viewport height, so identical prices map to
-identical Y positions. The link also carries a shared `Probe`; it is pure data
-and contains no widget references or callbacks.
+owns the visible price domain. The aligned order-book ladder reads the last
+presented snapshot of that Plot-owned Y-axis authority, not worker target state
+that has not reached the screen. Both surfaces derive their ephemeral vertical
+transform from the same presented range, axis kind, and viewport height, so
+identical prices map to identical Y positions. The link also carries a shared
+`Probe`; it is pure data and contains no widget references or callbacks.
 
 A consumer may additionally nominate one existing Plot `PriceLevel` as the
 linked market-detail reference. Plot remains the sole owner of that level and
 renders and publishes its authoritative target price, theme-or-explicit color,
 and line style as pure presentation data. The nominated reference bypasses
 ordinary `PriceLevel` easing so it shares the live candle's update timeline
-instead of lagging behind it. Plot publishes the linked reference only after the
-render job containing the same candle data and PriceLevel overlay has completed
-and swapped, never from target state ahead of the visible Plot frame.
+instead of lagging behind it. After the worker completes and swaps the render
+target internally, Plot's UI-thread presentation latch exposes the new front
+texture, presented Y-domain, and linked reference together before sibling paint.
+No part of that frame is published independently or ahead of the visible Plot.
 `AlignedOrderBook` paints that same semantic line at the shared price coordinate
 through its right edge. No reference is published or painted unless the consumer
 opts in.
@@ -1856,8 +1858,12 @@ identity. No semantic comparison of RenderParams.
 is not required to manage pool lifecycle.
 
 **INV-296-POOL4:** A completed Plot frame uses series data and overlay parameters
-from the same series generation. Frame-derived linked presentation state is
-published only after that frame swaps successfully.
+from the same series generation. Its front texture registration, rendered
+ViewState, presented market-detail Y-domain, and linked reference are committed
+together by Plot's UI-thread presentation latch.
+
+**INV-296-POOL5:** While a completed Plot frame awaits UI-thread presentation,
+the worker cannot render another frame into either member of its double buffer.
 
 ## 22.19 Acceptance Criteria (Phase 3)
 
@@ -1867,7 +1873,8 @@ published only after that frame swaps successfully.
 51. Generation counter prevents rendering outdated frames
 52. Resize works correctly through pool bypass
 53. A live candle and its nominated PriceLevel cannot render from different data generations
-54. The linked market-detail reference publishes only after its matching Plot frame swaps
+54. The linked market-detail reference and Y-domain publish in the same application frame as their matching Plot front texture
+55. A presentation-pending Plot frame cannot be overwritten or independently exposed
 
 ---
 

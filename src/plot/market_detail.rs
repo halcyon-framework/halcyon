@@ -4,7 +4,6 @@ use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
 use crate::core::paint::Color;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
 use crate::plot::price_level::PriceLevelLine;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,13 +13,18 @@ pub(crate) struct MarketDetailReferenceLine {
     pub line_style: PriceLevelLine,
 }
 
+struct MarketDetailPresentation {
+    price_axis: AxisAuthority,
+    reference_line: Option<MarketDetailReferenceLine>,
+    reference_generation: u64,
+}
+
 /// Pure-data opt-in link between a price-owning Plot and aligned projections.
 #[derive(Clone)]
 pub struct MarketDetailLink {
     price_axis: Arc<Mutex<AxisAuthority>>,
     probe: Arc<Mutex<Probe>>,
-    reference_line: Arc<Mutex<Option<MarketDetailReferenceLine>>>,
-    reference_generation: Arc<AtomicU64>,
+    presentation: Arc<Mutex<MarketDetailPresentation>>,
     price_axis_kind: AxisKind,
 }
 
@@ -33,16 +37,19 @@ impl MarketDetailLink {
         Self {
             price_axis: Arc::new(Mutex::new(AxisAuthority::new(price_min, price_max))),
             probe: Arc::new(Mutex::new(Probe::new())),
-            reference_line: Arc::new(Mutex::new(None)),
-            reference_generation: Arc::new(AtomicU64::new(0)),
+            presentation: Arc::new(Mutex::new(MarketDetailPresentation {
+                price_axis: AxisAuthority::new(price_min, price_max),
+                reference_line: None,
+                reference_generation: 0,
+            })),
             price_axis_kind,
         }
     }
 
     pub fn price_range(&self) -> (f64, f64) {
-        self.price_axis
+        self.presentation
             .lock()
-            .map(|axis| axis.range())
+            .map(|presentation| presentation.price_axis.range())
             .unwrap_or((f64::NAN, f64::NAN))
     }
 
@@ -59,20 +66,55 @@ impl MarketDetailLink {
     }
 
     pub(crate) fn reference_line(&self) -> Option<MarketDetailReferenceLine> {
-        self.reference_line.lock().ok().and_then(|line| *line)
+        self.presentation
+            .lock()
+            .ok()
+            .and_then(|presentation| presentation.reference_line)
     }
 
     pub(crate) fn set_reference_line(&self, reference: Option<MarketDetailReferenceLine>) {
-        if let Ok(mut current) = self.reference_line.lock()
-            && *current != reference
+        if let Ok(mut presentation) = self.presentation.lock()
+            && presentation.reference_line != reference
         {
-            *current = reference;
-            self.reference_generation.fetch_add(1, Ordering::Release);
+            presentation.reference_line = reference;
+            presentation.reference_generation = presentation.reference_generation.wrapping_add(1);
         }
     }
 
     pub(crate) fn reference_generation(&self) -> u64 {
-        self.reference_generation.load(Ordering::Acquire)
+        self.presentation
+            .lock()
+            .map(|presentation| presentation.reference_generation)
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn presented_axis_snapshot(&self) -> Option<(u64, f64, f64)> {
+        self.presentation.lock().ok().map(|presentation| {
+            let (min, max) = presentation.price_axis.range();
+            (presentation.price_axis.generation(), min, max)
+        })
+    }
+
+    pub(crate) fn set_presented_price_range(&self, min: f64, max: f64) {
+        if let Ok(mut presentation) = self.presentation.lock() {
+            presentation.price_axis.set_range(min, max);
+        }
+    }
+
+    pub(crate) fn set_presented_frame(
+        &self,
+        min: f64,
+        max: f64,
+        reference: Option<MarketDetailReferenceLine>,
+    ) {
+        if let Ok(mut presentation) = self.presentation.lock() {
+            presentation.price_axis.set_range(min, max);
+            if presentation.reference_line != reference {
+                presentation.reference_line = reference;
+                presentation.reference_generation =
+                    presentation.reference_generation.wrapping_add(1);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -80,6 +122,7 @@ impl MarketDetailLink {
         if let Ok(mut axis) = self.price_axis.lock() {
             axis.set_range(min, max);
         }
+        self.set_presented_price_range(min, max);
     }
 }
 

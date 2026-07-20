@@ -217,11 +217,19 @@ impl CustomRenderPass {
     }
 
     pub fn submit_and_swap(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()> {
+        self.submit_and_swap_deferred_registration(frame)?;
+        self.queue_front_registration()
+    }
+
+    pub(crate) fn submit_and_swap_deferred_registration(
+        &mut self,
+        frame: CustomRenderFrame,
+    ) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         self.gpu.queue.submit(std::iter::once(frame.finish()));
         std::mem::swap(&mut self.front_texture, &mut self.back_texture);
         self.swap_count += 1;
-        self.queue_front_registration()
+        Ok(())
     }
 
     pub fn resize(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()> {

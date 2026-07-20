@@ -9,13 +9,30 @@ use crate::plot::renderer::{PlotRenderer, RenderParams};
 use crate::plot::view_state::ViewState;
 use std::sync::{Arc, Mutex};
 
+pub(crate) struct CompletedRenderPublication {
+    pub generation: u64,
+    pub view_state: ViewState,
+    pub market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
+}
+
+impl CompletedRenderPublication {
+    pub(crate) fn publish(self, rendered_view_state: &Arc<Mutex<Option<ViewState>>>) {
+        if let Ok(mut view_state) = rendered_view_state.lock() {
+            *view_state = Some(self.view_state.clone());
+        }
+        if let Some((link, reference)) = self.market_detail_publication {
+            link.set_presented_frame(self.view_state.y_min, self.view_state.y_max, reference);
+        }
+    }
+}
+
 /// A render job submitted by a Plot to the shared pool.
 struct RenderJob {
     renderer: Arc<Mutex<PlotRenderer>>,
     params: RenderParams,
     generation: u64,
     series_generation: u64,
-    rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+    completed_render: Arc<Mutex<Option<CompletedRenderPublication>>>,
     market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
 }
 
@@ -53,7 +70,7 @@ impl PlotRenderPool {
         params: RenderParams,
         generation: u64,
         series_generation: u64,
-        rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+        completed_render: Arc<Mutex<Option<CompletedRenderPublication>>>,
         market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
     ) {
         let _ = self.job_tx.send(RenderJob {
@@ -61,7 +78,7 @@ impl PlotRenderPool {
             params,
             generation,
             series_generation,
-            rendered_view_state,
+            completed_render,
             market_detail_publication,
         });
     }
@@ -123,6 +140,7 @@ impl PlotRenderPool {
                     renderer.series_generation(),
                     job.generation,
                     job.series_generation,
+                    renderer.presentation_pending(),
                 ) {
                     continue;
                 }
@@ -132,12 +150,15 @@ impl PlotRenderPool {
                 }
                 renderer.set_last_rendered_generation(job.generation);
 
-                if let Ok(mut vs) = job.rendered_view_state.lock() {
-                    *vs = Some(job.params.view_state);
-                }
-                if let Some((link, reference)) = job.market_detail_publication {
-                    link.set_reference_line(reference);
-                }
+                let mut completed = job
+                    .completed_render
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *completed = Some(CompletedRenderPublication {
+                    generation: job.generation,
+                    view_state: job.params.view_state,
+                    market_detail_publication: job.market_detail_publication,
+                });
             }
         }
     }
@@ -148,8 +169,11 @@ fn render_job_is_coherent(
     renderer_series_generation: u64,
     job_generation: u64,
     job_series_generation: u64,
+    presentation_pending: bool,
 ) -> bool {
-    job_generation > last_rendered_generation && renderer_series_generation == job_series_generation
+    job_generation > last_rendered_generation
+        && renderer_series_generation == job_series_generation
+        && !presentation_pending
 }
 
 #[cfg(test)]
@@ -158,11 +182,13 @@ pub(crate) fn render_job_is_coherent_for_test(
     renderer_series_generation: u64,
     job_generation: u64,
     job_series_generation: u64,
+    presentation_pending: bool,
 ) -> bool {
     render_job_is_coherent(
         last_rendered_generation,
         renderer_series_generation,
         job_generation,
         job_series_generation,
+        presentation_pending,
     )
 }

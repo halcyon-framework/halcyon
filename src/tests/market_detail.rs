@@ -2,7 +2,8 @@ use crate::core::paint::Color;
 use crate::core::theme::Theme;
 use crate::core::widget::{UpdateContext, Widget};
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
-use crate::plot::render_pool::render_job_is_coherent_for_test;
+use crate::plot::market_detail::MarketDetailReferenceLine;
+use crate::plot::render_pool::{CompletedRenderPublication, render_job_is_coherent_for_test};
 use crate::plot::{
     AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
     PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel, Transform,
@@ -11,6 +12,7 @@ use crate::plot::{
 use crate::widgets::AlignedOrderBook;
 use crate::widgets::order_book::OrderBookConfig;
 use crate::widgets::order_book::OrderBookUpdate;
+use std::sync::{Arc, Mutex};
 
 fn level(price: f64, quantity: f64, metadata: &str) -> BookLevel {
     BookLevel {
@@ -266,9 +268,49 @@ fn nominated_market_detail_reference_matches_authoritative_price_without_indepen
 
 #[test]
 fn plot_render_jobs_require_matching_series_and_overlay_generations() {
-    assert!(render_job_is_coherent_for_test(4, 9, 5, 9));
-    assert!(!render_job_is_coherent_for_test(4, 10, 5, 9));
-    assert!(!render_job_is_coherent_for_test(5, 9, 5, 9));
+    assert!(render_job_is_coherent_for_test(4, 9, 5, 9, false));
+    assert!(!render_job_is_coherent_for_test(4, 10, 5, 9, false));
+    assert!(!render_job_is_coherent_for_test(5, 9, 5, 9, false));
+    assert!(!render_job_is_coherent_for_test(4, 9, 5, 9, true));
+}
+
+#[test]
+fn completed_plot_frame_publishes_reference_and_price_transform_together() {
+    let link = MarketDetailLink::new(99.0, 102.0);
+    let ladder = AlignedOrderBook::new(link.clone());
+    let source_axis = link.price_axis();
+    source_axis
+        .lock()
+        .expect("source price axis")
+        .set_range(80.0, 120.0);
+    assert_eq!(link.price_range(), (99.0, 102.0));
+
+    let rendered_view_state = Arc::new(Mutex::new(None));
+    CompletedRenderPublication {
+        generation: 7,
+        view_state: ViewState::new(0.0, 100.0, 90.0, 110.0),
+        market_detail_publication: Some((
+            link.clone(),
+            Some(MarketDetailReferenceLine {
+                price: 100.0,
+                color: Color::from_hex(0x0B6EFD),
+                line_style: PriceLevelLine::Solid,
+            }),
+        )),
+    }
+    .publish(&rendered_view_state);
+
+    assert_eq!(link.price_range(), (90.0, 110.0));
+    assert_eq!(
+        rendered_view_state
+            .lock()
+            .expect("rendered view state")
+            .as_ref()
+            .map(|view| (view.y_min, view.y_max)),
+        Some((90.0, 110.0))
+    );
+    assert_eq!(ladder.reference_line_y_for_test(200.0), Some(100.0));
+    assert!(ladder.needs_animation());
 }
 
 #[test]
