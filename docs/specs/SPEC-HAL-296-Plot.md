@@ -1231,6 +1231,15 @@ No part of that frame is published independently or ahead of the visible Plot.
 through its right edge. No reference is published or painted unless the consumer
 opts in.
 
+Sibling update order cannot split aligned row geometry from that presentation
+boundary. If Plot publishes a completed frame after `AlignedOrderBook` has already
+run its update for the application frame, the ladder detects the newer presented
+axis generation during paint and performs one bounded projection from its existing
+exact source index. Its row Y positions, clipping summaries, and reference therefore
+use the same presented Plot transform in that paint. The next update adopts the
+same projection into the normal cache. This fallback does not interpolate book
+prices or alter the independently smoothed horizontal depth scale.
+
 ```rust
 let market_detail = MarketDetailLink::new(p_min, p_max);
 

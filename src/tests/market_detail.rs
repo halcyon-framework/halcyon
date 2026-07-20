@@ -314,6 +314,43 @@ fn completed_plot_frame_publishes_reference_and_price_transform_together() {
 }
 
 #[test]
+fn aligned_rows_use_the_presented_plot_transform_even_when_the_book_updated_first() {
+    let link = MarketDetailLink::new(90.0, 110.0);
+    let mut ladder = AlignedOrderBook::new(link.clone()).with_book(
+        BookSide {
+            levels: vec![level(100.0, 2.0, "bid")],
+        },
+        BookSide::default(),
+    );
+    ladder.project_viewport_for_test(240.0, 200.0);
+    let initial = ladder.projection().clone();
+
+    // Reproduce sibling traversal where the ladder has already updated before Plot
+    // presents its completed texture, Y domain, and reference.
+    ladder.poll_projection_for_test();
+    CompletedRenderPublication {
+        generation: 8,
+        view_state: ViewState::new(0.0, 100.0, 95.0, 115.0),
+        market_detail_publication: Some((
+            link,
+            Some(MarketDetailReferenceLine {
+                price: 100.0,
+                color: Color::from_hex(0x0B6EFD),
+                line_style: PriceLevelLine::Solid,
+            }),
+        )),
+    }
+    .publish(&Arc::new(Mutex::new(None)));
+
+    let same_frame_projection = ladder.presented_projection_for_test();
+    assert_ne!(same_frame_projection, initial);
+    assert_eq!(ladder.reference_line_y_for_test(200.0), Some(150.0));
+
+    ladder.poll_projection_for_test();
+    assert_eq!(same_frame_projection, *ladder.projection());
+}
+
+#[test]
 fn aligned_book_repaints_when_completed_reference_publication_changes() {
     let link = MarketDetailLink::new(99.0, 102.0);
     let mut plot = Plot::new()

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.179.5-beta] — 2026-07-20
+
+### Fixed
+- **Same-frame aligned row projection** (`SPEC-HAL-296`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — `AlignedOrderBook` now detects when Plot publishes a completed presented-axis generation after the ladder's update traversal and performs one bounded paint-time projection from the existing exact book index. Row Y geometry, clipping summaries, and the optional reference line therefore paint from the same presented Plot transform regardless of sibling update order. Authoritative book snapshots remain unsmoothed and independent; the intentional horizontal quantity-depth animation is unchanged.
+
 ## [0.179.4-beta] — 2026-07-20
 
 ### Fixed

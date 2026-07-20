@@ -563,6 +563,11 @@ bounded above/below quantity/count summaries.
 **INV-303-17:** Aligned projection work per viewport is bounded by source-index
 construction on snapshot replacement plus visible pixel buckets on price-domain
 changes. Repeated unchanged authority generations do no projection work.
+When sibling traversal lets `AlignedOrderBook::update` precede Plot's completed
+frame publication, paint performs at most one bounded projection from the existing
+source index for the newly presented axis generation. This prevents a stale cached
+row transform from surviving into the scene; the following update populates the
+ordinary cache.
 
 **INV-303-18:** An optionally nominated Plot PriceLevel reference is painted
 through the aligned ladder at the shared Plot-owned Y coordinate, with the
@@ -574,6 +579,13 @@ successful worker render, but the Plot front texture, rendered Y-domain, and
 reference become visible only through one UI-thread presentation latch before
 sibling paint. The ladder therefore paints neither ahead of nor behind the
 visible Plot frame.
+
+**INV-303-19:** Aligned row Y geometry, clipping summaries, hover projection, and
+the optional reference line consume the same presented Plot price transform.
+Widget-tree sibling update order cannot make cached rows paint from the prior
+axis generation while the reference paints from the completed generation. This
+does not synchronize or interpolate authoritative book-snapshot prices with
+candles, and it does not change horizontal quantity-scale animation.
 
 ---
 

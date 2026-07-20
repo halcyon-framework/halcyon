@@ -4,6 +4,7 @@ use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
 use crate::core::paint::Color;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
 use crate::plot::price_level::PriceLevelLine;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -257,7 +258,7 @@ pub struct MarketDetailProjector {
     bids: SideIndex,
     asks: SideIndex,
     source_generation: u64,
-    projection_count: u64,
+    projection_count: AtomicU64,
 }
 
 impl MarketDetailProjector {
@@ -282,15 +283,15 @@ impl MarketDetailProjector {
     }
 
     pub fn projection_count(&self) -> u64 {
-        self.projection_count
+        self.projection_count.load(Ordering::Relaxed)
     }
 
     pub fn project(
-        &mut self,
+        &self,
         transform: PriceTransform,
         config: MarketDetailConfig,
     ) -> MarketDetailProjection {
-        self.projection_count = self.projection_count.wrapping_add(1);
+        self.projection_count.fetch_add(1, Ordering::Relaxed);
         let mut projection = MarketDetailProjection::default();
         project_side(
             &self.bids,

@@ -18,6 +18,7 @@ use crate::widgets::order_book::{
     OrderBookConfig, OrderBookEvent, OrderBookUpdate, format_price, format_qty,
 };
 use crossbeam_channel::Receiver;
+use std::borrow::Cow;
 
 const UPDATE_CHANNEL_CAPACITY: usize = 4;
 const EVENT_QUEUE_CAPACITY: usize = 128;
@@ -160,6 +161,23 @@ impl AlignedOrderBook {
         self.projected_source_generation = source_generation;
     }
 
+    fn projection_for_presented_frame(&self) -> Cow<'_, MarketDetailProjection> {
+        let Some((axis_generation, min, max)) = self.axis_snapshot() else {
+            return Cow::Borrowed(&self.projection);
+        };
+        let source_generation = self.projector.source_generation();
+        if self.cached_axis_generation == Some(axis_generation)
+            && self.projected_source_generation == source_generation
+        {
+            return Cow::Borrowed(&self.projection);
+        }
+
+        Cow::Owned(self.projector.project(
+            PriceTransform::new(min, max, self.link.price_axis_kind(), self.viewport_height),
+            self.projection_config,
+        ))
+    }
+
     fn exact_level_at(&self, x: f32, y: f32) -> Option<(BookSideKind, BookLevel)> {
         if self.viewport_width <= 0.0 || self.viewport_height <= 0.0 {
             return None;
@@ -289,6 +307,11 @@ impl AlignedOrderBook {
         let reference = self.link.reference_line()?;
         self.reference_line_y(reference.price, height)
     }
+
+    #[cfg(test)]
+    pub(crate) fn presented_projection_for_test(&self) -> MarketDetailProjection {
+        self.projection_for_presented_frame().into_owned()
+    }
 }
 
 impl Widget for AlignedOrderBook {
@@ -361,8 +384,9 @@ impl Widget for AlignedOrderBook {
         let metrics = cx.text_engine.font_metrics(font_size.max(8.0));
         let text_color = cx.theme.colors.typography.primary;
         let secondary = cx.theme.colors.typography.secondary;
+        let projection = self.projection_for_presented_frame();
 
-        for level in &self.projection.levels {
+        for level in &projection.levels {
             let y = rect.y + level.y;
             let height = level.height.min((rect.y + rect.height - y).max(0.0));
             if height <= 0.0 {
@@ -430,9 +454,9 @@ impl Widget for AlignedOrderBook {
         }
 
         let summaries = [
-            (&self.projection.above, rect.y, "above"),
+            (&projection.above, rect.y, "above"),
             (
-                &self.projection.below,
+                &projection.below,
                 rect.y + rect.height - SUMMARY_HEIGHT,
                 "below",
             ),
