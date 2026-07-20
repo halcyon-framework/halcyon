@@ -3128,6 +3128,40 @@ impl Plot {
         }
     }
 
+    fn apply_market_detail_navigation(&mut self) -> bool {
+        let fraction = self
+            .market_detail_link
+            .as_ref()
+            .map(MarketDetailLink::take_price_pan)
+            .unwrap_or(0.0);
+        if !fraction.is_finite() || fraction == 0.0 {
+            return false;
+        }
+
+        match self.y_axis.kind {
+            AxisKind::Time | AxisKind::Linear => {
+                let world_delta = fraction * self.view_state.y_span();
+                self.view_state.pan(0.0, world_delta);
+            }
+            AxisKind::Log => {
+                if self.view_state.y_min <= 0.0 || self.view_state.y_max <= 0.0 {
+                    return false;
+                }
+                let axis_min = self.view_state.y_min.log10();
+                let axis_max = self.view_state.y_max.log10();
+                let axis_delta = fraction * (axis_max - axis_min);
+                self.view_state.y_min = 10_f64.powf(axis_min + axis_delta);
+                self.view_state.y_max = 10_f64.powf(axis_max + axis_delta);
+            }
+        }
+        self.view_state.follow_latest = false;
+        self.manual_y = true;
+        self.constrain_to_bounds();
+        self.ensure_log_axis_domains();
+        self.push_to_authorities();
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn pan_drag_for_test(
         &mut self,
@@ -3138,6 +3172,11 @@ impl Plot {
         free_pan: bool,
     ) {
         self.pan_drag_delta(dx, dy, width, height, free_pan);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_market_detail_navigation_for_test(&mut self) -> bool {
+        self.apply_market_detail_navigation()
     }
 
     /// Sync view state from shared axis authorities.
@@ -3267,7 +3306,7 @@ impl Plot {
     }
     fn paint_axis_labels(&self, cx: &mut PaintContext, rect: RectF) {
         use crate::core::paint::LAYER_CONTENT;
-        use crate::plot::grid::{calculate_axis_ticks, format_value};
+        use crate::plot::grid::{calculate_axis_ticks, format_value_for_interval};
 
         let config = match &self.label_config {
             Some(c) => c,
@@ -3310,7 +3349,7 @@ impl Plot {
                     range_max: vs.y_max,
                     tick_interval: y_tick_interval,
                 }),
-                None => format_value(tick),
+                None => format_value_for_interval(tick, y_tick_interval),
             };
             let (text_w, _) = cx.text_engine.measure(&text, font_size);
             let metrics = cx.text_engine.metrics(&text, font_size);
@@ -3357,7 +3396,7 @@ impl Plot {
                     range_max: vs.x_max,
                     tick_interval: x_tick_interval,
                 }),
-                None => format_value(tick),
+                None => format_value_for_interval(tick, x_tick_interval),
             };
             let (text_w, _) = cx.text_engine.measure(&text, font_size);
             let metrics = cx.text_engine.metrics(&text, font_size);
@@ -4069,6 +4108,7 @@ impl Widget for Plot {
 
         // Sync shared axis authorities every frame (receives pushes from other Plots)
         self.sync_from_authorities();
+        self.apply_market_detail_navigation();
 
         // Drain data updates from channel
         let updates: Vec<DataUpdate> = self

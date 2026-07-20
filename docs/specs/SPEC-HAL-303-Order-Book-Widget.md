@@ -39,8 +39,10 @@ projection surfaces for the same consumer-owned book state.
 No existing Halcyon widget serves the order book use case:
 
 - **ListView** is designed for uniform rows with selection/focus
-  semantics. The order book has two opposed sections, no
-  traditional selection, and sub-frame update rates.
+  semantics. The standalone order book has two opposed sections, no
+  traditional selection, and sub-frame update rates. The aligned projection
+  supports one exact-source presentation selection without importing
+  ListView's navigation model.
 - **Plot + DepthBarSeries** visualizes depth as horizontal bars
   in chart coordinate space. Useful as a sidebar, but not the
   primary tabular view traders use.
@@ -62,9 +64,10 @@ without changing standalone behavior. The widgets reuse:
 - **Scrollbar** for vertical overflow
 
 It does NOT reuse ListView's DataSource/DataAdapter (wrong
-abstraction), selection/focus model (clicking is an action,
-not a selection), or body/row_host virtualization (fixed-height
-rows with simple O(visible) painting).
+abstraction), selection/focus model, or body/row_host virtualization
+(fixed-height rows with simple O(visible) painting). Standalone clicking
+remains an action. `AlignedOrderBook` may additionally retain one exact
+`(side, price)` presentation selection while continuing to emit the click.
 
 ## 3.2 Data Model
 
@@ -401,8 +404,10 @@ Widget does NOT do this automatically. Consumer wires events.
 
 ## 6.5 Click Semantics
 
-Click = emit `LevelClicked`. Consumer decides meaning. Widget
-does not interpret clicks.
+Standalone click = emit `LevelClicked`; the consumer decides meaning.
+Aligned click also records the exact source `(side, price)` as its current
+presentation selection and highlights the corresponding projected row.
+Application meaning remains consumer-owned through `LevelClicked`.
 
 ---
 
@@ -560,7 +565,9 @@ interaction.
 **INV-303-14:** OwnOrder levels are regular BookLevels.
 
 **INV-303-15:** Aligned mode is explicit and optional. It reads the Plot-owned
-price authority and never pans, zooms, auto-centers, or writes that authority.
+price authority and never directly pans, zooms, auto-centers, or writes that
+authority. Its optional wheel gesture emits navigation intent for Plot to
+apply as sole ViewState owner.
 
 **INV-303-16:** Aligned mode clips levels outside the visible domain and exposes
 bounded above/below quantity/count summaries.
@@ -604,6 +611,25 @@ reference rather than straddling it. Source quantity and ordering cannot move
 the group while its step and anchor are unchanged. A new reference generation
 or derived step is an intentional bounded regrouping boundary.
 
+**INV-303-21:** Aligned hover is local and event-producing. It neither paints
+a horizontal guide nor automatically writes `MarketDetailLink`'s shared Probe.
+Cross-widget hover reflection remains an explicit consumer composition.
+
+**INV-303-22:** Enabled wheel input over `AlignedOrderBook` writes only a
+bounded, coalesced price-pan intent to `MarketDetailLink`. Plot consumes that
+intent and remains the sole Y-domain writer. Disabling wheel price pan makes
+the ladder decline wheel ownership.
+
+**INV-303-23:** Aligned selection identity is the exact source `(side, price)`
+resolved by an explicit primary click or supplied by the consumer. Selection
+may visually identify its projected group, but it never creates a price,
+infers a tick grid, or reattaches to a neighboring level when the selected
+source disappears.
+
+**INV-303-24:** Price intervals containing no authoritative source liquidity
+remain visually empty. Aligned mode does not stretch neighboring rows or
+synthesize fills to remove real market gaps.
+
 ---
 
 # 13. Acceptance Criteria
@@ -643,6 +669,10 @@ or derived step is an intentional bounded regrouping boundary.
 31. Projected rows show one formatted grouped price, never an aggregation range;
     with an opted-in reference, adjacent rows meet that exact shared line while
     exact source levels remain available for interaction
+32. Ordinary aligned hover emits exact events without a horizontal guide or shared-Probe write
+33. Enabled aligned wheel input pans the Plot-owned Y domain through bounded coalesced intent
+34. Primary click persists exact-source aligned selection without price-grid inference
+35. Empty source-price intervals remain visible gaps rather than stretched rows
 
 ---
 

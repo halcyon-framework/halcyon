@@ -21,6 +21,13 @@ struct MarketDetailPresentation {
     reference_generation: u64,
 }
 
+#[derive(Default)]
+struct MarketDetailNavigation {
+    pending_price_pan_viewports: f64,
+}
+
+const MAX_PENDING_PRICE_PAN_VIEWPORTS: f64 = 8.0;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct MarketDetailPresentedSnapshot {
     pub axis_generation: u64,
@@ -36,6 +43,7 @@ pub struct MarketDetailLink {
     price_axis: Arc<Mutex<AxisAuthority>>,
     probe: Arc<Mutex<Probe>>,
     presentation: Arc<Mutex<MarketDetailPresentation>>,
+    navigation: Arc<Mutex<MarketDetailNavigation>>,
     price_axis_kind: AxisKind,
 }
 
@@ -53,6 +61,7 @@ impl MarketDetailLink {
                 reference_line: None,
                 reference_generation: 0,
             })),
+            navigation: Arc::new(Mutex::new(MarketDetailNavigation::default())),
             price_axis_kind,
         }
     }
@@ -74,6 +83,34 @@ impl MarketDetailLink {
 
     pub(crate) fn probe(&self) -> Arc<Mutex<Probe>> {
         self.probe.clone()
+    }
+
+    pub(crate) fn request_price_pan(&self, delta_y: f32, viewport_height: f32) -> bool {
+        if !delta_y.is_finite()
+            || delta_y == 0.0
+            || !viewport_height.is_finite()
+            || viewport_height <= 0.0
+        {
+            return false;
+        }
+        let fraction = delta_y as f64 / viewport_height as f64;
+        if let Ok(mut navigation) = self.navigation.lock() {
+            navigation.pending_price_pan_viewports =
+                (navigation.pending_price_pan_viewports + fraction).clamp(
+                    -MAX_PENDING_PRICE_PAN_VIEWPORTS,
+                    MAX_PENDING_PRICE_PAN_VIEWPORTS,
+                );
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn take_price_pan(&self) -> f64 {
+        self.navigation
+            .lock()
+            .map(|mut navigation| std::mem::take(&mut navigation.pending_price_pan_viewports))
+            .unwrap_or(0.0)
     }
 
     #[cfg(test)]
@@ -285,6 +322,13 @@ impl SideIndex {
             (None, None) => None,
         }
     }
+
+    fn exact(&self, price: f64) -> Option<&BookLevel> {
+        let index = self.lower_bound(price);
+        self.levels
+            .get(index)
+            .filter(|level| level.price.to_bits() == price.to_bits())
+    }
 }
 
 /// Indexed exact book snapshot plus bounded viewport projection.
@@ -373,6 +417,14 @@ impl MarketDetailProjector {
             BookSideKind::Ask => &self.asks,
         }
         .nearest(price, visible_min, visible_max)
+    }
+
+    pub(crate) fn exact_level(&self, side: BookSideKind, price: f64) -> Option<&BookLevel> {
+        match side {
+            BookSideKind::Bid => &self.bids,
+            BookSideKind::Ask => &self.asks,
+        }
+        .exact(price)
     }
 }
 

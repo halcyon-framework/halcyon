@@ -1112,6 +1112,11 @@ Never clip in world space (kills tiny prices).
 GPU receives f32 — correct for all assets because coordinates are
 already normalized.
 
+**INV-296-PR7:** Default axis tick labels derive decimal precision from the
+actual tick interval, not from the absolute magnitude of the value. Adjacent
+large prices remain textually distinct when the visible step is fractional.
+Explicit consumer formatters remain authoritative.
+
 ---
 
 # 14. GPU Pipeline (CandleSeries Specifics)
@@ -1267,10 +1272,27 @@ X-axis authority. Primary-drag on Plot background pans time only and preserves
 the normal Y auto-range policy. Space+primary-drag performs free X/Y pan and
 publishes the resulting Plot-owned Y range to the aligned ladder.
 
-Hover the order book at price 105.2 → Probe writes `y: Some(105.2)` →
-chart renders a horizontal highlight at 105.2. Hover the chart at
-(time T, price P) → Probe writes `x: Some(T), y: Some(P)` → order book
-highlights the level nearest to P.
+Wheel input over `AlignedOrderBook` emits a bounded, coalesced vertical
+price-pan intent through `MarketDetailLink`. The intent preserves the wheel's
+logical-pixel displacement relative to the ladder viewport. Plot consumes it
+in `update()`, mutates its own `ViewState`, disables Y auto-range, and publishes
+the resulting price domain through the ordinary Plot-owned presentation
+boundary. The ladder never writes `AxisAuthority`. Consumers may disable this
+gesture with `AlignedOrderBook::with_wheel_price_pan(false)`, in which case the
+ladder does not claim wheel routing.
+
+Ordinary aligned-book hover remains local: it emits exact
+`LevelHoverEnter`/`LevelHoverLeave` events but does not write the shared
+`Probe` or draw a horizontal guide. A consumer that explicitly wants
+cross-widget hover reflection wires those events to a Probe or PriceLevel.
+
+Primary click resolves the nearest exact visible source level on the clicked
+bid/ask side, records a presentation-only `AlignedOrderBookSelection { side,
+price }`, and still emits `LevelClicked` for application meaning. Selection
+highlights the corresponding visible grouped row while retaining exact source
+identity. If that exact level disappears, selection does not attach to a
+nearby price. Empty-price or tick-grid selection is not inferred; it requires
+explicit consumer price-grid authority outside this composition.
 
 Levels outside the visible price domain are clipped. The aligned ladder reports
 bounded aggregate quantity/count summaries above and below the viewport.
@@ -1432,6 +1454,21 @@ book depth.
 **INV-296-13:** Re-publishing an unchanged linked axis range is a no-op. Rapid
 update/zoom cycles must not create an invalidation or layout feedback loop.
 
+**INV-296-14:** Aligned-ladder wheel navigation is pure-data intent. Plot is
+the sole consumer and sole writer of the resulting Y domain. Pending input is
+bounded and coalesced to O(1) state per link.
+
+**INV-296-15:** Ordinary aligned-ladder hover does not automatically publish a
+shared Probe. Cross-widget hover reflection requires explicit consumer wiring.
+
+**INV-296-16:** Aligned-ladder selection stores exact source `(side, price)`
+identity only. It never infers a market tick, synthesizes a price, or silently
+reattaches to a neighboring source level.
+
+**INV-296-17:** Empty intervals in the authoritative visible book remain empty
+price-coordinate space. Aligned projection does not stretch rows or fill gaps
+merely to occupy the viewport.
+
 **INV-296-SEL1:** Plot never stores "selected" state on GPU primitives.
 Selection is consumer-owned. Visual appearance of selected objects is
 controlled by the consumer through body_color/border_color.
@@ -1467,7 +1504,7 @@ modify Series data. It is overlay-only.
 8. Two Plots sharing X-axis AxisAuthority synchronize pan/zoom
 9. Chart + OrderBook sharing Y-axis AxisAuthority synchronize price
 10. Hover chart → OrderBook highlights level via shared Probe
-11. Hover OrderBook → chart shows horizontal line via shared Probe
+11. Consumer-wired OrderBook hover can project through a shared Probe or PriceLevel
 12. World-anchored annotations move with pan/zoom
 13. Annotations outside viewport are hidden
 14. PlotStack distributes vertical space and shares crosshair
@@ -1493,6 +1530,11 @@ modify Series data. It is overlay-only.
 34. Repeated unchanged axis publication does not advance generation or trigger repaint
 35. A nominated linked reference is a grouped-row boundary, and each grouped row
     displays one price rather than its internal aggregation range
+36. Fractional large-price axis ticks remain distinct under the default formatter
+37. Wheel input over an enabled aligned ladder pans only the Plot-owned Y domain
+38. Ordinary aligned hover emits exact events without publishing a shared Probe
+39. Aligned click selection retains exact source identity without tick inference
+40. Missing visible liquidity remains an honest price-coordinate gap
 
 ---
 

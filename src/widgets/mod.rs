@@ -98,7 +98,7 @@ pub mod trigger_chrome;
 
 // SPEC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
-pub use aligned_order_book::AlignedOrderBook;
+pub use aligned_order_book::{AlignedOrderBook, AlignedOrderBookSelection};
 pub use auxiliary_text::AuxiliaryText;
 
 // Experimental layout exclusion flow container.

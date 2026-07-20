@@ -2,6 +2,7 @@ use crate::core::paint::Color;
 use crate::core::theme::Theme;
 use crate::core::widget::{UpdateContext, Widget};
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
+use crate::plot::grid::format_value_for_interval;
 use crate::plot::market_detail::MarketDetailReferenceLine;
 use crate::plot::render_pool::{CompletedRenderPublication, render_job_is_coherent_for_test};
 use crate::plot::{
@@ -9,9 +10,9 @@ use crate::plot::{
     PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel,
     ProjectedPriceRange, Transform, ViewState, VisibleDepthScale,
 };
-use crate::widgets::AlignedOrderBook;
 use crate::widgets::order_book::OrderBookConfig;
 use crate::widgets::order_book::OrderBookUpdate;
+use crate::widgets::{AlignedOrderBook, AlignedOrderBookSelection};
 use std::sync::{Arc, Mutex};
 
 fn level(price: f64, quantity: f64, metadata: &str) -> BookLevel {
@@ -66,6 +67,13 @@ fn plot_and_market_detail_use_the_same_price_transform() {
     for price in [99.0, 99.25, 100.0, 100.75, 101.0] {
         assert_eq!(plot.y_to_px_checked(price), detail.price_to_px(price));
     }
+}
+
+#[test]
+fn default_axis_formatting_keeps_large_fractional_ticks_distinct() {
+    assert_eq!(format_value_for_interval(59_968.2, 0.2), "59968.2");
+    assert_eq!(format_value_for_interval(59_968.4, 0.2), "59968.4");
+    assert_eq!(format_value_for_interval(100_000.0, 20.0), "100000");
 }
 
 #[test]
@@ -588,6 +596,91 @@ fn market_detail_link_preserves_plot_time_and_free_pan_gestures() {
     assert_eq!(plot.view_state().y_min, 92.0);
     assert_eq!(plot.view_state().y_max, 112.0);
     assert_eq!(link.price_range(), (92.0, 112.0));
+}
+
+#[test]
+fn aligned_hover_emits_local_events_without_publishing_a_shared_probe() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    let probe = link.probe();
+    let mut ladder = AlignedOrderBook::new(link).with_bids(BookSide {
+        levels: vec![level(99.5, 2.0, "bid")],
+    });
+    ladder.project_viewport_for_test(200.0, 200.0);
+
+    assert!(ladder.hover_at_for_test(40.0, 150.0));
+    assert!(!probe.lock().expect("shared probe").is_active());
+    assert!(matches!(
+        ladder.take_events().as_slice(),
+        [
+            crate::widgets::order_book::OrderBookEvent::LevelHoverEnter {
+                price: 99.5,
+                side: BookSideKind::Bid,
+                quantity: 2.0,
+            }
+        ]
+    ));
+}
+
+#[test]
+fn aligned_wheel_pan_is_coalesced_and_consumed_by_the_plot_owner() {
+    let link = MarketDetailLink::new(90.0, 110.0);
+    let mut plot = Plot::new()
+        .with_view_state(ViewState::new(0.0, 100.0, 90.0, 110.0))
+        .with_market_detail_link(link.clone());
+    let mut ladder = AlignedOrderBook::new(link.clone());
+    ladder.project_viewport_for_test(200.0, 100.0);
+
+    assert!(ladder.queue_price_pan_for_test(4.0));
+    assert!(ladder.queue_price_pan_for_test(6.0));
+    assert!(plot.apply_market_detail_navigation_for_test());
+    assert_eq!(plot.view_state().y_min, 92.0);
+    assert_eq!(plot.view_state().y_max, 112.0);
+    assert_eq!(link.price_range(), (92.0, 112.0));
+    assert!(!plot.apply_market_detail_navigation_for_test());
+    assert!(ladder.wants_scroll());
+    assert!(
+        !AlignedOrderBook::new(link)
+            .with_wheel_price_pan(false)
+            .wants_scroll()
+    );
+}
+
+#[test]
+fn aligned_selection_keeps_exact_identity_and_never_reattaches_to_a_nearby_level() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    let mut ladder = AlignedOrderBook::new(link).with_bids(BookSide {
+        levels: vec![level(99.4, 1.0, "selected"), level(99.6, 3.0, "nearby")],
+    });
+    ladder.project_viewport_for_test(200.0, 200.0);
+
+    let selected = ladder
+        .select_at_for_test(40.0, 160.0)
+        .expect("exact visible selection");
+    assert_eq!(
+        selected,
+        AlignedOrderBookSelection {
+            side: BookSideKind::Bid,
+            price: 99.4,
+        }
+    );
+    assert_eq!(ladder.selection(), Some(selected));
+    assert!(
+        ladder
+            .selected_projected_level_for_test()
+            .is_some_and(|row| {
+                selected.price >= row.price_range.min && selected.price <= row.price_range.max
+            })
+    );
+
+    ladder.set_bids(BookSide {
+        levels: vec![level(99.6, 3.0, "nearby")],
+    });
+    ladder.poll_projection_for_test();
+    assert_eq!(ladder.selection(), Some(selected));
+    assert!(ladder.selected_projected_level_for_test().is_none());
+
+    ladder.clear_selection();
+    assert_eq!(ladder.selection(), None);
 }
 
 #[test]

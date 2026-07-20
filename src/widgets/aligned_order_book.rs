@@ -1,9 +1,9 @@
 // SPEC-HAL-296 §15.2 / SPEC-HAL-303: Optional price-aligned order-book ladder.
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -33,6 +33,13 @@ fn projected_price_label(config: &OrderBookConfig, level: &ProjectedBookLevel) -
     format_price(config, level.price)
 }
 
+/// Stable exact-source selection for an aligned order-book level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlignedOrderBookSelection {
+    pub side: BookSideKind,
+    pub price: f64,
+}
+
 /// Optional ladder projection whose Y coordinates are owned by a linked Plot.
 pub struct AlignedOrderBook {
     id: WidgetInternalId,
@@ -45,6 +52,8 @@ pub struct AlignedOrderBook {
     update_rx: Option<Receiver<OrderBookUpdate>>,
     pending_events: Vec<OrderBookEvent>,
     hovered: Option<(BookSideKind, f64)>,
+    selection: Option<AlignedOrderBookSelection>,
+    wheel_price_pan: bool,
     viewport_width: f32,
     viewport_height: f32,
     cached_axis_generation: Option<u64>,
@@ -66,6 +75,8 @@ impl AlignedOrderBook {
             update_rx: None,
             pending_events: Vec::new(),
             hovered: None,
+            selection: None,
+            wheel_price_pan: true,
             viewport_width: 0.0,
             viewport_height: 0.0,
             cached_axis_generation: None,
@@ -81,6 +92,12 @@ impl AlignedOrderBook {
 
     pub fn with_projection_config(mut self, config: MarketDetailConfig) -> Self {
         self.projection_config = config;
+        self
+    }
+
+    /// Enable or disable Plot-owned vertical price panning from wheel input.
+    pub fn with_wheel_price_pan(mut self, enabled: bool) -> Self {
+        self.wheel_price_pan = enabled;
         self
     }
 
@@ -119,6 +136,18 @@ impl AlignedOrderBook {
 
     pub fn take_events(&mut self) -> Vec<OrderBookEvent> {
         std::mem::take(&mut self.pending_events)
+    }
+
+    pub fn selection(&self) -> Option<AlignedOrderBookSelection> {
+        self.selection
+    }
+
+    pub fn set_selection(&mut self, selection: Option<AlignedOrderBookSelection>) {
+        self.selection = selection;
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
     }
 
     pub fn projection(&self) -> &MarketDetailProjection {
@@ -227,9 +256,6 @@ impl AlignedOrderBook {
 
         if let Some((side, level)) = next {
             self.hovered = Some((side, level.price));
-            if let Ok(mut probe) = self.link.probe().lock() {
-                probe.set(None, Some(level.price), self.id);
-            }
             self.push_event(OrderBookEvent::LevelHoverEnter {
                 price: level.price,
                 side,
@@ -237,16 +263,37 @@ impl AlignedOrderBook {
             });
         } else {
             let had_hover = self.hovered.take().is_some();
-            if let Ok(mut probe) = self.link.probe().lock() {
-                if probe.is_from(self.id) {
-                    probe.clear();
-                }
-            }
             if had_hover {
                 self.push_event(OrderBookEvent::LevelHoverLeave);
             }
         }
         true
+    }
+
+    fn selected_projected_level<'a>(
+        &self,
+        projection: &'a MarketDetailProjection,
+    ) -> Option<&'a ProjectedBookLevel> {
+        let selection = self.selection?;
+        self.projector
+            .exact_level(selection.side, selection.price)?;
+        projection
+            .levels
+            .iter()
+            .filter(|level| level.side == selection.side)
+            .find(|level| {
+                selection.price >= level.price_range.min && selection.price < level.price_range.max
+            })
+            .or_else(|| {
+                projection
+                    .levels
+                    .iter()
+                    .filter(|level| level.side == selection.side)
+                    .find(|level| {
+                        selection.price >= level.price_range.min
+                            && selection.price <= level.price_range.max
+                    })
+            })
     }
 
     fn reference_line_y(
@@ -359,6 +406,37 @@ impl AlignedOrderBook {
         self.projection_for_presented_frame(self.presented_snapshot())
             .into_owned()
     }
+
+    #[cfg(test)]
+    pub(crate) fn hover_at_for_test(&mut self, x: f32, y: f32) -> bool {
+        let next = self.exact_level_at(x, y);
+        self.set_hover(next)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_at_for_test(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) -> Option<AlignedOrderBookSelection> {
+        let (side, level) = self.exact_level_at(x, y)?;
+        let selection = AlignedOrderBookSelection {
+            side,
+            price: level.price,
+        };
+        self.selection = Some(selection);
+        Some(selection)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected_projected_level_for_test(&self) -> Option<ProjectedBookLevel> {
+        self.selected_projected_level(&self.projection).cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queue_price_pan_for_test(&self, delta_y: f32) -> bool {
+        self.link.request_price_pan(delta_y, self.viewport_height)
+    }
 }
 
 impl Widget for AlignedOrderBook {
@@ -435,6 +513,9 @@ impl Widget for AlignedOrderBook {
         let secondary = cx.theme.colors.typography.secondary;
         let presented_snapshot = self.presented_snapshot();
         let projection = self.projection_for_presented_frame(presented_snapshot);
+        let selected_range = self
+            .selected_projected_level(&projection)
+            .map(|level| (level.side, level.price_range.clone()));
 
         for level in &projection.levels {
             let y = rect.y + level.y;
@@ -452,6 +533,31 @@ impl Widget for AlignedOrderBook {
                 BookSideKind::Bid => center_x - bar_width,
                 BookSideKind::Ask => center_x,
             };
+            if selected_range
+                .as_ref()
+                .is_some_and(|(side, range)| *side == level.side && *range == level.price_range)
+            {
+                let selection_x = match level.side {
+                    BookSideKind::Bid => rect.x,
+                    BookSideKind::Ask => center_x,
+                };
+                cx.scene.push_rect(
+                    RectF::new(selection_x, y, half_width, height),
+                    cx.theme.colors.list.row_selected,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+                let indicator_x = match level.side {
+                    BookSideKind::Bid => rect.x,
+                    BookSideKind::Ask => rect.x + rect.width - 2.0,
+                };
+                cx.scene.push_rect(
+                    RectF::new(indicator_x, y, 2.0, height),
+                    cx.theme.colors.list.selection_indicator,
+                    LAYER_CONTENT + 3,
+                    None,
+                );
+            }
             cx.scene.push_rect(
                 RectF::new(bar_x, y, bar_width, height),
                 color.with_alpha(0.20 + fraction * 0.45),
@@ -487,25 +593,6 @@ impl Widget for AlignedOrderBook {
         }
 
         self.paint_reference_line(cx, rect, presented_snapshot);
-
-        if let Some((_, price)) = self.hovered {
-            if let Some(snapshot) = presented_snapshot {
-                let transform = PriceTransform::new(
-                    snapshot.price_min,
-                    snapshot.price_max,
-                    self.link.price_axis_kind(),
-                    rect.height,
-                );
-                if let Some(y) = transform.price_to_px(price) {
-                    cx.scene.push_rect(
-                        RectF::new(rect.x, rect.y + y, rect.width, 1.0),
-                        cx.theme.colors.accents.primary,
-                        LAYER_OVERLAY,
-                        None,
-                    );
-                }
-            }
-        }
 
         let summaries = [
             (&projection.above, rect.y, "above"),
@@ -550,8 +637,15 @@ impl Widget for AlignedOrderBook {
                 self.set_hover(self.exact_level_at(x, y))
             }
             PointerEventKind::Down => {
+                if pointer.button != Some(PointerButton::Primary) {
+                    return false;
+                }
                 let (x, y) = pointer.local_pos;
                 if let Some((side, level)) = self.exact_level_at(x, y) {
+                    self.selection = Some(AlignedOrderBookSelection {
+                        side,
+                        price: level.price,
+                    });
                     self.push_event(OrderBookEvent::LevelClicked {
                         price: level.price,
                         side,
@@ -563,6 +657,10 @@ impl Widget for AlignedOrderBook {
                     false
                 }
             }
+            PointerEventKind::Scroll {
+                delta_x: _,
+                delta_y,
+            } if self.wheel_price_pan => self.link.request_price_pan(delta_y, self.viewport_height),
             _ => false,
         }
     }
@@ -577,6 +675,10 @@ impl Widget for AlignedOrderBook {
 
     fn hit_testable(&self) -> bool {
         true
+    }
+
+    fn wants_scroll(&self) -> bool {
+        self.wheel_price_pan
     }
 
     fn debug_type_name(&self) -> &'static str {

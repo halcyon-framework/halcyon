@@ -225,6 +225,26 @@ pub fn format_value(value: f64) -> String {
     }
 }
 
+/// Format an axis tick with enough precision to distinguish adjacent ticks.
+pub fn format_value_for_interval(value: f64, tick_interval: f64) -> String {
+    if !value.is_finite() || !tick_interval.is_finite() || tick_interval <= 0.0 {
+        return format_value(value);
+    }
+    let decimals = if tick_interval >= 1.0 {
+        0
+    } else {
+        (-tick_interval.log10()).ceil().max(0.0) as usize
+    }
+    .min(12);
+    let zero_threshold = tick_interval * 1e-9;
+    let value = if value.abs() < zero_threshold {
+        0.0
+    } else {
+        value
+    };
+    format!("{value:.decimals$}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

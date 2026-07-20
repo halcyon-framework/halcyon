@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.181.0-beta] — 2026-07-20
+
+### Added
+- **Aligned market-detail navigation and exact selection** (`SPEC-HAL-296`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — wheel input over `AlignedOrderBook` now emits one bounded, coalesced logical-pixel price-pan intent through `MarketDetailLink`; Plot consumes it as the sole `ViewState` and Y-domain owner, with logarithmic-axis support and an explicit `with_wheel_price_pan(false)` opt-out. Primary click now retains a public `AlignedOrderBookSelection { side, price }` exact-source identity, highlights its visible projected group through active theme tokens, and never infers a market tick or silently reattaches when that source price disappears. Empty price intervals remain honest gaps and standalone OrderBook behavior is unchanged.
+
+### Changed
+- **Local aligned hover and interval-aware Plot ticks** (`SPEC-HAL-296`, `SPEC-HAL-303`, `src/plot/grid.rs`, `src/plot/mod.rs`, `src/widgets/aligned_order_book.rs`) — ordinary aligned-book hover still emits exact enter/leave events but no longer paints the blue horizontal guide or automatically publishes into the shared Probe; cross-widget hover reflection remains available through explicit consumer wiring. Default Plot axis labels now derive decimal precision from the actual tick interval, keeping adjacent large fractional prices distinct while preserving explicit consumer formatters.
+
 ## [0.180.1-beta] — 2026-07-20
 
 ### Fixed
