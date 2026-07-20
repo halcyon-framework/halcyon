@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.179.3-beta] — 2026-07-20
+
+### Fixed
+- **Frame-locked live market-detail reference** (`SPEC-HAL-296`, `SPEC-HAL-299`, `SPEC-HAL-303`, `src/plot/renderer.rs`, `src/plot/render_pool.rs`, `src/plot/mod.rs`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — Plot render jobs now reject mixed series/overlay generations, preventing a newer live candle from rendering with an older PriceLevel position. The optional linked reference is published only after the matching Plot frame swaps successfully, and the aligned ladder invalidates when that completed-frame publication changes. Existing opt-in configuration and pure-data ownership are unchanged.
+
 ## [0.179.2-beta] — 2026-07-20
 
 ### Changed

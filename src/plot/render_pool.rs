@@ -4,6 +4,7 @@
 // MPMC via crossbeam — any worker renders any Plot.
 // Stale job skipping via generation counters.
 
+use crate::plot::market_detail::{MarketDetailLink, MarketDetailReferenceLine};
 use crate::plot::renderer::{PlotRenderer, RenderParams};
 use crate::plot::view_state::ViewState;
 use std::sync::{Arc, Mutex};
@@ -13,7 +14,9 @@ struct RenderJob {
     renderer: Arc<Mutex<PlotRenderer>>,
     params: RenderParams,
     generation: u64,
+    series_generation: u64,
     rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+    market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
 }
 
 /// Shared pool of worker threads for Plot rendering.
@@ -49,13 +52,17 @@ impl PlotRenderPool {
         renderer: Arc<Mutex<PlotRenderer>>,
         params: RenderParams,
         generation: u64,
+        series_generation: u64,
         rendered_view_state: Arc<Mutex<Option<ViewState>>>,
+        market_detail_publication: Option<(MarketDetailLink, Option<MarketDetailReferenceLine>)>,
     ) {
         let _ = self.job_tx.send(RenderJob {
             renderer,
             params,
             generation,
+            series_generation,
             rendered_view_state,
+            market_detail_publication,
         });
     }
 
@@ -111,17 +118,51 @@ impl PlotRenderPool {
 
                 // Double-check: another worker may have rendered a newer
                 // generation between our drain and this lock acquisition
-                if job.generation <= renderer.last_rendered_generation() {
+                if !render_job_is_coherent(
+                    renderer.last_rendered_generation(),
+                    renderer.series_generation(),
+                    job.generation,
+                    job.series_generation,
+                ) {
                     continue;
                 }
 
-                renderer.render(&job.params);
+                if !renderer.render(&job.params) {
+                    continue;
+                }
                 renderer.set_last_rendered_generation(job.generation);
 
                 if let Ok(mut vs) = job.rendered_view_state.lock() {
                     *vs = Some(job.params.view_state);
                 }
+                if let Some((link, reference)) = job.market_detail_publication {
+                    link.set_reference_line(reference);
+                }
             }
         }
     }
+}
+
+fn render_job_is_coherent(
+    last_rendered_generation: u64,
+    renderer_series_generation: u64,
+    job_generation: u64,
+    job_series_generation: u64,
+) -> bool {
+    job_generation > last_rendered_generation && renderer_series_generation == job_series_generation
+}
+
+#[cfg(test)]
+pub(crate) fn render_job_is_coherent_for_test(
+    last_rendered_generation: u64,
+    renderer_series_generation: u64,
+    job_generation: u64,
+    job_series_generation: u64,
+) -> bool {
+    render_job_is_coherent(
+        last_rendered_generation,
+        renderer_series_generation,
+        job_generation,
+        job_series_generation,
+    )
 }

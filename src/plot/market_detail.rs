@@ -4,6 +4,7 @@ use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
 use crate::core::paint::Color;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
 use crate::plot::price_level::PriceLevelLine;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,6 +20,7 @@ pub struct MarketDetailLink {
     price_axis: Arc<Mutex<AxisAuthority>>,
     probe: Arc<Mutex<Probe>>,
     reference_line: Arc<Mutex<Option<MarketDetailReferenceLine>>>,
+    reference_generation: Arc<AtomicU64>,
     price_axis_kind: AxisKind,
 }
 
@@ -32,6 +34,7 @@ impl MarketDetailLink {
             price_axis: Arc::new(Mutex::new(AxisAuthority::new(price_min, price_max))),
             probe: Arc::new(Mutex::new(Probe::new())),
             reference_line: Arc::new(Mutex::new(None)),
+            reference_generation: Arc::new(AtomicU64::new(0)),
             price_axis_kind,
         }
     }
@@ -64,7 +67,12 @@ impl MarketDetailLink {
             && *current != reference
         {
             *current = reference;
+            self.reference_generation.fetch_add(1, Ordering::Release);
         }
+    }
+
+    pub(crate) fn reference_generation(&self) -> u64 {
+        self.reference_generation.load(Ordering::Acquire)
     }
 
     #[cfg(test)]

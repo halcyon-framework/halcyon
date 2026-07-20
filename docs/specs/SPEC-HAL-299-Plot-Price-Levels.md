@@ -688,7 +688,9 @@ surface preserves Plot ownership. The nominated live reference bypasses ordinary
 price-level easing: Plot renders and publishes the selected level's authoritative
 `y`, resolved theme-or-explicit color, and `PriceLevelLine` style as pure data so
 the Plot line, current candle, and linked line cannot acquire separate animation
-timelines. The linked widget neither owns nor mutates the level.
+timelines. Series mutation and overlay parameters must share one render
+generation, and linked publication occurs only after that frame swaps. The linked
+widget neither owns nor mutates the level.
 
 ---
 
@@ -715,7 +717,8 @@ timelines. The linked widget neither owns nor mutates the level.
 19. Snap-to-tick quantizes drag position
 20. Tag text uses glyph atlas (same quality as axis labels)
 21. A nominated linked market-detail PriceLevel uses the same Y coordinate,
-    resolved color, and line style in the aligned surface
+    resolved color, and line style in the aligned surface after the matching Plot
+    frame completes
 
 ---
 

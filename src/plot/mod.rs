@@ -769,12 +769,8 @@ impl Plot {
         true
     }
 
-    fn sync_market_detail_reference_line(&self) {
-        let Some(link) = self.market_detail_link.as_ref() else {
-            return;
-        };
-        let reference = self
-            .market_detail_reference_level
+    fn market_detail_reference_line(&self) -> Option<MarketDetailReferenceLine> {
+        self.market_detail_reference_level
             .and_then(|id| self.price_levels.iter().find(|level| level.id == id))
             .map(|level| MarketDetailReferenceLine {
                 price: level.display_y,
@@ -784,8 +780,16 @@ impl Plot {
                     self.color_scheme.annotation_neutral,
                 ),
                 line_style: level.line_style,
-            });
-        link.set_reference_line(reference);
+            })
+    }
+
+    fn sync_market_detail_reference_line(&self) {
+        if self.gpu_initialized {
+            return;
+        }
+        if let Some(link) = self.market_detail_link.as_ref() {
+            link.set_reference_line(self.market_detail_reference_line());
+        }
     }
 
     pub fn with_gpu_resources(mut self, gpu: GpuResources) -> Self {
@@ -2067,6 +2071,10 @@ impl Plot {
             Some(r) => r.clone(),
             None => return,
         };
+        let series_generation = match renderer.lock() {
+            Ok(renderer) => renderer.series_generation(),
+            Err(_) => return,
+        };
 
         let w = self.texture_width as f32;
         let h = self.texture_height as f32;
@@ -2154,12 +2162,18 @@ impl Plot {
             path_vertices,
             color_scheme: self.color_scheme.clone(),
         };
+        let market_detail_publication = self
+            .market_detail_link
+            .clone()
+            .map(|link| (link, self.market_detail_reference_line()));
 
         pool.submit(
             renderer,
             params,
             self.submission_generation,
+            series_generation,
             self.rendered_view_state.clone(),
+            market_detail_publication,
         );
     }
 

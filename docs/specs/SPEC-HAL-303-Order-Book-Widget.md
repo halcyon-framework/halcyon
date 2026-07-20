@@ -569,7 +569,9 @@ through the aligned ladder at the shared Plot-owned Y coordinate, with the
 Plot-resolved color and `PriceLevelLine` style. AlignedOrderBook cannot publish,
 select, smooth, or mutate that reference. Plot publishes the nominated level's
 authoritative target price without independent easing so the Plot line and
-aligned continuation share one animation timeline.
+aligned continuation share one animation timeline. Publication follows the
+successful swap of the Plot frame containing the same candle and PriceLevel
+generation; the ladder never paints target state ahead of the visible Plot.
 
 ---
 
@@ -606,7 +608,7 @@ aligned continuation share one animation timeline.
 29. Sparse aligned levels that collide in screen space are bucketed into non-overlapping rows
 30. Projected quantity labels omit source-level multiplicity, and an opt-in Plot
     reference level continues through the aligned ladder with matching Y, color,
-    line style, and authoritative current-price timing
+    line style, and completed-frame current-price timing
 
 ---
 

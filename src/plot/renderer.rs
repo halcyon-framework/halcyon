@@ -95,6 +95,7 @@ pub(crate) struct PlotRenderer {
 
     // Data series
     series: Vec<Box<dyn Series>>,
+    series_generation: u64,
 
     // Generation counter for stale-job skipping
     last_rendered_gen: u64,
@@ -299,6 +300,7 @@ impl PlotRenderer {
             circle_uniform_buffer,
             circle_bind_group,
             series,
+            series_generation: 0,
             last_rendered_gen: 0,
         })
     }
@@ -322,7 +324,7 @@ impl PlotRenderer {
     }
 
     /// Render one frame to the offscreen texture.
-    pub(crate) fn render(&mut self, params: &RenderParams) {
+    pub(crate) fn render(&mut self, params: &RenderParams) -> bool {
         let viewport = PhysicalRect {
             x: 0,
             y: 0,
@@ -822,10 +824,10 @@ impl PlotRenderer {
 
         // Render pass
         let Some(render_pass) = self.render_pass.as_ref() else {
-            return;
+            return false;
         };
         let Ok(mut frame) = render_pass.begin_frame(Some("Plot Encoder")) else {
-            return;
+            return false;
         };
 
         {
@@ -1021,9 +1023,9 @@ impl PlotRenderer {
             }
         }
 
-        if let Some(render_pass) = self.render_pass.as_mut() {
-            let _ = render_pass.submit_and_swap(frame);
-        }
+        self.render_pass
+            .as_mut()
+            .is_some_and(|render_pass| render_pass.submit_and_swap(frame).is_ok())
     }
 
     pub(crate) fn last_rendered_generation(&self) -> u64 {
@@ -1035,7 +1037,12 @@ impl PlotRenderer {
     }
 
     pub(crate) fn series_mut(&mut self) -> &mut [Box<dyn Series>] {
+        self.series_generation = self.series_generation.wrapping_add(1);
         &mut self.series
+    }
+
+    pub(crate) fn series_generation(&self) -> u64 {
+        self.series_generation
     }
 
     pub(crate) fn destroy_deferred(&mut self) {

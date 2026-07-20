@@ -42,11 +42,13 @@ pub struct AlignedOrderBook {
     viewport_width: f32,
     viewport_height: f32,
     cached_axis_generation: Option<u64>,
+    cached_reference_generation: u64,
     projected_source_generation: u64,
 }
 
 impl AlignedOrderBook {
     pub fn new(link: MarketDetailLink) -> Self {
+        let cached_reference_generation = link.reference_generation();
         Self {
             id: WidgetInternalId::new(),
             link,
@@ -61,6 +63,7 @@ impl AlignedOrderBook {
             viewport_width: 0.0,
             viewport_height: 0.0,
             cached_axis_generation: None,
+            cached_reference_generation,
             projected_source_generation: 0,
         }
     }
@@ -331,10 +334,13 @@ impl Widget for AlignedOrderBook {
         }
         self.reproject_if_needed(false);
         self.depth_scale.advance(dt, self.projection_config);
+        self.cached_reference_generation = self.link.reference_generation();
     }
 
     fn needs_animation(&self) -> bool {
-        self.update_rx.is_some() || !self.depth_scale.settled()
+        self.update_rx.is_some()
+            || !self.depth_scale.settled()
+            || self.cached_reference_generation != self.link.reference_generation()
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

@@ -2,6 +2,7 @@ use crate::core::paint::Color;
 use crate::core::theme::Theme;
 use crate::core::widget::{UpdateContext, Widget};
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
+use crate::plot::render_pool::render_job_is_coherent_for_test;
 use crate::plot::{
     AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
     PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel, Transform,
@@ -261,6 +262,35 @@ fn nominated_market_detail_reference_matches_authoritative_price_without_indepen
             .price,
         101.0
     );
+}
+
+#[test]
+fn plot_render_jobs_require_matching_series_and_overlay_generations() {
+    assert!(render_job_is_coherent_for_test(4, 9, 5, 9));
+    assert!(!render_job_is_coherent_for_test(4, 10, 5, 9));
+    assert!(!render_job_is_coherent_for_test(5, 9, 5, 9));
+}
+
+#[test]
+fn aligned_book_repaints_when_completed_reference_publication_changes() {
+    let link = MarketDetailLink::new(99.0, 102.0);
+    let mut plot = Plot::new()
+        .with_market_detail_link(link.clone())
+        .with_market_detail_reference_level(10)
+        .with_price_level(PriceLevel {
+            id: 10,
+            y: 100.0,
+            ..PriceLevel::default()
+        });
+    let mut ladder = AlignedOrderBook::new(link);
+    assert!(!ladder.needs_animation());
+
+    plot.update_price_level(10, |level| level.y = 101.0);
+    assert!(ladder.needs_animation());
+
+    let mut update = UpdateContext::new(None);
+    ladder.update(0.0, &mut update);
+    assert!(!ladder.needs_animation());
 }
 
 #[test]

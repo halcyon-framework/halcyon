@@ -1222,9 +1222,12 @@ linked market-detail reference. Plot remains the sole owner of that level and
 renders and publishes its authoritative target price, theme-or-explicit color,
 and line style as pure presentation data. The nominated reference bypasses
 ordinary `PriceLevel` easing so it shares the live candle's update timeline
-instead of lagging behind it. `AlignedOrderBook` paints that same semantic line
-at the shared price coordinate through its right edge. No reference is published
-or painted unless the consumer opts in.
+instead of lagging behind it. Plot publishes the linked reference only after the
+render job containing the same candle data and PriceLevel overlay has completed
+and swapped, never from target state ahead of the visible Plot frame.
+`AlignedOrderBook` paints that same semantic line at the shared price coordinate
+through its right edge. No reference is published or painted unless the consumer
+opts in.
 
 ```rust
 let market_detail = MarketDetailLink::new(p_min, p_max);
@@ -1817,9 +1820,11 @@ are recommended for dashboard layouts (20 charts, 4 workers).
 
 ## 22.14 Generation-Based Stale Skipping
 
-Each render job carries a generation counter. Workers check
-`job.generation <= renderer.last_rendered_generation()` and
-skip stale work.
+Each render job carries a submission generation and the renderer series
+generation from which its overlay parameters were built. Workers skip a job when
+its submission is not newer than the last completed render or when shared series
+data advanced after those parameters were captured. A worker therefore cannot
+combine a newer candle series with older PriceLevel or market-detail overlays.
 
 ## 22.15 Batch-Drain Worker Loop
 
@@ -1850,6 +1855,10 @@ identity. No semantic comparison of RenderParams.
 **INV-296-POOL3:** Pool auto-creates if not provided. Consumer
 is not required to manage pool lifecycle.
 
+**INV-296-POOL4:** A completed Plot frame uses series data and overlay parameters
+from the same series generation. Frame-derived linked presentation state is
+published only after that frame swaps successfully.
+
 ## 22.19 Acceptance Criteria (Phase 3)
 
 48. PlotRenderPool distributes work across N workers
@@ -1857,6 +1866,8 @@ is not required to manage pool lifecycle.
 50. Batch-drain skips stale jobs during fast pan
 51. Generation counter prevents rendering outdated frames
 52. Resize works correctly through pool bypass
+53. A live candle and its nominated PriceLevel cannot render from different data generations
+54. The linked market-detail reference publishes only after its matching Plot frame swaps
 
 ---
 
