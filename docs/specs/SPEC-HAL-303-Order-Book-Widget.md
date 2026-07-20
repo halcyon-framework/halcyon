@@ -522,11 +522,14 @@ analytics. The consumer's book engine owns the data; the widget
 renders snapshots. No book logic in Halcyon.
 
 **INV-303-1:** Standalone OrderBook does NOT aggregate levels. AlignedOrderBook
-applies presentation-only pixel bucketing whenever exact levels share a
-vertical pixel bucket, including sparse near-mid snapshots in a wide Plot price
-domain; it retains the exact source snapshot for interaction. A projected row
-labels its already-aggregated quantity without exposing source-level count as a
-quantity multiplier.
+applies presentation-only deterministic price-range bucketing whenever exact
+levels share the configured minimum screen density, including sparse near-mid
+snapshots in a wide Plot price domain. The range interval is a Plot-style nice
+axis step derived from the presented price transform and is globally anchored,
+not quantity-weighted or reference-relative. A projected row labels its stable
+formatted price range and already-aggregated quantity without exposing
+source-level count as a quantity multiplier. The exact source snapshot remains
+available for interaction.
 
 **INV-303-2:** Widget does NOT interpret clicks. Emits events.
 
@@ -587,6 +590,15 @@ axis generation while the reference paints from the completed generation. This
 does not synchronize or interpolate authoritative book-snapshot prices with
 candles, and it does not change horizontal quantity-scale animation.
 
+**INV-303-20:** An aligned projected row's stable identity is
+`(BookSideKind, price_range)`. Its range boundaries are global multiples of the
+smallest Plot-style `1/2/5 × 10ⁿ` axis step that satisfies
+`MarketDetailConfig::min_bucket_height` in the presented transform. Source
+quantity and ordering cannot move or rename the range. The row's deterministic
+price anchor is the axis-coordinate midpoint, so it maps through the same
+`PriceTransform` as Plot prices and the optional reference. A change of derived
+step during price zoom is an intentional regrouping boundary.
+
 ---
 
 # 13. Acceptance Criteria
@@ -623,6 +635,8 @@ candles, and it does not change horizontal quantity-scale animation.
 30. Projected quantity labels omit source-level multiplicity, and an opt-in Plot
     reference level continues through the aligned ladder with matching Y, color,
     line style, and same-application-frame current-price timing
+31. Projected rows show stable formatted price ranges whose identity is unchanged
+    by source quantity churn while exact source levels remain available for interaction
 
 ---
 

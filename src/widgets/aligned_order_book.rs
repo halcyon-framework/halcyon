@@ -28,6 +28,14 @@ fn projected_quantity_label(config: &OrderBookConfig, level: &ProjectedBookLevel
     format_qty(config, level.quantity)
 }
 
+fn projected_price_label(config: &OrderBookConfig, level: &ProjectedBookLevel) -> String {
+    format!(
+        "{}–{}",
+        format_price(config, level.price_range.min),
+        format_price(config, level.price_range.max)
+    )
+}
+
 /// Optional ladder projection whose Y coordinates are owned by a linked Plot.
 pub struct AlignedOrderBook {
     id: WidgetInternalId,
@@ -303,6 +311,11 @@ impl AlignedOrderBook {
     }
 
     #[cfg(test)]
+    pub(crate) fn price_label_for_test(&self, level: &ProjectedBookLevel) -> String {
+        projected_price_label(&self.config, level)
+    }
+
+    #[cfg(test)]
     pub(crate) fn reference_line_y_for_test(&self, height: f32) -> Option<f32> {
         let reference = self.link.reference_line()?;
         self.reference_line_y(reference.price, height)
@@ -411,7 +424,7 @@ impl Widget for AlignedOrderBook {
 
             if height >= 10.0 {
                 let text_y = y + (height - (metrics.ascent + metrics.descent)) * 0.5;
-                let price = format_price(&self.config, level.price);
+                let price = projected_price_label(&self.config, level);
                 let quantity = projected_quantity_label(&self.config, level);
                 let (price_width, _) = cx.text_engine.measure(&price, font_size.max(8.0));
                 let price_run = cx.text_engine.shape(&price, font_size.max(8.0));

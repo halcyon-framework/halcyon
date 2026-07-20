@@ -1274,11 +1274,25 @@ highlights the level nearest to P.
 
 Levels outside the visible price domain are clipped. The aligned ladder reports
 bounded aggregate quantity/count summaries above and below the viewport.
-Aligned mode always projects source levels into configured vertical pixel
-buckets. This prevents sparse near-mid snapshots from producing overlapping
-fixed-height rows when the Plot owns a wide price domain, while also bounding
-dense snapshots. Source `BookSide` data is never rewritten, and hover/click
-resolves the nearest exact source level.
+Aligned mode always projects source levels into deterministic price-range
+buckets whose minimum screen height comes from `MarketDetailConfig`.
+The bucket interval is the smallest Plot-style `1/2/5 × 10ⁿ` axis step that is
+at least the configured screen-space density, and its boundaries are anchored
+to global multiples in the active Plot axis coordinate. Linear axes therefore
+use stable price multiples; logarithmic axes use stable logarithmic multiples.
+No product tick size or consumer-domain value is inferred.
+
+While that derived interval remains unchanged, a bucket's identity is its
+`(side, price_range)` and does not depend on source order, quantity, or the
+current reference price. Pan and source-snapshot churn therefore preserve the
+same bucket ranges; zoom intentionally regroups only when the derived nice
+interval changes. Each row labels its formatted lower and upper bounds, uses
+the axis-coordinate midpoint as its deterministic price anchor, and aggregates
+quantity from the exact source levels inside the range. This prevents sparse
+near-mid snapshots from producing overlapping fixed-height rows, bounds dense
+snapshots, and prevents quantity-weighted representative labels from appearing
+to drift relative to the Plot price line. Source `BookSide` data is never
+rewritten, and hover/click resolves the nearest exact source level.
 The horizontal depth scale is separately smoothed from a robust visible-depth
 target so one transient outlier does not rescale the price coordinate or cause
 frame-to-frame flicker. Its default exponential attack/release rates are `64/3`

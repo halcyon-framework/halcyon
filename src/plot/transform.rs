@@ -44,6 +44,29 @@ impl PriceTransform {
             self.kind,
         )
     }
+
+    pub(crate) fn price_to_axis_coordinate(&self, price: f64) -> Option<f64> {
+        if !price.is_finite() {
+            return None;
+        }
+        match self.kind {
+            AxisKind::Time | AxisKind::Linear => Some(price),
+            AxisKind::Log => (price > 0.0).then(|| price.log10()),
+        }
+    }
+
+    pub(crate) fn axis_coordinate_to_price(&self, coordinate: f64) -> Option<f64> {
+        if !coordinate.is_finite() {
+            return None;
+        }
+        match self.kind {
+            AxisKind::Time | AxisKind::Linear => Some(coordinate),
+            AxisKind::Log => {
+                let price = 10_f64.powf(coordinate);
+                price.is_finite().then_some(price)
+            }
+        }
+    }
 }
 
 /// SPEC-HAL-296: Ephemeral world ↔ screen transform.

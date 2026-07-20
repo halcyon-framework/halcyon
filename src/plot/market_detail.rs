@@ -3,6 +3,7 @@
 use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
 use crate::core::paint::Color;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
+use crate::plot::grid::nice_step_at_least;
 use crate::plot::price_level::PriceLevelLine;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -167,9 +168,20 @@ impl Default for LiquiditySummary {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ProjectedPriceRange {
+    /// Inclusive lower boundary of the deterministic presentation bucket.
+    pub min: f64,
+    /// Exclusive upper boundary except at the visible domain maximum.
+    pub max: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProjectedBookLevel {
     pub side: BookSideKind,
+    /// Deterministic axis-coordinate midpoint of `price_range`.
     pub price: f64,
+    /// Stable grouped-row identity while the derived nice interval is unchanged.
+    pub price_range: ProjectedPriceRange,
     pub quantity: f64,
     pub source_level_count: usize,
     pub y: f32,
@@ -293,18 +305,21 @@ impl MarketDetailProjector {
     ) -> MarketDetailProjection {
         self.projection_count.fetch_add(1, Ordering::Relaxed);
         let mut projection = MarketDetailProjection::default();
+        let Some(bucket_grid) = PriceBucketGrid::new(transform, config) else {
+            return projection;
+        };
         project_side(
             &self.bids,
             BookSideKind::Bid,
             transform,
-            config,
+            bucket_grid,
             &mut projection,
         );
         project_side(
             &self.asks,
             BookSideKind::Ask,
             transform,
-            config,
+            bucket_grid,
             &mut projection,
         );
         projection.levels.sort_by(|a, b| {
@@ -341,11 +356,54 @@ fn add_summary(target: &mut LiquiditySummary, source: LiquiditySummary) {
     target.quantity += source.quantity;
 }
 
+#[derive(Clone, Copy)]
+struct PriceBucketGrid {
+    first_axis: f64,
+    step: f64,
+    bucket_count: usize,
+}
+
+impl PriceBucketGrid {
+    fn new(transform: PriceTransform, config: MarketDetailConfig) -> Option<Self> {
+        if transform.height_px <= 0.0 {
+            return None;
+        }
+        let axis_min = transform.price_to_axis_coordinate(transform.min)?;
+        let axis_max = transform.price_to_axis_coordinate(transform.max)?;
+        let axis_span = axis_max - axis_min;
+        if !axis_span.is_finite() || axis_span <= 0.0 {
+            return None;
+        }
+
+        let bucket_height = config.min_bucket_height.max(1.0);
+        let rough_step = axis_span * bucket_height as f64 / transform.height_px as f64;
+        let step = nice_step_at_least(rough_step)?;
+        let first_axis = (axis_min / step).floor() * step;
+        if !first_axis.is_finite() {
+            return None;
+        }
+
+        let pixel_bound = (transform.height_px / bucket_height).ceil().max(1.0) as usize + 2;
+        let bucket_count =
+            (((axis_max - first_axis) / step).ceil().max(1.0) as usize).min(pixel_bound);
+        Some(Self {
+            first_axis,
+            step,
+            bucket_count,
+        })
+    }
+
+    fn axis_bounds(self, index: usize) -> (f64, f64) {
+        let low = self.first_axis + index as f64 * self.step;
+        (low, low + self.step)
+    }
+}
+
 fn project_side(
     side: &SideIndex,
     side_kind: BookSideKind,
     transform: PriceTransform,
-    config: MarketDetailConfig,
+    bucket_grid: PriceBucketGrid,
     output: &mut MarketDetailProjection,
 ) {
     if side.levels.is_empty() || transform.height_px <= 0.0 {
@@ -363,47 +421,58 @@ fn project_side(
         return;
     }
 
-    let bucket_height = config.min_bucket_height.max(1.0);
-    let bucket_count = (transform.height_px / bucket_height).ceil().max(1.0) as usize;
-    for bucket in 0..bucket_count {
-        let y_top = bucket as f32 * bucket_height;
-        let y_bottom = ((bucket + 1) as f32 * bucket_height).min(transform.height_px);
-        let Some(price_high) = transform.px_to_price(y_top) else {
+    for bucket in 0..bucket_grid.bucket_count {
+        let (axis_low, axis_high) = bucket_grid.axis_bounds(bucket);
+        let Some(price_low) = transform.axis_coordinate_to_price(axis_low) else {
             continue;
         };
-        let Some(price_low) = transform.px_to_price(y_bottom) else {
+        let Some(price_high) = transform.axis_coordinate_to_price(axis_high) else {
             continue;
         };
-        let start = side
-            .lower_bound(price_low.min(price_high))
-            .max(visible_start);
-        let high = price_low.max(price_high);
-        let end = if bucket == 0 {
-            side.upper_bound(high)
+        if price_high < transform.min || price_low > transform.max {
+            continue;
+        }
+        let visible_low = price_low.max(transform.min);
+        let visible_high = price_high.min(transform.max);
+        let start = side.lower_bound(visible_low).max(visible_start);
+        let end = if price_high >= transform.max {
+            side.upper_bound(visible_high)
         } else {
-            side.lower_bound(high)
+            side.lower_bound(visible_high)
         }
         .min(visible_end);
         if start >= end {
             continue;
         }
+
+        let Some(y_top) = transform.price_to_px(visible_high) else {
+            continue;
+        };
+        let Some(y_bottom) = transform.price_to_px(visible_low) else {
+            continue;
+        };
+        let height = y_bottom - y_top;
+        if height <= 0.0 {
+            continue;
+        }
+
         let quantity = side.quantity(start, end);
-        let representative_price = if quantity > 0.0 {
-            side.levels[start..end]
-                .iter()
-                .map(|level| level.price * level.quantity.max(0.0))
-                .sum::<f64>()
-                / quantity
-        } else {
-            (side.levels[start].price + side.levels[end - 1].price) * 0.5
+        let Some(anchor_price) =
+            transform.axis_coordinate_to_price(axis_low + bucket_grid.step * 0.5)
+        else {
+            continue;
         };
         output.levels.push(ProjectedBookLevel {
             side: side_kind,
-            price: representative_price,
+            price: anchor_price,
+            price_range: ProjectedPriceRange {
+                min: price_low,
+                max: price_high,
+            },
             quantity,
             source_level_count: end - start,
             y: y_top,
-            height: (y_bottom - y_top).max(1.0),
+            height,
         });
     }
 }

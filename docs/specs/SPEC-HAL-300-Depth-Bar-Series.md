@@ -528,11 +528,13 @@ classification. The Series doesn't know about order management.
 **INV-300-8:** BookSide.levels are sorted by the consumer.
 Bids: descending. Asks: ascending. The Series does not sort.
 
-**INV-300-9:** Pixel bucketing in an aligned market-detail projection is
-presentation-only level-of-detail. It applies whenever exact source levels
-share a vertical pixel bucket, including sparse snapshots inside a wide Plot
-price domain. It does not rewrite, reconcile, or replace the consumer's exact
-BookSide snapshot.
+**INV-300-9:** Price-range bucketing in an aligned market-detail projection is
+presentation-only level-of-detail. Its deterministic globally anchored range
+grid is derived from the active Plot price transform and configured minimum
+screen height. Exact source levels inside a range contribute quantity but do
+not rename or reposition that range. This applies to dense books and sparse
+snapshots inside a wide Plot price domain. It does not rewrite, reconcile,
+interpolate, or replace the consumer's exact BookSide snapshot.
 
 **INV-300-10:** Visible-depth scaling is horizontal authority only. It must not
 change the linked price domain and uses a robust smoothed target rather than a
@@ -564,6 +566,7 @@ single instantaneous maximum.
 20. Exact source price/quantity remains available for hover and click
 21. A transient large level does not instantly collapse all other visible bars
 22. Sparse near-mid levels in a wide aligned price domain do not render as overlapping rows
+23. Aligned grouped rows retain deterministic price-range identity across source quantity churn
 
 ---
 

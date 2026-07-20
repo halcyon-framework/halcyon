@@ -6,8 +6,8 @@ use crate::plot::market_detail::MarketDetailReferenceLine;
 use crate::plot::render_pool::{CompletedRenderPublication, render_job_is_coherent_for_test};
 use crate::plot::{
     AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
-    PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel, Transform,
-    ViewState, VisibleDepthScale,
+    PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel,
+    ProjectedPriceRange, Transform, ViewState, VisibleDepthScale,
 };
 use crate::widgets::AlignedOrderBook;
 use crate::widgets::order_book::OrderBookConfig;
@@ -82,7 +82,7 @@ fn dense_projection_is_pixel_bounded_and_retains_exact_hover_source() {
         config,
     );
 
-    assert!(projection.levels.len() <= 20);
+    assert!(projection.levels.len() <= 22);
     assert!(projection.above.level_count > 0);
     assert!(projection.below.level_count > 0);
     assert!(
@@ -97,6 +97,116 @@ fn dense_projection_is_pixel_bounded_and_retains_exact_hover_source() {
         .expect("visible ask source level");
     assert_eq!(exact.price, 100.037);
     assert_eq!(exact.metadata, vec!["ask-36"]);
+}
+
+#[test]
+fn grouped_price_ranges_keep_stable_identity_across_quantity_churn() {
+    let transform = PriceTransform::new(99.0, 101.0, AxisKind::Linear, 200.0);
+    let config = MarketDetailConfig {
+        min_bucket_height: 20.0,
+        ..MarketDetailConfig::default()
+    };
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_bids(BookSide {
+        levels: vec![level(99.21, 1.0, "low"), level(99.35, 9.0, "high")],
+    });
+    let before = projector.project(transform, config);
+
+    projector.replace_bids(BookSide {
+        levels: vec![level(99.21, 9.0, "low"), level(99.35, 1.0, "high")],
+    });
+    let after = projector.project(transform, config);
+
+    let before_row = before
+        .levels
+        .iter()
+        .find(|row| row.side == BookSideKind::Bid)
+        .expect("initial stable price-range row");
+    let after_row = after
+        .levels
+        .iter()
+        .find(|row| row.side == BookSideKind::Bid)
+        .expect("updated stable price-range row");
+    assert_eq!(before_row.price_range, after_row.price_range);
+    assert_eq!(before_row.price, after_row.price);
+    assert_eq!(before_row.y, after_row.y);
+    assert_eq!(before_row.height, after_row.height);
+    assert!((before_row.price_range.min - 99.2).abs() < 1e-12);
+    assert!((before_row.price_range.max - 99.4).abs() < 1e-12);
+    assert!((before_row.price - 99.3).abs() < 1e-12);
+    assert_eq!(before_row.quantity, 10.0);
+    assert_eq!(after_row.quantity, 10.0);
+    assert_eq!(before_row.source_level_count, 2);
+    assert_eq!(after_row.source_level_count, 2);
+
+    let anchor_y = transform
+        .price_to_px(after_row.price)
+        .expect("stable row anchor");
+    assert!((anchor_y - (after_row.y + after_row.height * 0.5)).abs() < 1e-4);
+}
+
+#[test]
+fn globally_anchored_price_ranges_survive_pan_until_nice_step_changes() {
+    let config = MarketDetailConfig {
+        min_bucket_height: 14.0,
+        ..MarketDetailConfig::default()
+    };
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_asks(BookSide {
+        levels: vec![level(100.22, 4.0, "ask")],
+    });
+    let first_transform = PriceTransform::new(99.03, 100.97, AxisKind::Linear, 280.0);
+    let second_transform = PriceTransform::new(99.08, 101.02, AxisKind::Linear, 280.0);
+    let first = projector.project(first_transform, config);
+    let second = projector.project(second_transform, config);
+    let first_row = first.levels.first().expect("first anchored row");
+    let second_row = second.levels.first().expect("second anchored row");
+
+    assert_eq!(first_row.price_range, second_row.price_range);
+    assert_eq!(first_row.price, second_row.price);
+    assert_ne!(first_row.y, second_row.y);
+    assert!((first_row.price_range.min - 100.2).abs() < 1e-12);
+    assert!((first_row.price_range.max - 100.3).abs() < 1e-12);
+    assert!(
+        (first_transform
+            .price_to_px(first_row.price)
+            .expect("first row anchor")
+            - (first_row.y + first_row.height * 0.5))
+            .abs()
+            < 1e-4
+    );
+    assert!(
+        (second_transform
+            .price_to_px(second_row.price)
+            .expect("second row anchor")
+            - (second_row.y + second_row.height * 0.5))
+            .abs()
+            < 1e-4
+    );
+}
+
+#[test]
+fn logarithmic_price_ranges_use_stable_axis_coordinate_midpoints() {
+    let transform = PriceTransform::new(10.0, 1_000.0, AxisKind::Log, 200.0);
+    let config = MarketDetailConfig {
+        min_bucket_height: 20.0,
+        ..MarketDetailConfig::default()
+    };
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_asks(BookSide {
+        levels: vec![level(120.0, 2.0, "ask")],
+    });
+    let projection = projector.project(transform, config);
+    let row = projection.levels.first().expect("logarithmic grouped row");
+
+    assert!((row.price_range.min - 100.0).abs() < 1e-10);
+    assert!((row.price_range.max - 10_f64.powf(2.2)).abs() < 1e-10);
+    assert!((row.price - 10_f64.powf(2.1)).abs() < 1e-10);
+    assert!(
+        (transform.price_to_px(row.price).expect("log row anchor") - (row.y + row.height * 0.5))
+            .abs()
+            < 1e-4
+    );
 }
 
 #[test]
@@ -156,6 +266,13 @@ fn projected_quantity_label_omits_internal_source_level_multiplicity() {
 
     let label = ladder.quantity_label_for_test(&bucket);
     assert!(!label.contains('×'));
+    assert_eq!(
+        ladder.price_label_for_test(&bucket),
+        format!(
+            "{:.2}–{:.2}",
+            bucket.price_range.min, bucket.price_range.max
+        )
+    );
 }
 
 #[test]
@@ -210,6 +327,10 @@ fn quantity_fill_defaults_accept_a_second_one_third_speed_increase() {
         &[ProjectedBookLevel {
             side: BookSideKind::Bid,
             price: 100.0,
+            price_range: ProjectedPriceRange {
+                min: 99.5,
+                max: 100.5,
+            },
             quantity: 5.0,
             source_level_count: 1,
             y: 0.0,
@@ -464,12 +585,28 @@ fn aligned_mode_preserves_explicit_consumer_side_colors() {
     let config = OrderBookConfig {
         bid_color: bid,
         ask_color: ask,
+        price_formatter: Some(Arc::new(|price| format!("{price:.1}"))),
         ..OrderBookConfig::default()
     };
     let ladder = AlignedOrderBook::new(MarketDetailLink::new(99.0, 101.0)).with_config(config);
 
     assert_eq!(ladder.config_for_test().bid_color, bid);
     assert_eq!(ladder.config_for_test().ask_color, ask);
+    assert_eq!(
+        ladder.price_label_for_test(&ProjectedBookLevel {
+            side: BookSideKind::Ask,
+            price: 100.0,
+            price_range: ProjectedPriceRange {
+                min: 99.5,
+                max: 100.5,
+            },
+            quantity: 2.0,
+            source_level_count: 2,
+            y: 0.0,
+            height: 14.0,
+        }),
+        "99.5–100.5"
+    );
 }
 
 #[test]

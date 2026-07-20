@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.180.0-beta] — 2026-07-20
+
+### Changed
+- **Stable aligned price-range rows** (`SPEC-HAL-296`, `SPEC-HAL-300`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/widgets/aligned_order_book.rs`) — aligned order-book grouping now uses deterministic globally anchored price ranges instead of quantity-weighted representative labels. The range interval is the smallest Plot-style `1/2/5 × 10ⁿ` step satisfying the configured minimum row height in the presented price transform, so source quantity churn cannot move or rename grouped rows while the interval is unchanged. Rows display formatted range bounds, expose their typed `ProjectedPriceRange` identity and deterministic axis midpoint, and continue to aggregate exact snapshot quantity without rewriting, interpolating, or synchronizing source prices. Exact source levels remain authoritative for hover/click, logarithmic price axes use logarithmic range anchors, horizontal depth animation remains independent, and standalone order books are unchanged. Gates: `market_detail` 19/19; `grip:verify package halcyon test market_detail refresh check build`.
+
 ## [0.179.5-beta] — 2026-07-20
 
 ### Fixed

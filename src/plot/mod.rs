@@ -33,7 +33,7 @@ pub use axis_authority::AxisAuthority;
 pub use color_scheme::PlotColorScheme;
 pub use market_detail::{
     LiquiditySummary, MarketDetailConfig, MarketDetailLink, MarketDetailProjection,
-    MarketDetailProjector, ProjectedBookLevel, VisibleDepthScale,
+    MarketDetailProjector, ProjectedBookLevel, ProjectedPriceRange, VisibleDepthScale,
 };
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
