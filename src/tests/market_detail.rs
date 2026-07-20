@@ -197,10 +197,10 @@ fn opted_in_plot_price_level_extends_through_aligned_book_with_plot_style() {
 }
 
 #[test]
-fn price_line_and_quantity_fill_defaults_animate_one_third_faster() {
+fn quantity_fill_defaults_accept_a_second_one_third_speed_increase() {
     let config = MarketDetailConfig::default();
-    assert_eq!(config.scale_attack, 16.0);
-    assert_eq!(config.scale_release, 4.0);
+    assert_eq!(config.scale_attack, 64.0 / 3.0);
+    assert_eq!(config.scale_release, 16.0 / 3.0);
 
     let mut scale = VisibleDepthScale::default();
     scale.set_visible_levels(
@@ -216,7 +216,7 @@ fn price_line_and_quantity_fill_defaults_animate_one_third_faster() {
     );
     let dt = 0.1_f32;
     scale.advance(dt, config);
-    let expected_scale = 1.0 + 4.0 * (1.0 - (-16.0_f32 * dt).exp()) as f64;
+    let expected_scale = 1.0 + 4.0 * (1.0 - (-(64.0_f32 / 3.0) * dt).exp()) as f64;
     assert!((scale.current() - expected_scale).abs() < 1e-12);
 
     let custom = MarketDetailConfig {
@@ -227,7 +227,10 @@ fn price_line_and_quantity_fill_defaults_animate_one_third_faster() {
     let ladder =
         AlignedOrderBook::new(MarketDetailLink::new(99.0, 102.0)).with_projection_config(custom);
     assert_eq!(ladder.projection_config_for_test(), custom);
+}
 
+#[test]
+fn nominated_market_detail_reference_matches_authoritative_price_without_independent_easing() {
     let link = MarketDetailLink::new(99.0, 102.0);
     let mut plot = Plot::new()
         .with_view_state(ViewState::new(0.0, 100.0, 99.0, 102.0))
@@ -239,15 +242,25 @@ fn price_line_and_quantity_fill_defaults_animate_one_third_faster() {
             ..PriceLevel::default()
         });
     plot.update_price_level(10, |level| level.y = 101.0);
-    let mut update = UpdateContext::new(None);
-    plot.update(dt, &mut update);
 
-    let expected = 100.0 + (1.0 - (-(32.0_f64 / 3.0) * dt as f64).exp());
-    let actual = link
-        .reference_line()
-        .expect("animated linked price line")
-        .price;
-    assert!((actual - expected).abs() < 1e-12);
+    assert_eq!(plot.price_level_display_y_for_test(10), Some(101.0));
+    assert_eq!(
+        link.reference_line()
+            .expect("synchronized linked price line")
+            .price,
+        101.0
+    );
+
+    let mut update = UpdateContext::new(None);
+    plot.update(0.1, &mut update);
+
+    assert_eq!(plot.price_level_display_y_for_test(10), Some(101.0));
+    assert_eq!(
+        link.reference_line()
+            .expect("frame-synchronized linked price line")
+            .price,
+        101.0
+    );
 }
 
 #[test]

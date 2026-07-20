@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.179.2-beta] — 2026-07-20
+
+### Changed
+- **Synchronized live price reference and faster quantity fill** (`SPEC-HAL-296`, `SPEC-HAL-299`, `SPEC-HAL-303`, `src/plot/mod.rs`, `src/plot/market_detail.rs`) — a nominated market-detail reference level now renders and publishes its authoritative price without independent easing, keeping the Plot line and aligned order-book continuation on the live candle's update timeline. Ordinary price levels retain their existing smoothing. Default aligned visible-depth attack/release rates increased by another one third; explicit consumer-provided `MarketDetailConfig` rates remain unchanged.
+
 ## [0.179.1-beta] — 2026-07-20
 
 ### Changed

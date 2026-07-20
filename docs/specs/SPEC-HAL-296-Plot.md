@@ -1219,10 +1219,12 @@ and contains no widget references or callbacks.
 
 A consumer may additionally nominate one existing Plot `PriceLevel` as the
 linked market-detail reference. Plot remains the sole owner of that level and
-publishes its resolved display price, theme-or-explicit color, and line style as
-pure presentation data. `AlignedOrderBook` paints that same semantic line at the
-shared price coordinate through its right edge. No reference is published or
-painted unless the consumer opts in.
+renders and publishes its authoritative target price, theme-or-explicit color,
+and line style as pure presentation data. The nominated reference bypasses
+ordinary `PriceLevel` easing so it shares the live candle's update timeline
+instead of lagging behind it. `AlignedOrderBook` paints that same semantic line
+at the shared price coordinate through its right edge. No reference is published
+or painted unless the consumer opts in.
 
 ```rust
 let market_detail = MarketDetailLink::new(p_min, p_max);
@@ -1265,8 +1267,8 @@ dense snapshots. Source `BookSide` data is never rewritten, and hover/click
 resolves the nearest exact source level.
 The horizontal depth scale is separately smoothed from a robust visible-depth
 target so one transient outlier does not rescale the price coordinate or cause
-frame-to-frame flicker. Its default exponential attack/release rates are `16`
-and `4`; consumer-provided `MarketDetailConfig` rates remain authoritative.
+frame-to-frame flicker. Its default exponential attack/release rates are `64/3`
+and `16/3`; consumer-provided `MarketDetailConfig` rates remain authoritative.
 
 Projected bucket quantity labels show the already-aggregated bucket quantity.
 The source-level count remains projection evidence and exact-interaction

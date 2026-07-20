@@ -737,6 +737,7 @@ impl Plot {
     /// Extend one existing Plot PriceLevel through the optional aligned market-detail surface.
     pub fn with_market_detail_reference_level(mut self, level_id: u64) -> Self {
         self.market_detail_reference_level = Some(level_id);
+        self.sync_market_detail_reference_display();
         self.sync_market_detail_reference_line();
         self
     }
@@ -744,7 +745,28 @@ impl Plot {
     /// Select or clear the PriceLevel extended through the aligned market-detail surface.
     pub fn set_market_detail_reference_level(&mut self, level_id: Option<u64>) {
         self.market_detail_reference_level = level_id;
+        if self.sync_market_detail_reference_display() {
+            self.render_generation = self.render_generation.wrapping_add(1);
+        }
         self.sync_market_detail_reference_line();
+    }
+
+    fn sync_market_detail_reference_display(&mut self) -> bool {
+        let Some(level_id) = self.market_detail_reference_level else {
+            return false;
+        };
+        let Some(level) = self
+            .price_levels
+            .iter_mut()
+            .find(|level| level.id == level_id)
+        else {
+            return false;
+        };
+        if level.display_y == level.y {
+            return false;
+        }
+        level.display_y = level.y;
+        true
     }
 
     fn sync_market_detail_reference_line(&self) {
@@ -936,6 +958,14 @@ impl Plot {
     }
 
     #[cfg(test)]
+    pub(crate) fn price_level_display_y_for_test(&self, id: u64) -> Option<f64> {
+        self.price_levels
+            .iter()
+            .find(|level| level.id == id)
+            .map(|level| level.display_y)
+    }
+
+    #[cfg(test)]
     pub(crate) fn label_colors_for_test(
         &self,
     ) -> Option<(crate::core::paint::Color, crate::core::paint::Color)> {
@@ -1117,6 +1147,7 @@ impl Plot {
         } else {
             self.price_levels.push(level);
         }
+        self.sync_market_detail_reference_display();
         self.sync_market_detail_reference_line();
         self.render_generation += 1;
     }
@@ -1132,6 +1163,9 @@ impl Plot {
     pub fn update_price_level(&mut self, id: u64, f: impl FnOnce(&mut PriceLevel)) {
         if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == id) {
             f(level);
+            if self.market_detail_reference_level == Some(id) {
+                level.display_y = level.y;
+            }
             self.sync_market_detail_reference_line();
             self.render_generation += 1;
         }
@@ -4034,10 +4068,11 @@ impl Widget for Plot {
         // Smooth price level display positions
         let alpha = 1.0 - (-PRICE_LEVEL_SMOOTHING_RATE * dt as f64).exp();
         let drag_id = self.level_drag.as_ref().map(|d| d.level_id);
+        let reference_id = self.market_detail_reference_level;
         let mut price_level_moved = false;
         for level in &mut self.price_levels {
             let previous = level.display_y;
-            if drag_id == Some(level.id) {
+            if drag_id == Some(level.id) || reference_id == Some(level.id) {
                 level.display_y = level.y;
             } else {
                 level.display_y += (level.y - level.display_y) * alpha;

@@ -567,7 +567,9 @@ changes. Repeated unchanged authority generations do no projection work.
 **INV-303-18:** An optionally nominated Plot PriceLevel reference is painted
 through the aligned ladder at the shared Plot-owned Y coordinate, with the
 Plot-resolved color and `PriceLevelLine` style. AlignedOrderBook cannot publish,
-select, or mutate that reference.
+select, smooth, or mutate that reference. Plot publishes the nominated level's
+authoritative target price without independent easing so the Plot line and
+aligned continuation share one animation timeline.
 
 ---
 
@@ -604,7 +606,7 @@ select, or mutate that reference.
 29. Sparse aligned levels that collide in screen space are bucketed into non-overlapping rows
 30. Projected quantity labels omit source-level multiplicity, and an opt-in Plot
     reference level continues through the aligned ladder with matching Y, color,
-    and line style
+    line style, and authoritative current-price timing
 
 ---
 

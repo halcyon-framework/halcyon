@@ -78,7 +78,10 @@ behavior and efficient rendering of potentially dozens of levels.
 The core rendering primitive. A horizontal line at a world Y
 coordinate with an attached tag containing consumer-defined content.
 Non-drag updates approach their target with a frame-rate-independent exponential
-rate of `32/3` per second; active dragging remains immediate.
+rate of `32/3` per second; active dragging remains immediate. A level nominated
+as the optional market-detail reference is also immediate: its Plot display
+position and linked presentation use the same authoritative `y` value so a live
+price reference does not introduce independent easing behind the current candle.
 
 ```rust
 pub struct PriceLevel {
@@ -681,9 +684,11 @@ thread and passed to the worker via RenderParams. The worker
 does not access PriceLevel structs.
 
 **INV-299-11:** Extending a PriceLevel into an optional linked market-detail
-surface preserves Plot ownership. Plot publishes the selected level's smoothed
-display price, resolved theme-or-explicit color, and `PriceLevelLine` style as
-pure data; the linked widget neither owns nor mutates the level.
+surface preserves Plot ownership. The nominated live reference bypasses ordinary
+price-level easing: Plot renders and publishes the selected level's authoritative
+`y`, resolved theme-or-explicit color, and `PriceLevelLine` style as pure data so
+the Plot line, current candle, and linked line cannot acquire separate animation
+timelines. The linked widget neither owns nor mutates the level.
 
 ---
 
