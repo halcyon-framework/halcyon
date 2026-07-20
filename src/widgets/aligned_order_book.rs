@@ -270,6 +270,11 @@ impl AlignedOrderBook {
     }
 
     #[cfg(test)]
+    pub(crate) fn projection_config_for_test(&self) -> MarketDetailConfig {
+        self.projection_config
+    }
+
+    #[cfg(test)]
     pub(crate) fn source_generation_for_test(&self) -> u64 {
         self.projector.source_generation()
     }

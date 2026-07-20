@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.179.1-beta] — 2026-07-20
+
+### Changed
+- **Faster market-detail motion** (`SPEC-HAL-296`, `SPEC-HAL-299`, `src/plot/mod.rs`, `src/plot/market_detail.rs`) — increased the frame-rate-independent Plot price-level smoothing rate and the default aligned visible-depth attack/release rates by one third. Explicit consumer-provided `MarketDetailConfig` rates remain unchanged.
+
 ## [0.179.0-beta] — 2026-07-20
 
 ### Added

@@ -1265,7 +1265,8 @@ dense snapshots. Source `BookSide` data is never rewritten, and hover/click
 resolves the nearest exact source level.
 The horizontal depth scale is separately smoothed from a robust visible-depth
 target so one transient outlier does not rescale the price coordinate or cause
-frame-to-frame flicker.
+frame-to-frame flicker. Its default exponential attack/release rates are `16`
+and `4`; consumer-provided `MarketDetailConfig` rates remain authoritative.
 
 Projected bucket quantity labels show the already-aggregated bucket quantity.
 The source-level count remains projection evidence and exact-interaction

@@ -4,8 +4,8 @@ use crate::core::widget::{UpdateContext, Widget};
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
 use crate::plot::{
     AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
-    PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, Transform, ViewState,
-    VisibleDepthScale,
+    PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel, Transform,
+    ViewState, VisibleDepthScale,
 };
 use crate::widgets::AlignedOrderBook;
 use crate::widgets::order_book::OrderBookConfig;
@@ -194,6 +194,60 @@ fn opted_in_plot_price_level_extends_through_aligned_book_with_plot_style() {
 
     plot.set_market_detail_reference_level(None);
     assert!(link.reference_line().is_none());
+}
+
+#[test]
+fn price_line_and_quantity_fill_defaults_animate_one_third_faster() {
+    let config = MarketDetailConfig::default();
+    assert_eq!(config.scale_attack, 16.0);
+    assert_eq!(config.scale_release, 4.0);
+
+    let mut scale = VisibleDepthScale::default();
+    scale.set_visible_levels(
+        &[ProjectedBookLevel {
+            side: BookSideKind::Bid,
+            price: 100.0,
+            quantity: 5.0,
+            source_level_count: 1,
+            y: 0.0,
+            height: 14.0,
+        }],
+        config,
+    );
+    let dt = 0.1_f32;
+    scale.advance(dt, config);
+    let expected_scale = 1.0 + 4.0 * (1.0 - (-16.0_f32 * dt).exp()) as f64;
+    assert!((scale.current() - expected_scale).abs() < 1e-12);
+
+    let custom = MarketDetailConfig {
+        scale_attack: 2.5,
+        scale_release: 0.75,
+        ..config
+    };
+    let ladder =
+        AlignedOrderBook::new(MarketDetailLink::new(99.0, 102.0)).with_projection_config(custom);
+    assert_eq!(ladder.projection_config_for_test(), custom);
+
+    let link = MarketDetailLink::new(99.0, 102.0);
+    let mut plot = Plot::new()
+        .with_view_state(ViewState::new(0.0, 100.0, 99.0, 102.0))
+        .with_market_detail_link(link.clone())
+        .with_market_detail_reference_level(10)
+        .with_price_level(PriceLevel {
+            id: 10,
+            y: 100.0,
+            ..PriceLevel::default()
+        });
+    plot.update_price_level(10, |level| level.y = 101.0);
+    let mut update = UpdateContext::new(None);
+    plot.update(dt, &mut update);
+
+    let expected = 100.0 + (1.0 - (-(32.0_f64 / 3.0) * dt as f64).exp());
+    let actual = link
+        .reference_line()
+        .expect("animated linked price line")
+        .price;
+    assert!((actual - expected).abs() < 1e-12);
 }
 
 #[test]

@@ -574,6 +574,7 @@ pub struct Plot {
 }
 
 const CHART_INFO_EDGE_PADDING: f32 = 8.0;
+const PRICE_LEVEL_SMOOTHING_RATE: f64 = 32.0 / 3.0;
 
 pub(crate) fn chart_info_overlay_rect(viewport_rect: RectF) -> RectF {
     resolve_spatial_overlay_rect(
@@ -4031,8 +4032,7 @@ impl Widget for Plot {
         }
 
         // Smooth price level display positions
-        let speed = 8.0_f64;
-        let alpha = 1.0 - (-speed * dt as f64).exp();
+        let alpha = 1.0 - (-PRICE_LEVEL_SMOOTHING_RATE * dt as f64).exp();
         let drag_id = self.level_drag.as_ref().map(|d| d.level_id);
         let mut price_level_moved = false;
         for level in &mut self.price_levels {

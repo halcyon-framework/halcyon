@@ -77,6 +77,8 @@ behavior and efficient rendering of potentially dozens of levels.
 
 The core rendering primitive. A horizontal line at a world Y
 coordinate with an attached tag containing consumer-defined content.
+Non-drag updates approach their target with a frame-rate-independent exponential
+rate of `32/3` per second; active dragging remains immediate.
 
 ```rust
 pub struct PriceLevel {

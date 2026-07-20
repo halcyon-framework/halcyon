@@ -93,8 +93,8 @@ impl Default for MarketDetailConfig {
         Self {
             min_bucket_height: 14.0,
             depth_percentile: 0.90,
-            scale_attack: 12.0,
-            scale_release: 3.0,
+            scale_attack: 16.0,
+            scale_release: 4.0,
         }
     }
 }
