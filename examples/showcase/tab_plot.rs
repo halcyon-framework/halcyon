@@ -475,6 +475,7 @@ impl ShowcaseScreen {
             .with_gpu_resources(gpu)
             .with_view_state(view_state)
             .with_market_detail_link(market_detail.clone())
+            .with_market_detail_reference_level(10)
             .with_data_bounds(DataBounds {
                 x_min: None,
                 x_max: None,

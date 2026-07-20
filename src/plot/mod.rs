@@ -79,6 +79,7 @@ use crate::model::spatial::{
 };
 use crate::renderer::wgpu_renderer::GpuResources;
 use crate::utils::id::WidgetInternalId;
+use market_detail::MarketDetailReferenceLine;
 use std::sync::{Arc, Mutex};
 
 /// Plot action IDs (reserved range 2000–2099).
@@ -423,6 +424,8 @@ pub struct Plot {
     // Cross-widget coordinate probe
     probe: Option<Arc<Mutex<Probe>>>,
     cached_probe_generation: u64,
+    market_detail_link: Option<MarketDetailLink>,
+    market_detail_reference_level: Option<u64>,
 
     // Pan/zoom constraints
     data_bounds: DataBounds,
@@ -598,6 +601,8 @@ impl Plot {
             cached_y_generation: 0,
             probe: None,
             cached_probe_generation: 0,
+            market_detail_link: None,
+            market_detail_reference_level: None,
             data_bounds: DataBounds::default(),
             pending_series: Vec::new(),
             focused: false,
@@ -712,6 +717,9 @@ impl Plot {
 
     /// Opt into Plot-owned price alignment with market-detail projections.
     pub fn with_market_detail_link(mut self, link: MarketDetailLink) -> Self {
+        if let Some(previous) = self.market_detail_link.take() {
+            previous.set_reference_line(None);
+        }
         let price_axis = link.price_axis();
         if let Ok(mut authority) = price_axis.lock() {
             authority.set_range(self.view_state.y_min, self.view_state.y_max);
@@ -720,7 +728,41 @@ impl Plot {
         self.y_axis = Axis::new(link.price_axis_kind());
         self.shared_y = Some(price_axis);
         self.probe = Some(link.probe());
+        self.market_detail_link = Some(link);
+        self.sync_market_detail_reference_line();
         self
+    }
+
+    /// Extend one existing Plot PriceLevel through the optional aligned market-detail surface.
+    pub fn with_market_detail_reference_level(mut self, level_id: u64) -> Self {
+        self.market_detail_reference_level = Some(level_id);
+        self.sync_market_detail_reference_line();
+        self
+    }
+
+    /// Select or clear the PriceLevel extended through the aligned market-detail surface.
+    pub fn set_market_detail_reference_level(&mut self, level_id: Option<u64>) {
+        self.market_detail_reference_level = level_id;
+        self.sync_market_detail_reference_line();
+    }
+
+    fn sync_market_detail_reference_line(&self) {
+        let Some(link) = self.market_detail_link.as_ref() else {
+            return;
+        };
+        let reference = self
+            .market_detail_reference_level
+            .and_then(|id| self.price_levels.iter().find(|level| level.id == id))
+            .map(|level| MarketDetailReferenceLine {
+                price: level.display_y,
+                color: self.resolve_default_color(
+                    level.color,
+                    crate::core::paint::Color::from_srgb(0.5, 0.5, 0.5, 0.8),
+                    self.color_scheme.annotation_neutral,
+                ),
+                line_style: level.line_style,
+            });
+        link.set_reference_line(reference);
     }
 
     pub fn with_gpu_resources(mut self, gpu: GpuResources) -> Self {
@@ -1060,6 +1102,7 @@ impl Plot {
     pub fn with_price_level(mut self, mut level: PriceLevel) -> Self {
         level.display_y = level.y;
         self.price_levels.push(level);
+        self.sync_market_detail_reference_line();
         self
     }
 
@@ -1073,12 +1116,14 @@ impl Plot {
         } else {
             self.price_levels.push(level);
         }
+        self.sync_market_detail_reference_line();
         self.render_generation += 1;
     }
 
     /// Remove a price level by ID.
     pub fn remove_price_level(&mut self, id: u64) {
         self.price_levels.retain(|l| l.id != id);
+        self.sync_market_detail_reference_line();
         self.render_generation += 1;
     }
 
@@ -1086,6 +1131,7 @@ impl Plot {
     pub fn update_price_level(&mut self, id: u64, f: impl FnOnce(&mut PriceLevel)) {
         if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == id) {
             f(level);
+            self.sync_market_detail_reference_line();
             self.render_generation += 1;
         }
     }
@@ -1094,12 +1140,14 @@ impl Plot {
     pub fn remove_price_level_group(&mut self, group: &str) {
         self.price_levels
             .retain(|l| l.group.as_deref() != Some(group));
+        self.sync_market_detail_reference_line();
         self.render_generation += 1;
     }
 
     /// Remove all price levels.
     pub fn clear_price_levels(&mut self) {
         self.price_levels.clear();
+        self.sync_market_detail_reference_line();
         self.render_generation += 1;
     }
 
@@ -3999,6 +4047,7 @@ impl Widget for Plot {
         if price_level_moved {
             self.render_generation = self.render_generation.wrapping_add(1);
         }
+        self.sync_market_detail_reference_line();
 
         if self.gpu_initialized {
             self.do_render();

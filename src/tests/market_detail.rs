@@ -1,9 +1,11 @@
 use crate::core::paint::Color;
+use crate::core::theme::Theme;
 use crate::core::widget::{UpdateContext, Widget};
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind, LevelClassification};
 use crate::plot::{
     AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
-    PriceTransform, Transform, ViewState, VisibleDepthScale,
+    PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, Transform, ViewState,
+    VisibleDepthScale,
 };
 use crate::widgets::AlignedOrderBook;
 use crate::widgets::order_book::OrderBookConfig;
@@ -133,6 +135,65 @@ fn sparse_near_mid_levels_are_pixel_bucketed_without_row_collisions() {
         .expect("exact source level remains available");
     assert_eq!(exact.price, 99.94);
     assert_eq!(exact.metadata, vec!["bid-5"]);
+}
+
+#[test]
+fn projected_quantity_label_omits_internal_source_level_multiplicity() {
+    let (bids, asks) = dense_book(100.0, 12, 0.01);
+    let link = MarketDetailLink::new(50.0, 150.0);
+    let mut ladder = AlignedOrderBook::new(link).with_book(bids, asks);
+    ladder.project_viewport_for_test(300.0, 280.0);
+    let bucket = ladder
+        .projection()
+        .levels
+        .iter()
+        .find(|level| level.source_level_count > 1)
+        .expect("projected multi-level bucket")
+        .clone();
+
+    let label = ladder.quantity_label_for_test(&bucket);
+    assert!(!label.contains('×'));
+}
+
+#[test]
+fn opted_in_plot_price_level_extends_through_aligned_book_with_plot_style() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    let mut plot = Plot::new()
+        .with_view_state(ViewState::new(0.0, 100.0, 99.0, 101.0))
+        .with_market_detail_link(link.clone())
+        .with_market_detail_reference_level(10)
+        .with_price_level(PriceLevel {
+            id: 10,
+            y: 100.0,
+            line_style: PriceLevelLine::Dotted,
+            ..PriceLevel::default()
+        });
+    let light = Theme::light();
+    let mut light_cx = UpdateContext::with_theme(None, &light);
+    plot.update(0.0, &mut light_cx);
+
+    let reference = link.reference_line().expect("linked reference line");
+    assert_eq!(reference.price, 100.0);
+    assert_eq!(reference.color, PlotColorScheme::light().annotation_neutral);
+    assert_eq!(reference.line_style, PriceLevelLine::Dotted);
+
+    let ladder = AlignedOrderBook::new(link.clone());
+    assert_eq!(ladder.reference_line_y_for_test(200.0), Some(100.0));
+
+    let explicit = Color::from_hex(0x0B6EFD);
+    plot.update_price_level(10, |level| level.color = explicit);
+    let dark = Theme::dark();
+    let mut dark_cx = UpdateContext::with_theme(None, &dark);
+    plot.update(0.0, &mut dark_cx);
+    assert_eq!(
+        link.reference_line()
+            .expect("explicit linked reference line")
+            .color,
+        explicit
+    );
+
+    plot.set_market_detail_reference_level(None);
+    assert!(link.reference_line().is_none());
 }
 
 #[test]

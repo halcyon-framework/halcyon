@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.179.0-beta] — 2026-07-20
+
+### Added
+- **Optional linked Plot price reference** (`SPEC-HAL-296`, `SPEC-HAL-299`, `SPEC-HAL-303`, `src/plot/market_detail.rs`, `src/plot/mod.rs`, `src/widgets/aligned_order_book.rs`) — consumers can nominate one existing Plot `PriceLevel` by ID for continuation through `AlignedOrderBook`. Plot publishes the selected level's smoothed display price, theme-resolved or explicit color, and solid/dashed/dotted style through the pure-data `MarketDetailLink`; the ladder paints it at the identical shared Y coordinate through its right edge without gaining price or annotation authority. Standalone and unselected linked widgets remain unchanged.
+
+### Fixed
+- **Aligned projected quantity labels** (`SPEC-HAL-303`, `src/widgets/aligned_order_book.rs`) — projected rows now display the already-aggregated bucket quantity without appending internal source-level multiplicity such as `×3` or `×9`. The source count remains available in projection data for evidence and exact-source interaction.
+
 ## [0.178.1-beta] — 2026-07-19
 
 ### Fixed

@@ -678,6 +678,11 @@ scrolled out of the viewport. No paint, no hit-test.
 thread and passed to the worker via RenderParams. The worker
 does not access PriceLevel structs.
 
+**INV-299-11:** Extending a PriceLevel into an optional linked market-detail
+surface preserves Plot ownership. Plot publishes the selected level's smoothed
+display price, resolved theme-or-explicit color, and `PriceLevelLine` style as
+pure data; the linked widget neither owns nor mutates the level.
+
 ---
 
 # 13. Acceptance Criteria
@@ -702,6 +707,8 @@ does not access PriceLevel structs.
 18. OrderMarker converts to correct PriceLevel visual
 19. Snap-to-tick quantizes drag position
 20. Tag text uses glyph atlas (same quality as axis labels)
+21. A nominated linked market-detail PriceLevel uses the same Y coordinate,
+    resolved color, and line style in the aligned surface
 
 ---
 

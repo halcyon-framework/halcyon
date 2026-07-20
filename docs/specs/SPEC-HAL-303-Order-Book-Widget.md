@@ -524,7 +524,9 @@ renders snapshots. No book logic in Halcyon.
 **INV-303-1:** Standalone OrderBook does NOT aggregate levels. AlignedOrderBook
 applies presentation-only pixel bucketing whenever exact levels share a
 vertical pixel bucket, including sparse near-mid snapshots in a wide Plot price
-domain; it retains the exact source snapshot for interaction.
+domain; it retains the exact source snapshot for interaction. A projected row
+labels its already-aggregated quantity without exposing source-level count as a
+quantity multiplier.
 
 **INV-303-2:** Widget does NOT interpret clicks. Emits events.
 
@@ -562,6 +564,11 @@ bounded above/below quantity/count summaries.
 construction on snapshot replacement plus visible pixel buckets on price-domain
 changes. Repeated unchanged authority generations do no projection work.
 
+**INV-303-18:** An optionally nominated Plot PriceLevel reference is painted
+through the aligned ladder at the shared Plot-owned Y coordinate, with the
+Plot-resolved color and `PriceLevelLine` style. AlignedOrderBook cannot publish,
+select, or mutate that reference.
+
 ---
 
 # 13. Acceptance Criteria
@@ -595,6 +602,9 @@ changes. Repeated unchanged authority generations do no projection work.
 27. Liquidity above and below the viewport is summarized explicitly
 28. Rapid snapshots plus repeated Plot zoom/pan do not form an invalidation/layout loop
 29. Sparse aligned levels that collide in screen space are bucketed into non-overlapping rows
+30. Projected quantity labels omit source-level multiplicity, and an opt-in Plot
+    reference level continues through the aligned ladder with matching Y, color,
+    and line style
 
 ---
 

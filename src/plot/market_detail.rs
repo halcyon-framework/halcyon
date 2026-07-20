@@ -1,14 +1,24 @@
 // SPEC-HAL-296 §15.2: Optional Plot/order-book market-detail alignment.
 
 use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
+use crate::core::paint::Color;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
+use crate::plot::price_level::PriceLevelLine;
 use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MarketDetailReferenceLine {
+    pub price: f64,
+    pub color: Color,
+    pub line_style: PriceLevelLine,
+}
 
 /// Pure-data opt-in link between a price-owning Plot and aligned projections.
 #[derive(Clone)]
 pub struct MarketDetailLink {
     price_axis: Arc<Mutex<AxisAuthority>>,
     probe: Arc<Mutex<Probe>>,
+    reference_line: Arc<Mutex<Option<MarketDetailReferenceLine>>>,
     price_axis_kind: AxisKind,
 }
 
@@ -21,6 +31,7 @@ impl MarketDetailLink {
         Self {
             price_axis: Arc::new(Mutex::new(AxisAuthority::new(price_min, price_max))),
             probe: Arc::new(Mutex::new(Probe::new())),
+            reference_line: Arc::new(Mutex::new(None)),
             price_axis_kind,
         }
     }
@@ -42,6 +53,18 @@ impl MarketDetailLink {
 
     pub(crate) fn probe(&self) -> Arc<Mutex<Probe>> {
         self.probe.clone()
+    }
+
+    pub(crate) fn reference_line(&self) -> Option<MarketDetailReferenceLine> {
+        self.reference_line.lock().ok().and_then(|line| *line)
+    }
+
+    pub(crate) fn set_reference_line(&self, reference: Option<MarketDetailReferenceLine>) {
+        if let Ok(mut current) = self.reference_line.lock()
+            && *current != reference
+        {
+            *current = reference;
+        }
     }
 
     #[cfg(test)]

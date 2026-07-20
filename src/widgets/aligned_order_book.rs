@@ -11,7 +11,7 @@ use crate::core::widget_tree::NodeId;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
 use crate::plot::{
     MarketDetailConfig, MarketDetailLink, MarketDetailProjection, MarketDetailProjector,
-    PriceTransform, VisibleDepthScale,
+    PriceLevelLine, PriceTransform, ProjectedBookLevel, VisibleDepthScale,
 };
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::order_book::{
@@ -22,6 +22,10 @@ use crossbeam_channel::Receiver;
 const UPDATE_CHANNEL_CAPACITY: usize = 4;
 const EVENT_QUEUE_CAPACITY: usize = 128;
 const SUMMARY_HEIGHT: f32 = 18.0;
+
+fn projected_quantity_label(config: &OrderBookConfig, level: &ProjectedBookLevel) -> String {
+    format_qty(config, level.quantity)
+}
 
 /// Optional ladder projection whose Y coordinates are owned by a linked Plot.
 pub struct AlignedOrderBook {
@@ -205,6 +209,48 @@ impl AlignedOrderBook {
         true
     }
 
+    fn reference_line_y(&self, price: f64, height: f32) -> Option<f32> {
+        let (_, min, max) = self.axis_snapshot()?;
+        PriceTransform::new(min, max, self.link.price_axis_kind(), height).price_to_px(price)
+    }
+
+    fn paint_reference_line(&self, cx: &mut PaintContext, rect: RectF) {
+        let Some(reference) = self.link.reference_line() else {
+            return;
+        };
+        let Some(y) = self.reference_line_y(reference.price, rect.height) else {
+            return;
+        };
+        let unit = cx.one_px();
+        let thickness = unit;
+        let top = rect.y + y - thickness * 0.5;
+        let right = rect.x + rect.width;
+        let mut paint_segment = |start: f32, end: f32| {
+            cx.scene.push_rect(
+                RectF::new(start, top, (end - start).max(0.0), thickness),
+                reference.color,
+                LAYER_CONTENT + 3,
+                None,
+            );
+        };
+
+        match reference.line_style {
+            PriceLevelLine::Solid => paint_segment(rect.x, right),
+            PriceLevelLine::Dashed | PriceLevelLine::Dotted => {
+                let (mark, gap) = match reference.line_style {
+                    PriceLevelLine::Dashed => (8.0 * unit, 4.0 * unit),
+                    PriceLevelLine::Dotted => (2.0 * unit, 3.0 * unit),
+                    PriceLevelLine::Solid => unreachable!(),
+                };
+                let mut x = rect.x;
+                while x < right {
+                    paint_segment(x, (x + mark).min(right));
+                    x += mark + gap;
+                }
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn project_viewport_for_test(&mut self, width: f32, height: f32) {
         let size_changed = self.viewport_width != width || self.viewport_height != height;
@@ -226,6 +272,17 @@ impl AlignedOrderBook {
     #[cfg(test)]
     pub(crate) fn source_generation_for_test(&self) -> u64 {
         self.projector.source_generation()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn quantity_label_for_test(&self, level: &ProjectedBookLevel) -> String {
+        projected_quantity_label(&self.config, level)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reference_line_y_for_test(&self, height: f32) -> Option<f32> {
+        let reference = self.link.reference_line()?;
+        self.reference_line_y(reference.price, height)
     }
 }
 
@@ -323,15 +380,7 @@ impl Widget for AlignedOrderBook {
             if height >= 10.0 {
                 let text_y = y + (height - (metrics.ascent + metrics.descent)) * 0.5;
                 let price = format_price(&self.config, level.price);
-                let quantity = if level.source_level_count > 1 {
-                    format!(
-                        "{} ×{}",
-                        format_qty(&self.config, level.quantity),
-                        level.source_level_count
-                    )
-                } else {
-                    format_qty(&self.config, level.quantity)
-                };
+                let quantity = projected_quantity_label(&self.config, level);
                 let (price_width, _) = cx.text_engine.measure(&price, font_size.max(8.0));
                 let price_run = cx.text_engine.shape(&price, font_size.max(8.0));
                 let quantity_run = cx.text_engine.shape(&quantity, font_size.max(8.0));
@@ -354,6 +403,8 @@ impl Widget for AlignedOrderBook {
                 }
             }
         }
+
+        self.paint_reference_line(cx, rect);
 
         if let Some((_, price)) = self.hovered {
             if let Some((_, min, max)) = self.axis_snapshot() {

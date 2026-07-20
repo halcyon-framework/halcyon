@@ -1217,6 +1217,13 @@ from the same range, axis kind, and viewport height, so identical prices map to
 identical Y positions. The link also carries a shared `Probe`; it is pure data
 and contains no widget references or callbacks.
 
+A consumer may additionally nominate one existing Plot `PriceLevel` as the
+linked market-detail reference. Plot remains the sole owner of that level and
+publishes its resolved display price, theme-or-explicit color, and line style as
+pure presentation data. `AlignedOrderBook` paints that same semantic line at the
+shared price coordinate through its right edge. No reference is published or
+painted unless the consumer opts in.
+
 ```rust
 let market_detail = MarketDetailLink::new(p_min, p_max);
 
@@ -1224,6 +1231,8 @@ let market_detail = MarketDetailLink::new(p_min, p_max);
 let chart = Plot::new()
     .x_axis(Axis::time())
     .with_market_detail_link(market_detail.clone())
+    .with_market_detail_reference_level(LAST_PRICE_LEVEL_ID)
+    .with_price_level(last_price_level)
     .add_series(CandleSeries::new(candle_source));
 
 // Order book: reads price from the Plot link; quantity scaling stays local.
@@ -1257,6 +1266,10 @@ resolves the nearest exact source level.
 The horizontal depth scale is separately smoothed from a robust visible-depth
 target so one transient outlier does not rescale the price coordinate or cause
 frame-to-frame flicker.
+
+Projected bucket quantity labels show the already-aggregated bucket quantity.
+The source-level count remains projection evidence and exact-interaction
+metadata; it is not appended to the visible quantity as a multiplicity.
 
 ## 15.3 Full Trading Layout Example
 
