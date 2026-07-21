@@ -3,7 +3,6 @@
 use super::{AxisAuthority, AxisKind, PriceTransform, Probe};
 use crate::core::paint::Color;
 use crate::model::order_book::{BookLevel, BookSide, BookSideKind};
-use crate::plot::grid::nice_step_at_least;
 use crate::plot::price_level::PriceLevelLine;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -440,6 +439,21 @@ fn add_summary(target: &mut LiquiditySummary, source: LiquiditySummary) {
     target.quantity += source.quantity;
 }
 
+fn grouping_step_at_least(rough_step: f64) -> Option<f64> {
+    if !rough_step.is_finite() || rough_step <= 0.0 {
+        return None;
+    }
+
+    const MULTIPLIERS: [f64; 11] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
+    let magnitude = 10_f64.powf(rough_step.log10().floor());
+    let normalized = rough_step / magnitude;
+    let multiplier = MULTIPLIERS
+        .into_iter()
+        .find(|candidate| *candidate >= normalized)?;
+    let step = multiplier * magnitude;
+    step.is_finite().then_some(step)
+}
+
 #[derive(Clone, Copy)]
 struct PriceBucketGrid {
     first_axis: f64,
@@ -465,7 +479,7 @@ impl PriceBucketGrid {
 
         let bucket_height = config.min_bucket_height.max(1.0);
         let rough_step = axis_span * bucket_height as f64 / transform.height_px as f64;
-        let step = nice_step_at_least(rough_step)?;
+        let step = grouping_step_at_least(rough_step)?;
         let reference_axis = reference_price
             .and_then(|price| transform.price_to_axis_coordinate(price))
             .filter(|axis| axis.is_finite());

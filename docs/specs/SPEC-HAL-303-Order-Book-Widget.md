@@ -605,14 +605,17 @@ candles, and it does not change horizontal quantity-scale animation.
 
 **INV-303-20:** An aligned projected row's grouped price is the
 axis-coordinate midpoint of an internal aggregation interval using the smallest
-Plot-style `1/2/5 × 10ⁿ` step that satisfies
-`MarketDetailConfig::min_bucket_height` in the presented transform. It maps
-through the same `PriceTransform` as Plot prices. Without a reference, interval
-boundaries use global axis multiples. With an opted-in reference, that exact
-presented price is an interval boundary, so adjacent grouped rows meet the
-reference rather than straddling it. Source quantity and ordering cannot move
-the group while its step and anchor are unchanged. A new reference generation
-or derived step is an intentional bounded regrouping boundary.
+grouping-specific dense nice step from
+`[1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] × 10ⁿ` that satisfies
+`MarketDetailConfig::min_bucket_height` in the presented transform. Consecutive
+steps differ by at most one third, preventing coarse threshold jumps from
+unnecessarily merging readable levels. It maps through the same
+`PriceTransform` as Plot prices. Without a reference, interval boundaries use
+global axis multiples. With an opted-in reference, that exact presented price
+is an interval boundary, so adjacent grouped rows meet the reference rather
+than straddling it. Source quantity and ordering cannot move the group while
+its step and anchor are unchanged. A new reference generation or derived step
+is an intentional bounded regrouping boundary.
 
 **INV-303-21:** Aligned hover is local and event-producing. It paints the
 active-theme row-hover affordance only for a projected level row under the

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.181.2-beta] — 2026-07-21
+
+### Fixed
+- **Less aggressive aligned price grouping** (`SPEC-HAL-296`, `SPEC-HAL-300`, `SPEC-HAL-303`, `src/plot/market_detail.rs`) — aligned order-book grouping now rounds its Plot-derived minimum interval through a dense deterministic nice-step lattice whose consecutive steps differ by at most one third. This preserves the configured minimum row height and stable reference/global anchoring without the former `1/2/5` threshold jumps that could nearly double row height and merge otherwise readable levels. Exact source interaction, price-coordinate alignment, bounded projection work, explicit consumer configuration, and standalone OrderBook behavior are unchanged.
+
 ## [0.181.1-beta] — 2026-07-20
 
 ### Fixed

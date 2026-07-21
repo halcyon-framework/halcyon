@@ -534,6 +534,9 @@ the active Plot price transform and configured minimum screen height. With no
 linked reference its grid is globally anchored; with an opted-in reference the
 presented reference price is a grid boundary. Each row displays one grouped
 midpoint price while its aggregation bounds remain internal projection evidence.
+The grouping-specific dense nice-step lattice keeps every full bucket at or
+above the configured minimum while bounding step overshoot to one third, so
+round-number stability does not unnecessarily collapse readable price groups.
 Exact source levels inside the group contribute quantity but are never rewritten,
 reconciled, interpolated, or replaced.
 

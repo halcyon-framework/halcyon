@@ -194,6 +194,24 @@ fn globally_anchored_price_ranges_survive_pan_until_nice_step_changes() {
 }
 
 #[test]
+fn grouped_rows_stay_close_to_the_requested_screen_density() {
+    let transform = PriceTransform::new(59_085.0, 59_120.0, AxisKind::Linear, 950.0);
+    let config = MarketDetailConfig::default();
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_asks(BookSide {
+        levels: vec![level(59_100.1, 2.0, "ask")],
+    });
+
+    let projection = projector.project(transform, config);
+    let row = projection.levels.first().expect("visible grouped row");
+    let interval = row.price_range.max - row.price_range.min;
+
+    assert!((interval - 0.6).abs() < 1e-8);
+    assert!(row.height >= config.min_bucket_height);
+    assert!(row.height <= config.min_bucket_height * 4.0 / 3.0 + 1e-4);
+}
+
+#[test]
 fn logarithmic_price_ranges_use_stable_axis_coordinate_midpoints() {
     let transform = PriceTransform::new(10.0, 1_000.0, AxisKind::Log, 200.0);
     let config = MarketDetailConfig {
@@ -304,13 +322,13 @@ fn linked_reference_is_the_boundary_between_adjacent_grouped_rows() {
         .projection()
         .levels
         .iter()
-        .find(|row| row.side == BookSideKind::Bid)
+        .find(|row| row.side == BookSideKind::Bid && (row.price_range.max - 100.13).abs() < 1e-10)
         .expect("grouped bid below reference");
     let ask = ladder
         .projection()
         .levels
         .iter()
-        .find(|row| row.side == BookSideKind::Ask)
+        .find(|row| row.side == BookSideKind::Ask && (row.price_range.min - 100.13).abs() < 1e-10)
         .expect("grouped ask above reference");
 
     assert!((bid.price_range.max - 100.13).abs() < 1e-10);

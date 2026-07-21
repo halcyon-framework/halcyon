@@ -1300,8 +1300,11 @@ Levels outside the visible price domain are clipped. The aligned ladder reports
 bounded aggregate quantity/count summaries above and below the viewport.
 Aligned mode projects source levels into deterministic grouped-price buckets
 whose minimum screen height comes from `MarketDetailConfig`. The interval is
-the smallest Plot-style `1/2/5 × 10ⁿ` axis step that is at least the configured
-screen-space density. No product tick size or consumer-domain value is inferred.
+the smallest grouping-specific dense nice step from
+`[1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] × 10ⁿ` that is at least the
+configured screen-space density. This bounds nice-step overshoot to one third
+instead of letting a threshold nearly double row height and hide otherwise
+readable groups. No product tick size or consumer-domain value is inferred.
 
 Without a nominated linked reference, bucket boundaries remain anchored to
 global multiples in the active Plot axis coordinate. When a reference is

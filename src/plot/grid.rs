@@ -7,27 +7,6 @@ use crate::plot::AxisKind;
 use crate::plot::series::candle::Vertex;
 use crate::plot::transform::Transform;
 
-/// Smallest Plot-style nice step that is not less than `rough_step`.
-pub(crate) fn nice_step_at_least(rough_step: f64) -> Option<f64> {
-    if !rough_step.is_finite() || rough_step <= 0.0 {
-        return None;
-    }
-
-    let magnitude = 10_f64.powf(rough_step.log10().floor());
-    let normalized = rough_step / magnitude;
-    let multiplier = if normalized <= 1.0 {
-        1.0
-    } else if normalized <= 2.0 {
-        2.0
-    } else if normalized <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    let step = multiplier * magnitude;
-    step.is_finite().then_some(step)
-}
-
 /// Calculate nice tick positions for a range.
 ///
 /// Returns evenly-spaced values at "nice" intervals (1, 2, 5, 10, 20, 50, etc.).
