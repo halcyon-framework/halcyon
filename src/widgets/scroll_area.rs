@@ -1495,7 +1495,25 @@ impl Widget for ScrollArea {
         // live tree after construction (composition path), stack them
         // vertically inside the viewport; otherwise return zero content.
         if self.standalone_empty {
-            let size = Size::new(constraints.max_width, constraints.max_height);
+            // INV-SCROLL-FINITE-MEASURE: An unbounded maximum is measurement
+            // capability, not an allocated viewport extent. Standalone-empty
+            // ScrollArea has no intrinsic size on that axis, so it reports the
+            // finite incoming minimum until a bounded allocation pass arrives.
+            // Retaining INFINITY here would leak through container_size into
+            // clip_bounds() even though scene clips must always be finite.
+            let finite_extent = |min: f32, max: f32| {
+                if max.is_finite() {
+                    max.max(0.0)
+                } else if min.is_finite() {
+                    min.max(0.0)
+                } else {
+                    0.0
+                }
+            };
+            let size = Size::new(
+                finite_extent(constraints.min_width, constraints.max_width),
+                finite_extent(constraints.min_height, constraints.max_height),
+            );
             self.container_size = size;
             if !children.is_empty() {
                 let inner = Constraints::new(0.0, size.width, 0.0, f32::INFINITY);

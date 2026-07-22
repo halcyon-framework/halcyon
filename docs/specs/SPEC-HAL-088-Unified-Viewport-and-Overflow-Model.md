@@ -468,3 +468,18 @@ The warning is rate-limited to once per ScrollArea instance until a final pass s
 ## Why This Design
 
 Stage 2.8 of SPEC-HAL-086 established that scroll state updates are gated to final passes to avoid premature clamping during Flex measurement passes. This is correct behavior, but creates a silent failure mode when the embedding structure never produces tight constraints. This section locks the invariant so future developers understand the requirement.
+
+# **16. Invariant: Standalone-Empty ScrollArea Measurement Is Finite**
+
+## Invariant Statement (INV-SCROLL-FINITE-MEASURE)
+
+`ScrollArea::empty()` may receive an unbounded maximum on either axis during a
+parent container's measurement pass. An unbounded maximum is measurement
+capability, not allocated viewport geometry. On each unbounded axis, the
+standalone-empty ScrollArea reports its finite incoming minimum until a bounded
+allocation pass supplies the final extent.
+
+The measurement result, retained `container_size`, child rects, and
+`clip_bounds()` must remain finite after every pass. A later tight allocation
+replaces the measurement extent normally. Scene validation remains strict;
+rendering must never clamp or accept a non-finite clip produced by layout.

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.2-beta] — 2026-07-22
+
+### Fixed
+- **Finite standalone-empty ScrollArea measurement** (`SPEC-HAL-088`, `src/widgets/scroll_area.rs`) — `ScrollArea::empty()` now treats an unbounded maximum constraint as measurement capability rather than final viewport geometry, reporting the finite incoming minimum until a bounded allocation pass arrives. Public `SplitPane` measurement can no longer retain an infinite ScrollArea child rect or clip into scene construction; bounded final layout, existing scroll ownership, and strict finite-scene validation remain unchanged.
+
 ## [0.182.1-beta] — 2026-07-22
 
 ### Fixed

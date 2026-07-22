@@ -17,6 +17,7 @@ use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::runtime::binding_registry::BindingRegistry;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::split_pane::SplitPane;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -143,6 +144,30 @@ fn layout_split(tree: &mut WidgetTree, root: NodeId) {
     );
 }
 
+fn assert_finite_rect(rect: RectF) {
+    assert!(rect.x.is_finite());
+    assert!(rect.y.is_finite());
+    assert!(rect.width.is_finite());
+    assert!(rect.height.is_finite());
+}
+
+fn build_empty_scroll_split() -> (WidgetTree, NodeId, NodeId, NodeId) {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(SplitPane::vertical(NodeId(0), NodeId(0))), None, 0);
+    let leading = tree.add_child(root, Box::new(ScrollArea::empty()), None, 0);
+    let trailing = tree.add_child(root, Box::new(ScrollArea::empty()), None, 1);
+    let split = tree
+        .node_mut(root)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<SplitPane>()
+        .unwrap();
+    split.leading = leading;
+    split.trailing = trailing;
+    (tree, root, leading, trailing)
+}
+
 fn paint_split_root(tree: &mut WidgetTree, root: NodeId) -> SceneGraph {
     let root_rect = RectF::new(0.0, 0.0, WORKBENCH_REPRO_WIDTH, 240.0);
     let (widget, children, stored_rect) = tree.take_widget(root).unwrap();
@@ -225,6 +250,63 @@ fn split_pane_proportionally_clamps_when_minimums_exceed_available() {
     assert_approx_eq(leading_rect.width, expected_leading);
     assert_approx_eq(trailing_rect.width, available - expected_leading);
     assert_approx_eq(trailing_rect.x, leading_rect.width + HANDLE_THICKNESS);
+}
+
+#[test]
+fn split_pane_empty_scroll_areas_keep_measurement_and_final_clips_finite() {
+    let (mut tree, root, leading, trailing) = build_empty_scroll_split();
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    test_begin_frame_layout_tracking();
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        layout_tree(
+            &mut tree,
+            root,
+            Constraints::new(345.0, 345.0, 0.0, f32::INFINITY),
+            &theme,
+            &mut text_engine,
+            None,
+        );
+    }
+
+    for child in [leading, trailing] {
+        let rect = tree.get_rect(child).expect("measured ScrollArea rect");
+        assert_finite_rect(rect);
+        let clip = tree
+            .node(child)
+            .and_then(|node| node.widget.clip_bounds())
+            .expect("measured ScrollArea clip");
+        assert_finite_rect(clip);
+    }
+
+    test_begin_frame_layout_tracking();
+    {
+        let _guard = LayoutAuthorityGuard::enter();
+        layout_tree(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(345.0, 600.0)),
+            &theme,
+            &mut text_engine,
+            None,
+        );
+    }
+
+    for child in [leading, trailing] {
+        let rect = tree.get_rect(child).expect("final ScrollArea rect");
+        assert_finite_rect(rect);
+        assert!(rect.width > 0.0);
+        assert!(rect.height > 0.0);
+        let clip = tree
+            .node(child)
+            .and_then(|node| node.widget.clip_bounds())
+            .expect("final ScrollArea clip");
+        assert_finite_rect(clip);
+        assert_approx_eq(clip.width, rect.width);
+        assert_approx_eq(clip.height, rect.height);
+    }
 }
 
 #[test]
