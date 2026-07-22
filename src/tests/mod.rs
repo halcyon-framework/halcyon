@@ -84,6 +84,7 @@ mod overlay_domain_coordinator;
 pub mod oracles;
 mod path_cache;
 mod plot_spatial_overlay;
+mod plot_text_metrics;
 mod plot_theme;
 mod property_editor_intent_deferral;
 mod property_editor_shared_hts;

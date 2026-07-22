@@ -1495,6 +1495,11 @@ a global semantic price grid and may merge only the minimum adjacent bins
 needed for the configured pixel floor. A linked reference remains an exact
 boundary without transferring price-grid authority to Halcyon.
 
+**INV-296-19:** Plot label paint may request exact text metrics, but unchanged
+frames with the same font identity, size, and scale reuse the text engine's
+bounded metrics cache. Plot paint must not reconstruct a native font per label
+or per frame.
+
 **INV-296-SEL1:** Plot never stores "selected" state on GPU primitives.
 Selection is consumer-owned. Visual appearance of selected objects is
 controlled by the consumer through body_color/border_color.
@@ -1564,6 +1569,8 @@ modify Series data. It is overlay-only.
 41. Default grouping does not enlarge collision buckets for round-number aesthetics
 42. Explicit decimal-place and fixed-price-step grouping retain stable semantic bins,
     with only minimum integer merging for pixel safety
+43. Repeated unchanged Plot paint resolves one native metrics entry per exact font
+    identity, size, and scale rather than recreating fonts per label
 
 ---
 

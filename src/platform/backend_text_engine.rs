@@ -14,6 +14,25 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 const SHAPE_CACHE_CAPACITY: usize = 4096;
+const METRICS_CACHE_CAPACITY: usize = 64;
+
+/// Exact identity for native font metrics reuse (SPEC-HAL-104 A.4).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct MetricsKey {
+    font_id: u64,
+    font_size_bits: u32,
+    scale_bits: u32,
+}
+
+impl MetricsKey {
+    fn new(font_id: u64, font_size: f32, scale: f32) -> Self {
+        Self {
+            font_id,
+            font_size_bits: font_size.to_bits(),
+            scale_bits: scale.to_bits(),
+        }
+    }
+}
 
 /// Cache key for shaped text results.
 #[derive(Clone)]
@@ -66,6 +85,8 @@ pub struct BackendTextEngine<B: NativeFontBackend> {
     font_id: u64,
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
     shape_cache_order: VecDeque<ShapeKey>,
+    metrics_cache: HashMap<MetricsKey, TextMetrics>,
+    metrics_cache_order: VecDeque<MetricsKey>,
     /// Current scale factor (logical → physical).
     /// Default 1.0, updated by renderer when known.
     scale: f32,
@@ -83,6 +104,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
             font_id: 0,
             shape_cache: HashMap::new(),
             shape_cache_order: VecDeque::new(),
+            metrics_cache: HashMap::new(),
+            metrics_cache_order: VecDeque::new(),
             scale: 1.0,
         }
     }
@@ -96,6 +119,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         // Clear cache since shaper changed
         self.shape_cache.clear();
         self.shape_cache_order.clear();
+        self.metrics_cache.clear();
+        self.metrics_cache_order.clear();
     }
 
     /// Check if a shaper is configured.
@@ -111,6 +136,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
             // Scale changed - invalidate cache
             self.shape_cache.clear();
             self.shape_cache_order.clear();
+            self.metrics_cache.clear();
+            self.metrics_cache_order.clear();
             self.scale = scale;
         }
     }
@@ -137,6 +164,25 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         &self.backend
     }
 
+    fn metrics_for(&mut self, font_size: f32) -> TextMetrics {
+        let key = MetricsKey::new(self.font_id, font_size, self.scale);
+        if let Some(metrics) = self.metrics_cache.get(&key) {
+            return *metrics;
+        }
+
+        let metrics = self.backend.font_metrics(font_size, self.scale);
+        while self.metrics_cache.len() >= METRICS_CACHE_CAPACITY {
+            let Some(oldest) = self.metrics_cache_order.pop_front() else {
+                self.metrics_cache.clear();
+                break;
+            };
+            self.metrics_cache.remove(&oldest);
+        }
+        self.metrics_cache_order.push_back(key);
+        self.metrics_cache.insert(key, metrics);
+        metrics
+    }
+
     /// Internal shaping using TextShaper (rustybuzz).
     fn shape_internal(
         &mut self,
@@ -151,7 +197,7 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         }
 
         // Get metrics from backend
-        let metrics = self.backend.font_metrics(font_size, self.scale);
+        let metrics = self.metrics_for(font_size);
 
         // Shape via TextShaper if available
         let Some(shaper) = &self.shaper else {
@@ -257,7 +303,7 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     }
 
     fn metrics(&mut self, _text: &str, font_size: f32) -> TextMetrics {
-        self.backend.font_metrics(font_size, self.scale)
+        self.metrics_for(font_size)
     }
 
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {

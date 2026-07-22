@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.4-beta] — 2026-07-22
+
+### Fixed
+- **Cross-frame native font-metrics reuse during Plot paint** (`SPEC-HAL-104`, `SPEC-HAL-296`, `src/platform/backend_text_engine.rs`) — `BackendTextEngine` now retains a bounded exact metrics cache keyed by font identity, font-size bits, and scale bits. Repeated axis/crosshair label paint no longer calls macOS CoreText to construct a fresh native font per label on every frame; font/scale changes invalidate the cache while metric values, shaping, rasterization, and draw ordering remain unchanged.
+
 ## [0.182.3-beta] — 2026-07-22
 
 ### Fixed

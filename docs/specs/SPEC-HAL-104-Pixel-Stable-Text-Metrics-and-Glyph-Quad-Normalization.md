@@ -311,6 +311,12 @@ All later stages MUST use `NormalizedFontMetrics` as the only vertical metrics s
 
 NormalizedFontMetrics MUST be keyed only by (font_id, size, dpi_scale). They MUST NOT contain references into any shaping, layout, or paragraph structures. No persistent cross-structure references are allowed (SPEC-HAL-002: Identity-by-ID Only).
 
+Native text-engine adapters MUST reuse immutable metrics across frames by this
+exact identity. Font size and scale use exact float-bit identity; cache retention
+is bounded, and changing the active font identity or scale invalidates or rekeys
+the entries. Metric reuse does not retain shaping output and must not change
+metric values, glyph positions, rasterization, or draw ordering.
+
 ### A.5 Constitutional Phase Constraint
 
 All normalization and metric computation occur in Phase 4 (Layout) and Phase 5 (Scene Build) as defined by SPEC-HAL-001. No AppState, WidgetState, or WidgetTree mutation is allowed during these phases (SPEC-HAL-002 Rule: No Mid-Frame Mutation).
