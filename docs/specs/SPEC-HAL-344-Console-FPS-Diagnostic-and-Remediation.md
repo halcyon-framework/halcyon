@@ -132,7 +132,9 @@ With hundreds to over a thousand text primitives per frame, this created the mea
 
 # 7. Final Fix
 
-`WgpuRenderer::build_text_quads_from_surface_primitives` now caches `TextMetrics` within a single text-quad build pass.
+`WgpuRenderer::build_text_quads_from_surface_primitives` keeps a local
+`TextMetrics` front cache within one text-quad build pass and routes cache misses
+through `BackendTextEngine`'s bounded cross-frame metrics cache.
 
 Cache key:
 
@@ -146,13 +148,14 @@ Cache value:
 Scope:
 
 - local to one `build_text_quads_from_surface_primitives` call
+- backed by engine-owned cross-frame reuse keyed by exact font identity, size, and scale
 - no public API change
-- no cross-frame state
 - no approximate measurement
 - no glyph position changes
 - no phase-order change
 
-This fixes the proven layer: repeated per-primitive CoreText font metrics construction during renderer text compile.
+This fixes both proven layers: repeated per-primitive lookup within one renderer
+compile and repeated CoreText font construction across unchanged compile passes.
 
 ---
 
@@ -202,7 +205,9 @@ cargo check passed.
 
 **INV-344-6:** Shape cache retention remains bounded by a hard maximum entry count.
 
-**INV-344-7:** Renderer metrics caching is local to a single text-quad build pass.
+**INV-344-7:** Renderer metrics use a local per-pass front cache backed by the
+text engine's bounded cross-frame cache. Renderer code must not bypass that
+authority through direct native-backend metric calls.
 
 **INV-344-8:** Renderer metrics cache keys preserve exact float identity via `to_bits()`.
 

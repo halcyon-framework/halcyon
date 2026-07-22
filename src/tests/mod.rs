@@ -89,6 +89,7 @@ mod plot_theme;
 mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
 mod readout_layout;
+mod renderer_text_metrics;
 mod route_geometry;
 mod scene_text_ownership;
 mod scroll_layout_anchor;

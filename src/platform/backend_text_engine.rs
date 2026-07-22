@@ -164,13 +164,13 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         &self.backend
     }
 
-    fn metrics_for(&mut self, font_size: f32) -> TextMetrics {
-        let key = MetricsKey::new(self.font_id, font_size, self.scale);
+    pub(crate) fn metrics_for_scale(&mut self, font_size: f32, scale: f32) -> TextMetrics {
+        let key = MetricsKey::new(self.font_id, font_size, scale);
         if let Some(metrics) = self.metrics_cache.get(&key) {
             return *metrics;
         }
 
-        let metrics = self.backend.font_metrics(font_size, self.scale);
+        let metrics = self.backend.font_metrics(font_size, scale);
         while self.metrics_cache.len() >= METRICS_CACHE_CAPACITY {
             let Some(oldest) = self.metrics_cache_order.pop_front() else {
                 self.metrics_cache.clear();
@@ -181,6 +181,10 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         self.metrics_cache_order.push_back(key);
         self.metrics_cache.insert(key, metrics);
         metrics
+    }
+
+    fn metrics_for(&mut self, font_size: f32) -> TextMetrics {
+        self.metrics_for_scale(font_size, self.scale)
     }
 
     /// Internal shaping using TextShaper (rustybuzz).

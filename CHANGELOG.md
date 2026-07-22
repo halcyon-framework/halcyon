@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.5-beta] — 2026-07-22
+
+### Fixed
+- **Cross-frame renderer font-metrics reuse** (`SPEC-HAL-344`, `src/renderer/wgpu_renderer.rs`) — renderer text-quad compilation now routes per-pass metrics misses through `BackendTextEngine`'s bounded exact cache instead of bypassing it through the native backend. Repeated unchanged `compile_multi` frames therefore reuse the same CoreText metrics/font instance while preserving the renderer's explicit per-surface scale identity, local front cache, glyph shaping, rasterization, and quad geometry.
+
 ## [0.182.4-beta] — 2026-07-22
 
 ### Fixed

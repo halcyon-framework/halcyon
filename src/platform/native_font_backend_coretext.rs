@@ -45,6 +45,8 @@ pub struct CoreTextBackend {
     /// Optional embedded font data for SPEC-HAL-065 unified shaping.
     /// When present, create_font() uses this instead of the system font.
     font_data: Option<Arc<Vec<u8>>>,
+    #[cfg(test)]
+    font_metrics_call_count: usize,
 }
 
 impl std::fmt::Debug for CoreTextBackend {
@@ -69,6 +71,8 @@ impl CoreTextBackend {
         Self {
             font_id: Self::hash_font_name("system-ui"),
             font_data: None,
+            #[cfg(test)]
+            font_metrics_call_count: 0,
         }
     }
 
@@ -85,6 +89,8 @@ impl CoreTextBackend {
         Some(Self {
             font_id,
             font_data: Some(font_data),
+            #[cfg(test)]
+            font_metrics_call_count: 0,
         })
     }
 
@@ -121,6 +127,11 @@ impl CoreTextBackend {
             }
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn font_metrics_call_count_for_test(&self) -> usize {
+        self.font_metrics_call_count
+    }
 }
 
 impl Default for CoreTextBackend {
@@ -131,6 +142,10 @@ impl Default for CoreTextBackend {
 
 impl NativeFontBackend for CoreTextBackend {
     fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
+        #[cfg(test)]
+        {
+            self.font_metrics_call_count += 1;
+        }
         // Return LOGICAL pixels: font_size is logical, metrics scale with it.
         // Physical scaling is renderer's job, not layout's.
         let font = self.create_font(font_size);

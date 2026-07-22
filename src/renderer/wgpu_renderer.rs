@@ -5702,10 +5702,7 @@ impl WgpuRenderer {
                 let metrics = if let Some(metrics) = metrics_cache.get(&metrics_key) {
                     *metrics
                 } else {
-                    let metrics = self
-                        .text_engine
-                        .backend_mut()
-                        .font_metrics(*font_size, scale_factor);
+                    let metrics = self.text_engine.metrics_for_scale(*font_size, scale_factor);
                     metrics_cache.insert(metrics_key, metrics);
                     metrics
                 };
