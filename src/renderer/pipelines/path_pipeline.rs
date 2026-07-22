@@ -618,6 +618,23 @@ impl PathPipeline {
     ///
     /// Resizes GPU buffers if needed and uploads tessellated path data.
     pub fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, batch: &PathBatch) {
+        self.prepare_frame_with_upload(device, batch, |destination, data| {
+            queue.write_buffer(destination, 0, data);
+        });
+    }
+
+    /// Prepare frame data and delegate each GPU upload to the renderer owner.
+    ///
+    /// Production rendering uses this path so transient transfer resources remain
+    /// inside the renderer's SPEC-HAL-040 staging lifecycle.
+    pub(crate) fn prepare_frame_with_upload<F>(
+        &mut self,
+        device: &wgpu::Device,
+        batch: &PathBatch,
+        mut upload: F,
+    ) where
+        F: FnMut(&wgpu::Buffer, &[u8]),
+    {
         // Store actual counts for draw calls
         self.vertex_count = batch.vertices.len() as u32;
         self.index_count = batch.indices.len() as u32;
@@ -633,10 +650,24 @@ impl PathPipeline {
         self.ensure_index_capacity(device, batch.indices.len() as u32);
         self.ensure_instance_capacity(device, batch.instances.len() as u32);
 
-        // Upload data
-        self.upload_vertices(queue, batch.vertices);
-        self.upload_indices(queue, batch.indices);
-        self.upload_instances(queue, batch.instances);
+        upload(
+            self.vertex_buffer
+                .as_ref()
+                .expect("path vertex capacity must provide a buffer"),
+            bytemuck::cast_slice(batch.vertices),
+        );
+        upload(
+            self.index_buffer
+                .as_ref()
+                .expect("path index capacity must provide a buffer"),
+            bytemuck::cast_slice(batch.indices),
+        );
+        upload(
+            self.instance_buffer
+                .as_ref()
+                .expect("path instance capacity must provide a buffer"),
+            bytemuck::cast_slice(batch.instances),
+        );
     }
 
     /// Encode draw commands into a render pass.

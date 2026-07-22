@@ -524,6 +524,61 @@ struct PendingStagingRemap {
     handle: crate::renderer::staging_pool::StagingBufferHandle,
 }
 
+fn stage_buffer_upload_parts(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    gpu_arena: &mut GpuResourceArena,
+    staging_pool: &mut StagingBufferPool,
+    frame_epoch: FrameEpoch,
+    staging_upload_encoder: &mut Option<wgpu::CommandEncoder>,
+    staging_upload_handles: &mut Vec<crate::renderer::staging_pool::StagingBufferHandle>,
+    destination: &wgpu::Buffer,
+    destination_offset: u64,
+    data: &[u8],
+) {
+    if data.is_empty() {
+        return;
+    }
+
+    let size = data.len() as u64;
+    let copy_alignment = wgpu::COPY_BUFFER_ALIGNMENT;
+
+    if destination_offset % copy_alignment != 0 || size % copy_alignment != 0 {
+        queue.write_buffer(destination, destination_offset, data);
+        return;
+    }
+
+    debug_assert!(
+        destination_offset + size <= destination.size(),
+        "SPEC-HAL-040: staging upload would overrun destination buffer"
+    );
+
+    let map_size = WgpuRenderer::align_buffer_upload_size(size, wgpu::MAP_ALIGNMENT);
+    let handle = staging_pool.alloc(device, gpu_arena, frame_epoch, map_size);
+
+    {
+        let mut mapped = handle.buffer.slice(0..map_size).get_mapped_range_mut();
+        let data_len = data.len();
+        mapped[..data_len].copy_from_slice(data);
+        mapped[data_len..map_size as usize].fill(0);
+    }
+    handle.buffer.unmap();
+
+    if staging_upload_encoder.is_none() {
+        *staging_upload_encoder = Some(device.create_command_encoder(
+            &wgpu::CommandEncoderDescriptor {
+                label: Some("Staging Buffer Upload Encoder"),
+            },
+        ));
+    }
+
+    staging_upload_encoder
+        .as_mut()
+        .expect("SPEC-HAL-040: staging upload encoder must exist")
+        .copy_buffer_to_buffer(&handle.buffer, 0, destination, destination_offset, size);
+    staging_upload_handles.push(handle);
+}
+
 pub struct WgpuRenderer {
     // SPEC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
@@ -2459,53 +2514,18 @@ impl WgpuRenderer {
         destination_offset: u64,
         data: &[u8],
     ) {
-        if data.is_empty() {
-            return;
-        }
-
-        let size = data.len() as u64;
-        let copy_alignment = wgpu::COPY_BUFFER_ALIGNMENT;
-
-        if destination_offset % copy_alignment != 0 || size % copy_alignment != 0 {
-            self.queue
-                .write_buffer(&destination, destination_offset, data);
-            return;
-        }
-
-        debug_assert!(
-            destination_offset + size <= destination.size(),
-            "SPEC-HAL-040: staging upload would overrun destination buffer"
-        );
-
-        let map_size = Self::align_buffer_upload_size(size, wgpu::MAP_ALIGNMENT);
-        let handle = self.staging_pool.alloc(
+        stage_buffer_upload_parts(
             &self.device,
+            &self.queue,
             &mut self.gpu_arena,
+            &mut self.staging_pool,
             self.frame_epoch,
-            map_size,
+            &mut self.staging_upload_encoder,
+            &mut self.staging_upload_handles,
+            &destination,
+            destination_offset,
+            data,
         );
-
-        {
-            let mut mapped = handle.buffer.slice(0..map_size).get_mapped_range_mut();
-            let data_len = data.len();
-            mapped[..data_len].copy_from_slice(data);
-            mapped[data_len..map_size as usize].fill(0);
-        }
-        handle.buffer.unmap();
-
-        if self.staging_upload_encoder.is_none() {
-            self.staging_upload_encoder = Some(self.device.create_command_encoder(
-                &wgpu::CommandEncoderDescriptor {
-                    label: Some("Staging Buffer Upload Encoder"),
-                },
-            ));
-        }
-
-        self.staging_upload_encoder
-            .as_mut()
-            .expect("SPEC-HAL-040: staging upload encoder must exist")
-            .copy_buffer_to_buffer(&handle.buffer, 0, &destination, destination_offset, size);
-        self.staging_upload_handles.push(handle);
     }
 
     fn flush_staging_uploads(&mut self) {
@@ -4110,6 +4130,21 @@ impl WgpuRenderer {
         &mut self.staging_pool
     }
 
+    #[cfg(test)]
+    pub(crate) fn staging_pool_total_bytes_for_test(&self) -> u64 {
+        self.staging_pool.total_bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_for_staging_recycles_for_test(&mut self) {
+        for _ in 0..3 {
+            let _ = self.device.poll(wgpu::PollType::Wait);
+            self.poll_staging_recycles();
+        }
+        assert!(self.pending_staging_submissions.is_empty());
+        assert!(self.pending_staging_remaps.is_empty());
+    }
+
     // ========================================================================
     // SPEC-HAL-263: Image Texture Registration API
     // ========================================================================
@@ -5559,7 +5594,31 @@ impl WgpuRenderer {
 
         // SPEC-R-004: Prepare path batch (clips already uploaded per-target above)
         self.build_path_batch_from_frame(&combined_frame_batches);
-        self.path_renderer.prepare_frame(&self.device, &self.queue);
+        {
+            let device = self.device.as_ref();
+            let queue = self.queue.as_ref();
+            let gpu_arena = &mut self.gpu_arena;
+            let staging_pool = &mut self.staging_pool;
+            let frame_epoch = self.frame_epoch;
+            let staging_upload_encoder = &mut self.staging_upload_encoder;
+            let staging_upload_handles = &mut self.staging_upload_handles;
+
+            self.path_renderer
+                .prepare_frame_with_upload(device, |destination, data| {
+                    stage_buffer_upload_parts(
+                        device,
+                        queue,
+                        gpu_arena,
+                        staging_pool,
+                        frame_epoch,
+                        staging_upload_encoder,
+                        staging_upload_handles,
+                        destination,
+                        0,
+                        data,
+                    );
+                });
+        }
 
         self.flush_staging_uploads();
 

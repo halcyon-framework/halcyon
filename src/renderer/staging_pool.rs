@@ -13,6 +13,11 @@ fn align_up(value: u64, alignment: u64) -> u64 {
     (value + alignment - 1) & !(alignment - 1)
 }
 
+fn size_class(value: u64) -> u64 {
+    let aligned = align_up(value.max(wgpu::MAP_ALIGNMENT), wgpu::MAP_ALIGNMENT);
+    aligned.checked_next_power_of_two().unwrap_or(aligned)
+}
+
 /// A handle to a staging buffer from the pool.
 ///
 /// Contains the arena ID for lifetime tracking, the actual wgpu buffer,
@@ -77,11 +82,19 @@ impl StagingBufferPool {
         epoch: FrameEpoch,
         min_size: u64,
     ) -> StagingBufferHandle {
-        let min_size = align_up(min_size.max(wgpu::MAP_ALIGNMENT), wgpu::MAP_ALIGNMENT);
+        let min_size = size_class(min_size);
 
-        // Strategy: find first buffer with size >= min_size
-        // Linear search is fine for typical staging buffer counts
-        if let Some(idx) = self.free.iter().position(|h| h.size >= min_size) {
+        // Best-fit preserves the request-size multiset across repeated frames.
+        // First-fit can consume a larger class for a smaller request and force an
+        // otherwise unnecessary allocation later in the same frame.
+        if let Some(idx) = self
+            .free
+            .iter()
+            .enumerate()
+            .filter(|(_, handle)| handle.size >= min_size)
+            .min_by_key(|(_, handle)| handle.size)
+            .map(|(idx, _)| idx)
+        {
             return self.free.swap_remove(idx);
         }
 

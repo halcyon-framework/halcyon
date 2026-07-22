@@ -19,6 +19,8 @@
 - Stage 5: Atlas Lifetime Rules (glyph atlas texture registration and growth tracking)
 - Stage 6: Swapchain & Resize Lifetime Rules (centralized `reconfigure_surface()`, SurfaceError handling)
 - Stage 7: Pipeline & BindGroup Revalidation Rules (`validate_pipelines()` for self-healing on format/atlas changes)
+- Production path vertex, index, and instance transfers are renderer-owned staging-pool uploads; no path compile path may create independent per-frame transfer buffers through `Queue::write_buffer`.
+- Reusable staging backing buffers are power-of-two size-classed and selected by best fit. After GPU completion, an identical repeated upload-size multiset must reuse the warm pool without increasing allocated staging capacity.
 
 ---
 
@@ -139,6 +141,7 @@ Allocated per-frame; discarded at end of frame.
 2. Must not leak outside render loop.
 3. Allocated from a per-frame allocator (arena or `Vec::clear()`-based pool).
 4. Never stored in any widget or scene object.
+5. A transient lease ends only after its submitted GPU work completes. Physical backing may then return to a renderer-owned pool, but repeated identical frame workloads must stabilize after warm-up rather than create new backing allocations.
 
 ---
 

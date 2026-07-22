@@ -50,6 +50,16 @@ impl PathRenderer {
         self.pipeline.prepare_frame(device, queue, &batch_view);
     }
 
+    /// Prepare path buffers while delegating transfer ownership to the renderer.
+    pub(crate) fn prepare_frame_with_upload<F>(&mut self, device: &wgpu::Device, upload: F)
+    where
+        F: FnMut(&wgpu::Buffer, &[u8]),
+    {
+        let batch_view: PathBatch<'_> = self.batch.as_batch();
+        self.pipeline
+            .prepare_frame_with_upload(device, &batch_view, upload);
+    }
+
     /// Encode draw commands into a render pass.
     ///
     /// Uses per-path draw calls to ensure correct rendering. Each path gets its own

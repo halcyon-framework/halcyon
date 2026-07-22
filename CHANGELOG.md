@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.6-beta] — 2026-07-23
+
+### Fixed
+- **Bounded repeated-frame path staging** (`SPEC-HAL-040`, `src/renderer/pipelines/path_pipeline.rs`, `src/renderer/staging_pool.rs`, `src/renderer/wgpu_renderer.rs`) — path vertex, index, and instance uploads now use the renderer-owned staging lifecycle instead of creating three wgpu/Metal staging buffers through `Queue::write_buffer` on every compiled frame. Staging allocations use power-of-two size classes and best-fit reuse, so an unchanged repeated path workload stabilizes after warm-up rather than growing the pool because a smaller request consumed a larger reusable buffer.
+
 ## [0.182.5-beta] — 2026-07-22
 
 ### Fixed
