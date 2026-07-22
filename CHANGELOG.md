@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.1-beta] — 2026-07-22
+
+### Fixed
+- **Readable automatic aligned rows** (`SPEC-HAL-296`, `SPEC-HAL-303`, `src/plot/market_detail.rs`) — corrected the automatic grouping default from a one-pixel geometry floor to the existing ten-pixel label-bearing threshold. Automatic intervals remain exact and receive no round-number enlargement, but rows now retain readable price/quantity labels at every Plot zoom instead of remaining permanent hairlines. Explicit decimal/fixed-step grouping, shared price coordinates, exact-source interaction, and standalone OrderBook behavior are unchanged.
+
 ## [0.182.0-beta] — 2026-07-22
 
 ### Added

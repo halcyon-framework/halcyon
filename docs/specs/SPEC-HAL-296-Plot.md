@@ -1302,8 +1302,11 @@ Aligned mode projects source levels into deterministic grouped-price buckets
 according to the public `MarketDetailGrouping` policy. The default
 `AutoPixel` policy is collision protection only: its interval is exactly the
 configured minimum logical-pixel height in the active Plot axis transform,
-whose default is one logical pixel. It never rounds that interval upward for
-round-number aesthetics and never infers a product tick size.
+whose default is the ten-logical-pixel minimum at which an aligned row can
+carry its price and quantity labels. It never rounds that interval upward for
+round-number aesthetics and never infers a product tick size. The grouping
+floor and the label-bearing paint threshold therefore cannot diverge into
+permanently unlabeled hairlines as the Plot zoom changes.
 
 `DecimalPlaces(n)` is explicit semantic grouping on a globally stable decimal
 price grid: source prices that round to `n` decimal places share a bin.

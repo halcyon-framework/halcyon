@@ -606,8 +606,9 @@ candles, and it does not change horizontal quantity-scale animation.
 **INV-303-20:** An aligned projected row's grouped price is the
 axis-coordinate midpoint of its internal aggregation interval and maps through
 the same `PriceTransform` as Plot prices. `AutoPixel` uses the exact interval
-corresponding to `MarketDetailConfig::min_bucket_height`, defaulting to one
-logical pixel, without aesthetic rounding. `DecimalPlaces` and validated
+corresponding to `MarketDetailConfig::min_bucket_height`, defaulting to a
+label-bearing row of ten logical pixels, without aesthetic rounding.
+`DecimalPlaces` and validated
 `PriceStep` use global price-grid bins and the smallest integer merge factor
 that satisfies the pixel floor. Without a reference, automatic interval
 boundaries use global axis multiples. With an opted-in reference, the automatic
@@ -687,6 +688,8 @@ synthesize fills to remove real market gaps.
     exact collision floor
 37. Explicit decimal-place and fixed-price-step grouping preserves a stable
     semantic grid and uses only minimum integer merging for pixel safety
+38. Default automatic rows remain label-bearing at every Plot zoom instead of
+    collapsing permanently into unlabeled one-pixel hairlines
 
 ---
 

@@ -198,7 +198,7 @@ fn globally_anchored_automatic_price_ranges_survive_equal_span_pan() {
 }
 
 #[test]
-fn default_grouping_is_exact_one_pixel_collision_protection() {
+fn default_grouping_uses_the_exact_label_bearing_collision_floor() {
     let transform = PriceTransform::new(59_085.0, 59_120.0, AxisKind::Linear, 950.0);
     let config = MarketDetailConfig::default();
     let mut projector = MarketDetailProjector::default();
@@ -211,9 +211,9 @@ fn default_grouping_is_exact_one_pixel_collision_protection() {
     let interval = row.price_range.max - row.price_range.min;
 
     assert_eq!(config.grouping, MarketDetailGrouping::AutoPixel);
-    assert_eq!(config.min_bucket_height, 1.0);
-    assert!((interval - 35.0 / 950.0).abs() < 1e-8);
-    assert!((row.height - 1.0).abs() < 1e-3);
+    assert_eq!(config.min_bucket_height, 10.0);
+    assert!((interval - 350.0 / 950.0).abs() < 1e-8);
+    assert!((row.height - 10.0).abs() < 1e-3);
 }
 
 #[test]

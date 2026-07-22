@@ -206,7 +206,7 @@ impl Default for MarketDetailConfig {
     fn default() -> Self {
         Self {
             grouping: MarketDetailGrouping::AutoPixel,
-            min_bucket_height: 1.0,
+            min_bucket_height: 10.0,
             depth_percentile: 0.90,
             scale_attack: 64.0 / 3.0,
             scale_release: 16.0 / 3.0,
