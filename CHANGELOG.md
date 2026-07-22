@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.183.1-beta] — 2026-07-23
+
+### Fixed
+- **Bounded debug SceneCache generations** (`SPEC-HAL-083`, `src/core/scene_diff/mod.rs`) — removed scene identities no longer leave permanent generation tombstones in debug builds. Live entries receive cache-global monotonic generations, preserving stale-handle rejection across removal, clear, and same-key reuse while bounding generation metadata to current cache cardinality during rapid scene reconstruction.
+
+### Verified
+- **Production staging completion lifecycle** (`SPEC-HAL-040`, `src/tests/renderer_staging.rs`) — repeated unchanged renderer-owned path uploads now have explicit non-blocking compile/`advance_frame` coverage proving that pending submissions/remaps drain and retained staging capacity remains stable without the test-only per-frame blocking wait. The single-threaded App path cannot enqueue another frame while Metal drawable acquisition is backpressured.
+
 ## [0.183.0-beta] — 2026-07-23
 
 ### Added

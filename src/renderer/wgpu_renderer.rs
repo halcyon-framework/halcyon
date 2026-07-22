@@ -4136,6 +4136,14 @@ impl WgpuRenderer {
     }
 
     #[cfg(test)]
+    pub(crate) fn pending_staging_work_for_test(&self) -> (usize, usize) {
+        (
+            self.pending_staging_submissions.len(),
+            self.pending_staging_remaps.len(),
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn wait_for_staging_recycles_for_test(&mut self) {
         for _ in 0..3 {
             let _ = self.device.poll(wgpu::PollType::Wait);

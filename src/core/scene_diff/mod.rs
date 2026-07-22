@@ -1618,10 +1618,15 @@ pub enum CacheLifecyclePhase {
 pub struct SceneCache {
     /// Key-to-entry mapping.
     entries: std::collections::HashMap<SceneNodeKey, CacheEntry>,
-    /// Generation counter per key (debug only).
-    /// Incremented on remove to invalidate handles.
+    /// Generation for each live entry (debug only).
+    /// Removed keys must not leave tombstones in this map.
     #[cfg(debug_assertions)]
     generations: std::collections::HashMap<SceneNodeKey, u64>,
+    /// Monotonic source for live-entry generations (debug only).
+    /// A global source preserves stale-handle rejection when a removed key is reused
+    /// without retaining one generation record per historical key forever.
+    #[cfg(debug_assertions)]
+    next_generation: u64,
     /// Current lifecycle phase (debug only).
     #[cfg(debug_assertions)]
     phase: CacheLifecyclePhase,
@@ -1649,6 +1654,8 @@ impl SceneCache {
             #[cfg(debug_assertions)]
             generations: std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
+            next_generation: 0,
+            #[cfg(debug_assertions)]
             phase: CacheLifecyclePhase::Build,
             #[cfg(debug_assertions)]
             snapshot_entry_count: 0,
@@ -1659,7 +1666,8 @@ impl SceneCache {
 
     /// Clear all entries.
     ///
-    /// Note: This invalidates all handles (generations are reset).
+    /// Note: This invalidates all handles. The monotonic generation source is not
+    /// reset, so a later insertion of the same key cannot revalidate an old handle.
     /// Phase is reset to `Build`.
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -1853,6 +1861,15 @@ impl SceneCache {
             }
         }
         self.entries.insert(key, CacheEntry::new(key, kind));
+        #[cfg(debug_assertions)]
+        {
+            let generation = self.next_generation;
+            self.next_generation = self
+                .next_generation
+                .checked_add(1)
+                .expect("SPEC-HAL-083 Phase-19: scene cache generation counter exhausted");
+            self.generations.insert(key, generation);
+        }
     }
 
     /// Remove a cache entry.
@@ -1862,8 +1879,9 @@ impl SceneCache {
     /// # Handle Invalidation (Phase-19)
     ///
     /// This method invalidates any handles pointing to this key.
-    /// In debug builds, the generation counter for this key is incremented,
-    /// causing future `get_by_handle` calls with stale handles to panic.
+    /// In debug builds, the live generation is removed. A later insertion receives
+    /// a new global generation, causing stale handles to panic without retaining a
+    /// tombstone for every historical key.
     ///
     /// # Panics (debug only)
     ///
@@ -1880,9 +1898,11 @@ impl SceneCache {
                     key
                 );
             }
-            // Increment generation to invalidate handles
-            let generation = self.generations.entry(key).or_insert(0);
-            *generation += 1;
+            let removed_generation = self.generations.remove(&key);
+            debug_assert!(
+                removed_generation.is_some(),
+                "SPEC-HAL-083 Phase-19: live cache entry must have a generation"
+            );
         }
         self.entries.remove(&key)
     }
@@ -1980,7 +2000,12 @@ impl SceneCache {
 
         #[cfg(debug_assertions)]
         {
-            let generation = *self.generations.get(&key).unwrap_or(&0);
+            let generation = self.next_generation;
+            self.next_generation = self
+                .next_generation
+                .checked_add(1)
+                .expect("SPEC-HAL-083 Phase-19: scene cache generation counter exhausted");
+            self.generations.insert(key, generation);
             SceneCacheHandle {
                 key,
                 kind,
@@ -2053,7 +2078,17 @@ impl SceneCache {
     /// - Handle's kind matches entry's kind (no type confusion)
     #[cfg(debug_assertions)]
     fn assert_handle_valid(&self, handle: SceneCacheHandle) {
-        let current_gen = *self.generations.get(&handle.key).unwrap_or(&0);
+        let current_gen = self
+            .generations
+            .get(&handle.key)
+            .copied()
+            .unwrap_or_else(|| {
+                panic!(
+                    "SPEC-HAL-083 Phase-19: Stale handle for key {:?}. \
+                 Entry was removed and handle is no longer valid.",
+                    handle.key
+                )
+            });
         if handle.generation != current_gen {
             panic!(
                 "SPEC-HAL-083 Phase-19: Stale handle for key {:?}. \
@@ -4174,6 +4209,43 @@ mod tests {
         let _new_handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
 
         // Old handle should be stale (different generation)
+        let _ = cache.get_by_handle(old_handle);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn test_phase19_removed_key_generations_do_not_accumulate() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+
+        for value in 0..50_000 {
+            let key = SceneNodeKey::new(value);
+            cache.insert(key, SceneNodeKind::Rect);
+            cache.remove(key);
+        }
+
+        assert!(cache.entries.is_empty());
+        assert!(
+            cache.generations.is_empty(),
+            "removed scene identities must not leave debug generation tombstones"
+        );
+        assert_eq!(cache.next_generation, 50_000);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-19: Stale handle")]
+    fn test_phase19_clear_then_reinsert_invalidates_old_handle() {
+        use crate::core::scene_identity::SceneNodeKind;
+
+        let mut cache = SceneCache::new();
+        let key = SceneNodeKey::new(1);
+        let old_handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
+        cache.clear();
+        let _new_handle = cache.insert_with_handle(key, SceneNodeKind::Rect);
+
         let _ = cache.get_by_handle(old_handle);
     }
 

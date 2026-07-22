@@ -76,3 +76,42 @@ fn repeated_path_compile_reuses_renderer_staging_buffers() {
         );
     }
 }
+
+#[test]
+fn repeated_path_compile_with_frame_advance_bounds_in_flight_staging() {
+    let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    let plan = draw_plan(&mut renderer);
+
+    for _ in 0..128 {
+        assert!(
+            renderer
+                .compile_multi(&plan)
+                .expect("repeated path compile")
+                .is_some()
+        );
+        renderer.advance_frame();
+    }
+
+    renderer.wait_for_staging_recycles_for_test();
+    let warm_bytes = renderer.staging_pool_total_bytes_for_test();
+
+    for _ in 0..128 {
+        assert!(
+            renderer
+                .compile_multi(&plan)
+                .expect("repeated path compile")
+                .is_some()
+        );
+        renderer.advance_frame();
+    }
+
+    renderer.wait_for_staging_recycles_for_test();
+    assert_eq!(renderer.pending_staging_work_for_test(), (0, 0));
+    assert_eq!(
+        renderer.staging_pool_total_bytes_for_test(),
+        warm_bytes,
+        "the production frame-advance lifecycle must stabilize unchanged staging capacity"
+    );
+}

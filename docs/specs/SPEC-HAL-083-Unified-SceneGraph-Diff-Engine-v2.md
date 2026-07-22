@@ -306,7 +306,7 @@ SPEC-HAL-083 is **frozen**. All implementation phases are complete:
 
 * **Phase-1 through Phase-17**: Core diff engine, identity plumbing, consumer pipeline, dirty tracking
 * **Phase-18**: Cache↔Scene consistency enforcement (debug assertions)
-* **Phase-19**: Typed handle system with generation tracking
+* **Phase-19**: Typed handle system with generation tracking. Debug generation metadata is live-entry-bounded: removing or clearing an entry removes its generation record, while a cache-global monotonic generation source prevents a later reuse of the same key from revalidating a stale handle.
 * **Phase-20**: Cache entry ownership split (CpuOnly vs GpuBound)
 * **Phase-21**: Cache mutation surface lockdown
 * **Phase-22**: Explicit cache lifecycle phases (Build / Dispatch / Frozen)
@@ -317,6 +317,7 @@ Key invariants enforced:
 
 * **Lifecycle enforcement**: Build phase allows mutations; Dispatch/Frozen phases are read-only
 * **Identity plumbing**: All scene nodes carry stable keys; handles are typed and generation-checked
+* **Bounded debug identity state**: Generation tracking may retain metadata only for live cache entries; historical removed keys never accumulate tombstones during rapid scene rebuilds
 * **Mutation surface lockdown**: All mutation APIs assert correct phase and ownership
 * **Stable read snapshot**: During Dispatch/Frozen, entry_count and dirty_count are immutable
 * **Debug vs release split**: All assertions are debug-only; release builds have zero overhead

@@ -21,6 +21,8 @@
 - Stage 7: Pipeline & BindGroup Revalidation Rules (`validate_pipelines()` for self-healing on format/atlas changes)
 - Production path vertex, index, and instance transfers are renderer-owned staging-pool uploads; no path compile path may create independent per-frame transfer buffers through `Queue::write_buffer`.
 - Reusable staging backing buffers are power-of-two size-classed and selected by best fit. After GPU completion, an identical repeated upload-size multiset must reuse the warm pool without increasing allocated staging capacity.
+- Production frame completion calls `advance_frame()` after submission and presentation to poll submitted staging work and remaps. An unchanged repeated compile/advance workload must stabilize without relying on a test-only blocking device wait.
+- Surface acquisition backpressure occurs inside the single UI-thread frame after compile. While `get_current_texture()` is blocked, the application must not begin another compile or enqueue another staging submission.
 
 ---
 
