@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.0-beta] — 2026-07-22
+
+### Added
+- **Explicit aligned price-grouping intent** (`SPEC-HAL-296`, `SPEC-HAL-300`, `SPEC-HAL-303`, `src/plot/market_detail.rs`) — `MarketDetailGrouping` now exposes automatic pixel-collision grouping, decimal-place grouping, and validated fixed-price-step grouping. Semantic grids remain globally stable, keep the shared reference as an exact boundary, and merge only the minimum adjacent bins required by the configured pixel floor while exact source levels remain authoritative for interaction.
+
+### Changed
+- **Helpful-only automatic grouping** — the aligned order book now defaults to an exact one-logical-pixel collision floor and no longer enlarges derived buckets for round-number aesthetics. Explicit `MarketDetailConfig::min_bucket_height`, quantity-depth animation settings, price formatting, shared Plot coordinates, and standalone OrderBook behavior remain consumer-controlled and unchanged.
+
 ## [0.181.2-beta] — 2026-07-21
 
 ### Fixed

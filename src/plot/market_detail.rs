@@ -190,6 +190,8 @@ impl MarketDetailLink {
 /// Presentation-only aligned ladder projection policy.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarketDetailConfig {
+    /// Price grouping policy for aligned rows.
+    pub grouping: MarketDetailGrouping,
     /// Minimum vertical bucket height. Output rows are bounded by viewport pixels.
     pub min_bucket_height: f32,
     /// Robust visible-depth percentile used as the horizontal scale target.
@@ -203,11 +205,38 @@ pub struct MarketDetailConfig {
 impl Default for MarketDetailConfig {
     fn default() -> Self {
         Self {
-            min_bucket_height: 14.0,
+            grouping: MarketDetailGrouping::AutoPixel,
+            min_bucket_height: 1.0,
             depth_percentile: 0.90,
             scale_attack: 64.0 / 3.0,
             scale_release: 16.0 / 3.0,
         }
+    }
+}
+
+/// Price grouping intent for an aligned market-detail projection.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum MarketDetailGrouping {
+    /// Group only when source levels would collide at the configured pixel floor.
+    #[default]
+    AutoPixel,
+    /// Group prices that round to the requested number of decimal places.
+    DecimalPlaces(u8),
+    /// Group prices on an explicit positive price-step grid.
+    PriceStep(MarketDetailPriceStep),
+}
+
+/// Validated positive price step for semantic market-detail grouping.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MarketDetailPriceStep(f64);
+
+impl MarketDetailPriceStep {
+    pub fn new(step: f64) -> Option<Self> {
+        (step.is_finite() && step > 0.0).then_some(Self(step))
+    }
+
+    pub fn get(self) -> f64 {
+        self.0
     }
 }
 
@@ -387,14 +416,14 @@ impl MarketDetailProjector {
             &self.bids,
             BookSideKind::Bid,
             transform,
-            bucket_grid,
+            &bucket_grid,
             &mut projection,
         );
         project_side(
             &self.asks,
             BookSideKind::Ask,
             transform,
-            bucket_grid,
+            &bucket_grid,
             &mut projection,
         );
         projection.levels.sort_by(|a, b| {
@@ -439,26 +468,14 @@ fn add_summary(target: &mut LiquiditySummary, source: LiquiditySummary) {
     target.quantity += source.quantity;
 }
 
-fn grouping_step_at_least(rough_step: f64) -> Option<f64> {
-    if !rough_step.is_finite() || rough_step <= 0.0 {
-        return None;
-    }
-
-    const MULTIPLIERS: [f64; 11] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
-    let magnitude = 10_f64.powf(rough_step.log10().floor());
-    let normalized = rough_step / magnitude;
-    let multiplier = MULTIPLIERS
-        .into_iter()
-        .find(|candidate| *candidate >= normalized)?;
-    let step = multiplier * magnitude;
-    step.is_finite().then_some(step)
+#[derive(Clone, Copy)]
+struct PriceBucket {
+    price_low: f64,
+    price_high: f64,
 }
 
-#[derive(Clone, Copy)]
 struct PriceBucketGrid {
-    first_axis: f64,
-    step: f64,
-    bucket_count: usize,
+    buckets: Vec<PriceBucket>,
 }
 
 impl PriceBucketGrid {
@@ -477,9 +494,54 @@ impl PriceBucketGrid {
             return None;
         }
 
-        let bucket_height = config.min_bucket_height.max(1.0);
-        let rough_step = axis_span * bucket_height as f64 / transform.height_px as f64;
-        let step = grouping_step_at_least(rough_step)?;
+        let bucket_height = if config.min_bucket_height.is_finite() {
+            config.min_bucket_height.max(1.0)
+        } else {
+            1.0
+        };
+        match config.grouping {
+            MarketDetailGrouping::AutoPixel => Self::automatic(
+                transform,
+                axis_min,
+                axis_max,
+                axis_span,
+                bucket_height,
+                reference_price,
+            ),
+            MarketDetailGrouping::DecimalPlaces(decimal_places) => {
+                let step = 10_f64.powi(-(decimal_places as i32));
+                Self::semantic(
+                    transform,
+                    axis_max,
+                    axis_span,
+                    bucket_height,
+                    step,
+                    reference_price,
+                )
+            }
+            MarketDetailGrouping::PriceStep(step) => Self::semantic(
+                transform,
+                axis_max,
+                axis_span,
+                bucket_height,
+                step.get(),
+                reference_price,
+            ),
+        }
+    }
+
+    fn automatic(
+        transform: PriceTransform,
+        axis_min: f64,
+        axis_max: f64,
+        axis_span: f64,
+        bucket_height: f32,
+        reference_price: Option<f64>,
+    ) -> Option<Self> {
+        let step = axis_span * bucket_height as f64 / transform.height_px as f64;
+        if !step.is_finite() || step <= 0.0 {
+            return None;
+        }
         let reference_axis = reference_price
             .and_then(|price| transform.price_to_axis_coordinate(price))
             .filter(|axis| axis.is_finite());
@@ -494,16 +556,123 @@ impl PriceBucketGrid {
         let pixel_bound = (transform.height_px / bucket_height).ceil().max(1.0) as usize + 2;
         let bucket_count =
             (((axis_max - first_axis) / step).ceil().max(1.0) as usize).min(pixel_bound);
-        Some(Self {
-            first_axis,
-            step,
-            bucket_count,
-        })
+        let mut buckets = Vec::with_capacity(bucket_count);
+        let mut axis_low = first_axis;
+        for _ in 0..bucket_count {
+            let axis_high = axis_low + step;
+            if !axis_high.is_finite() || axis_high <= axis_low {
+                break;
+            }
+            let Some(price_low) = transform.axis_coordinate_to_price(axis_low) else {
+                axis_low = axis_high;
+                continue;
+            };
+            let Some(price_high) = transform.axis_coordinate_to_price(axis_high) else {
+                axis_low = axis_high;
+                continue;
+            };
+            if price_high > price_low {
+                buckets.push(PriceBucket {
+                    price_low,
+                    price_high,
+                });
+            }
+            axis_low = axis_high;
+        }
+        Some(Self { buckets })
     }
 
-    fn axis_bounds(self, index: usize) -> (f64, f64) {
-        let low = self.first_axis + index as f64 * self.step;
-        (low, low + self.step)
+    fn semantic(
+        transform: PriceTransform,
+        axis_max: f64,
+        axis_span: f64,
+        bucket_height: f32,
+        base_step: f64,
+        reference_price: Option<f64>,
+    ) -> Option<Self> {
+        if !base_step.is_finite() || base_step <= 0.0 {
+            return None;
+        }
+        let collision_axis_span = axis_span * bucket_height as f64 / transform.height_px as f64;
+        let collision_price_span = match transform.kind {
+            AxisKind::Time | AxisKind::Linear => collision_axis_span,
+            AxisKind::Log => {
+                transform.max
+                    - transform.axis_coordinate_to_price(axis_max - collision_axis_span)?
+            }
+        };
+        if !collision_price_span.is_finite() || collision_price_span <= 0.0 {
+            return None;
+        }
+        let ratio = collision_price_span / base_step;
+        if !ratio.is_finite() {
+            return None;
+        }
+        let nearest = ratio.round();
+        let tolerance = f64::EPSILON * 16.0 * ratio.abs().max(1.0);
+        let merge_count = if (ratio - nearest).abs() <= tolerance {
+            nearest
+        } else {
+            ratio.ceil()
+        }
+        .max(1.0);
+        let step = base_step * merge_count;
+        if !step.is_finite() || step <= 0.0 {
+            return None;
+        }
+
+        let mut price_low = ((transform.min / step) - 0.5).floor() * step + step * 0.5;
+        if !price_low.is_finite() {
+            return None;
+        }
+        while price_low > transform.min {
+            let previous = price_low - step;
+            if previous >= price_low {
+                return None;
+            }
+            price_low = previous;
+        }
+        while price_low + step <= transform.min {
+            let next = price_low + step;
+            if next <= price_low {
+                return None;
+            }
+            price_low = next;
+        }
+
+        let pixel_bound = (transform.height_px / bucket_height).ceil().max(1.0) as usize + 3;
+        let reference_price = reference_price
+            .filter(|price| price.is_finite() && *price > transform.min && *price < transform.max);
+        let mut buckets = Vec::with_capacity(pixel_bound);
+        for _ in 0..pixel_bound {
+            let price_high = price_low + step;
+            if !price_high.is_finite() || price_high <= price_low {
+                break;
+            }
+            if let Some(reference) = reference_price
+                && reference > price_low
+                && reference < price_high
+            {
+                buckets.push(PriceBucket {
+                    price_low,
+                    price_high: reference,
+                });
+                buckets.push(PriceBucket {
+                    price_low: reference,
+                    price_high,
+                });
+            } else {
+                buckets.push(PriceBucket {
+                    price_low,
+                    price_high,
+                });
+            }
+            if price_high >= transform.max {
+                break;
+            }
+            price_low = price_high;
+        }
+        Some(Self { buckets })
     }
 }
 
@@ -511,7 +680,7 @@ fn project_side(
     side: &SideIndex,
     side_kind: BookSideKind,
     transform: PriceTransform,
-    bucket_grid: PriceBucketGrid,
+    bucket_grid: &PriceBucketGrid,
     output: &mut MarketDetailProjection,
 ) {
     if side.levels.is_empty() || transform.height_px <= 0.0 {
@@ -529,14 +698,9 @@ fn project_side(
         return;
     }
 
-    for bucket in 0..bucket_grid.bucket_count {
-        let (axis_low, axis_high) = bucket_grid.axis_bounds(bucket);
-        let Some(price_low) = transform.axis_coordinate_to_price(axis_low) else {
-            continue;
-        };
-        let Some(price_high) = transform.axis_coordinate_to_price(axis_high) else {
-            continue;
-        };
+    for bucket in &bucket_grid.buckets {
+        let price_low = bucket.price_low;
+        let price_high = bucket.price_high;
         if price_high < transform.min || price_low > transform.max {
             continue;
         }
@@ -565,8 +729,13 @@ fn project_side(
         }
 
         let quantity = side.quantity(start, end);
-        let Some(anchor_price) =
-            transform.axis_coordinate_to_price(axis_low + bucket_grid.step * 0.5)
+        let Some(axis_low) = transform.price_to_axis_coordinate(price_low) else {
+            continue;
+        };
+        let Some(axis_high) = transform.price_to_axis_coordinate(price_high) else {
+            continue;
+        };
+        let Some(anchor_price) = transform.axis_coordinate_to_price((axis_low + axis_high) * 0.5)
         else {
             continue;
         };

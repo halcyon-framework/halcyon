@@ -530,16 +530,16 @@ analytics. The consumer's book engine owns the data; the widget
 renders snapshots. No book logic in Halcyon.
 
 **INV-303-1:** Standalone OrderBook does NOT aggregate levels. AlignedOrderBook
-applies presentation-only deterministic grouped-price bucketing whenever exact
-levels share the configured minimum screen density, including sparse near-mid
-snapshots in a wide Plot price domain. The interval is a Plot-style nice axis
-step derived from the presented price transform. Its grid is globally anchored
-without a nominated reference and anchored to the completed reference price
-when the consumer opts into one. A projected row labels one formatted grouped
-price and its already-aggregated quantity without exposing range notation or
-source-level count as a quantity multiplier. Internal aggregation bounds and
-the exact source snapshot remain available for projection evidence and
-interaction.
+applies presentation-only deterministic grouping according to public
+`MarketDetailGrouping` intent. Default `AutoPixel` groups only collisions at
+the exact configured pixel floor and performs no nice-number enlargement.
+Explicit decimal-place and fixed-price-step policies use global semantic price
+bins, merging only the minimum adjacent bins required by that floor. A linked
+reference is always an exact boundary. A projected row labels one formatted
+grouped price and its already-aggregated quantity without exposing range
+notation or source-level count as a quantity multiplier. Internal aggregation
+bounds and the exact source snapshot remain available for projection evidence
+and interaction.
 
 **INV-303-2:** Widget does NOT interpret clicks. Emits events.
 
@@ -604,18 +604,18 @@ does not synchronize or interpolate authoritative book-snapshot prices with
 candles, and it does not change horizontal quantity-scale animation.
 
 **INV-303-20:** An aligned projected row's grouped price is the
-axis-coordinate midpoint of an internal aggregation interval using the smallest
-grouping-specific dense nice step from
-`[1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] × 10ⁿ` that satisfies
-`MarketDetailConfig::min_bucket_height` in the presented transform. Consecutive
-steps differ by at most one third, preventing coarse threshold jumps from
-unnecessarily merging readable levels. It maps through the same
-`PriceTransform` as Plot prices. Without a reference, interval boundaries use
-global axis multiples. With an opted-in reference, that exact presented price
-is an interval boundary, so adjacent grouped rows meet the reference rather
-than straddling it. Source quantity and ordering cannot move the group while
-its step and anchor are unchanged. A new reference generation or derived step
-is an intentional bounded regrouping boundary.
+axis-coordinate midpoint of its internal aggregation interval and maps through
+the same `PriceTransform` as Plot prices. `AutoPixel` uses the exact interval
+corresponding to `MarketDetailConfig::min_bucket_height`, defaulting to one
+logical pixel, without aesthetic rounding. `DecimalPlaces` and validated
+`PriceStep` use global price-grid bins and the smallest integer merge factor
+that satisfies the pixel floor. Without a reference, automatic interval
+boundaries use global axis multiples. With an opted-in reference, the automatic
+grid is reference-anchored and an intersecting semantic bin is split, so
+adjacent rows meet the exact reference rather than straddling it. Source
+quantity and ordering cannot move the group while its interval and anchor are
+unchanged. A new reference generation, automatic interval, or semantic merge
+factor is an intentional bounded regrouping boundary.
 
 **INV-303-21:** Aligned hover is local and event-producing. It paints the
 active-theme row-hover affordance only for a projected level row under the
@@ -683,6 +683,10 @@ synthesize fills to remove real market gaps.
 33. Enabled aligned wheel input pans the Plot-owned Y domain through bounded coalesced intent
 34. Primary click persists exact-source aligned selection without price-grid inference
 35. Empty source-price intervals remain visible gaps rather than stretched rows
+36. Default automatic grouping performs no round-number enlargement beyond the
+    exact collision floor
+37. Explicit decimal-place and fixed-price-step grouping preserves a stable
+    semantic grid and uses only minimum integer merging for pixel safety
 
 ---
 

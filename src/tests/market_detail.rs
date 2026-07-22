@@ -6,9 +6,10 @@ use crate::plot::grid::format_value_for_interval;
 use crate::plot::market_detail::MarketDetailReferenceLine;
 use crate::plot::render_pool::{CompletedRenderPublication, render_job_is_coherent_for_test};
 use crate::plot::{
-    AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailLink, MarketDetailProjector, Plot,
-    PlotColorScheme, PriceLevel, PriceLevelLine, PriceTransform, ProjectedBookLevel,
-    ProjectedPriceRange, Transform, ViewState, VisibleDepthScale,
+    AxisAuthority, AxisKind, MarketDetailConfig, MarketDetailGrouping, MarketDetailLink,
+    MarketDetailPriceStep, MarketDetailProjector, Plot, PlotColorScheme, PriceLevel,
+    PriceLevelLine, PriceTransform, ProjectedBookLevel, ProjectedPriceRange, Transform, ViewState,
+    VisibleDepthScale,
 };
 use crate::widgets::order_book::OrderBookConfig;
 use crate::widgets::order_book::OrderBookUpdate;
@@ -154,7 +155,7 @@ fn grouped_price_ranges_keep_stable_identity_across_quantity_churn() {
 }
 
 #[test]
-fn globally_anchored_price_ranges_survive_pan_until_nice_step_changes() {
+fn globally_anchored_automatic_price_ranges_survive_equal_span_pan() {
     let config = MarketDetailConfig {
         min_bucket_height: 14.0,
         ..MarketDetailConfig::default()
@@ -170,11 +171,14 @@ fn globally_anchored_price_ranges_survive_pan_until_nice_step_changes() {
     let first_row = first.levels.first().expect("first anchored row");
     let second_row = second.levels.first().expect("second anchored row");
 
-    assert_eq!(first_row.price_range, second_row.price_range);
-    assert_eq!(first_row.price, second_row.price);
+    assert!((first_row.price_range.min - second_row.price_range.min).abs() < 1e-12);
+    assert!((first_row.price_range.max - second_row.price_range.max).abs() < 1e-12);
+    assert!((first_row.price - second_row.price).abs() < 1e-12);
     assert_ne!(first_row.y, second_row.y);
-    assert!((first_row.price_range.min - 100.2).abs() < 1e-12);
-    assert!((first_row.price_range.max - 100.3).abs() < 1e-12);
+    let expected_interval = (100.97 - 99.03) * 14.0 / 280.0;
+    assert!(
+        (first_row.price_range.max - first_row.price_range.min - expected_interval).abs() < 1e-12
+    );
     assert!(
         (first_transform
             .price_to_px(first_row.price)
@@ -194,7 +198,7 @@ fn globally_anchored_price_ranges_survive_pan_until_nice_step_changes() {
 }
 
 #[test]
-fn grouped_rows_stay_close_to_the_requested_screen_density() {
+fn default_grouping_is_exact_one_pixel_collision_protection() {
     let transform = PriceTransform::new(59_085.0, 59_120.0, AxisKind::Linear, 950.0);
     let config = MarketDetailConfig::default();
     let mut projector = MarketDetailProjector::default();
@@ -206,9 +210,81 @@ fn grouped_rows_stay_close_to_the_requested_screen_density() {
     let row = projection.levels.first().expect("visible grouped row");
     let interval = row.price_range.max - row.price_range.min;
 
-    assert!((interval - 0.6).abs() < 1e-8);
-    assert!(row.height >= config.min_bucket_height);
-    assert!(row.height <= config.min_bucket_height * 4.0 / 3.0 + 1e-4);
+    assert_eq!(config.grouping, MarketDetailGrouping::AutoPixel);
+    assert_eq!(config.min_bucket_height, 1.0);
+    assert!((interval - 35.0 / 950.0).abs() < 1e-8);
+    assert!((row.height - 1.0).abs() < 1e-3);
+}
+
+#[test]
+fn decimal_grouping_uses_rounding_bins_with_stable_decimal_labels() {
+    let transform = PriceTransform::new(99.0, 101.0, AxisKind::Linear, 400.0);
+    let config = MarketDetailConfig {
+        grouping: MarketDetailGrouping::DecimalPlaces(1),
+        ..MarketDetailConfig::default()
+    };
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_asks(BookSide {
+        levels: vec![level(100.01, 2.0, "low"), level(100.04, 3.0, "high")],
+    });
+
+    let projection = projector.project(transform, config);
+    let row = projection.levels.first().expect("decimal group");
+
+    assert_eq!(projection.levels.len(), 1);
+    assert!((row.price_range.min - 99.95).abs() < 1e-10);
+    assert!((row.price_range.max - 100.05).abs() < 1e-10);
+    assert!((row.price - 100.0).abs() < 1e-10);
+    assert_eq!(row.quantity, 5.0);
+    assert_eq!(row.source_level_count, 2);
+}
+
+#[test]
+fn semantic_grouping_merges_only_the_minimum_bins_needed_for_pixel_safety() {
+    let transform = PriceTransform::new(99.0, 101.0, AxisKind::Linear, 100.0);
+    let config = MarketDetailConfig {
+        grouping: MarketDetailGrouping::DecimalPlaces(1),
+        min_bucket_height: 10.0,
+        ..MarketDetailConfig::default()
+    };
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_asks(BookSide {
+        levels: vec![level(100.04, 2.0, "ask")],
+    });
+
+    let projection = projector.project(transform, config);
+    let row = projection.levels.first().expect("pixel-safe decimal group");
+    let interval = row.price_range.max - row.price_range.min;
+
+    assert!((interval - 0.2).abs() < 1e-10);
+    assert!((row.height - 10.0).abs() < 1e-4);
+}
+
+#[test]
+fn explicit_price_step_is_validated_and_projects_on_its_global_grid() {
+    assert!(MarketDetailPriceStep::new(0.0).is_none());
+    assert!(MarketDetailPriceStep::new(-0.25).is_none());
+    assert!(MarketDetailPriceStep::new(f64::NAN).is_none());
+    let step = MarketDetailPriceStep::new(0.25).expect("positive finite step");
+    assert_eq!(step.get(), 0.25);
+
+    let config = MarketDetailConfig {
+        grouping: MarketDetailGrouping::PriceStep(step),
+        ..MarketDetailConfig::default()
+    };
+    let mut projector = MarketDetailProjector::default();
+    projector.replace_bids(BookSide {
+        levels: vec![level(100.11, 1.0, "bid")],
+    });
+    let projection = projector.project(
+        PriceTransform::new(99.0, 101.0, AxisKind::Linear, 400.0),
+        config,
+    );
+    let row = projection.levels.first().expect("fixed-step group");
+
+    assert!((row.price_range.min - 99.875).abs() < 1e-10);
+    assert!((row.price_range.max - 100.125).abs() < 1e-10);
+    assert!((row.price - 100.0).abs() < 1e-10);
 }
 
 #[test]
@@ -305,14 +381,19 @@ fn linked_reference_is_the_boundary_between_adjacent_grouped_rows() {
         color: Color::from_hex(0x0B6EFD),
         line_style: PriceLevelLine::Solid,
     }));
-    let mut ladder = AlignedOrderBook::new(link).with_book(
-        BookSide {
-            levels: vec![level(100.01, 1.0, "bid-low"), level(100.12, 2.0, "bid")],
-        },
-        BookSide {
-            levels: vec![level(100.14, 3.0, "ask"), level(100.29, 4.0, "ask-high")],
-        },
-    );
+    let mut ladder = AlignedOrderBook::new(link)
+        .with_projection_config(MarketDetailConfig {
+            grouping: MarketDetailGrouping::DecimalPlaces(1),
+            ..MarketDetailConfig::default()
+        })
+        .with_book(
+            BookSide {
+                levels: vec![level(100.01, 1.0, "bid-low"), level(100.12, 2.0, "bid")],
+            },
+            BookSide {
+                levels: vec![level(100.14, 3.0, "ask"), level(100.29, 4.0, "ask-high")],
+            },
+        );
     ladder.project_viewport_for_test(300.0, 200.0);
 
     let line_y = ladder
@@ -624,8 +705,14 @@ fn aligned_hover_emits_local_events_without_publishing_a_shared_probe() {
         levels: vec![level(99.5, 2.0, "bid")],
     });
     ladder.project_viewport_for_test(200.0, 200.0);
+    let row = ladder
+        .presented_projection_for_test()
+        .levels
+        .into_iter()
+        .find(|row| row.side == BookSideKind::Bid)
+        .expect("visible bid row");
 
-    assert!(ladder.hover_at_for_test(40.0, 150.0));
+    assert!(ladder.hover_at_for_test(40.0, row.y + row.height * 0.5));
     assert!(!probe.lock().expect("shared probe").is_active());
     assert!(matches!(
         ladder.take_events().as_slice(),
@@ -708,9 +795,19 @@ fn aligned_selection_keeps_exact_identity_and_never_reattaches_to_a_nearby_level
         levels: vec![level(99.4, 1.0, "selected"), level(99.6, 3.0, "nearby")],
     });
     ladder.project_viewport_for_test(200.0, 200.0);
+    let selected_row = ladder
+        .presented_projection_for_test()
+        .levels
+        .into_iter()
+        .find(|row| {
+            row.side == BookSideKind::Bid
+                && 99.4 >= row.price_range.min
+                && 99.4 < row.price_range.max
+        })
+        .expect("projected selected level");
 
     let selected = ladder
-        .select_at_for_test(40.0, 160.0)
+        .select_at_for_test(40.0, selected_row.y + selected_row.height * 0.5)
         .expect("exact visible selection");
     assert_eq!(
         selected,

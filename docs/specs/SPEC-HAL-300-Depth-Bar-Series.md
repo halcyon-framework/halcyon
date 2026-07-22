@@ -529,16 +529,16 @@ classification. The Series doesn't know about order management.
 Bids: descending. Asks: ascending. The Series does not sort.
 
 **INV-300-9:** Grouped-price bucketing in an aligned market-detail projection is
-presentation-only level-of-detail. Its deterministic interval is derived from
-the active Plot price transform and configured minimum screen height. With no
-linked reference its grid is globally anchored; with an opted-in reference the
-presented reference price is a grid boundary. Each row displays one grouped
-midpoint price while its aggregation bounds remain internal projection evidence.
-The grouping-specific dense nice-step lattice keeps every full bucket at or
-above the configured minimum while bounding step overshoot to one third, so
-round-number stability does not unnecessarily collapse readable price groups.
-Exact source levels inside the group contribute quantity but are never rewritten,
-reconciled, interpolated, or replaced.
+presentation-only level-of-detail. `AutoPixel` derives its exact interval from
+the active Plot price transform and configured pixel floor and does not enlarge
+it for round-number aesthetics. Explicit `DecimalPlaces` and validated
+`PriceStep` policies use globally anchored semantic price bins; when necessary,
+they merge only the minimum integer number of adjacent bins that satisfies the
+pixel floor. A linked reference anchors the automatic grid or splits the one
+intersecting semantic bin so it remains an exact boundary. Each row displays
+one grouped axis-midpoint price while its aggregation bounds remain internal
+projection evidence. Exact source levels inside the group contribute quantity
+but are never rewritten, reconciled, interpolated, or replaced.
 
 **INV-300-10:** Visible-depth scaling is horizontal authority only. It must not
 change the linked price domain and uses a robust smoothed target rather than a
@@ -572,6 +572,9 @@ single instantaneous maximum.
 22. Sparse near-mid levels in a wide aligned price domain do not render as overlapping rows
 23. Aligned grouped rows display one price, remain stable across source quantity
     churn, and terminate at an opted-in shared reference instead of straddling it
+24. Automatic grouping is limited to exact pixel-collision protection, while
+    explicit decimal/price-step grouping merges only the minimum semantic bins
+    required for pixel safety
 
 ---
 

@@ -1299,28 +1299,40 @@ explicit consumer price-grid authority outside this composition.
 Levels outside the visible price domain are clipped. The aligned ladder reports
 bounded aggregate quantity/count summaries above and below the viewport.
 Aligned mode projects source levels into deterministic grouped-price buckets
-whose minimum screen height comes from `MarketDetailConfig`. The interval is
-the smallest grouping-specific dense nice step from
-`[1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] × 10ⁿ` that is at least the
-configured screen-space density. This bounds nice-step overshoot to one third
-instead of letting a threshold nearly double row height and hide otherwise
-readable groups. No product tick size or consumer-domain value is inferred.
+according to the public `MarketDetailGrouping` policy. The default
+`AutoPixel` policy is collision protection only: its interval is exactly the
+configured minimum logical-pixel height in the active Plot axis transform,
+whose default is one logical pixel. It never rounds that interval upward for
+round-number aesthetics and never infers a product tick size.
 
-Without a nominated linked reference, bucket boundaries remain anchored to
-global multiples in the active Plot axis coordinate. When a reference is
-nominated, its completed presented price becomes a bucket boundary. The
-reference and grouping grid are captured from one `MarketDetailLink`
-presentation snapshot, so the nearest grouped rows terminate at the line
-instead of straddling it. A changed reference generation intentionally
-re-anchors one bounded projection; an unchanged generation remains a no-op.
+`DecimalPlaces(n)` is explicit semantic grouping on a globally stable decimal
+price grid: source prices that round to `n` decimal places share a bin.
+`PriceStep(MarketDetailPriceStep)` supplies the corresponding positive finite
+price interval directly. If either semantic interval would be smaller than the
+configured pixel floor, projection merges the minimum integer number of
+adjacent semantic bins required to satisfy that floor; it does not substitute
+a nice number. Price-label formatting remains separately consumer-controlled
+through `OrderBookConfig`.
+
+Without a nominated linked reference, automatic bucket boundaries remain
+anchored to global multiples in the active Plot axis coordinate. With a
+reference, `AutoPixel` anchors that collision grid to the completed presented
+reference price. Semantic grids remain globally anchored; if their one
+intersecting bin straddles the reference, that bin alone is split at the exact
+reference. The reference and grouping grid are captured from one
+`MarketDetailLink` presentation snapshot, so the nearest grouped rows
+terminate at the line instead of straddling it. A changed reference generation
+intentionally changes one bounded projection; an unchanged generation remains
+a no-op.
 
 Each projected row exposes one operator-facing grouped price at its
 axis-coordinate midpoint and renders that single formatted price. Its lower
 and upper aggregation bounds remain typed projection evidence for internal
 grouping and exact-source interaction; they are not displayed as a range.
 Source order or quantity cannot move a group while its interval and anchor are
-unchanged. Zoom intentionally regroups when the derived nice interval changes,
-and a linked reference change intentionally moves the relative grouping grid.
+unchanged. Zoom intentionally regroups when the exact automatic collision
+interval or minimum semantic-bin merge count changes, and a linked reference
+change intentionally changes the reference-adjacent boundary.
 This prevents sparse near-mid snapshots from producing overlapping rows while
 keeping the ladder visually attached to the shared market reference. Source
 `BookSide` data is never rewritten, and hover/click resolves the nearest exact
@@ -1474,6 +1486,12 @@ reattaches to a neighboring source level.
 price-coordinate space. Aligned projection does not stretch rows or fill gaps
 merely to occupy the viewport.
 
+**INV-296-18:** Default aligned grouping is exact pixel-collision protection,
+not numeric beautification. Explicit decimal-place or price-step grouping uses
+a global semantic price grid and may merge only the minimum adjacent bins
+needed for the configured pixel floor. A linked reference remains an exact
+boundary without transferring price-grid authority to Halcyon.
+
 **INV-296-SEL1:** Plot never stores "selected" state on GPU primitives.
 Selection is consumer-owned. Visual appearance of selected objects is
 controlled by the consumer through body_color/border_color.
@@ -1540,6 +1558,9 @@ modify Series data. It is overlay-only.
 38. Ordinary aligned hover emits exact events without publishing a shared Probe
 39. Aligned click selection retains exact source identity without tick inference
 40. Missing visible liquidity remains an honest price-coordinate gap
+41. Default grouping does not enlarge collision buckets for round-number aesthetics
+42. Explicit decimal-place and fixed-price-step grouping retain stable semantic bins,
+    with only minimum integer merging for pixel safety
 
 ---
 
