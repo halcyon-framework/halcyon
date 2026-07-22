@@ -703,6 +703,30 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         for id in live_ids {
+            if let Some(width) = config.preferred_width_for(id)
+                && width.is_finite()
+                && width > 0.0
+            {
+                let target = self.column_model().get(id).map(|column| {
+                    width
+                        .max(
+                            column
+                                .min_width
+                                .max(crate::model::tabular::column::MIN_COL_WIDTH),
+                        )
+                        .min(column.max_width)
+                });
+                if let Some(target) = target {
+                    let current = self
+                        .column_model()
+                        .get(id)
+                        .map(|column| column.preferred_width);
+                    if current != Some(target) {
+                        self.set_column_width(id, target);
+                        changed = true;
+                    }
+                }
+            }
             changed |= self.set_column_visible(id, config.is_visible(id));
             changed |= self.set_column_scroll_domain(id, config.domain_for(id));
         }

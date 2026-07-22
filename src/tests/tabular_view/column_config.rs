@@ -7,7 +7,7 @@
 // All tests use only public APIs.
 // =============================================================================
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::widgets::tabular_view::{
     Column, ColumnConfigurationState, ColumnGeometryTable, ColumnId, ColumnModel,
@@ -38,6 +38,7 @@ fn apply_state_roundtrip() {
     // Create custom config: reorder (C, A, D, B), hide B, pin C left, pin D right.
     let config = ColumnConfigurationState {
         column_order: vec![c_id, a_id, d_id, b_id],
+        preferred_widths: HashMap::from([(a_id, 175.0)]),
         hidden: {
             let mut h = HashSet::new();
             h.insert(b_id);
@@ -62,6 +63,7 @@ fn apply_state_roundtrip() {
     let extracted = ColumnConfigurationState::from_model(substrate.column_model());
 
     assert_eq!(extracted.column_order, vec![c_id, a_id, d_id, b_id]);
+    assert_eq!(extracted.preferred_width_for(a_id), Some(175.0));
     assert!(extracted.hidden.contains(&b_id));
     assert_eq!(extracted.hidden.len(), 1);
     assert!(extracted.pinned_left.contains(&c_id));
@@ -93,6 +95,7 @@ fn reset_restores_baseline() {
     // Modify: reorder, hide one, pin one.
     let modified = ColumnConfigurationState {
         column_order: vec![c_id, a_id, b_id],
+        preferred_widths: HashMap::new(),
         hidden: {
             let mut h = HashSet::new();
             h.insert(b_id);

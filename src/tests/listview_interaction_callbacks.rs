@@ -15,12 +15,32 @@ use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter, RowId};
 use crate::widgets::scroll_area::ScrollArea;
-use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
 };
 use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
+use crate::widgets::tabular_view::{ViewConfigKey, ViewConfigStore};
+
+#[derive(Clone, Default)]
+struct SharedViewConfigStore {
+    value: Rc<RefCell<Option<serde_json::Value>>>,
+}
+
+impl ViewConfigStore for SharedViewConfigStore {
+    fn load(&self, _key: &ViewConfigKey) -> Option<serde_json::Value> {
+        self.value.borrow().clone()
+    }
+
+    fn save(&self, _key: &ViewConfigKey, value: &serde_json::Value) {
+        *self.value.borrow_mut() = Some(value.clone());
+    }
+
+    fn clear(&self, _key: &ViewConfigKey) {
+        *self.value.borrow_mut() = None;
+    }
+}
 
 struct InteractionSource {
     rows: Vec<RowId>,
@@ -156,6 +176,46 @@ fn focused_row(tree: &WidgetTree, root: NodeId) -> Option<RowId> {
         .downcast_ref::<ListView<InteractionSource>>()
         .unwrap()
         .focused_row()
+}
+
+#[test]
+fn committed_column_resize_survives_list_view_reconstruction_through_view_config_store() {
+    let store = SharedViewConfigStore::default();
+    let column_id = ColumnId::from_raw(70_001);
+
+    let mut first = ListView::new(InteractionSource::new(Vec::new()))
+        .with_app_namespace("babylon")
+        .with_view_id("market-inspector")
+        .with_config_store(Box::new(store.clone()));
+    first.add_column_raw(
+        "Value",
+        Column::with_id(column_id, 120.0)
+            .with_min_width(80.0)
+            .with_max_width(220.0),
+    );
+    first.finalize_config();
+    assert_eq!(
+        first.test_commit_column_resize(column_id, 184.0),
+        Some(184.0)
+    );
+    drop(first);
+
+    let mut reconstructed = ListView::new(InteractionSource::new(Vec::new()))
+        .with_app_namespace("babylon")
+        .with_view_id("market-inspector")
+        .with_config_store(Box::new(store));
+    reconstructed.add_column_raw(
+        "Value",
+        Column::with_id(column_id, 120.0)
+            .with_min_width(80.0)
+            .with_max_width(220.0),
+    );
+    reconstructed.finalize_config();
+
+    assert_eq!(
+        reconstructed.test_column_preferred_width(column_id),
+        Some(184.0)
+    );
 }
 
 #[test]

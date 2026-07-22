@@ -665,8 +665,22 @@ impl TabularSubstrate {
         // Snapshot IDs to avoid borrow conflicts.
         let ids: Vec<ColumnId> = self.column_model.columns().iter().map(|c| c.id).collect();
 
-        // Apply visibility and domain.
+        // Apply preferred widths, visibility, and domain as configuration inputs.
         for id in &ids {
+            if let Some(width) = config.preferred_width_for(*id)
+                && width.is_finite()
+                && width > 0.0
+                && let Some(column) = self.column_model.get(*id)
+            {
+                let clamped = width
+                    .max(column.min_width.max(column::MIN_COL_WIDTH))
+                    .min(column.max_width);
+                if column.preferred_width != clamped
+                    && self.column_model.set_preferred_width(*id, clamped)
+                {
+                    changed = true;
+                }
+            }
             let visible = config.is_visible(*id);
             if self.column_model.set_visible(*id, visible) {
                 changed = true;

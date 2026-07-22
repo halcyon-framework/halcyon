@@ -45,6 +45,9 @@ Column-presentation persistence MAY be owned by ListView at the component bounda
 
 * TabularSubstrate MUST NOT persist user state.
 * Persistence is externalized or injected into ListView as configuration input.
+* When a `ViewConfigStore` is configured, a committed column resize writes the
+  owner-validated preferred width at resize completion; live drag geometry is not
+  persisted mid-interaction.
 * A requested sort preference MAY be retained in app-owned session/view state or injected through the ListView
   configuration boundary.
 * The data layer exclusively owns the confirmed applied `SortSpec` and `OrderRevision` under SPEC-HAL-353.
@@ -171,6 +174,10 @@ Examples:
 
 Direct writes to resolved geometry are forbidden.
 
+On reconstruction, ListView reconciles saved preferred widths by stable
+`ColumnId`, rejects non-finite or non-positive values, applies current column
+constraints, and supplies the result to the column model before first layout.
+
 ---
 
 ## 6. Constraint Enforcement
@@ -271,6 +278,8 @@ SPEC-HAL-185 is satisfied when:
 * geometry resolution remains authoritative
 * focus/selection are never restored
 * invalid persisted data is safely ignored
+* a committed user resize survives ListView reconstruction when the consumer
+  supplies the same stable column identities, view identity, and configuration store
 * restored sorting is submitted as one provider-validated `SortSpec` request before the initial ordered projection
 * preference writes and reset/rejection/cancellation transitions follow the
   complete-lane policy in §5 and SPEC-HAL-353 §9.4

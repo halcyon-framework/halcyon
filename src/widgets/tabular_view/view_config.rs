@@ -119,7 +119,7 @@ pub fn compute_structure_hash(model: &ColumnModel) -> String {
 /// 2. Drop unknown column IDs (not in live model)
 /// 3. Preserve known ones in their saved order
 /// 4. Append new live columns (in live model but not saved) at end
-/// 5. Filter hidden/pinned sets to valid IDs only
+/// 5. Filter preferred widths and hidden/pinned sets to valid IDs only
 /// 6. Ensure at least one visible column
 pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) -> serde_json::Value {
     let live_ids: std::collections::HashSet<u64> =
@@ -159,6 +159,23 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
     let hidden: Vec<u64> = filter_set("hidden");
     let pinned_left: Vec<u64> = filter_set("pinned_left");
     let pinned_right: Vec<u64> = filter_set("pinned_right");
+    let mut preferred_widths = serde_json::Map::new();
+    if let Some(saved_widths) = raw_data
+        .get("preferred_widths")
+        .and_then(|value| value.as_object())
+    {
+        for (raw_id, value) in saved_widths {
+            let Some(id) = raw_id.parse::<u64>().ok() else {
+                continue;
+            };
+            let Some(width) = value.as_f64() else {
+                continue;
+            };
+            if live_ids.contains(&id) && width.is_finite() && width > 0.0 {
+                preferred_widths.insert(raw_id.clone(), value.clone());
+            }
+        }
+    }
     let sort = raw_data
         .get("sort")
         .cloned()
@@ -179,6 +196,7 @@ pub fn reconcile_json(raw_data: &serde_json::Value, live_model: &ColumnModel) ->
 
     serde_json::json!({
         "column_order": reconciled_order,
+        "preferred_widths": preferred_widths,
         "hidden": final_hidden,
         "pinned_left": pinned_left,
         "pinned_right": pinned_right,
@@ -198,6 +216,10 @@ pub fn normalize_json(raw: &serde_json::Value) -> serde_json::Value {
         .get("column_order")
         .cloned()
         .unwrap_or(serde_json::json!([]));
+    let preferred_widths = raw
+        .get("preferred_widths")
+        .cloned()
+        .unwrap_or(serde_json::json!({}));
     let hidden = raw.get("hidden").cloned().unwrap_or(serde_json::json!([]));
     let pinned_left = raw
         .get("pinned_left")
@@ -211,6 +233,7 @@ pub fn normalize_json(raw: &serde_json::Value) -> serde_json::Value {
 
     serde_json::json!({
         "column_order": column_order,
+        "preferred_widths": preferred_widths,
         "hidden": hidden,
         "pinned_left": pinned_left,
         "pinned_right": pinned_right,

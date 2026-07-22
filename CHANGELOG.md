@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.183.0-beta] — 2026-07-23
+
+### Added
+- **ListView preferred-width persistence** (`SPEC-HAL-185`, `src/widgets/tabular_view/view_config.rs`, `src/widgets/list_view/list_view.rs`) — `ColumnConfigurationState` and the existing injected `ViewConfigStore` envelope now retain identity-keyed preferred widths. Committed drag and auto-size operations save only after resize completion; reconstruction applies finite positive widths through current column constraints before first layout, preserving a single owner for header/body geometry and requiring no consumer pointer-coordinate inference.
+
 ## [0.182.7-beta] — 2026-07-23
 
 ### Fixed

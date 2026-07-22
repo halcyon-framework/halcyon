@@ -681,6 +681,19 @@ impl<S: DataSource> ListView<S> {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_commit_column_resize(
+        &mut self,
+        column_id: ColumnId,
+        width: f32,
+    ) -> Option<f32> {
+        let applied = self.apply_column_width(column_id, width);
+        if applied.is_some() {
+            self.commit_resize();
+        }
+        applied
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_column_probe_entries(&self) -> Vec<ListViewColumnProbeEntry> {
         let core = self.core.borrow();
         let columns: Vec<_> = core.column_model().columns().iter().cloned().collect();
@@ -1269,6 +1282,18 @@ impl<S: DataSource> ListView<S> {
         if let Some(ref freeze) = core.horizontal_scroll_freeze {
             freeze.set(false);
         }
+    }
+
+    fn commit_resize(&mut self) {
+        self.finalize_resize();
+        let core = self.core.borrow();
+        let Some(key) = core.view_config_key() else {
+            return;
+        };
+        let Some(store) = core.config_store.as_ref() else {
+            return;
+        };
+        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
     }
 
     /// Cancel resize and rollback to original width.
@@ -3364,7 +3389,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             cx.invalidate_layout();
 
                             // Clear any armed state (double-click may arrive after single-click armed).
-                            self.finalize_resize();
+                            self.commit_resize();
 
                             // Mark Body dirty for layout update.
                             if let Some(body_id) = self.core.borrow().body_widget_id {
@@ -3418,7 +3443,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 if phase == EventPhase::Capture || phase == EventPhase::Target {
                                     // Release capture and commit (width already applied).
                                     cx.release_pointer();
-                                    self.finalize_resize();
+                                    self.commit_resize();
                                     return true;
                                 }
                                 false
