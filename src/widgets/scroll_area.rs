@@ -1490,26 +1490,25 @@ impl Widget for ScrollArea {
         self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
 
+        // INV-SCROLL-FINITE-MEASURE: An unbounded maximum is measurement
+        // capability, not an allocated viewport extent. ScrollArea has no
+        // intrinsic size on that axis, so retain the finite incoming minimum
+        // until a bounded allocation pass arrives.
+        let finite_extent = |min: f32, max: f32| {
+            if max.is_finite() {
+                max.max(0.0)
+            } else if min.is_finite() {
+                min.max(0.0)
+            } else {
+                0.0
+            }
+        };
+
         // SPEC-HAL-319: standalone empty mode — render an empty viewport
         // sized to the constraints. If children have been added to the
         // live tree after construction (composition path), stack them
         // vertically inside the viewport; otherwise return zero content.
         if self.standalone_empty {
-            // INV-SCROLL-FINITE-MEASURE: An unbounded maximum is measurement
-            // capability, not an allocated viewport extent. Standalone-empty
-            // ScrollArea has no intrinsic size on that axis, so it reports the
-            // finite incoming minimum until a bounded allocation pass arrives.
-            // Retaining INFINITY here would leak through container_size into
-            // clip_bounds() even though scene clips must always be finite.
-            let finite_extent = |min: f32, max: f32| {
-                if max.is_finite() {
-                    max.max(0.0)
-                } else if min.is_finite() {
-                    min.max(0.0)
-                } else {
-                    0.0
-                }
-            };
             let size = Size::new(
                 finite_extent(constraints.min_width, constraints.max_width),
                 finite_extent(constraints.min_height, constraints.max_height),
@@ -1549,8 +1548,10 @@ impl Widget for ScrollArea {
         let is_final_pass = is_tight_w && is_tight_h;
         self.layout_anchor_metrics_finalized = is_final_pass;
 
-        // Container size = full allocation (for scrollbar positioning in paint)
-        let container_size = if let Some(config) = self.configured_viewport {
+        // Container size = full allocation (for scrollbar positioning in paint).
+        // Configured viewport extents remain authoritative when present; an
+        // otherwise unbounded measurement axis retains only its finite minimum.
+        let requested_container = if let Some(config) = self.configured_viewport {
             Size::new(
                 config.width.min(constraints.max_width),
                 config.height.min(constraints.max_height),
@@ -1558,6 +1559,10 @@ impl Widget for ScrollArea {
         } else {
             Size::new(constraints.max_width, constraints.max_height)
         };
+        let container_size = Size::new(
+            finite_extent(constraints.min_width, requested_container.width),
+            finite_extent(constraints.min_height, requested_container.height),
+        );
 
         // =======================================================================
         // Child-facing viewport: the full container. Child constraints and
@@ -1743,16 +1748,25 @@ impl Widget for ScrollArea {
             }
         }
 
-        // FIX #1: ScrollArea MUST return its parent-assigned width (rect.width)
-        // The rule: Returned LayoutResult.size.width == constraints.max_width
-        // No conditional. No clamp based on content.
-        // If horizontal scrolling is enabled, only the content width becomes big - NOT the viewport width.
-        let assigned_width = constraints.max_width;
-        let assigned_height = constraints.max_height;
+        // A bounded parent allocation remains authoritative. During an
+        // unbounded measurement pass, return the finite retained viewport
+        // extent rather than leaking measurement capability into tree geometry.
+        // If horizontal scrolling is enabled, only content width may overflow.
+        let assigned_width = if constraints.max_width.is_finite() {
+            constraints.max_width
+        } else {
+            container_size.width
+        };
+        let assigned_height = if constraints.max_height.is_finite() {
+            constraints.max_height
+        } else {
+            container_size.height
+        };
 
         // FIX #6: Runtime assertions (strict)
         debug_assert!(
-            (assigned_width - constraints.max_width).abs() < 0.1,
+            !constraints.max_width.is_finite()
+                || (assigned_width - constraints.max_width).abs() < 0.1,
             "ScrollArea: returned width ({}) must equal constraints.max_width ({})",
             assigned_width,
             constraints.max_width

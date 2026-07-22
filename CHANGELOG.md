@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.3-beta] — 2026-07-22
+
+### Fixed
+- **Finite wired ScrollArea measurement** (`SPEC-HAL-088`, `src/widgets/scroll_area.rs`) — extended the finite measurement invariant to the ordinary `ScrollArea::new_unwired()` plus `wire_content()` path used by virtualized TreeView/ListView bodies. An unbounded parent measurement axis now retains a finite viewport and returned size before the bounded allocation pass, preventing public `SplitPane` composition from publishing infinite child rects or clips while preserving strict scene validation and bounded final layout.
+
 ## [0.182.2-beta] — 2026-07-22
 
 ### Fixed

@@ -32,6 +32,54 @@ struct HitTargetPane {
     id: WidgetInternalId,
 }
 
+struct ViewportBoundedContent {
+    id: WidgetInternalId,
+}
+
+impl ViewportBoundedContent {
+    fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+        }
+    }
+}
+
+impl WidgetDowncast for ViewportBoundedContent {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ViewportBoundedContent {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        assert!(constraints.max_width.is_finite());
+        assert!(constraints.max_height.is_finite());
+        LayoutResult::new(
+            Size::new(constraints.max_width, constraints.max_height),
+            Size::new(constraints.max_width, 1_200.0),
+        )
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+}
+
 impl HitTargetPane {
     fn new() -> Self {
         Self {
@@ -151,11 +199,29 @@ fn assert_finite_rect(rect: RectF) {
     assert!(rect.height.is_finite());
 }
 
-fn build_empty_scroll_split() -> (WidgetTree, NodeId, NodeId, NodeId) {
+fn build_wired_scroll_split() -> (WidgetTree, NodeId, [NodeId; 2], [NodeId; 2]) {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(SplitPane::vertical(NodeId(0), NodeId(0))), None, 0);
-    let leading = tree.add_child(root, Box::new(ScrollArea::empty()), None, 0);
-    let trailing = tree.add_child(root, Box::new(ScrollArea::empty()), None, 1);
+    let leading = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let leading_body = tree.add_child(leading, Box::new(ViewportBoundedContent::new()), None, 0);
+    tree.node_mut(leading)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(leading_body);
+
+    let trailing = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 1);
+    let trailing_body = tree.add_child(trailing, Box::new(ViewportBoundedContent::new()), None, 0);
+    tree.node_mut(trailing)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(trailing_body);
+
     let split = tree
         .node_mut(root)
         .unwrap()
@@ -165,7 +231,12 @@ fn build_empty_scroll_split() -> (WidgetTree, NodeId, NodeId, NodeId) {
         .unwrap();
     split.leading = leading;
     split.trailing = trailing;
-    (tree, root, leading, trailing)
+    (
+        tree,
+        root,
+        [leading, trailing],
+        [leading_body, trailing_body],
+    )
 }
 
 fn paint_split_root(tree: &mut WidgetTree, root: NodeId) -> SceneGraph {
@@ -253,8 +324,8 @@ fn split_pane_proportionally_clamps_when_minimums_exceed_available() {
 }
 
 #[test]
-fn split_pane_empty_scroll_areas_keep_measurement_and_final_clips_finite() {
-    let (mut tree, root, leading, trailing) = build_empty_scroll_split();
+fn split_pane_wired_scroll_areas_keep_measurement_and_final_clips_finite() {
+    let (mut tree, root, scroll_areas, bodies) = build_wired_scroll_split();
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
 
@@ -271,7 +342,7 @@ fn split_pane_empty_scroll_areas_keep_measurement_and_final_clips_finite() {
         );
     }
 
-    for child in [leading, trailing] {
+    for child in scroll_areas {
         let rect = tree.get_rect(child).expect("measured ScrollArea rect");
         assert_finite_rect(rect);
         let clip = tree
@@ -279,6 +350,13 @@ fn split_pane_empty_scroll_areas_keep_measurement_and_final_clips_finite() {
             .and_then(|node| node.widget.clip_bounds())
             .expect("measured ScrollArea clip");
         assert_finite_rect(clip);
+    }
+    for body in bodies {
+        let constraints = tree
+            .node(body)
+            .and_then(|node| node.last_constraints)
+            .expect("measured viewport-bound content constraints");
+        assert_eq!(constraints.max_height, 0.0);
     }
 
     test_begin_frame_layout_tracking();
@@ -294,7 +372,7 @@ fn split_pane_empty_scroll_areas_keep_measurement_and_final_clips_finite() {
         );
     }
 
-    for child in [leading, trailing] {
+    for child in scroll_areas {
         let rect = tree.get_rect(child).expect("final ScrollArea rect");
         assert_finite_rect(rect);
         assert!(rect.width > 0.0);
