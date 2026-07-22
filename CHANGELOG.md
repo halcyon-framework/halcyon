@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.182.7-beta] — 2026-07-23
+
+### Fixed
+- **Live Plot follow suspension on pointer zoom** (`SPEC-HAL-296`, `src/plot/mod.rs`) — ordinary pointer-scroll zoom now clears `ViewState::follow_latest` before subsequent public `DataUpdate` channel drains, so a manually zoomed live viewport remains under user control until the existing explicit reset gesture re-enables auto-follow.
+
 ## [0.182.6-beta] — 2026-07-23
 
 ### Fixed

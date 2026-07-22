@@ -4986,6 +4986,7 @@ impl Widget for Plot {
                             let center_y = transform.px_to_y(ly);
                             let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
                             self.view_state.zoom(factor, center_x, center_y);
+                            self.view_state.follow_latest = false;
                             self.constrain_to_bounds();
                             self.auto_scale_y(self.y_padding);
                             self.push_to_authorities();

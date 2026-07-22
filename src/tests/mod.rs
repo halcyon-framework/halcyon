@@ -83,6 +83,7 @@ mod overlay_domain_coordinator;
 // mod listview_smoke;
 pub mod oracles;
 mod path_cache;
+mod plot_live_data;
 mod plot_spatial_overlay;
 mod plot_text_metrics;
 mod plot_theme;

@@ -2050,9 +2050,11 @@ candle is the last element in the Vec — no separate struct.
 range scrolls to keep the latest data at the right edge each
 frame. Enabled by default when data channel is active.
 
-Disabled automatically by any manual viewport change (pan, zoom,
-box zoom). Re-enabled by `handle_reset_view()` (double-click or
-Home key).
+Disabled automatically by any manual viewport change (pan, normal
+pointer-scroll zoom, keyboard zoom, or box zoom). The ordinary
+`PointerEventKind::Scroll` zoom path clears follow mode before later
+`DataUpdate` channel drains can apply auto-follow. Re-enabled only by
+`handle_reset_view()` (double-click or Home key).
 
 ## 23.6 Soft Right Bound
 
@@ -2070,8 +2072,9 @@ Consumer can send from any thread.
 Widget::update() before rendering. No partial application.
 
 **INV-296-LIVE3:** Auto-follow is disabled by any manual
-viewport change. Re-enabled only by explicit reset (double-click,
-Home key).
+viewport change, including ordinary pointer-scroll zoom, before a later
+live-channel update can move the viewport. Re-enabled only by explicit
+reset (double-click, Home key).
 
 **INV-296-LIVE4:** The working candle is the last element in
 the Vec. No separate working candle struct.
