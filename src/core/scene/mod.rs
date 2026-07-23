@@ -1092,6 +1092,14 @@ pub struct SceneGraph {
     key_widget_map: std::collections::HashMap<SceneNodeKey, u64>,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct RecycledSceneStorage {
+    root: Vec<SceneNode>,
+    nested: Vec<Vec<SceneNode>>,
+    #[cfg(debug_assertions)]
+    key_widget_map: std::collections::HashMap<SceneNodeKey, u64>,
+}
+
 impl SceneGraph {
     pub fn new() -> Self {
         Self {
@@ -1110,6 +1118,28 @@ impl SceneGraph {
 
     pub fn clear(&mut self) {
         self.root.clear();
+    }
+
+    pub(crate) fn into_recycled_storage(mut self) -> RecycledSceneStorage {
+        let mut root = std::mem::take(&mut self.root);
+        let mut nested = Vec::new();
+        SceneBuilder::collect_nested_node_vectors(&mut root, &mut nested);
+        nested.reverse();
+        root.clear();
+
+        #[cfg(debug_assertions)]
+        let key_widget_map = {
+            let mut map = std::mem::take(&mut self.key_widget_map);
+            map.clear();
+            map
+        };
+
+        RecycledSceneStorage {
+            root,
+            nested,
+            #[cfg(debug_assertions)]
+            key_widget_map,
+        }
     }
 
     /// SPEC-HAL-083 Phase-14: Find a node by its key.
@@ -1176,6 +1206,7 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// - `key == None` means the node is ephemeral (recreated every frame).
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
+    recycled_node_vectors: Vec<Vec<SceneNode>>,
     /// SPEC-HAL-266: Device pixel ratio for DPR-aware snapping. Immutable after construction.
     scale_factor: f32,
     /// SPEC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
@@ -1205,6 +1236,8 @@ pub struct SceneBuilder {
     /// SPEC-HAL-083 Phase-12: Map each emitted key to its emitting widget
     #[cfg(debug_assertions)]
     key_to_widget: std::collections::HashMap<SceneNodeKey, u64>,
+    #[cfg(test)]
+    node_vector_growths: usize,
 }
 
 impl SceneBuilder {
@@ -1222,6 +1255,7 @@ impl SceneBuilder {
         );
         Self {
             nodes: Vec::new(),
+            recycled_node_vectors: Vec::new(),
             scale_factor,
             clip_stack: Vec::new(),
             scroll_stack: Vec::new(),
@@ -1240,7 +1274,57 @@ impl SceneBuilder {
             widget_keyed_emissions: std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
             key_to_widget: std::collections::HashMap::new(),
+            #[cfg(test)]
+            node_vector_growths: 0,
         }
+    }
+
+    /// Rebuild a scene while retaining the immediately preceding scene's node-vector storage.
+    ///
+    /// The logical scene is still recreated each frame. Only the root and nested child-vector
+    /// allocations are recycled after the preceding draw plan has consumed the scene.
+    pub(crate) fn with_recycled_storage(scale_factor: f32, storage: RecycledSceneStorage) -> Self {
+        let mut builder = Self::with_scale_factor(scale_factor);
+        builder.nodes = storage.root;
+        builder.recycled_node_vectors = storage.nested;
+        #[cfg(debug_assertions)]
+        {
+            builder.key_to_widget = storage.key_widget_map;
+        }
+        builder
+    }
+
+    fn collect_nested_node_vectors(
+        nodes: &mut [SceneNode],
+        recycled_node_vectors: &mut Vec<Vec<SceneNode>>,
+    ) {
+        for node in nodes {
+            let children = match node {
+                SceneNode::Clip(node) => Some(&mut node.children),
+                SceneNode::Layer(node) => Some(&mut node.children),
+                SceneNode::Scroll(node) => Some(&mut node.children),
+                _ => None,
+            };
+            if let Some(children) = children {
+                Self::collect_nested_node_vectors(children, recycled_node_vectors);
+                let mut children = std::mem::take(children);
+                children.clear();
+                recycled_node_vectors.push(children);
+            }
+        }
+    }
+
+    fn take_node_vector(&mut self, required_capacity: usize) -> Vec<SceneNode> {
+        let mut nodes = self.recycled_node_vectors.pop().unwrap_or_default();
+        nodes.clear();
+        if nodes.capacity() < required_capacity {
+            #[cfg(test)]
+            {
+                self.node_vector_growths += 1;
+            }
+            nodes.reserve(required_capacity);
+        }
+        nodes
     }
 
     /// SPEC-HAL-266: Device pixel ratio for the current render target.
@@ -1379,7 +1463,9 @@ impl SceneBuilder {
         );
 
         if let Some((clip_rect, rounded, start_index)) = self.clip_stack.pop() {
-            let clipped_nodes = self.nodes.drain(start_index..).collect();
+            let child_count = self.nodes.len() - start_index;
+            let mut clipped_nodes = self.take_node_vector(child_count);
+            clipped_nodes.extend(self.nodes.drain(start_index..));
             self.nodes.push(SceneNode::Clip(ClipNode {
                 rect: clip_rect,
                 rounded, // SPEC-R-020 Stage 5: Use rounded from begin_clip()
@@ -1459,7 +1545,9 @@ impl SceneBuilder {
         );
 
         if let Some((offset, start_index)) = self.scroll_stack.pop() {
-            let scrolled_nodes = self.nodes.drain(start_index..).collect();
+            let child_count = self.nodes.len() - start_index;
+            let mut scrolled_nodes = self.take_node_vector(child_count);
+            scrolled_nodes.extend(self.nodes.drain(start_index..));
             self.nodes.push(SceneNode::Scroll(ScrollNode {
                 offset,
                 children: scrolled_nodes,
@@ -2265,15 +2353,9 @@ impl SceneBuilder {
         let file = location.file();
         let line = location.line();
 
-        // Normalize path separators for cross-platform matching
-        let file_normalized = file.replace('\\', "/");
-
         // Release-grade allowlist: ONLY layout-owned text paths
         // Examples and debug overlays MUST use push_text_probe (debug-only API)
-        let is_authorized = file_normalized.contains("text_engine") // TextEngine impls
-            || file_normalized.contains("/widgets/")                // Widget internals
-            || file_normalized.contains("widgets/")                 // Normalized path
-            || file_normalized.contains("scene/mod"); // PaintSink bridge (calls from PaintSink impl)
+        let is_authorized = Self::is_authorized_scene_text_path(file);
 
         if !is_authorized {
             panic!(
@@ -2292,6 +2374,14 @@ impl SceneBuilder {
                 method_name, file, line
             );
         }
+    }
+
+    fn is_authorized_scene_text_path(file: &str) -> bool {
+        file.contains("text_engine")
+            || file.contains("widgets/")
+            || file.contains("widgets\\")
+            || file.contains("scene/mod")
+            || file.contains("scene\\mod")
     }
 
     /// SPEC-R-001: Build the scene graph from accumulated nodes.
@@ -2719,14 +2809,16 @@ mod scene_text_ownership_tests {
             "src/widgets/text_area.rs",
             "D:/Code/halcyon/src/widgets/button.rs",
             "D:\\Code\\halcyon\\src\\widgets\\list.rs",
+            "src/core/scene/mod.rs",
+            "D:\\Code\\halcyon\\src\\core\\scene\\mod.rs",
         ];
 
         for path in authorized_paths {
-            let normalized = path.replace('\\', "/");
-            let is_auth = normalized.contains("text_engine")
-                || normalized.contains("/widgets/")
-                || normalized.contains("widgets/");
-            assert!(is_auth, "Path should be authorized but wasn't: {}", path);
+            assert!(
+                SceneBuilder::is_authorized_scene_text_path(path),
+                "Path should be authorized but wasn't: {}",
+                path
+            );
         }
 
         // Paths that SHOULD NOT be authorized
@@ -2740,12 +2832,50 @@ mod scene_text_ownership_tests {
         ];
 
         for path in unauthorized_paths {
-            let normalized = path.replace('\\', "/");
-            let is_auth = normalized.contains("text_engine")
-                || normalized.contains("/widgets/")
-                || normalized.contains("widgets/");
-            assert!(!is_auth, "Path should NOT be authorized but was: {}", path);
+            assert!(
+                !SceneBuilder::is_authorized_scene_text_path(path),
+                "Path should NOT be authorized but was: {}",
+                path
+            );
         }
+    }
+
+    #[test]
+    fn repeated_nested_scene_reuses_node_vector_storage() {
+        fn populate(builder: &mut SceneBuilder) {
+            builder.push_rect(RectF::new(0.0, 0.0, 10.0, 10.0), Color::WHITE, 0, None);
+            builder.begin_clip(RectF::new(0.0, 0.0, 100.0, 100.0), None);
+            for x in [10.0, 20.0] {
+                builder.push_rect(RectF::new(x, 0.0, 5.0, 5.0), Color::WHITE, 0, None);
+            }
+            builder.begin_scroll((0.0, 4.0));
+            for x in [30.0, 40.0, 50.0] {
+                builder.push_rect(RectF::new(x, 0.0, 5.0, 5.0), Color::WHITE, 0, None);
+            }
+            builder.end_scroll();
+            builder.end_clip();
+        }
+
+        let mut first_builder = SceneBuilder::new();
+        populate(&mut first_builder);
+        assert_eq!(first_builder.node_vector_growths, 2);
+        let first_scene = first_builder.build();
+        let root_capacity = first_scene.root.capacity();
+
+        let mut second_builder =
+            SceneBuilder::with_recycled_storage(1.0, first_scene.into_recycled_storage());
+        assert_eq!(second_builder.nodes.capacity(), root_capacity);
+        assert_eq!(second_builder.recycled_node_vectors.len(), 2);
+        populate(&mut second_builder);
+        assert_eq!(second_builder.node_vector_growths, 0);
+
+        let second_scene = second_builder.build();
+        assert_eq!(second_scene.root.len(), 2);
+        let SceneNode::Clip(clip) = &second_scene.root[1] else {
+            panic!("second root node must preserve the clip hierarchy");
+        };
+        assert_eq!(clip.children.len(), 3);
+        assert!(matches!(clip.children[2], SceneNode::Scroll(_)));
     }
 }
 

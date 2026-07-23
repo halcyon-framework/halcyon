@@ -57,6 +57,11 @@ But tuned for your trading UI needs.
 5. **Scene graph is recreated every frame.**
    But built from **static widget tree**, so cost is low.
 
+6. **Recreation does not require allocator churn.**
+   After draw-plan construction has consumed a production scene, Halcyon may clear and reuse the
+   immediately preceding root and nested clip/layer/scroll node-vector storage. Reuse carries no
+   prior node payload or visual state, and unused prior vectors are discarded on the next build.
+
 ---
 
 # **3. Final Scene Graph Structure**

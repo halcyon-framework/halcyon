@@ -24,7 +24,9 @@ use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
 };
-use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
+use crate::core::scene::{
+    RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain,
+};
 use crate::core::scene_diff::{
     BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
     compute_diff_from_keys, dispatch_cache_operations, extract_scene_keys,
@@ -1561,6 +1563,53 @@ pub fn build_scene(
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> SceneGraph {
+    build_scene_reusing(
+        widget_tree,
+        root,
+        constraints,
+        theme,
+        text_engine,
+        icon_registry,
+        frame_time_ms,
+        frame_dt,
+        transition_layer,
+        active_layout_transitions,
+        pending_focus_reveal,
+        scale_factor,
+        signals,
+        active_drag,
+        any_pointer_captured,
+        tooltip_triggers,
+        tooltip_render,
+        focused_widget,
+        keyboard_mode,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_scene_reusing(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    frame_dt: f32,
+    transition_layer: &mut TransitionLayer,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    pending_focus_reveal: Option<TreeWidgetId>,
+    scale_factor: f32,
+    signals: Option<&mut SignalStore>,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    any_pointer_captured: bool,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+    recycled_scene: Option<RecycledSceneStorage>,
+) -> SceneGraph {
     // =========================================================================
     // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
@@ -1754,7 +1803,7 @@ pub fn build_scene(
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
     let (scene, overlay_hit_regions) = {
         let _paint_authority = PaintAuthorityGuard::enter();
-        paint_tree(
+        paint_tree_reusing(
             widget_tree,
             root,
             theme,
@@ -1769,6 +1818,7 @@ pub fn build_scene(
             tooltip_render,
             focused_widget,
             keyboard_mode,
+            recycled_scene,
         )
     };
 
@@ -2285,7 +2335,47 @@ pub fn paint_tree(
     focused_widget: Option<crate::utils::id::TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
-    let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
+    paint_tree_reusing(
+        tree,
+        root,
+        theme,
+        text_engine,
+        icon_registry,
+        frame_time_ms,
+        timeline,
+        interpolated_rects,
+        scale_factor,
+        active_drag,
+        tooltip_triggers,
+        tooltip_render,
+        focused_widget,
+        keyboard_mode,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_tree_reusing(
+    tree: &WidgetTree,
+    root: NodeId,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
+    interpolated_rects: &InterpolatedVisualRects,
+    scale_factor: f32,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    focused_widget: Option<crate::utils::id::TreeWidgetId>,
+    keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+    recycled_scene: Option<RecycledSceneStorage>,
+) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
+    let mut scene_builder = recycled_scene.map_or_else(
+        || SceneBuilder::with_scale_factor(scale_factor),
+        |storage| SceneBuilder::with_recycled_storage(scale_factor, storage),
+    );
 
     // Set clear color from theme (fixes black background issue)
     scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
@@ -8240,6 +8330,7 @@ impl App {
         // SPEC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
             DrawPlanBuilder::new();
+        let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
 
         let mut theme = self.config.theme.clone();
 
@@ -10207,7 +10298,7 @@ impl App {
                                 // same no-signal-delivery critical section as run_single_frame().
                                 let _frame_critical_section = FrameCriticalSectionGuard::enter();
                                 let mut tooltip_triggers = Vec::new();
-                                let scene = build_scene(
+                                let scene = build_scene_reusing(
                                     &mut widget_tree,
                                     active_root,
                                     constraints,
@@ -10227,6 +10318,7 @@ impl App {
                                     tooltip_render.as_ref(),
                                     focused_widget,
                                     keyboard_mode,
+                                    recycled_primary_scene.take(),
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 
@@ -10443,6 +10535,9 @@ impl App {
                                     },
                                     fc,
                                 );
+                                recycled_primary_scene = surface_scenes
+                                    .remove(&base_surface_id)
+                                    .map(SceneGraph::into_recycled_storage);
                                 let draw_plan_us = draw_plan_start.elapsed().as_micros();
                                 resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
 

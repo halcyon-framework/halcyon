@@ -216,6 +216,9 @@ Batch key includes `clip_hash`.
 
 * Rounded-rect clipping requires per-pixel test; must be opt-in.
 
+* Continuous scene rebuilding must reuse immediately preceding clip/scroll child-vector storage
+  after draw-plan consumption. Historical node payloads or unused vector pools must not accumulate.
+
 ---
 
 ## 7. Notes for Claude Code

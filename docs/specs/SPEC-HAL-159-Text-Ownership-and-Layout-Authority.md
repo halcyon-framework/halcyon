@@ -159,6 +159,8 @@ The following patterns are **forbidden**:
 * Code review: direct scene text rendering in UI contexts is a hard rejection
 * Demos failing this SPEC must be rewritten
 * Future tooling MAY add runtime assertions or debug flags
+* Release-grade caller enforcement runs for every emitted text node and therefore MUST inspect the
+  static caller path without allocating or normalizing an owned path string per call
 
 ---
 

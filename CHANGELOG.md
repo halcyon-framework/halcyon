@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.183.2-beta] — 2026-07-23
+
+### Performance
+- **Bounded production scene-vector reuse** (`SPEC-HAL-005`, `SPEC-R-001`, `src/core/app.rs`, `src/core/scene/mod.rs`) — after draw-plan construction consumes the primary surface scene, Halcyon now clears its payload immediately and reuses the preceding frame's root and nested clip/layer/scroll vector storage. Identical dynamic scenes stop allocating fresh child vectors on every `end_clip`/`end_scroll`, while unused vectors are discarded on the next build rather than accumulated historically.
+- **Allocation-free scene-text caller enforcement** (`SPEC-HAL-159`, `src/core/scene/mod.rs`) — the mandatory all-build caller allowlist now matches both Unix and Windows source paths in place instead of allocating a normalized path `String` for every emitted text node. Authorization behavior and panic enforcement are unchanged.
+
 ## [0.183.1-beta] — 2026-07-23
 
 ### Fixed
