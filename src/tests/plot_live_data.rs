@@ -1,6 +1,6 @@
 use crate::core::event::{
-    Event, EventPhase, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
+    PointerEvent, PointerEventKind, PointerId, PointerType,
 };
 use crate::core::layout::Constraints;
 use crate::core::theme::Theme;
@@ -76,6 +76,32 @@ fn handle_pointer(
     )
 }
 
+fn handle_key(plot: &mut Plot, key_code: KeyCode, is_down: bool) -> bool {
+    let mut event_tree = WidgetTree::new();
+    let mut event_cx = EventContext::new(
+        TreeWidgetId::from_raw(1),
+        &mut event_tree as *mut WidgetTree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    plot.handle_event(
+        &mut event_cx,
+        &Event::Key(KeyEvent {
+            key_code,
+            is_down,
+            is_repeat: false,
+            modifiers: Modifiers::default(),
+            text: None,
+        }),
+        EventPhase::Target,
+    )
+}
+
 #[test]
 fn live_channel_defaults_to_follow_latest_and_tracks_the_latest_candle() {
     let view = ViewState::new(0.0, 100.0, 90.0, 110.0);
@@ -128,7 +154,7 @@ fn explicit_initial_follow_override_is_independent_of_builder_order() {
 }
 
 #[test]
-fn manual_time_pan_suspends_follow_until_explicit_reset() {
+fn manual_time_pan_suspends_follow_and_live_edge_or_reset_rearms_it() {
     let view = ViewState::new(0.0, 100.0, 90.0, 110.0);
     let (mut plot, data_tx) = Plot::new()
         .with_view_state(view)
@@ -156,6 +182,25 @@ fn manual_time_pan_suspends_follow_until_explicit_reset() {
         "live data must not snap a manually positioned time viewport"
     );
 
+    plot.pan_drag_for_test(-128.0, 0.0, 800.0, 500.0, false);
+    assert!(plot.finish_horizontal_pan_for_test());
+    assert!(plot.view_state().follow_latest);
+    assert_eq!(plot.view_state().x_min, 6.0);
+    assert_eq!(plot.view_state().x_max, 106.0);
+
+    data_tx
+        .send(DataUpdate::AppendCandle {
+            series_index: 0,
+            candle: candle(101.0, 102.0),
+        })
+        .unwrap();
+    plot.update(0.0, &mut update_cx);
+    assert_eq!(plot.view_state().x_min, 7.0);
+    assert_eq!(plot.view_state().x_max, 107.0);
+
+    plot.pan_drag_for_test(80.0, 0.0, 800.0, 500.0, false);
+    assert!(!plot.finish_horizontal_pan_for_test());
+    assert!(!plot.view_state().follow_latest);
     assert!(handle_pointer(
         &mut plot,
         PointerEventKind::DoubleClick,
@@ -163,8 +208,8 @@ fn manual_time_pan_suspends_follow_until_explicit_reset() {
         (400.0, 250.0),
     ));
     assert!(plot.view_state().follow_latest);
-    assert_eq!(plot.view_state().x_min, 6.0);
-    assert_eq!(plot.view_state().x_max, 106.0);
+    assert_eq!(plot.view_state().x_min, 7.0);
+    assert_eq!(plot.view_state().x_max, 107.0);
 }
 
 #[test]
@@ -208,6 +253,28 @@ fn x_box_zoom_suspends_follow_but_aligned_price_pan_does_not() {
         plot.view_state().follow_latest,
         "Y-only aligned-book navigation must not suspend X auto-follow"
     );
+}
+
+#[test]
+fn discrete_space_scroll_pan_suspends_follow_without_same_tick_rearm() {
+    let (mut plot, _) = Plot::new()
+        .with_view_state(ViewState::new(0.0, 100.0, 90.0, 110.0))
+        .with_candles(candles(100))
+        .with_data_channel();
+    plot.initialize_hit_entries_for_test();
+    layout_plot(&mut plot);
+
+    assert!(!handle_key(&mut plot, KeyCode::Space, true));
+    assert!(handle_pointer(
+        &mut plot,
+        PointerEventKind::Scroll {
+            delta_x: 0.0,
+            delta_y: 1.0,
+        },
+        None,
+        (400.0, 250.0),
+    ));
+    assert!(!plot.view_state().follow_latest);
 }
 
 #[test]

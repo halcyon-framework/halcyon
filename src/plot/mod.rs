@@ -581,6 +581,7 @@ pub struct Plot {
 const CHART_INFO_EDGE_PADDING: f32 = 8.0;
 const PRICE_LEVEL_SMOOTHING_RATE: f64 = 32.0 / 3.0;
 const LIVE_FOLLOW_RIGHT_PADDING_FRACTION: f64 = 0.05;
+const LIVE_FOLLOW_REARM_TOLERANCE_FRACTION: f64 = 0.05;
 
 pub(crate) fn chart_info_overlay_rect(viewport_rect: RectF) -> RectF {
     resolve_spatial_overlay_rect(
@@ -3239,6 +3240,11 @@ impl Plot {
     }
 
     #[cfg(test)]
+    pub(crate) fn finish_horizontal_pan_for_test(&mut self) -> bool {
+        self.finish_horizontal_pan()
+    }
+
+    #[cfg(test)]
     pub(crate) fn apply_market_detail_navigation_for_test(&mut self) -> bool {
         self.apply_market_detail_navigation()
     }
@@ -3348,6 +3354,30 @@ impl Plot {
         let right_padding = span * LIVE_FOLLOW_RIGHT_PADDING_FRACTION;
         self.view_state.x_max = latest_x + right_padding;
         self.view_state.x_min = self.view_state.x_max - span;
+    }
+
+    fn finish_horizontal_pan(&mut self) -> bool {
+        let span = self.view_state.x_span();
+        let Some((_, latest_x)) = self.candle_x_extent() else {
+            return false;
+        };
+        if !span.is_finite() || span <= 0.0 {
+            return false;
+        }
+
+        let target_gap = span * LIVE_FOLLOW_RIGHT_PADDING_FRACTION;
+        let tolerance = span * LIVE_FOLLOW_REARM_TOLERANCE_FRACTION;
+        let current_gap = self.view_state.x_max - latest_x;
+        if !current_gap.is_finite() || (current_gap - target_gap).abs() > tolerance {
+            return false;
+        }
+
+        self.view_state.follow_latest = true;
+        self.align_x_to_latest(latest_x, span);
+        self.constrain_to_bounds();
+        self.auto_scale_y(self.y_padding);
+        self.push_to_authorities();
+        true
     }
 
     /// Reset viewport to show latest data. Re-enables auto-follow.
@@ -4854,6 +4884,7 @@ impl Widget for Plot {
                                         // Pan completed
                                         self.is_dragging = false;
                                         self.drag_prev_pos = None;
+                                        self.finish_horizontal_pan();
                                         handled_as_drag = true;
                                     }
                                 }

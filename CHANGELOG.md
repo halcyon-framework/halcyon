@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.189.1-beta] — 2026-07-23
+
+### Fixed
+- **Live-edge follow re-arm** (`SPEC-HAL-296`) — completing a horizontal pointer pan with the latest candle inside the bounded trailing-edge band now re-arms follow mode and aligns immediately to the canonical 5% padding. Historical pans and discrete Space+scroll remain suspended, while explicit reset remains available.
+
 ## [0.189.0-beta] — 2026-07-23
 
 ### Added

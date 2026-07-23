@@ -2063,10 +2063,18 @@ Disabled automatically by any manual X-domain change (time pan, normal
 pointer-scroll zoom, keyboard zoom, space+scroll, or box zoom). Y-only price
 pan/zoom does not disable the independent time-follow latch. The ordinary
 `PointerEventKind::Scroll` zoom path clears follow mode before later
-`DataUpdate` channel drains can apply auto-follow. Re-enabled only by
-`handle_reset_view()` (double-click, double-Space, or Home key). Reset uses the
-same 5% live-edge placement, so the next data update does not introduce a
-second alignment jump.
+`DataUpdate` channel drains can apply auto-follow.
+
+A completed horizontal pointer pan re-arms follow only when it deliberately
+returns the latest candle to the live-edge band: the current right-side gap must
+be within 5% of the canonical 5% right padding, meaning the latest candle
+occupies the final 10% of the viewport. Re-arming snaps to the exact canonical
+padding before the next live update, preventing a delayed jump. A pointer pan
+that leaves the latest candle outside that bounded band remains manual.
+Space+scroll remains a discrete manual command and does not self-cancel by
+re-arming on the same tick. Explicit reset
+(`handle_reset_view()` through double-click, double-Space, or Home key) also
+re-arms and uses the same placement.
 
 ## 23.6 Soft Right Bound
 
@@ -2089,8 +2097,9 @@ Construction order does not change that decision.
 
 **INV-296-LIVE4:** Auto-follow is disabled by every manual X-domain change,
 including ordinary pointer-scroll zoom, before a later live-channel update can
-move the viewport. Y-only price navigation preserves it. Re-enabled only by
-explicit reset (double-click, double-Space, or Home key).
+move the viewport. Y-only price navigation preserves it. A completed horizontal
+pointer pan may re-arm only inside the bounded live-edge band; otherwise
+re-arming requires explicit reset (double-click, double-Space, or Home key).
 
 **INV-296-LIVE5:** The working candle is the last element in
 the Vec. No separate working candle struct.
@@ -2109,6 +2118,7 @@ the Vec. No separate working candle struct.
 48. Live-channel construction arms auto-follow independent of builder order
 49. Explicit initial follow opt-out preserves a consumer-provided historical view
 50. Y-only aligned-book price navigation preserves X auto-follow
+51. A completed time-pointer pan re-arms only when the latest candle returns to the live-edge band
 
 ---
 
@@ -2223,7 +2233,8 @@ Escape for focus management).
 
 **INV-296-KB2:** Any manual X-domain change (time pan, X/Y zoom, box zoom,
 keyboard zoom, space+scroll) sets `follow_latest = false`. Y-only price
-navigation does not.
+navigation does not. Completion of a horizontal pointer pan may re-arm only
+through the bounded live-edge rule in §23.5.
 
 **INV-296-KB3:** `space_held` is reset on `on_capture_leave`
 to prevent stuck state.
