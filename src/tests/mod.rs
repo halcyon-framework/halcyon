@@ -92,6 +92,7 @@ mod property_editor_shared_hts;
 mod readout_layout;
 mod renderer_staging;
 mod renderer_text_metrics;
+mod retained_value_updates;
 mod route_geometry;
 mod scene_text_ownership;
 mod scroll_layout_anchor;

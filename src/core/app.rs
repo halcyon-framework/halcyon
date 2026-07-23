@@ -226,21 +226,6 @@ fn increment_layout_epoch() {
     LAYOUT_EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
 }
 
-/// DEBUG: Stamp layout epoch for an entire subtree (used when skipping layout).
-/// When a widget skips layout due to being clean with unchanged constraints,
-/// its entire subtree must also be stamped to pass paint assertions.
-#[cfg(debug_assertions)]
-pub fn stamp_subtree_epoch(tree: &mut WidgetTree, node_id: NodeId) {
-    let epoch = current_layout_epoch();
-    let children = tree.children(node_id);
-    if let Some(node) = tree.node_mut(node_id) {
-        node.layout_epoch = epoch;
-    }
-    for child_id in children {
-        stamp_subtree_epoch(tree, child_id);
-    }
-}
-
 /// SPEC-HAL-131A Stage 16: Check if anchor resolution is currently active.
 ///
 /// Used by realization code (e.g., List::layout()) to assert that realization
@@ -1233,8 +1218,18 @@ fn update_widget_recursive(
     let children: Vec<NodeId> = tree.children(node_id);
 
     // Update this widget
+    cx.begin_widget_update();
     if let Some(node) = tree.node_mut(node_id) {
         node.widget.update(dt, cx);
+    }
+    let (paint_invalidated, layout_invalidated) = cx.take_widget_invalidations();
+    let needs_animation = tree
+        .node(node_id)
+        .is_some_and(|node| node.widget.needs_animation());
+    if layout_invalidated {
+        tree.mark_layout_dirty(node_id);
+    } else if paint_invalidated || needs_animation {
+        tree.mark_paint_dirty(node_id);
     }
 
     // Recursively update children
@@ -2064,6 +2059,15 @@ pub fn layout_tree(
     text_engine: &mut dyn TextEngine,
     signals: Option<&mut SignalStore>,
 ) -> Size {
+    let can_reuse_root_geometry = tree.node(root).is_some_and(|node| {
+        !node.dirty_layout
+            && node.last_constraints == Some(constraints)
+            && tree.get_cached_size(root).is_some()
+    });
+    if can_reuse_root_geometry {
+        return tree.get_cached_size(root).unwrap_or(Size::zero());
+    }
+
     // SINGLE-LAYOUT-PER-FRAME INVARIANT: Count and assert
     let call_count = layout_tree_call_enter();
     resize_profiler::inc_layout_pass(); // Track in profiler
@@ -2100,6 +2104,7 @@ pub fn layout_tree(
     // the persistent leftover (the real §8 target); do not reinstate the net
     // as a permanent fix.
 
+    tree.mark_subtree_paint_dirty(root);
     let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
     // SPEC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
@@ -2138,9 +2143,6 @@ fn layout_node(
             None
         });
         if let Some(cached_size) = skip_result {
-            // DEBUG: Stamp epoch for entire subtree on skip - all descendants are valid
-            #[cfg(debug_assertions)]
-            stamp_subtree_epoch(tree, node_id);
             return cached_size;
         }
     }
@@ -2456,18 +2458,17 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         None => return,
     };
 
-    // DEBUG: INV-PAINT-REQUIRES-LAYOUT-EPOCH assertion
-    // A node may not be painted unless laid out in the current layout epoch.
+    // DEBUG: INV-PAINT-REQUIRES-LAYOUT-EPOCH assertion.
+    // Reused geometry may originate in an earlier completed layout epoch.
     #[cfg(debug_assertions)]
     {
-        let epoch = current_layout_epoch();
         debug_assert!(
-            node.layout_epoch == epoch,
-            "INV-PAINT-REQUIRES-LAYOUT-EPOCH VIOLATION: node {:?} painted with layout_epoch {} \
-             but current epoch is {}. Node was never laid out this frame!",
+            node.layout_epoch > 0 && !node.dirty_layout,
+            "INV-PAINT-REQUIRES-LAYOUT-EPOCH VIOLATION: node {:?} painted with invalid \
+             retained geometry (layout_epoch={}, dirty_layout={})",
             node_id,
             node.layout_epoch,
-            epoch
+            node.dirty_layout
         );
     }
 

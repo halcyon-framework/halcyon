@@ -106,6 +106,10 @@ pub struct WidgetNode {
     // SPEC-HAL-026: Dirty flag fields for layout invalidation
     /// Whether this widget needs layout recomputation
     pub dirty_layout: bool,
+    /// Whether this widget's own paint output must be regenerated.
+    pub dirty_paint: bool,
+    /// Whether this widget's retained subtree composition must be regenerated.
+    pub dirty_composition: bool,
     /// Constraints from last layout pass (for change detection)
     pub last_constraints: Option<Constraints>,
     /// Cached size from last layout pass
@@ -136,10 +140,8 @@ pub struct WidgetNode {
     /// ancestor-intersection logic to compute the true visible region.
     /// Used by hit-testing (Stage 3) and scene clipping (Stage 4).
     viewport: RectF, // SPEC-HAL-141: private
-    /// DEBUG: Layout epoch for paint-without-layout detection.
-    /// Stamped when layout() runs. Checked in paint_node() to ensure
-    /// no node is painted without having been laid out in current frame.
-    /// INV-PAINT-REQUIRES-LAYOUT-EPOCH: paint_node asserts layout_epoch == current.
+    /// DEBUG: Last completed layout epoch for paint-without-layout detection.
+    /// A nonzero epoch remains valid while layout is clean.
     #[cfg(debug_assertions)]
     pub layout_epoch: u64,
 }
@@ -166,7 +168,9 @@ impl WidgetNode {
             // SPEC-HAL-024 Stage 3: Initialize absolute paint rect to zero
             absolute_paint_rect: RectF::zero(),
             // SPEC-HAL-026: Initialize dirty flags
-            dirty_layout: true,         // New nodes always need initial layout
+            dirty_layout: true, // New nodes always need initial layout
+            dirty_paint: true,
+            dirty_composition: true,
             last_constraints: None,     // No constraints yet
             cached_size: Size::zero(),  // No cached size yet
             content_size: Size::zero(), // No content size yet
@@ -1303,6 +1307,8 @@ impl WidgetTree {
             crate::core::rect_authority::is_layout_authority_active(),
         );
 
+        self.mark_paint_dirty(node_id);
+
         // Get the node and mark it dirty, capturing parent for propagation
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             None => return,
@@ -1336,20 +1342,100 @@ impl WidgetTree {
         }
     }
 
+    /// SPEC-HAL-354: Invalidate only this widget's paint output.
+    ///
+    /// The widget's local fragment is dirty and ancestor compositions are dirty
+    /// so retained traversal can reach it. Layout and sibling fragments remain
+    /// valid.
+    pub fn mark_paint_dirty(&mut self, node_id: NodeId) {
+        let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
+            None => return,
+            Some(node) => {
+                node.dirty_paint = true;
+                node.dirty_composition = true;
+                node.dirty_flags = if node.dirty_layout {
+                    WidgetDirty::LayoutAndPaint
+                } else {
+                    WidgetDirty::PaintOnly
+                };
+                node.parent
+            }
+        };
+
+        let mut current = parent_id;
+        while let Some(parent_node_id) = current {
+            current = match self
+                .nodes
+                .get_mut(parent_node_id.0)
+                .and_then(|n| n.as_mut())
+            {
+                None => None,
+                Some(parent) => {
+                    let next = parent.parent;
+                    if parent.dirty_composition {
+                        None
+                    } else {
+                        parent.dirty_composition = true;
+                        next
+                    }
+                }
+            };
+        }
+    }
+
+    /// SPEC-HAL-354: Invalidate paint by stable tree identity.
+    pub fn mark_paint_dirty_by_widget_id(&mut self, widget_id: TreeWidgetId) {
+        if let Some(node_id) = self.find_node_by_widget_id(widget_id) {
+            self.mark_paint_dirty(node_id);
+        }
+    }
+
     /// Mark a node and all descendants as needing layout (downward only)
     /// SPEC-HAL-026: Used for window resize / global invalidation
     pub fn mark_subtree_dirty(&mut self, node_id: NodeId) {
+        self.mark_layout_dirty(node_id);
         let mut stack = vec![node_id];
 
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.get_mut(id.0).and_then(|n| n.as_mut()) {
                 node.dirty_layout = true;
+                node.dirty_paint = true;
+                node.dirty_composition = true;
+                node.dirty_flags = WidgetDirty::LayoutAndPaint;
 
                 // Queue children for processing
                 let mut child_id = node.first_child;
                 while let Some(cid) = child_id {
                     stack.push(cid);
                     // Get next sibling
+                    child_id = self
+                        .nodes
+                        .get(cid.0)
+                        .and_then(|n| n.as_ref())
+                        .and_then(|n| n.next_sibling);
+                }
+            }
+        }
+    }
+
+    /// SPEC-HAL-354: Invalidate paint for a node and all descendants.
+    pub fn mark_subtree_paint_dirty(&mut self, node_id: NodeId) {
+        self.mark_paint_dirty(node_id);
+        let mut stack = vec![node_id];
+
+        while let Some(id) = stack.pop() {
+            if let Some(node) = self.nodes.get_mut(id.0).and_then(|n| n.as_mut()) {
+                node.dirty_paint = true;
+                node.dirty_composition = true;
+                node.dirty_flags = if node.dirty_layout {
+                    WidgetDirty::LayoutAndPaint
+                } else {
+                    WidgetDirty::PaintOnly
+                };
+
+                let mut child_id = node.first_child;
+                while let Some(cid) = child_id {
+                    stack.push(cid);
                     child_id = self
                         .nodes
                         .get(cid.0)

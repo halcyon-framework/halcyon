@@ -179,9 +179,6 @@ impl<'a> LayoutContext<'a> {
             None
         });
         if let Some(cached_size) = skip_result {
-            // DEBUG: Stamp epoch for entire subtree on skip - all descendants are valid
-            #[cfg(debug_assertions)]
-            crate::core::app::stamp_subtree_epoch(self.tree, child_id);
             return cached_size;
         }
 
@@ -1718,6 +1715,24 @@ impl<'a> EventContext<'a> {
         }
     }
 
+    /// SPEC-HAL-354: Regenerate this widget's paint fragment without layout.
+    pub fn invalidate_paint(&mut self) {
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.mark_paint_dirty_by_widget_id(self.widget_id);
+            }
+        }
+    }
+
+    /// SPEC-HAL-354: Regenerate a specific widget's paint fragment without layout.
+    pub fn invalidate_paint_by_id(&mut self, widget_id: TreeWidgetId) {
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.mark_paint_dirty_by_widget_id(widget_id);
+            }
+        }
+    }
+
     /// SPEC-HAL-026: Mark this widget dirty, plus its ancestors (upward) and
     /// all its descendants (downward).
     ///
@@ -1918,6 +1933,8 @@ pub struct UpdateContext<'a> {
     animation: Option<crate::core::animation::AnimationContext<'a>>,
     /// Active theme for this frame. Present for engine-driven updates.
     theme: Option<&'a Theme>,
+    paint_invalidated: bool,
+    layout_invalidated: bool,
 }
 
 impl<'a> UpdateContext<'a> {
@@ -1925,6 +1942,8 @@ impl<'a> UpdateContext<'a> {
         Self {
             animation,
             theme: None,
+            paint_invalidated: false,
+            layout_invalidated: false,
         }
     }
 
@@ -1935,6 +1954,8 @@ impl<'a> UpdateContext<'a> {
         Self {
             animation,
             theme: Some(theme),
+            paint_invalidated: false,
+            layout_invalidated: false,
         }
     }
 
@@ -1950,6 +1971,29 @@ impl<'a> UpdateContext<'a> {
         anim: crate::core::animation::Animation<T>,
     ) -> Option<crate::core::animation::TransitionHandle> {
         self.animation.as_mut().map(|ctx| ctx.start(anim))
+    }
+
+    /// SPEC-HAL-354: Request local paint regeneration after this update.
+    pub fn invalidate_paint(&mut self) {
+        self.paint_invalidated = true;
+    }
+
+    /// SPEC-HAL-354: Request layout and paint regeneration after this update.
+    pub fn invalidate_layout(&mut self) {
+        self.layout_invalidated = true;
+        self.paint_invalidated = true;
+    }
+
+    pub(crate) fn begin_widget_update(&mut self) {
+        self.paint_invalidated = false;
+        self.layout_invalidated = false;
+    }
+
+    pub(crate) fn take_widget_invalidations(&mut self) -> (bool, bool) {
+        let invalidations = (self.paint_invalidated, self.layout_invalidated);
+        self.paint_invalidated = false;
+        self.layout_invalidated = false;
+        invalidations
     }
 }
 

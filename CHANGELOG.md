@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.185.0-beta] — 2026-07-23
+
+### Added
+- **Retained value/paint invalidation contract** (`SPEC-HAL-354`, `WidgetTree::mark_paint_dirty`, `EventContext::invalidate_paint`, `UpdateContext::invalidate_paint`) — value-only changes now invalidate a widget's local paint output and ancestor composition path without dirtying layout or unaffected siblings. Update-driven animation uses the same paint-only route, while explicit update-time geometry changes retain a separate layout invalidation.
+
+### Performance
+- **True clean-root layout reuse** (`SPEC-HAL-026`, `SPEC-HAL-354`) — a clean root under identical constraints now returns its completed cached geometry before entering the layout pass or walking/stamping the subtree. Paint-only updates therefore perform zero layout work while preserving the finite completed-geometry invariant.
+
 ## [0.184.0-beta] — 2026-07-23
 
 ### Added
