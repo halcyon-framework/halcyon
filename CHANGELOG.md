@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.187.1-beta] — 2026-07-23
+
+### Fixed
+- **Bounded update-only platform cadence** (`SPEC-HAL-354`, macOS/Windows App event loop) — continuous `Widget::needs_update()` demand now retains one stable 120 Hz redraw deadline across event-loop callbacks. Empty channel polling can no longer bypass `WaitUntil` through immediate `AboutToWait` redraw requests and invoke `Screen::update()` tens of thousands of times per second; input remains immediate and unchanged admitted frames still skip scene and GPU work.
+
 ## [0.187.0-beta] — 2026-07-23
 
 ### Added

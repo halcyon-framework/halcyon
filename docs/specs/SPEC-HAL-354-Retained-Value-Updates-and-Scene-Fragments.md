@@ -265,6 +265,11 @@ contract for synchronized data-channel polling and asynchronous completion. An u
 **INV-354-CADENCE-1:** Update cadence and paint cadence are distinct. Polling an empty channel or incomplete asynchronous
 producer may keep update ticks alive while every visual phase remains a no-op.
 
+**INV-354-CADENCE-2:** Continuous update-only demand is admitted through a stable engine-owned deadline. Repeated
+platform wakeups or `AboutToWait` callbacks before that deadline do not invoke another update phase. A no-change
+`needs_update` widget therefore remains bounded by Halcyon's active engine cadence and cannot spin the platform event
+loop merely because retained presentation suppresses visual work.
+
 Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
 text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
 
@@ -339,6 +344,8 @@ Completion requires focused public-path proof:
 10. A faithful live-data StatusGrid/ListView/Plot path demonstrates bounded layout and scene work under repeated updates.
 11. Plot and order-book widgets with attached idle receivers declare update work but no animation, a drained burst
     produces one narrow invalidation, and an identical final snapshot produces none.
+12. Under arbitrarily frequent platform scheduling opportunities, an unchanged update-only widget receives no more than
+    the configured active engine cadence and produces no scene or presentation work.
 
 Performance proof reports separate counts or timings for update, widget layout, local paint, scene recomposition,
 draw-plan preparation, renderer compilation, GPU render, and presentation. A lower FPS or consumer-side throttle is not
@@ -348,12 +355,13 @@ proof of completion.
 
 ## 9. Implementation Status
 
-Halcyon 0.187.0-beta implements the public paint/layout invalidation split, update-only cadence, explicit shared-state
+Halcyon 0.187.1-beta implements the public paint/layout invalidation split, bounded update-only cadence, explicit shared-state
 paint-subtree invalidation, clean-root layout reuse, immutable retained widget scene fragments, retained sidecars,
 topology-bounded eviction, and unchanged-frame suppression through the production App path. Focused proof covers
 coalesced 440-update ingress, zero-layout paint replacement, changed-child/clean-sibling fragment reuse, unchanged-frame
 scene suppression, bounded topology eviction, retained-node renderer flattening, and Plot/OrderBook/AlignedOrderBook
-channel polling without unconditional animation paint.
+channel polling without unconditional animation paint. Non-Linux platform redraw scheduling retains one stable 120 Hz
+deadline across event-loop callbacks, so empty update-only polling cannot bypass `WaitUntil` and spin `Screen::update`.
 
 The remaining completion proof is consumer integration and measurement of the real StatusGrid/ListView/Plot workload
 under §8.10. A visually changed surface still traverses the full composed scene during draw-plan construction; existing

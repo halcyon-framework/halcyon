@@ -680,6 +680,44 @@ pub enum EngineActivity {
 /// Render is throttled to this rate when engine is idle to save CPU/GPU.
 const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
+/// SPEC-HAL-354: Target admission interval for continuous update/animation work (~120 Hz).
+const ACTIVE_FRAME_INTERVAL: Duration = Duration::from_micros(8_333);
+
+/// Owns the stable platform deadline for continuous engine work.
+///
+/// A deadline persists across event-loop callbacks. Recomputing `now + interval`
+/// at callback entry and then immediately requesting redraw from `AboutToWait`
+/// bypasses `WaitUntil` and permits an update-only widget to spin the loop.
+#[derive(Debug, Default)]
+pub(crate) struct ContinuousFramePacer {
+    next_tick: Option<Instant>,
+}
+
+impl ContinuousFramePacer {
+    pub(crate) fn deadline(&mut self, now: Instant, needed: bool) -> Option<Instant> {
+        if !needed {
+            self.next_tick = None;
+            return None;
+        }
+
+        Some(*self.next_tick.get_or_insert(now + ACTIVE_FRAME_INTERVAL))
+    }
+
+    pub(crate) fn take_due(&mut self, now: Instant, needed: bool) -> bool {
+        let Some(deadline) = self.deadline(now, needed) else {
+            return false;
+        };
+        if now < deadline {
+            return false;
+        }
+
+        // Advance from the observed time so a stalled event loop never emits
+        // catch-up redraw bursts.
+        self.next_tick = Some(now + ACTIVE_FRAME_INTERVAL);
+        true
+    }
+}
+
 /// Per-frame time snapshot used by all engine subsystems.
 /// SPEC-HAL-042: Single source of truth for frame timing.
 /// SPEC-HAL-043: Extended with frame reason.
@@ -9229,6 +9267,8 @@ impl App {
         let mut linux_redraw_pending: bool = false;
         #[cfg(target_os = "linux")]
         let mut linux_frame_cost_ema_ms: Option<f64> = None;
+        #[cfg(not(target_os = "linux"))]
+        let mut continuous_frame_pacer = ContinuousFramePacer::default();
 
         #[allow(deprecated)]
         event_loop
@@ -9236,12 +9276,10 @@ impl App {
                 // Default to Wait, but resize burst on Linux uses WaitUntil
                 #[cfg(not(target_os = "linux"))]
                 {
-                    if animation_needed {
-                        // Pace animation frames at ~120Hz to avoid burning CPU at 100%.
-                        // Without this, request_redraw() spins unbounded (288fps+),
-                        // causing thermal throttling and FPS decay over minutes.
-                        let target = std::time::Instant::now()
-                            + std::time::Duration::from_micros(8333);
+                    let now = Instant::now();
+                    if let Some(target) = continuous_frame_pacer.deadline(now, animation_needed) {
+                        // A stable deadline must survive through AboutToWait.
+                        // Replacing it on each callback would bypass the wait.
                         elwt.set_control_flow(ControlFlow::WaitUntil(target));
                     } else {
                         elwt.set_control_flow(ControlFlow::Wait);
@@ -11354,10 +11392,13 @@ impl App {
                             return;
                         }
 
-                        // Non-Linux: Stage 42G: Request redraw if focused OR if continuous frames requested.
-                        // INV-42G-3: Active resize triggers continuous frames independent of focus.
+                        // Non-Linux: continuous update/animation work is admitted only
+                        // when its stable 120 Hz deadline is due. Input-driven continuous
+                        // frames remain immediate and coalesce through winit.
                         #[cfg(not(target_os = "linux"))]
-                        if event_router.continuous_frames_requested() || animation_needed {
+                        if event_router.continuous_frames_requested()
+                            || continuous_frame_pacer.take_due(Instant::now(), animation_needed)
+                        {
                             window.request_redraw();
                         }
                     }

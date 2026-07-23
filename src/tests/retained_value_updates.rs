@@ -1,5 +1,6 @@
 use crate::core::app::{
-    RetainedSceneTestHarness, current_layout_epoch, layout_tree, test_begin_frame_layout_tracking,
+    ContinuousFramePacer, RetainedSceneTestHarness, current_layout_epoch, layout_tree,
+    test_begin_frame_layout_tracking,
 };
 use crate::core::icon::IconRegistry;
 use crate::core::layout::{Constraints, LayoutResult};
@@ -17,6 +18,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 struct LayoutProbe {
     id: WidgetInternalId,
@@ -81,6 +83,7 @@ struct ChannelProbe {
     id: WidgetInternalId,
     receiver: Receiver<u32>,
     applied: Rc<Cell<u32>>,
+    updates: Rc<Cell<u32>>,
     layouts: Rc<Cell<u32>>,
     paints: Rc<Cell<u32>>,
 }
@@ -97,6 +100,7 @@ impl WidgetDowncast for ChannelProbe {
 
 impl Widget for ChannelProbe {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.updates.set(self.updates.get() + 1);
         let mut applied = 0;
         while self.receiver.try_recv().is_ok() {
             applied += 1;
@@ -330,6 +334,7 @@ fn unchanged_retained_frame_skips_scene_assembly_and_cache_is_bounded_by_tree_to
 fn burst_data_publications_coalesce_into_one_paint_generation_without_layout() {
     let (sender, receiver) = channel();
     let applied = Rc::new(Cell::new(0));
+    let updates = Rc::new(Cell::new(0));
     let layouts = Rc::new(Cell::new(0));
     let paints = Rc::new(Cell::new(0));
     let mut tree = WidgetTree::new();
@@ -338,6 +343,7 @@ fn burst_data_publications_coalesce_into_one_paint_generation_without_layout() {
             id: WidgetInternalId::new(),
             receiver,
             applied: applied.clone(),
+            updates,
             layouts: layouts.clone(),
             paints: paints.clone(),
         }),
@@ -372,6 +378,53 @@ fn burst_data_publications_coalesce_into_one_paint_generation_without_layout() {
     assert!(!unchanged.scene_built);
     assert_eq!(layouts.get(), 1);
     assert_eq!(paints.get(), 2);
+}
+
+#[test]
+fn update_only_polling_is_admitted_at_engine_cadence_under_event_loop_pressure() {
+    let (_sender, receiver) = channel();
+    let updates = Rc::new(Cell::new(0));
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(ChannelProbe {
+            id: WidgetInternalId::new(),
+            receiver,
+            applied: Rc::new(Cell::new(0)),
+            updates: updates.clone(),
+            layouts: Rc::new(Cell::new(0)),
+            paints: Rc::new(Cell::new(0)),
+        }),
+        None,
+        0,
+    );
+    assert!(tree.any_widget_needs_update());
+    assert!(!tree.any_widget_needs_animation());
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(first.visual_changed);
+    updates.set(0);
+
+    let start = Instant::now();
+    let mut pacer = ContinuousFramePacer::default();
+    let mut admitted = 0;
+    for micros in 0..1_000_000 {
+        let now = start + Duration::from_micros(micros);
+        let _ = pacer.deadline(now, tree.any_widget_needs_update());
+        if pacer.take_due(now, tree.any_widget_needs_update()) {
+            let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+            assert!(!frame.visual_changed);
+            assert!(!frame.scene_built);
+            admitted += 1;
+        }
+    }
+
+    assert_eq!(admitted, 120);
+    assert_eq!(updates.get(), 120);
 }
 
 #[test]
