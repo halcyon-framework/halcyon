@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.189.0-beta] — 2026-07-23
+
+### Added
+- **Explicit live Plot follow default** (`SPEC-HAL-296`, `Plot::with_initial_follow_latest`) — live data channels arm follow-latest independent of builder order while consumers that intentionally open on historical data can opt out explicitly.
+
+### Fixed
+- **Stable live-candle edge tracking** — appended candles retain the current X span and remain at one 5% padded right edge. Manual X pan/zoom suspends following until explicit reset, box zoom now participates in that contract, Y-only aligned-book navigation preserves time follow, and reset uses the same live-edge placement without a second alignment jump.
+
 ## [0.188.0-beta] — 2026-07-23
 
 ### Added

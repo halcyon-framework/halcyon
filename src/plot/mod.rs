@@ -512,6 +512,8 @@ pub struct Plot {
 
     /// Data update channel. Consumer sends DataUpdate messages.
     data_rx: Option<crossbeam_channel::Receiver<DataUpdate>>,
+    /// Explicit construction-time override for the live-channel follow default.
+    initial_follow_latest: Option<bool>,
 
     /// SPEC-HAL-299: Persistent price level markers.
     price_levels: Vec<PriceLevel>,
@@ -578,6 +580,7 @@ pub struct Plot {
 
 const CHART_INFO_EDGE_PADDING: f32 = 8.0;
 const PRICE_LEVEL_SMOOTHING_RATE: f64 = 32.0 / 3.0;
+const LIVE_FOLLOW_RIGHT_PADDING_FRACTION: f64 = 0.05;
 
 pub(crate) fn chart_info_overlay_rect(viewport_rect: RectF) -> RectF {
     resolve_spatial_overlay_rect(
@@ -645,6 +648,7 @@ impl Plot {
             gpu_initialized: false,
             label_config: Some(LabelConfig::default()),
             data_rx: None,
+            initial_follow_latest: None,
             price_levels: Vec::new(),
             pending_level_events: Vec::new(),
             hovered_level: None,
@@ -698,7 +702,23 @@ impl Plot {
     pub fn with_view_state(mut self, view_state: ViewState) -> Self {
         self.initial_x_span = view_state.x_span();
         self.view_state = view_state;
+        if let Some(follow_latest) = self.initial_follow_latest {
+            self.view_state.follow_latest = follow_latest;
+        } else if self.data_rx.is_some() {
+            self.view_state.follow_latest = true;
+        }
         self.ensure_log_axis_domains();
+        self
+    }
+
+    /// Override whether an attached live data channel starts in follow-latest mode.
+    ///
+    /// Live channels follow by default. Manual X navigation suspends following
+    /// until the user explicitly resets the view. This builder is order-independent
+    /// with [`Self::with_view_state`] and [`Self::with_data_channel`].
+    pub fn with_initial_follow_latest(mut self, follow_latest: bool) -> Self {
+        self.initial_follow_latest = Some(follow_latest);
+        self.view_state.follow_latest = follow_latest;
         self
     }
 
@@ -1135,6 +1155,7 @@ impl Plot {
     pub fn with_data_channel(mut self) -> (Self, crossbeam_channel::Sender<DataUpdate>) {
         let (tx, rx) = crossbeam_channel::unbounded();
         self.data_rx = Some(rx);
+        self.view_state.follow_latest = self.initial_follow_latest.unwrap_or(true);
         (self, tx)
     }
 
@@ -3182,7 +3203,6 @@ impl Plot {
                 self.view_state.y_max = 10_f64.powf(axis_max + axis_delta);
             }
         }
-        self.view_state.follow_latest = false;
         self.manual_y = true;
         self.constrain_to_bounds();
         self.ensure_log_axis_domains();
@@ -3200,6 +3220,22 @@ impl Plot {
         free_pan: bool,
     ) {
         self.pan_drag_delta(dx, dy, width, height, free_pan);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn initialize_hit_entries_for_test(&mut self) {
+        self.hit_entries = self
+            .pending_series
+            .iter()
+            .map(|series| hit_proxy::HitTestEntry {
+                proxy: series.hit_proxy(),
+                meta: hit_proxy::SeriesMeta {
+                    interaction: series.interaction(),
+                    z_order: series.z_order(),
+                    contributes_to_y_autoscale: series.contributes_to_y_autoscale(),
+                },
+            })
+            .collect();
     }
 
     #[cfg(test)]
@@ -3268,7 +3304,6 @@ impl Plot {
         }
     }
 
-    /// Reset viewport to show latest data. Re-enables auto-follow.
     /// Toggle visibility of all series with the given z_order.
     fn toggle_series_by_z_order(&mut self, z_order: u32) {
         // Find matching series indices from hit_entries metadata
@@ -3289,26 +3324,48 @@ impl Plot {
         }
     }
 
-    fn handle_reset_view(&mut self) {
-        self.manual_y = false;
-        // Find the latest X from hit proxies
+    fn candle_x_extent(&self) -> Option<(f64, f64)> {
+        let mut earliest_x = f64::INFINITY;
         let mut latest_x = f64::NEG_INFINITY;
         for entry in &self.hit_entries {
             if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
+                if let Some(first) = candles.first() {
+                    earliest_x = earliest_x.min(first.x_open);
+                }
                 if let Some(last) = candles.last() {
                     latest_x = latest_x.max(last.x_close);
                 }
             }
         }
 
-        if latest_x.is_finite() {
-            let span = self.initial_x_span;
-            self.view_state.x_min = latest_x - span;
-            self.view_state.x_max = latest_x;
+        (earliest_x.is_finite() && latest_x.is_finite()).then_some((earliest_x, latest_x))
+    }
+
+    fn align_x_to_latest(&mut self, latest_x: f64, span: f64) {
+        if !latest_x.is_finite() || !span.is_finite() || span <= 0.0 {
+            return;
+        }
+        let right_padding = span * LIVE_FOLLOW_RIGHT_PADDING_FRACTION;
+        self.view_state.x_max = latest_x + right_padding;
+        self.view_state.x_min = self.view_state.x_max - span;
+    }
+
+    /// Reset viewport to show latest data. Re-enables auto-follow.
+    fn handle_reset_view(&mut self) {
+        self.manual_y = false;
+        let current_span = self.view_state.x_span();
+        let span = if self.initial_x_span.is_finite() && self.initial_x_span > 0.0 {
+            self.initial_x_span
+        } else if current_span.is_finite() && current_span > 0.0 {
+            current_span
+        } else {
+            1.0
+        };
+
+        if let Some((_, latest_x)) = self.candle_x_extent() {
+            self.align_x_to_latest(latest_x, span);
         } else if let Some(x_max) = self.data_bounds.x_max {
-            let span = self.initial_x_span;
-            self.view_state.x_min = x_max - span;
-            self.view_state.x_max = x_max;
+            self.align_x_to_latest(x_max, span);
         }
 
         self.view_state.follow_latest = true;
@@ -4151,38 +4208,17 @@ impl Widget for Plot {
             for update in updates {
                 self.apply_data_update(update);
             }
-            // Find earliest/latest data X for soft bounds
-            let mut earliest_x = f64::INFINITY;
-            let mut latest_x = f64::NEG_INFINITY;
-            for entry in &self.hit_entries {
-                if let hit_proxy::HitProxy::Candle { candles } = &entry.proxy {
-                    if let Some(first) = candles.first() {
-                        earliest_x = earliest_x.min(first.x_open);
-                    }
-                    if let Some(last) = candles.last() {
-                        latest_x = latest_x.max(last.x_close);
-                    }
-                }
-            }
-
             let span = self.view_state.x_max - self.view_state.x_min;
-            let lookahead = span * 0.33;
-
-            if earliest_x.is_finite() {
+            if let Some((earliest_x, latest_x)) = self.candle_x_extent() {
+                let lookahead = span * 0.33;
                 self.data_bounds.x_min = Some(earliest_x - lookahead);
-            }
-            if latest_x.is_finite() {
                 self.data_bounds.x_max = Some(latest_x + lookahead);
-            }
 
-            // Auto-follow: scroll X to keep latest data at the right edge.
-            // Disabled when user pans (follow_latest = false).
-            // Re-enabled by double-click or Home key (handle_reset_view).
-            if self.view_state.follow_latest && latest_x.is_finite() {
-                let span = self.view_state.x_max - self.view_state.x_min;
-                let edge = span * 0.05;
-                self.view_state.x_max = latest_x + edge;
-                self.view_state.x_min = self.view_state.x_max - span;
+                // Keep the latest candle at the stable live edge only while
+                // follow mode remains armed. Manual X navigation disarms it.
+                if self.view_state.follow_latest {
+                    self.align_x_to_latest(latest_x, span);
+                }
             }
 
             self.auto_scale_y(self.y_padding);
@@ -4970,6 +5006,7 @@ impl Widget for Plot {
                                         self.view_state.x_max = x2;
                                         self.view_state.y_min = y_bot;
                                         self.view_state.y_max = y_top;
+                                        self.view_state.follow_latest = false;
                                         self.constrain_to_bounds();
                                         self.push_to_authorities();
                                     }

@@ -134,7 +134,7 @@ pub struct ViewState {
     pub y_min: f64,
     pub y_max: f64,
 
-    /// Auto-follow mode (scroll X to track latest data point).
+    /// Runtime auto-follow latch (scroll X to track latest data point).
     pub follow_latest: bool,
 }
 ```
@@ -1277,9 +1277,11 @@ price-pan intent through `MarketDetailLink`. The intent preserves the wheel's
 logical-pixel displacement relative to the ladder viewport. Plot consumes it
 in `update()`, mutates its own `ViewState`, disables Y auto-range, and publishes
 the resulting price domain through the ordinary Plot-owned presentation
-boundary. The ladder never writes `AxisAuthority`. Consumers may disable this
-gesture with `AlignedOrderBook::with_wheel_price_pan(false)`, in which case the
-ladder does not claim wheel routing.
+boundary. Because this gesture changes only the Y domain, it preserves the
+independent X-axis `follow_latest` latch. The ladder never writes
+`AxisAuthority`. Consumers may disable this gesture with
+`AlignedOrderBook::with_wheel_price_pan(false)`, in which case the ladder does
+not claim wheel routing.
 
 Ordinary aligned-book hover remains local: the projected row under the pointer
 uses the active theme's row-hover affordance and emits exact
@@ -2047,14 +2049,24 @@ candle is the last element in the Vec — no separate struct.
 ## 23.5 Auto-Follow
 
 `ViewState.follow_latest: bool` — when true, the viewport X
-range scrolls to keep the latest data at the right edge each
-frame. Enabled by default when data channel is active.
+range retains its current span and scrolls to keep the latest candle at a
+stable live edge with 5% of the span reserved as right-side breathing room.
 
-Disabled automatically by any manual viewport change (pan, normal
-pointer-scroll zoom, keyboard zoom, or box zoom). The ordinary
+`with_data_channel()` arms `follow_latest` by default, including when the
+consumer supplied a `ViewState` whose ordinary non-live default is `false`.
+`with_initial_follow_latest(false)` is the explicit construction-time opt-out
+for a live plot that must initially preserve a historical/manual X range. The
+override is order-independent with `with_view_state()` and
+`with_data_channel()`.
+
+Disabled automatically by any manual X-domain change (time pan, normal
+pointer-scroll zoom, keyboard zoom, space+scroll, or box zoom). Y-only price
+pan/zoom does not disable the independent time-follow latch. The ordinary
 `PointerEventKind::Scroll` zoom path clears follow mode before later
 `DataUpdate` channel drains can apply auto-follow. Re-enabled only by
-`handle_reset_view()` (double-click or Home key).
+`handle_reset_view()` (double-click, double-Space, or Home key). Reset uses the
+same 5% live-edge placement, so the next data update does not introduce a
+second alignment jump.
 
 ## 23.6 Soft Right Bound
 
@@ -2071,12 +2083,16 @@ Consumer can send from any thread.
 **INV-296-LIVE2:** Plot drains all pending updates in
 Widget::update() before rendering. No partial application.
 
-**INV-296-LIVE3:** Auto-follow is disabled by any manual
-viewport change, including ordinary pointer-scroll zoom, before a later
-live-channel update can move the viewport. Re-enabled only by explicit
-reset (double-click, Home key).
+**INV-296-LIVE3:** A live channel arms auto-follow by default unless the
+consumer explicitly opts out with `with_initial_follow_latest(false)`.
+Construction order does not change that decision.
 
-**INV-296-LIVE4:** The working candle is the last element in
+**INV-296-LIVE4:** Auto-follow is disabled by every manual X-domain change,
+including ordinary pointer-scroll zoom, before a later live-channel update can
+move the viewport. Y-only price navigation preserves it. Re-enabled only by
+explicit reset (double-click, double-Space, or Home key).
+
+**INV-296-LIVE5:** The working candle is the last element in
 the Vec. No separate working candle struct.
 
 ## 23.8 Acceptance Criteria
@@ -2090,6 +2106,9 @@ the Vec. No separate working candle struct.
 45. Double-click re-enables auto-follow
 46. Home key re-enables auto-follow
 47. Soft right bound prevents scrolling past data + 33%
+48. Live-channel construction arms auto-follow independent of builder order
+49. Explicit initial follow opt-out preserves a consumer-provided historical view
+50. Y-only aligned-book price navigation preserves X auto-follow
 
 ---
 
@@ -2192,7 +2211,8 @@ Hidden series skipped in both prepare() and render() via
 ## 25.6 View Reset
 
 Home key and double-click call `handle_reset_view()` — scrolls
-to the latest data and re-enables auto-follow. Double-Space
+to the latest data with the ordinary live-edge padding and re-enables
+auto-follow. Double-Space
 (within 300ms) also triggers reset.
 
 ## 25.7 Invariants
@@ -2201,8 +2221,9 @@ to the latest data and re-enables auto-follow. Double-Space
 only. In Navigation mode, keys go to the framework (Tab, arrows,
 Escape for focus management).
 
-**INV-296-KB2:** Any manual viewport change (pan, zoom, box zoom,
-keyboard zoom, space+scroll) sets `follow_latest = false`.
+**INV-296-KB2:** Any manual X-domain change (time pan, X/Y zoom, box zoom,
+keyboard zoom, space+scroll) sets `follow_latest = false`. Y-only price
+navigation does not.
 
 **INV-296-KB3:** `space_held` is reset on `on_capture_leave`
 to prevent stuck state.
