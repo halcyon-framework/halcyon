@@ -7114,6 +7114,8 @@ pub struct AppConfig {
     pub agent_action_rx: Option<crate::core::agent::AgentActionReceiver>,
     /// Agent WebSocket server port. None = no server.
     pub agent_server_port: Option<u16>,
+    /// Capability profile enforced before external actions enter the engine.
+    pub agent_server_profile: crate::core::agent_server::AgentServerProfile,
     /// Internal: event receiver for server thread.
     pub(crate) _agent_event_rx_for_server: Option<crate::core::agent::AgentEventReceiver>,
     /// Internal: action sender for server thread.
@@ -7133,6 +7135,7 @@ impl Default for AppConfig {
             agent_tx: None,
             agent_action_rx: None,
             agent_server_port: None,
+            agent_server_profile: crate::core::agent_server::AgentServerProfile::Full,
             _agent_event_rx_for_server: None,
             _agent_action_tx_for_server: None,
             tower_config: None,
@@ -7183,6 +7186,12 @@ impl AppConfig {
     pub fn with_tower(mut self, config: crate::agent::TowerConfig) -> Self {
         if self.agent_server_port.is_none() {
             self = self.with_agent_server(9317);
+        } else {
+            assert_eq!(
+                self.agent_server_profile,
+                crate::core::agent_server::AgentServerProfile::Full,
+                "Tower requires the unrestricted Agent server profile"
+            );
         }
         self.tower_config = Some(config);
         self
@@ -7190,6 +7199,25 @@ impl AppConfig {
 
     /// Enable agent WebSocket server. Creates channels automatically.
     pub fn with_agent_server(mut self, port: u16) -> Self {
+        self.agent_server_profile = crate::core::agent_server::AgentServerProfile::Full;
+        self = self.with_configured_agent_server(port);
+        self
+    }
+
+    /// Enable the localhost-only, debug-build Agent server for bounded
+    /// inspection and ordinary fused-input control of a consumer app.
+    pub fn with_development_agent_server(mut self, port: u16) -> Self {
+        assert!(
+            cfg!(debug_assertions),
+            "development Agent server is unavailable in release builds"
+        );
+        self.agent_server_profile =
+            crate::core::agent_server::AgentServerProfile::DevelopmentUiControl;
+        self = self.with_configured_agent_server(port);
+        self
+    }
+
+    fn with_configured_agent_server(mut self, port: u16) -> Self {
         self.agent_server_port = Some(port);
         if self.agent_tx.is_none() {
             let (event_tx, event_rx) = crate::core::agent::agent_event_channel();
@@ -7279,12 +7307,12 @@ enum PendingComposition {
 /// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
 ///
 /// Resolves widget IDs to screen coordinates for pointer events.
-/// Returns None if the target widget doesn't exist or isn't visible.
-fn convert_agent_action(
+/// Returns no events if the target widget doesn't exist or isn't visible.
+pub(crate) fn convert_agent_action(
     action: &crate::core::agent::AgentAction,
     tree: &WidgetTree,
     _router: &EventRouter,
-) -> Option<FusedInputEvent> {
+) -> Vec<FusedInputEvent> {
     use crate::core::agent::{AgentAction, KeyCode as AK};
     use crate::core::event::{
         KeyCode as HK, Modifiers, PointerButton, PointerDevice, ScrollSource, WindowId,
@@ -7293,31 +7321,45 @@ fn convert_agent_action(
     match action {
         AgentAction::Click { widget_id } | AgentAction::DoubleClick { widget_id } => {
             let wid = crate::utils::id::TreeWidgetId(*widget_id);
-            let node_id = tree.find_node_by_widget_id(wid)?;
-            let rect = tree.get_absolute_paint_rect(node_id)?;
+            let Some(node_id) = tree.find_node_by_widget_id(wid) else {
+                return Vec::new();
+            };
+            let Some(rect) = tree.get_absolute_paint_rect(node_id) else {
+                return Vec::new();
+            };
             let center_x = rect.x + rect.width / 2.0;
             let center_y = rect.y + rect.height / 2.0;
+            let pos = Point::new(center_x, center_y);
 
-            Some(FusedInputEvent::PointerDown {
-                window_id: WindowId(0),
-                time: Instant::now(),
-                pos: Point::new(center_x, center_y),
-                device: PointerDevice::Mouse,
-                button: PointerButton::Primary,
-                click_count: if matches!(action, AgentAction::DoubleClick { .. }) {
-                    2
-                } else {
-                    1
+            vec![
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId(0),
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: if matches!(action, AgentAction::DoubleClick { .. }) {
+                        2
+                    } else {
+                        1
+                    },
                 },
-            })
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId(0),
+                    time: Instant::now(),
+                    pos,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                },
+            ]
         }
 
-        AgentAction::TypeText { text } => Some(FusedInputEvent::TextInput {
+        AgentAction::TypeText { text } => vec![FusedInputEvent::TextInput {
             window_id: WindowId(0),
             time: Instant::now(),
             text: text.clone(),
             modifiers: Modifiers::default(),
-        }),
+        }],
 
         AgentAction::KeyPress { key, modifiers } => {
             let hal_key = match key {
@@ -7349,7 +7391,7 @@ fn convert_agent_action(
                     10 => HK::F10,
                     11 => HK::F11,
                     12 => HK::F12,
-                    _ => return None,
+                    _ => return Vec::new(),
                 },
             };
 
@@ -7360,72 +7402,84 @@ fn convert_agent_action(
                 meta: modifiers.meta,
             };
 
-            Some(FusedInputEvent::KeyDown {
-                window_id: WindowId(0),
-                time: Instant::now(),
-                key_code: hal_key,
-                modifiers: mods,
-                repeat: false,
-            })
+            vec![
+                FusedInputEvent::KeyDown {
+                    window_id: WindowId(0),
+                    time: Instant::now(),
+                    key_code: hal_key,
+                    modifiers: mods,
+                    repeat: false,
+                },
+                FusedInputEvent::KeyUp {
+                    window_id: WindowId(0),
+                    time: Instant::now(),
+                    key_code: hal_key,
+                    modifiers: mods,
+                },
+            ]
         }
 
         AgentAction::Focus { widget_id: _ } => {
             // Directly request focus for the widget via the event router.
             // This doesn't map to a FusedInputEvent — handle separately.
-            // Return None here; handle in the drain loop instead.
-            None
+            // Return no events here; handle in the drain loop instead.
+            Vec::new()
         }
 
         AgentAction::Scroll { widget_id, delta_y } => {
             let wid = crate::utils::id::TreeWidgetId(*widget_id);
-            let node_id = tree.find_node_by_widget_id(wid)?;
-            let rect = tree.get_absolute_paint_rect(node_id)?;
+            let Some(node_id) = tree.find_node_by_widget_id(wid) else {
+                return Vec::new();
+            };
+            let Some(rect) = tree.get_absolute_paint_rect(node_id) else {
+                return Vec::new();
+            };
             let center_x = rect.x + rect.width / 2.0;
             let center_y = rect.y + rect.height / 2.0;
 
-            Some(FusedInputEvent::Scroll {
+            vec![FusedInputEvent::Scroll {
                 window_id: WindowId(0),
                 time: Instant::now(),
                 pos: Point::new(center_x, center_y),
                 delta: (0.0, *delta_y),
                 source: ScrollSource::Wheel,
-            })
+            }]
         }
 
         AgentAction::Query(_) => {
             // SPEC-HAL-317 Layer 3: Queries are read-only and don't map to FusedInputEvents.
             // Handled separately in the agent action drain loop via process_agent_query.
-            None
+            Vec::new()
         }
 
         AgentAction::Sequence(_) => {
             // SPEC-HAL-318: Sequences are expanded by Tower before reaching the engine.
             // The engine never sees this variant directly.
-            None
+            Vec::new()
         }
 
-        AgentAction::AddWidget { .. } => None,
-        AgentAction::RemoveWidget { .. } => None,
-        AgentAction::ClearChildren { .. } => None,
-        AgentAction::MoveWidget { .. } => None,
-        AgentAction::ConfigureWidget { .. } => None,
-        AgentAction::SetHint { .. } => None,
-        AgentAction::Snapshot { .. } => None,
-        AgentAction::CreateTabLayout { .. } => None,
-        AgentAction::CreateSplitLayout { .. } => None,
-        AgentAction::CreateFormSection { .. } => None,
-        AgentAction::CreateWindowRegion { .. } => None,
-        AgentAction::Annotate { .. } => None,
-        AgentAction::SetWindowSize { .. } => None,
-        AgentAction::GetWindowSize {} => None,
-        AgentAction::SetResizable { .. } => None,
-        AgentAction::MeasureText { .. } => None,
+        AgentAction::AddWidget { .. } => Vec::new(),
+        AgentAction::RemoveWidget { .. } => Vec::new(),
+        AgentAction::ClearChildren { .. } => Vec::new(),
+        AgentAction::MoveWidget { .. } => Vec::new(),
+        AgentAction::ConfigureWidget { .. } => Vec::new(),
+        AgentAction::SetHint { .. } => Vec::new(),
+        AgentAction::Snapshot { .. } => Vec::new(),
+        AgentAction::CreateTabLayout { .. } => Vec::new(),
+        AgentAction::CreateSplitLayout { .. } => Vec::new(),
+        AgentAction::CreateFormSection { .. } => Vec::new(),
+        AgentAction::CreateWindowRegion { .. } => Vec::new(),
+        AgentAction::Annotate { .. } => Vec::new(),
+        AgentAction::SetWindowSize { .. } => Vec::new(),
+        AgentAction::GetWindowSize {} => Vec::new(),
+        AgentAction::SetResizable { .. } => Vec::new(),
+        AgentAction::MeasureText { .. } => Vec::new(),
     }
 }
 
 /// SPEC-HAL-317 Layer 3: Process a read-only agent query.
 /// INV-317-2: Strictly read-only — no mutations to tree, state, or router.
-fn process_agent_query(
+pub(crate) fn process_agent_query(
     query: &crate::core::agent::AgentQuery,
     tree: &WidgetTree,
     domain_state: &crate::core::event::InteractionDomainState,
@@ -7498,7 +7552,9 @@ fn process_agent_query(
 
                         // Text content if available
                         if let Some((text, font_size, _color)) = node.widget.text_info() {
+                            let (text, text_truncated) = bounded_agent_text(text);
                             info.insert("text".into(), serde_json::json!(text));
+                            info.insert("text_truncated".into(), serde_json::json!(text_truncated));
                             info.insert("font_size".into(), serde_json::json!(font_size));
                         }
 
@@ -7520,18 +7576,23 @@ fn process_agent_query(
 
                         // Agent hint
                         if !node.agent_hint.is_empty() {
-                            info.insert("hint".into(), serde_json::json!(node.agent_hint));
+                            let (hint, hint_truncated) =
+                                bounded_agent_text(node.agent_hint.as_str());
+                            info.insert("hint".into(), serde_json::json!(hint));
+                            info.insert("hint_truncated".into(), serde_json::json!(hint_truncated));
                         }
 
                         // Children
-                        let children: Vec<u64> = tree
-                            .children(node_id)
-                            .iter()
-                            .filter_map(|&child_id| {
-                                tree.widget_id_for_node(child_id).map(|id| id.0)
-                            })
-                            .collect();
+                        let (children, children_truncated) = bounded_agent_children(tree, node_id);
                         info.insert("children".into(), serde_json::json!(children));
+                        info.insert(
+                            "child_count".into(),
+                            serde_json::json!(tree.children(node_id).len()),
+                        );
+                        info.insert(
+                            "children_truncated".into(),
+                            serde_json::json!(children_truncated),
+                        );
 
                         serde_json::Value::Object(info)
                     } else {
@@ -7545,8 +7606,10 @@ fn process_agent_query(
         AgentQuery::FindWidgets {
             widget_type,
             label_contains,
+            limit,
         } => {
             let mut results = Vec::new();
+            let limit = limit.unwrap_or(usize::MAX);
             if let Some(root) = tree.root {
                 find_widgets_recursive(
                     tree,
@@ -7554,12 +7617,44 @@ fn process_agent_query(
                     root,
                     widget_type,
                     label_contains,
+                    limit,
                     &mut results,
                 );
             }
             serde_json::to_value(results).unwrap_or_default()
         }
     }
+}
+
+fn bounded_agent_text(value: &str) -> (String, bool) {
+    use crate::core::agent::MAX_AGENT_WIDGET_TEXT_BYTES;
+
+    if value.len() <= MAX_AGENT_WIDGET_TEXT_BYTES {
+        return (value.to_string(), false);
+    }
+
+    let end = value
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= MAX_AGENT_WIDGET_TEXT_BYTES)
+        .last()
+        .unwrap_or(0);
+    (value[..end].to_string(), true)
+}
+
+fn bounded_agent_children(
+    tree: &WidgetTree,
+    node_id: crate::core::widget_tree::NodeId,
+) -> (Vec<u64>, bool) {
+    use crate::core::agent::MAX_AGENT_WIDGET_CHILDREN;
+
+    let child_nodes = tree.children(node_id);
+    let mut children = child_nodes
+        .iter()
+        .filter_map(|&child_id| tree.widget_id_for_node(child_id).map(|id| id.0));
+    let bounded = children.by_ref().take(MAX_AGENT_WIDGET_CHILDREN).collect();
+    let truncated = children.next().is_some();
+    (bounded, truncated)
 }
 
 fn collect_widget_info_recursive(
@@ -7577,7 +7672,12 @@ fn collect_widget_info_recursive(
             .map(|wid| domain_state.focus_manager.focused() == Some(wid))
             .unwrap_or(false);
 
-        let label = node.widget.text_info().map(|(text, _, _)| text.to_string());
+        let label = node
+            .widget
+            .text_info()
+            .map(|(text, _, _)| bounded_agent_text(text).0);
+        let (children, children_truncated) = bounded_agent_children(tree, node_id);
+        let hint = bounded_agent_text(node.agent_hint.as_str()).0;
 
         out.push(crate::core::agent::AgentWidgetInfo {
             id: widget_id.map(|id| id.0).unwrap_or(0),
@@ -7590,13 +7690,10 @@ fn collect_widget_info_recursive(
                 .parent(node_id)
                 .and_then(|pid| tree.widget_id_for_node(pid))
                 .map(|id| id.0),
-            children: tree
-                .children(node_id)
-                .iter()
-                .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
-                .collect(),
+            children,
+            children_truncated,
             label,
-            hint: node.agent_hint.clone(),
+            hint,
         });
     }
 
@@ -7656,11 +7753,19 @@ fn find_widgets_recursive(
     node_id: crate::core::widget_tree::NodeId,
     widget_type: &Option<String>,
     label_contains: &Option<String>,
+    limit: usize,
     out: &mut Vec<crate::core::agent::AgentWidgetInfo>,
 ) {
+    if out.len() >= limit {
+        return;
+    }
+
     if let Some(node) = tree.node(node_id) {
         let type_name = node.widget.debug_type_name();
-        let label = node.widget.text_info().map(|(text, _, _)| text.to_string());
+        let label = node
+            .widget
+            .text_info()
+            .map(|(text, _, _)| bounded_agent_text(text).0);
 
         let type_match = widget_type
             .as_ref()
@@ -7685,6 +7790,9 @@ fn find_widgets_recursive(
                 .map(|wid| domain_state.focus_manager.focused() == Some(wid))
                 .unwrap_or(false);
 
+            let (children, children_truncated) = bounded_agent_children(tree, node_id);
+            let hint = bounded_agent_text(node.agent_hint.as_str()).0;
+
             out.push(crate::core::agent::AgentWidgetInfo {
                 id: widget_id.map(|id| id.0).unwrap_or(0),
                 widget_type: type_name.to_string(),
@@ -7696,24 +7804,25 @@ fn find_widgets_recursive(
                     .parent(node_id)
                     .and_then(|pid| tree.widget_id_for_node(pid))
                     .map(|id| id.0),
-                children: tree
-                    .children(node_id)
-                    .iter()
-                    .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
-                    .collect(),
+                children,
+                children_truncated,
                 label,
-                hint: node.agent_hint.clone(),
+                hint,
             });
         }
     }
 
     for child_id in tree.children(node_id).clone() {
+        if out.len() >= limit {
+            break;
+        }
         find_widgets_recursive(
             tree,
             domain_state,
             child_id,
             widget_type,
             label_contains,
+            limit,
             out,
         );
     }
@@ -9109,7 +9218,13 @@ impl App {
             let wake_fn = std::sync::Arc::new(move || {
                 let _ = proxy.send_event(());
             });
-            crate::core::agent_server::start_agent_server(port, event_rx, action_tx, wake_fn)
+            crate::core::agent_server::start_agent_server_with_profile(
+                port,
+                event_rx,
+                action_tx,
+                wake_fn,
+                self.config.agent_server_profile,
+            )
         });
         let _tower_handle = self
             .config
@@ -9846,13 +9961,11 @@ impl App {
                                             }
                                         }
 
-                                        if let Some(fused) = convert_agent_action(
+                                        fused_events.extend(convert_agent_action(
                                             &action,
                                             &widget_tree,
                                             &event_router,
-                                        ) {
-                                            fused_events.push(fused);
-                                        }
+                                        ));
 
                                         // SPEC-HAL-317 Layer 3: Process agent queries
                                         if let crate::core::agent::AgentAction::Query(ref query) = action {

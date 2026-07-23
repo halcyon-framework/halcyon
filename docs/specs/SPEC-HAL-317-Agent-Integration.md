@@ -317,6 +317,32 @@ This guarantees:
 - Actions are ordered with respect to real user input
 - No race conditions between agent and user actions
 
+## 5.1 External Server Capability Profiles
+
+The localhost WebSocket transport has two explicit profiles:
+
+- `Full` preserves Wireframe/Tower composition authority from
+  SPEC-HAL-319/320. It is selected by `AppConfig::with_agent_server`
+  and is not the consumer-application verification boundary.
+- `DevelopmentUiControl` is selected only by
+  `AppConfig::with_development_agent_server`. It is available only in
+  debug builds and admits `Click`, `DoubleClick`, `Focus`, `Scroll`,
+  `KeyPress`, `TypeText`, `FocusState`, `WidgetState`, and filtered,
+  bounded `FindWidgets`.
+
+`DevelopmentUiControl` rejects structural composition, widget
+configuration, annotation, snapshot, window mutation/introspection,
+text measurement, full-tree/list queries, tab-order dumps, and
+`Sequence`. The profile is enforced before the action enters the
+engine channel. `Sequence` is excluded because the engine does not
+execute it atomically; Tower owns expansion under the `Full` profile.
+
+Targeted discovery defaults to 32 results and cannot exceed 64.
+`FindWidgets` requires a type or label filter. A `WidgetState` record
+returns at most 64 child IDs and explicitly reports total count and
+truncation. Text and hint fields are bounded. These limits constrain
+external context without weakening the read-only nature of queries.
+
 ---
 
 # 6. Use Cases
@@ -427,6 +453,20 @@ std::thread::spawn(move || {
 app.run(MainScreen::new());
 ```
 
+For explicit consumer-app development verification:
+
+```rust
+let config = AppConfig::new("Development Workstation")
+    .with_development_agent_server(9317);
+App::new(config).run(MainScreen::new());
+```
+
+The server continues to bind only `127.0.0.1`. The typed
+`core::agent_client::AgentClient` performs targeted
+`FindWidgets → WidgetState → input` workflows. The `agent_control`
+binary exposes the same bounded operations without full
+`WidgetTree`, `VisibleWidgets`, or `Snapshot` output.
+
 ## 7.2 Phase Integration
 
 Agent actions are drained at the start of Phase 1
@@ -532,6 +572,18 @@ No silent state changes.
 capacity 10,000 events. Overflow drops oldest events (not
 newest). The application never blocks on a full channel.
 
+**INV-317-7:** Every external Agent server action is authorized
+against its configured capability profile before entering the
+bounded engine action channel.
+
+**INV-317-8:** `DevelopmentUiControl` is localhost-only,
+debug-build-only, and write-shallow. Its admitted writes are ordinary
+surface input routed through the canonical fused-input path.
+
+**INV-317-9:** Development inspection is targeted and
+context-bounded. It cannot request a full widget-tree, visible-widget,
+tab-order, or snapshot dump through this profile.
+
 ---
 
 # 10. Forbidden Behaviors
@@ -555,6 +607,14 @@ with backpressure.
 operations that would be impossible through the UI. If a
 user can't do it by clicking, the agent can't do it through
 Layer 2. Layer 2 is convenience, not privilege escalation.
+
+**FORBID-317-5:** A production-shaped consumer MUST NOT expose
+SPEC-HAL-319 composition or window mutation through the development
+UI-control profile. Rejected actions MUST NOT be queued for Phase 1
+or Phase 2 processing.
+
+**FORBID-317-6:** The development profile MUST NOT be enabled in
+release builds and MUST NOT bind a non-loopback interface.
 
 ---
 
@@ -599,6 +659,10 @@ ListView, TreeView, PropertyEditor.
 **Phase 5:** Integration with SPEC-HAL-316 — agent
 annotation output via AnnotationContext.
 
+**Phase 6:** External capability profiles — ingress authorization,
+bounded targeted queries, explicit development-only consumer control,
+and typed client tooling.
+
 ---
 
 # 13. Acceptance Criteria
@@ -616,3 +680,8 @@ annotation output via AnnotationContext.
 11. Multiple agents can observe simultaneously (broadcast)
 12. Custom consumer events appear in agent event channel
 13. Agent stress test: 1000 random actions produce no panic
+14. Development profile admits ordinary fused input and bounded targeted queries
+15. Development profile rejects every composition/window action before enqueue
+16. Filtered discovery and widget-state children enforce documented bounds
+17. Full profile retains SPEC-HAL-319 Wireframe/Tower composition authority
+18. Click, DoubleClick, and KeyPress produce complete down/up fused-input gestures

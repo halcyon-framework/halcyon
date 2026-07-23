@@ -21,6 +21,22 @@ Claude ←→ MCP Bridge ←→ Tower (local LLM) ←→ Canvas (Halcyon)
         LM Studio API                    WebSocket :9317
 ```
 
+### 1.1 Authority Boundary
+
+The MCP Bridge is a Wireframe/Tower composition surface. It connects
+only to the SPEC-HAL-317 `Full` Agent server profile and intentionally
+exposes SPEC-HAL-319 composition, snapshot, and window tools. It is
+not the control surface for inspecting a production-shaped consumer
+application.
+
+Consumer-app development verification uses the separate
+`DevelopmentUiControl` profile and the typed `AgentClient` or
+`agent_control` binary. That path exposes only filtered, bounded
+`FindWidgets`, exact `WidgetState`/`FocusState`, and ordinary fused
+input. It does not expose full tree/visible-widget snapshots,
+composition, Tower orchestration, or window mutation. The two
+profiles MUST NOT be treated as interchangeable.
+
 ## 2. MCP Bridge Tools
 
 The MCP Bridge exposes these tools to Claude:

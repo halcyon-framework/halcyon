@@ -43,6 +43,7 @@
 #![allow(deprecated, unused_imports, unused_mut, unused_variables)]
 
 pub(crate) mod _support;
+mod agent_server_profile;
 mod authority_probe;
 mod authority_probe_engine;
 mod authority_projection;

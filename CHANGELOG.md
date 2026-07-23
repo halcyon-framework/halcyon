@@ -4,6 +4,18 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.188.0-beta] — 2026-07-23
+
+### Added
+- **Bounded development Agent control** (`SPEC-HAL-317`, `AgentServerProfile::DevelopmentUiControl`) — consumer applications can explicitly enable a localhost-only debug server that admits targeted `FindWidgets`, `WidgetState`, `FocusState`, and ordinary fused input while rejecting composition, snapshots, unbounded tree/list queries, window control, text measurement, and Tower sequences before engine enqueue.
+- **Typed targeted Agent client** (`AgentClient`, `agent_control`) — external verification can perform a bounded `FindWidgets → WidgetState → Click/Focus/Scroll` workflow without coordinate clicking or full-tree context dumps. Discovery defaults to 32 results and caps at 64; widget-state child and text fields report bounded/truncated output.
+
+### Security
+- **Explicit Agent authority profiles** — the existing unrestricted server remains the `Full` Wireframe/Tower composition profile, while the development UI-control profile is fail-closed in release builds and preserves localhost binding plus canonical fused-input routing.
+
+### Fixed
+- **Complete synthetic input gestures** — Agent `Click`, `DoubleClick`, and `KeyPress` now enqueue matched down/up events through the canonical fused-input pipeline instead of leaving pointer or key state pressed after a down-only event.
+
 ## [0.187.1-beta] — 2026-07-23
 
 ### Fixed

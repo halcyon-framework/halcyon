@@ -92,6 +92,18 @@ pub enum AgentEventKind {
 /// Default channel capacity.
 const AGENT_CHANNEL_CAPACITY: usize = 10_000;
 
+/// Default result bound for targeted external widget discovery.
+pub const DEFAULT_AGENT_FIND_LIMIT: usize = 32;
+
+/// Hard result bound admitted by the development UI-control profile.
+pub const MAX_AGENT_FIND_LIMIT: usize = 64;
+
+/// Maximum child IDs returned by one bounded widget-state record.
+pub const MAX_AGENT_WIDGET_CHILDREN: usize = 64;
+
+/// Maximum UTF-8 bytes returned for one text or hint field.
+pub const MAX_AGENT_WIDGET_TEXT_BYTES: usize = 4_096;
+
 /// The sending half, held by the engine. Cloneable for distribution
 /// to subsystems that need to emit events.
 pub type AgentEventSender = crossbeam_channel::Sender<AgentEvent>;
@@ -119,7 +131,7 @@ pub fn emit(sender: &AgentEventSender, kind: AgentEventKind) {
 /// An action the agent wants to perform on the UI.
 /// Converted to FusedInputEvent and processed through the normal
 /// dispatch pipeline. INV-317-1: same path as OS events.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AgentAction {
     /// Click a widget (pointer down + up at widget center).
     Click { widget_id: u64 },
@@ -276,11 +288,13 @@ pub enum AgentQuery {
     FindWidgets {
         widget_type: Option<String>,
         label_contains: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
     },
 }
 
 /// Info about a single widget, returned by queries.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentWidgetInfo {
     pub id: u64,
     pub widget_type: String,
@@ -290,13 +304,14 @@ pub struct AgentWidgetInfo {
     pub hit_testable: bool,
     pub parent_id: Option<u64>,
     pub children: Vec<u64>,
+    pub children_truncated: bool,
     pub label: Option<String>,
     pub hint: String,
 }
 
 /// Simplified modifier set for agent actions.
 /// Avoids requiring the agent to construct internal Modifiers struct.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentModifiers {
     pub ctrl: bool,
     pub shift: bool,
@@ -307,7 +322,7 @@ pub struct AgentModifiers {
 /// Key codes exposed to agents. Mirrors the internal KeyCode enum
 /// but only the commonly needed keys. Agents use string names
 /// that are parsed into these.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum KeyCode {
     Enter,
     Escape,
