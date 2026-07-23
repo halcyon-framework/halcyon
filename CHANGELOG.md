@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.189.2-beta] — 2026-07-23
+
+### Fixed
+- **Retained ListView horizontal projection** (`SPEC-HAL-186`, `SPEC-HAL-354`) — linked horizontal scrolling now republishes the presented coordinate before composite updates and repaints the bounded header/body/footer subtree without layout. Rows beyond the original viewport become visible immediately while pinned columns and header affordances remain fixed.
+
 ## [0.189.1-beta] — 2026-07-23
 
 ### Fixed

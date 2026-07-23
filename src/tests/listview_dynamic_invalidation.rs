@@ -4,16 +4,19 @@ use std::rc::Rc;
 
 use crate::core::animation::Timeline;
 use crate::core::app::{
-    layout_tree, paint_tree, pre_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking,
+    RetainedSceneTestHarness, current_layout_epoch, layout_tree, paint_tree,
+    pre_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking,
 };
 use crate::core::event::KeyboardAuthorityMode;
 use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::LAYER_SCROLLBAR;
-use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
+use crate::core::rect_authority::{
+    LayoutAuthorityGuard, PaintAuthorityGuard, UpdateAuthorityGuard,
+};
 use crate::core::scene::{RectNode, SceneNode, TextNode};
-use crate::core::scroll_container::VerticalScrollLink;
+use crate::core::scroll_container::{HorizontalScrollLink, VerticalScrollLink};
 use crate::core::theme::Theme;
 use crate::core::widget::Widget;
 use crate::core::widget_tree::{NodeId, WidgetTree};
@@ -134,6 +137,9 @@ fn collect_text_clip_stacks(
         match node {
             SceneNode::Text(text_node) if text_node.text == text => {
                 out.push((text_node.position, active_clips.clone()));
+            }
+            SceneNode::RetainedFragment(fragment) => {
+                collect_text_clip_stacks(&fragment.children, text, active_clips, out);
             }
             SceneNode::Clip(clip) => {
                 active_clips.push(clip.rect);
@@ -620,6 +626,115 @@ fn listview_scrollable_cells_remain_inside_content_clip_after_scroll() {
         }),
         "scrolled scrollable cell text `{}` must remain inside a content-height scrollable body clip: {:?}",
         target_text,
+        text_clip_stacks
+    );
+}
+
+#[test]
+fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
+    let (source, handle) = DynamicSource::new();
+    let row_id = RowId::new();
+    let target_text = format!("Row {}", row_id.raw());
+    handle.replace_rows(vec![row_id]);
+
+    let horizontal = HorizontalScrollLink::new();
+    let freeze = Rc::new(std::cell::Cell::new(false));
+    let mut list_view = ListView::new(source);
+    list_view.add_column_raw(
+        "Pinned",
+        Column::new(80.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
+    );
+    list_view.add_column("Near", 160.0);
+    list_view.add_column("Far", 160.0);
+    list_view.set_horizontal_scroll_link(horizontal.clone(), freeze.clone());
+    list_view.refresh_visible_cells();
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(72.0));
+    let scroll = tree.add_child(
+        list,
+        Box::new(
+            ScrollArea::new_unwired()
+                .enable_horizontal_scrollbar(true)
+                .with_horizontal_scroll_link(horizontal.clone())
+                .with_horizontal_freeze(freeze),
+        ),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    let constraints = Constraints::tight(Size::new(260.0, 72.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = builtin_registry();
+    let mut harness = RetainedSceneTestHarness::new();
+
+    let first = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+    assert!(first.scene_built);
+    let completed_layout_epoch = current_layout_epoch();
+
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .scroll_to(120.0, 0.0);
+    }
+
+    let scrolled = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+
+    assert!(scrolled.scene_built);
+    assert!(scrolled.visual_changed);
+    assert!(approx_eq(horizontal.get(), 120.0));
+    assert_eq!(current_layout_epoch(), completed_layout_epoch);
+
+    let mut text_clip_stacks = Vec::new();
+    collect_text_clip_stacks(
+        &scrolled.scene_root,
+        &target_text,
+        &mut Vec::new(),
+        &mut text_clip_stacks,
+    );
+    assert!(
+        text_clip_stacks.iter().any(|(position, clips)| {
+            position.x >= 240.0
+                && clips.iter().any(|clip| {
+                    approx_eq(clip.x, 200.0)
+                        && clip.width >= 179.0
+                        && clip_contains_point(*clip, *position)
+                })
+        }),
+        "the newly exposed far-column cell must be inside the repainted horizontal content clip: {:?}",
         text_clip_stacks
     );
 }

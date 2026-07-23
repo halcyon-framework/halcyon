@@ -413,6 +413,18 @@ impl ScrollArea {
         }
     }
 
+    pub(crate) fn publish_horizontal_scroll_position(&self) -> bool {
+        let Some(link) = &self.horizontal_scroll_link else {
+            return false;
+        };
+        let presented_x = self.smooth.visual_offset().0;
+        if link.get().to_bits() == presented_x.to_bits() {
+            return false;
+        }
+        link.set(presented_x);
+        true
+    }
+
     fn sync_smooth_geometry_for_layout_anchor(&mut self) {
         self.smooth.set_viewport_size(self.state.viewport_extent);
         self.smooth.set_content_size(self.state.content_extent);
@@ -2290,15 +2302,6 @@ impl Widget for ScrollArea {
     }
 
     fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
-        // INV-HSCROLL-LINK-1 / INV-HSCROLL-LINK-3: publish the current visual offset
-        // here. update() runs once per frame before layout/paint
-        // (pre_layout_update_widgets), whereas scroll_offset() runs mid-paint-
-        // traversal — after the header/footer have already read the link, which left
-        // it one frame stale (separators lagged during horizontal scroll and snapped
-        // back when it stopped).
-        if let Some(ref link) = self.horizontal_scroll_link {
-            link.set(self.smooth.visual_offset().0);
-        }
         self.publish_vertical_scroll_position();
 
         const HIDE_DELAY: f32 = 1.5;

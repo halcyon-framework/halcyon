@@ -2366,6 +2366,32 @@ impl WidgetTree {
         }
     }
 
+    /// Publish linked horizontal scroll coordinates before composite updates.
+    ///
+    /// The parent owns fixed header/footer paint while the linked ScrollArea
+    /// subtree owns body paint. A changed presented coordinate therefore
+    /// invalidates that bounded composite subtree without invalidating layout.
+    pub(crate) fn sync_linked_horizontal_scroll_projections(&mut self) {
+        let mut changed_composites = Vec::new();
+        for idx in 0..self.nodes.len() {
+            let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) else {
+                continue;
+            };
+            let Some(scroll_area) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() else {
+                continue;
+            };
+            if scroll_area.publish_horizontal_scroll_position() {
+                changed_composites.push(node.parent.unwrap_or(NodeId(idx)));
+            }
+        }
+
+        changed_composites.sort_unstable_by_key(|id| id.0);
+        changed_composites.dedup();
+        for composite in changed_composites {
+            self.mark_subtree_paint_dirty(composite);
+        }
+    }
+
     /// SPEC-HAL-086 Stage 12: Check if any scroll container needs continuous frame updates.
     /// Returns true if any scroll is in Drag mode or has active inertia.
     pub fn any_scroll_needs_animation(&self) -> bool {

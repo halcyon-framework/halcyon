@@ -1243,6 +1243,7 @@ fn pre_layout_update_widgets(
     transition_layer: &mut TransitionLayer,
     theme: &Theme,
 ) {
+    tree.sync_linked_horizontal_scroll_projections();
     let mut cx = UpdateContext::with_theme(Some(transition_layer.animation_context()), theme);
     update_widget_recursive(tree, root, dt, &mut cx);
 }
@@ -1943,6 +1944,11 @@ impl RetainedSceneTestHarness {
             &mut self.cache,
         );
         let scene_built = outcome.scene.is_some();
+        let scene_root = outcome
+            .scene
+            .as_ref()
+            .map(|scene| scene.root.clone())
+            .unwrap_or_default();
         if let Some(scene) = outcome.scene {
             self.recycled_scene = Some(scene.into_recycled_storage());
         }
@@ -1950,6 +1956,7 @@ impl RetainedSceneTestHarness {
             scene_built,
             visual_changed: outcome.visual_changed,
             cache_entries: self.cache.entries.len(),
+            scene_root,
         }
     }
 }
@@ -1959,6 +1966,7 @@ pub(crate) struct RetainedSceneTestFrame {
     pub scene_built: bool,
     pub visual_changed: bool,
     pub cache_entries: usize,
+    pub scene_root: Vec<SceneNode>,
 }
 
 /// SPEC-HAL-042 Phase-2: Executes a full engine frame.

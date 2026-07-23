@@ -254,6 +254,11 @@ The following changes invalidate paint even when application values are unchange
 - clip, scroll, layer, or overlay projection changes;
 - debug-outline or other engine-owned diagnostic presentation.
 
+When a presented scroll coordinate is shared across a closed composite, publication precedes widget updates and the
+entire bounded set of retained fragments that consume that coordinate invalidates together. Reusing a body, header,
+footer, clip, hit, or affordance fragment from the previous scroll coordinate is forbidden. This is paint-only when
+completed layout geometry is unchanged.
+
 `Widget::needs_animation()` opts that widget into per-frame local paint invalidation while true. It does not authorize
 unrelated subtree repaint or layout.
 

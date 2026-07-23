@@ -98,6 +98,12 @@ Header widgets MUST NOT maintain their own horizontal scroll state.
 
 Footer horizontal participation is implementation-defined but must obey the same rules if enabled.
 
+**INV-PART-HSCROLL-4 — Atomic Presented Projection**
+
+The ScrollArea MUST publish its presented horizontal coordinate before retained composite updates. A changed coordinate
+invalidates Header, Body, Footer, and their clip/hit projections as one bounded paint subtree in the same presentation
+boundary. Horizontal scrolling MUST NOT require layout when column geometry and viewport dimensions are unchanged.
+
 ---
 
 ## 7. Column System Interaction
@@ -170,6 +176,8 @@ This SPEC is satisfied when:
 
 * Header and Footer remain visually stationary during vertical scrolling
 * Column alignment remains exact under horizontal scroll
+* Horizontal scrolling exposes row cells beyond the previous viewport without resize or layout invalidation
+* Pinned Header/Body/Footer content and the right-edge header affordance remain fixed while the scrollable domain moves
 * No header code references vertical scroll state
 * No geometry duplication exists between domains
 * All column interactions flow through intent emission only
