@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.187.0-beta] — 2026-07-23
+
+### Added
+- **Shared-state paint-subtree invalidation** (`SPEC-HAL-354`, `UpdateContext::invalidate_paint_subtree`) — update-owned presentation state consumed by descendant painters can regenerate the retained subtree without layout.
+
+### Performance
+- **Order-book update-only cadence** — `OrderBook` and `AlignedOrderBook` now poll attached channels through `needs_update` instead of declaring permanent animation. Bursts coalesce to their final visible state, identical snapshots remain idle, stable row topology repaints without layout, and only the row body owns continuing flash animation.
+
 ## [0.186.0-beta] — 2026-07-23
 
 ### Added

@@ -254,7 +254,7 @@ impl OrderBookState {
         self.sweeps.retain(|s| s.3 > 0.0);
     }
 
-    fn has_active_flashes(&self) -> bool {
+    pub(crate) fn has_active_flashes(&self) -> bool {
         !self.new_flashes.is_empty()
             || !self.ghosts.is_empty()
             || !self.qty_flashes.is_empty()
@@ -498,7 +498,7 @@ impl Widget for OrderBook {
             .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
     }
 
-    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         let mut next_bids = None;
         let mut next_asks = None;
         let mut next_last_price = None;
@@ -519,6 +519,37 @@ impl Widget for OrderBook {
             }
         }
 
+        let (bids_changed, asks_changed, topology_changed, last_price_changed) = {
+            let state = self.state.borrow();
+            let bids_changed = next_bids.as_ref().is_some_and(|bids| bids != &state.bids);
+            let asks_changed = next_asks.as_ref().is_some_and(|asks| asks != &state.asks);
+            let topology_changed = next_bids
+                .as_ref()
+                .is_some_and(|bids| bids.levels.len() != state.bids.levels.len())
+                || next_asks
+                    .as_ref()
+                    .is_some_and(|asks| asks.levels.len() != state.asks.levels.len());
+            let last_price_changed = next_last_price.is_some_and(|(price, direction)| {
+                price != state.last_price || direction != state.last_direction
+            });
+            (
+                bids_changed,
+                asks_changed,
+                topology_changed,
+                last_price_changed,
+            )
+        };
+
+        if !bids_changed {
+            next_bids = None;
+        }
+        if !asks_changed {
+            next_asks = None;
+        }
+        if !last_price_changed {
+            next_last_price = None;
+        }
+
         match (next_bids, next_asks) {
             (Some(bids), Some(asks)) => self.set_book(bids, asks),
             (Some(bids), None) => self.set_bids(bids),
@@ -536,12 +567,19 @@ impl Widget for OrderBook {
             self.needs_initial_center = false;
         }
 
-        // Decay flashes
+        let had_active_flashes = self.state.borrow().has_active_flashes();
         self.state.borrow_mut().decay_flashes(dt);
+        let flashes_finished = had_active_flashes && !self.state.borrow().has_active_flashes();
+
+        if topology_changed {
+            cx.invalidate_layout();
+        } else if bids_changed || asks_changed || last_price_changed || flashes_finished {
+            cx.invalidate_paint_subtree();
+        }
     }
 
-    fn needs_animation(&self) -> bool {
-        self.update_rx.is_some() || self.state.borrow().has_active_flashes()
+    fn needs_update(&self) -> bool {
+        self.update_rx.is_some()
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {

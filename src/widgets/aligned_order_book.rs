@@ -187,12 +187,12 @@ impl AlignedOrderBook {
         )
     }
 
-    fn reproject_if_needed(&mut self, force: bool) {
+    fn reproject_if_needed(&mut self, force: bool) -> bool {
         if self.viewport_height <= 0.0 {
-            return;
+            return false;
         }
         let Some(snapshot) = self.presented_snapshot() else {
-            return;
+            return false;
         };
         let source_generation = self.projector.source_generation();
         if !force
@@ -200,7 +200,7 @@ impl AlignedOrderBook {
             && self.cached_reference_generation == snapshot.reference_generation
             && self.projected_source_generation == source_generation
         {
-            return;
+            return false;
         }
 
         self.projection = self.project_snapshot(snapshot);
@@ -209,6 +209,7 @@ impl AlignedOrderBook {
         self.cached_axis_generation = Some(snapshot.axis_generation);
         self.cached_reference_generation = snapshot.reference_generation;
         self.projected_source_generation = source_generation;
+        true
     }
 
     fn projection_for_presented_frame(
@@ -502,7 +503,7 @@ impl Widget for AlignedOrderBook {
         LayoutResult::fit(Size::new(width, height))
     }
 
-    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         let mut next_bids = None;
         let mut next_asks = None;
         if let Some(rx) = self.update_rx.as_ref() {
@@ -519,22 +520,34 @@ impl Widget for AlignedOrderBook {
             }
         }
         match (next_bids, next_asks) {
-            (Some(bids), Some(asks)) => self.projector.replace_book(bids, asks),
-            (Some(bids), None) => self.projector.replace_bids(bids),
-            (None, Some(asks)) => self.projector.replace_asks(asks),
+            (Some(bids), Some(asks)) => {
+                self.projector.replace_book(bids, asks);
+            }
+            (Some(bids), None) => {
+                self.projector.replace_bids(bids);
+            }
+            (None, Some(asks)) => {
+                self.projector.replace_asks(asks);
+            }
             (None, None) => {}
         }
-        self.reproject_if_needed(false);
-        self.depth_scale.advance(dt, self.projection_config);
+        let projection_changed = self.reproject_if_needed(false);
+        let scale_changed = self.depth_scale.advance(dt, self.projection_config);
         if self.viewport_height <= 0.0 {
             self.cached_reference_generation = self.link.reference_generation();
         }
+        if projection_changed || scale_changed {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.update_rx.is_some()
+            || self.cached_reference_generation != self.link.reference_generation()
     }
 
     fn needs_animation(&self) -> bool {
-        self.update_rx.is_some()
-            || !self.depth_scale.settled()
-            || self.cached_reference_generation != self.link.reference_generation()
+        !self.depth_scale.settled()
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

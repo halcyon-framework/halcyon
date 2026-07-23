@@ -331,6 +331,10 @@ impl Widget for OrderBookBody {
         }
     }
 
+    fn needs_animation(&self) -> bool {
+        self.state.borrow().has_active_flashes()
+    }
+
     fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;

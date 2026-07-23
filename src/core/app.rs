@@ -1223,12 +1223,15 @@ fn update_widget_recursive(
     if let Some(node) = tree.node_mut(node_id) {
         node.widget.update(dt, cx);
     }
-    let (paint_invalidated, layout_invalidated) = cx.take_widget_invalidations();
+    let (paint_invalidated, subtree_paint_invalidated, layout_invalidated) =
+        cx.take_widget_invalidations();
     let needs_animation = tree
         .node(node_id)
         .is_some_and(|node| node.widget.needs_animation());
     if layout_invalidated {
         tree.mark_layout_dirty(node_id);
+    } else if subtree_paint_invalidated {
+        tree.mark_subtree_paint_dirty(node_id);
     } else if paint_invalidated || needs_animation {
         tree.mark_paint_dirty(node_id);
     }

@@ -216,11 +216,15 @@ fn update_context_distinguishes_paint_from_layout_invalidation() {
 
     cx.begin_widget_update();
     cx.invalidate_paint();
-    assert_eq!(cx.take_widget_invalidations(), (true, false));
+    assert_eq!(cx.take_widget_invalidations(), (true, false, false));
+
+    cx.begin_widget_update();
+    cx.invalidate_paint_subtree();
+    assert_eq!(cx.take_widget_invalidations(), (true, true, false));
 
     cx.begin_widget_update();
     cx.invalidate_layout();
-    assert_eq!(cx.take_widget_invalidations(), (true, true));
+    assert_eq!(cx.take_widget_invalidations(), (true, false, true));
 }
 
 #[test]

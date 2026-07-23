@@ -4,7 +4,7 @@
 // DepthBarSeries (plot) and OrderBook widget.
 
 /// A single order book price level with identity and metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BookLevel {
     /// Price (Y coordinate). Unique within a side.
     pub price: f64,
@@ -35,7 +35,7 @@ pub enum LevelClassification {
 }
 
 /// One side of the order book.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BookSide {
     pub levels: Vec<BookLevel>,
 }

@@ -75,6 +75,7 @@ mod mesh_cache_integration;
 mod navigation_domain_router;
 mod navigation_frame_projection;
 mod navigation_projection_boundary_guard;
+mod order_book_cadence;
 mod overlay_domain_coordinator;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.

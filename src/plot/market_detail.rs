@@ -290,9 +290,13 @@ struct SideIndex {
 }
 
 impl SideIndex {
-    fn replace(&mut self, side: BookSide) {
-        self.levels = side.levels;
-        self.levels.sort_by(|a, b| a.price.total_cmp(&b.price));
+    fn replace(&mut self, side: BookSide) -> bool {
+        let mut levels = side.levels;
+        levels.sort_by(|a, b| a.price.total_cmp(&b.price));
+        if self.levels == levels {
+            return false;
+        }
+        self.levels = levels;
         self.prefix_quantity.clear();
         self.prefix_quantity.reserve(self.levels.len() + 1);
         self.prefix_quantity.push(0.0);
@@ -301,6 +305,7 @@ impl SideIndex {
                 self.prefix_quantity.last().copied().unwrap_or(0.0) + level.quantity.max(0.0);
             self.prefix_quantity.push(next);
         }
+        true
     }
 
     fn lower_bound(&self, price: f64) -> usize {
@@ -369,20 +374,28 @@ pub struct MarketDetailProjector {
 }
 
 impl MarketDetailProjector {
-    pub fn replace_book(&mut self, bids: BookSide, asks: BookSide) {
-        self.bids.replace(bids);
-        self.asks.replace(asks);
-        self.source_generation = self.source_generation.wrapping_add(1);
+    pub fn replace_book(&mut self, bids: BookSide, asks: BookSide) -> bool {
+        let changed = self.bids.replace(bids) | self.asks.replace(asks);
+        if changed {
+            self.source_generation = self.source_generation.wrapping_add(1);
+        }
+        changed
     }
 
-    pub fn replace_bids(&mut self, bids: BookSide) {
-        self.bids.replace(bids);
-        self.source_generation = self.source_generation.wrapping_add(1);
+    pub fn replace_bids(&mut self, bids: BookSide) -> bool {
+        let changed = self.bids.replace(bids);
+        if changed {
+            self.source_generation = self.source_generation.wrapping_add(1);
+        }
+        changed
     }
 
-    pub fn replace_asks(&mut self, asks: BookSide) {
-        self.asks.replace(asks);
-        self.source_generation = self.source_generation.wrapping_add(1);
+    pub fn replace_asks(&mut self, asks: BookSide) -> bool {
+        let changed = self.asks.replace(asks);
+        if changed {
+            self.source_generation = self.source_generation.wrapping_add(1);
+        }
+        changed
     }
 
     pub fn source_generation(&self) -> u64 {

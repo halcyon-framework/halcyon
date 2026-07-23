@@ -1934,6 +1934,7 @@ pub struct UpdateContext<'a> {
     /// Active theme for this frame. Present for engine-driven updates.
     theme: Option<&'a Theme>,
     paint_invalidated: bool,
+    subtree_paint_invalidated: bool,
     layout_invalidated: bool,
 }
 
@@ -1943,6 +1944,7 @@ impl<'a> UpdateContext<'a> {
             animation,
             theme: None,
             paint_invalidated: false,
+            subtree_paint_invalidated: false,
             layout_invalidated: false,
         }
     }
@@ -1955,6 +1957,7 @@ impl<'a> UpdateContext<'a> {
             animation,
             theme: Some(theme),
             paint_invalidated: false,
+            subtree_paint_invalidated: false,
             layout_invalidated: false,
         }
     }
@@ -1978,6 +1981,15 @@ impl<'a> UpdateContext<'a> {
         self.paint_invalidated = true;
     }
 
+    /// SPEC-HAL-354: Regenerate this widget's retained paint subtree without layout.
+    ///
+    /// Use when update-owned shared presentation state is consumed by descendant
+    /// widgets while their completed geometry remains valid.
+    pub fn invalidate_paint_subtree(&mut self) {
+        self.subtree_paint_invalidated = true;
+        self.paint_invalidated = true;
+    }
+
     /// SPEC-HAL-354: Request layout and paint regeneration after this update.
     pub fn invalidate_layout(&mut self) {
         self.layout_invalidated = true;
@@ -1986,12 +1998,18 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn begin_widget_update(&mut self) {
         self.paint_invalidated = false;
+        self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;
     }
 
-    pub(crate) fn take_widget_invalidations(&mut self) -> (bool, bool) {
-        let invalidations = (self.paint_invalidated, self.layout_invalidated);
+    pub(crate) fn take_widget_invalidations(&mut self) -> (bool, bool, bool) {
+        let invalidations = (
+            self.paint_invalidated,
+            self.subtree_paint_invalidated,
+            self.layout_invalidated,
+        );
         self.paint_invalidated = false;
+        self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;
         invalidations
     }

@@ -78,7 +78,8 @@ tree structure remain valid.
 ### 2.1 Public paint invalidation
 
 WidgetTree exposes node-ID and widget-ID forms of paint invalidation. Event and update contexts expose the equivalent
-current-widget operation.
+current-widget operation. `UpdateContext::invalidate_paint_subtree` is the explicit current-widget operation for
+update-owned shared presentation state consumed by descendants.
 
 Paint invalidation:
 
@@ -89,7 +90,8 @@ Paint invalidation:
 5. does not request an immediate platform redraw outside the engine scheduler.
 
 Subtree paint invalidation is reserved for changes whose visual dependency is genuinely inherited, including theme,
-display scale, debug presentation, and another explicitly specified inherited paint input.
+display scale, debug presentation, or update-owned shared presentation state consumed by descendant painters. It does
+not imply layout.
 
 ### 2.2 Layout implication
 
@@ -106,6 +108,10 @@ Data invalidation is classified by effect:
   layout-and-paint;
 - a provider invalidation that combines both classes is layout-and-paint;
 - an adapter must not upgrade a known value-only invalidation merely because paint invalidation is more convenient.
+- an attached synchronized receiver is update work through `needs_update`; receiver presence alone is not animation and
+  does not invalidate paint when a poll drains no visible change;
+- a composite whose descendant painters consume shared value state invalidates its retained paint subtree; only the
+  descendant that paints a continuing visual effect declares `needs_animation`.
 
 **INV-354-DIRTY-1:** Paint dirtiness and layout dirtiness are separately observable engine state.
 
@@ -189,7 +195,9 @@ work is required or to reuse a completed immutable result.
 ### 4.1 Update phase
 
 Cross-thread and asynchronous data enters through synchronized queues. Widgets and screens consume bounded/coalesced
-state during Halcyon's update authority. Update code reports the narrowest correct invalidation class.
+state during Halcyon's update authority. An attached receiver uses `needs_update`; `needs_animation` remains reserved for
+an actually unsettled visual effect. Update code reports the narrowest correct invalidation class and emits no paint
+invalidation when the final drained state is visually identical.
 
 ### 4.2 Layout phase
 
@@ -283,8 +291,11 @@ Specific owner examples:
   paint-only.
 - `ListView`: visible cell replacement is paint-only; row topology, row/column extent, or viewport geometry change is
   layout-and-paint.
-- Plot and order-book channel updates: outer widget geometry remains paint-only unless the widget reports a real layout
-  dependency change. Internal GPU texture/render generations do not by themselves dirty surrounding layout.
+- Plot and aligned-order-book channel updates: final coalesced visible state is paint-only; idle receivers and identical
+  final snapshots do not animate or invalidate paint.
+- Standalone `OrderBook`: same-topology values invalidate the shared-state row paint subtree; row-count/scroll-extent
+  changes are layout-and-paint; row flash animation is owned by `OrderBookBody`, which paints it.
+- Internal GPU texture/render generations do not by themselves dirty surrounding layout.
 
 ---
 
@@ -326,6 +337,8 @@ Completion requires focused public-path proof:
 8. Removing and rebuilding widgets cannot reuse stale mount fragments; cache cardinality stabilizes under repetition.
 9. SceneGraph diff and SceneCache dispatch remain ordered before renderer preparation.
 10. A faithful live-data StatusGrid/ListView/Plot path demonstrates bounded layout and scene work under repeated updates.
+11. Plot and order-book widgets with attached idle receivers declare update work but no animation, a drained burst
+    produces one narrow invalidation, and an identical final snapshot produces none.
 
 Performance proof reports separate counts or timings for update, widget layout, local paint, scene recomposition,
 draw-plan preparation, renderer compilation, GPU render, and presentation. A lower FPS or consumer-side throttle is not
@@ -335,11 +348,12 @@ proof of completion.
 
 ## 9. Implementation Status
 
-Halcyon 0.186.0-beta implements the public paint/layout invalidation split, update-only cadence, clean-root layout reuse,
-immutable retained widget scene fragments, retained sidecars, topology-bounded eviction, and unchanged-frame suppression
-through the production App path. Focused proof covers coalesced 440-update ingress, zero-layout paint replacement,
-changed-child/clean-sibling fragment reuse, unchanged-frame scene suppression, bounded topology eviction, retained-node
-renderer flattening, and Plot channel polling without unconditional animation paint.
+Halcyon 0.187.0-beta implements the public paint/layout invalidation split, update-only cadence, explicit shared-state
+paint-subtree invalidation, clean-root layout reuse, immutable retained widget scene fragments, retained sidecars,
+topology-bounded eviction, and unchanged-frame suppression through the production App path. Focused proof covers
+coalesced 440-update ingress, zero-layout paint replacement, changed-child/clean-sibling fragment reuse, unchanged-frame
+scene suppression, bounded topology eviction, retained-node renderer flattening, and Plot/OrderBook/AlignedOrderBook
+channel polling without unconditional animation paint.
 
 The remaining completion proof is consumer integration and measurement of the real StatusGrid/ListView/Plot workload
 under §8.10. A visually changed surface still traverses the full composed scene during draw-plan construction; existing

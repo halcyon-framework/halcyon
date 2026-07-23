@@ -40,7 +40,7 @@ fn live_channel_polling_invalidates_paint_only_when_a_visual_update_is_consumed(
 
     update_cx.begin_widget_update();
     plot.update(1.0 / 120.0, &mut update_cx);
-    assert_eq!(update_cx.take_widget_invalidations(), (false, false));
+    assert_eq!(update_cx.take_widget_invalidations(), (false, false, false));
 
     for index in 0..440 {
         data_tx
@@ -54,13 +54,13 @@ fn live_channel_polling_invalidates_paint_only_when_a_visual_update_is_consumed(
     plot.update(1.0 / 120.0, &mut update_cx);
     assert_eq!(
         update_cx.take_widget_invalidations(),
-        (true, false),
+        (true, false, false),
         "one engine update coalesces the burst into paint-only invalidation"
     );
 
     update_cx.begin_widget_update();
     plot.update(1.0 / 120.0, &mut update_cx);
-    assert_eq!(update_cx.take_widget_invalidations(), (false, false));
+    assert_eq!(update_cx.take_widget_invalidations(), (false, false, false));
 }
 
 #[test]
