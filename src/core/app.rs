@@ -25,7 +25,7 @@ use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
 };
 use crate::core::scene::{
-    RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain,
+    RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneNode, SceneSwapchain,
 };
 use crate::core::scene_diff::{
     BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
@@ -54,6 +54,7 @@ use crate::utils::id::TreeWidgetId;
 use crate::widgets::screen_host::ScreenHost;
 use crate::widgets::toast::ToastWidget;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -1516,6 +1517,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 /// SPEC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
 /// SPEC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
 /// SPEC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
+#[derive(Clone, PartialEq)]
 pub struct TooltipRenderState {
     pub anchor: crate::core::math::Point,
     pub content: crate::model::tooltip::TooltipPayload,
@@ -1558,6 +1560,8 @@ pub fn build_scene(
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> SceneGraph {
+    let mut retained_cache = RetainedSceneCache::default();
+    let mut recycled_scene = None;
     build_scene_reusing(
         widget_tree,
         root,
@@ -1578,8 +1582,17 @@ pub fn build_scene(
         tooltip_render,
         focused_widget,
         keyboard_mode,
-        None,
+        true,
+        &mut recycled_scene,
+        &mut retained_cache,
     )
+    .scene
+    .expect("fresh build_scene must produce a scene")
+}
+
+struct SceneBuildOutcome {
+    scene: Option<SceneGraph>,
+    visual_changed: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1603,8 +1616,10 @@ fn build_scene_reusing(
     tooltip_render: Option<&TooltipRenderState>,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
-    recycled_scene: Option<RecycledSceneStorage>,
-) -> SceneGraph {
+    force_scene: bool,
+    recycled_scene: &mut Option<RecycledSceneStorage>,
+    retained_cache: &mut RetainedSceneCache,
+) -> SceneBuildOutcome {
     // =========================================================================
     // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
@@ -1796,7 +1811,7 @@ fn build_scene_reusing(
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
-    let (scene, overlay_hit_regions) = {
+    let paint_outcome = {
         let _paint_authority = PaintAuthorityGuard::enter();
         paint_tree_reusing(
             widget_tree,
@@ -1813,18 +1828,96 @@ fn build_scene_reusing(
             tooltip_render,
             focused_widget,
             keyboard_mode,
+            force_scene,
             recycled_scene,
+            retained_cache,
         )
     };
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
-    widget_tree.set_overlay_hit_regions(overlay_hit_regions);
+    widget_tree.set_overlay_hit_regions(paint_outcome.overlay_hit_regions);
 
     // SPEC-HAL-087 Stage 2: Verify tree consistency after scene build
     #[cfg(debug_assertions)]
     widget_tree.verify_all_nodes_consistent();
 
-    scene
+    SceneBuildOutcome {
+        scene: paint_outcome.scene,
+        visual_changed: paint_outcome.visual_changed,
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct RetainedSceneTestHarness {
+    cache: RetainedSceneCache,
+    recycled_scene: Option<RecycledSceneStorage>,
+    transition_layer: TransitionLayer,
+    active_layout_transitions: ActiveLayoutTransitions,
+}
+
+#[cfg(test)]
+impl RetainedSceneTestHarness {
+    pub(crate) fn new() -> Self {
+        Self {
+            cache: RetainedSceneCache::default(),
+            recycled_scene: None,
+            transition_layer: TransitionLayer::default(),
+            active_layout_transitions: ActiveLayoutTransitions::default(),
+        }
+    }
+
+    pub(crate) fn frame(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+    ) -> RetainedSceneTestFrame {
+        test_begin_frame_layout_tracking();
+        let mut tooltip_triggers = Vec::new();
+        let outcome = build_scene_reusing(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            0,
+            0.0,
+            &mut self.transition_layer,
+            &mut self.active_layout_transitions,
+            None,
+            1.0,
+            None,
+            None,
+            false,
+            &mut tooltip_triggers,
+            None,
+            None,
+            KeyboardAuthorityMode::Navigation,
+            false,
+            &mut self.recycled_scene,
+            &mut self.cache,
+        );
+        let scene_built = outcome.scene.is_some();
+        if let Some(scene) = outcome.scene {
+            self.recycled_scene = Some(scene.into_recycled_storage());
+        }
+        RetainedSceneTestFrame {
+            scene_built,
+            visual_changed: outcome.visual_changed,
+            cache_entries: self.cache.entries.len(),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct RetainedSceneTestFrame {
+    pub scene_built: bool,
+    pub visual_changed: bool,
+    pub cache_entries: usize,
 }
 
 /// SPEC-HAL-042 Phase-2: Executes a full engine frame.
@@ -2337,7 +2430,7 @@ pub fn paint_tree(
     focused_widget: Option<crate::utils::id::TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
-    paint_tree_reusing(
+    paint_tree_fresh(
         tree,
         root,
         theme,
@@ -2352,12 +2445,11 @@ pub fn paint_tree(
         tooltip_render,
         focused_widget,
         keyboard_mode,
-        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_tree_reusing(
+fn paint_tree_fresh(
     tree: &WidgetTree,
     root: NodeId,
     theme: &Theme,
@@ -2372,12 +2464,8 @@ fn paint_tree_reusing(
     tooltip_render: Option<&TooltipRenderState>,
     focused_widget: Option<crate::utils::id::TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
-    recycled_scene: Option<RecycledSceneStorage>,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
-    let mut scene_builder = recycled_scene.map_or_else(
-        || SceneBuilder::with_scale_factor(scale_factor),
-        |storage| SceneBuilder::with_recycled_storage(scale_factor, storage),
-    );
+    let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
     // Set clear color from theme (fixes black background issue)
     scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
@@ -2443,6 +2531,564 @@ fn paint_tree_reusing(
     }
 
     (scene_builder.build(), overlay_hit_regions)
+}
+
+#[derive(Clone, Default)]
+struct RetainedWidgetScene {
+    local: Arc<[SceneNode]>,
+    overlay: Arc<[SceneNode]>,
+    own_overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    own_tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    composed: Arc<[SceneNode]>,
+    overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    #[cfg(debug_assertions)]
+    own_key_widget_map: HashMap<SceneNodeKey, u64>,
+    #[cfg(debug_assertions)]
+    key_widget_map: HashMap<SceneNodeKey, u64>,
+}
+
+struct PaintedLocalFragments {
+    local: Arc<[SceneNode]>,
+    overlay: Arc<[SceneNode]>,
+    overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    #[cfg(debug_assertions)]
+    key_widget_map: HashMap<SceneNodeKey, u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RetainedPaintContextKey {
+    scale_factor_bits: u32,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+}
+
+#[derive(Default)]
+struct RetainedSceneCache {
+    entries: HashMap<TreeWidgetId, RetainedWidgetScene>,
+    context_key: Option<RetainedPaintContextKey>,
+    structure_generation: u64,
+    transient_state: Option<RetainedTransientState>,
+}
+
+#[derive(Clone, PartialEq)]
+struct RetainedTransientState {
+    drag: Option<RetainedDragState>,
+    tooltip: Option<TooltipRenderState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RetainedDragState {
+    source_widget: TreeWidgetId,
+    display_x_bits: u32,
+    display_y_bits: u32,
+    width_bits: u32,
+    height_bits: u32,
+    alpha_bits: u32,
+}
+
+struct RetainedPaintOutcome {
+    scene: Option<SceneGraph>,
+    overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
+    visual_changed: bool,
+}
+
+struct RetainedPaintEnvironment<'a> {
+    tree: &'a WidgetTree,
+    theme: &'a Theme,
+    text_engine: &'a mut dyn TextEngine,
+    icon_registry: &'a crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    timeline: &'a crate::core::animation::Timeline,
+    interpolated_rects: &'a InterpolatedVisualRects,
+    scale_factor: f32,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    cache: &'a mut RetainedSceneCache,
+    cleaned_nodes: Vec<NodeId>,
+    recomposed_fragments: usize,
+}
+
+impl RetainedPaintEnvironment<'_> {
+    fn build_fragment(&mut self, node_id: NodeId, depth: usize) -> Option<RetainedWidgetScene> {
+        let node = self.tree.node(node_id)?;
+
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            node.layout_epoch > 0 && !node.dirty_layout,
+            "SPEC-HAL-354: retained paint requires valid completed geometry for {:?}",
+            node_id
+        );
+
+        let widget_id = node.id;
+        let cached = self.cache.entries.get(&widget_id).cloned();
+        if !node.dirty_composition {
+            if let Some(cached) = cached {
+                return Some(cached);
+            }
+        }
+
+        let repaint_local = node.dirty_paint || cached.is_none();
+        let painted = if repaint_local {
+            self.paint_local_fragments(node_id, depth)?
+        } else {
+            let cached = cached.as_ref()?;
+            PaintedLocalFragments {
+                local: cached.local.clone(),
+                overlay: cached.overlay.clone(),
+                overlay_hit_regions: cached.own_overlay_hit_regions.clone(),
+                tooltip_triggers: cached.own_tooltip_triggers.clone(),
+                #[cfg(debug_assertions)]
+                key_widget_map: cached.own_key_widget_map.clone(),
+            }
+        };
+        let local = painted.local;
+        let overlay = painted.overlay;
+        let own_overlay_hit_regions = painted.overlay_hit_regions;
+        let own_tooltip_triggers = painted.tooltip_triggers;
+        #[cfg(debug_assertions)]
+        let own_key_widget_map = painted.key_widget_map;
+
+        let (
+            abs_rect,
+            children,
+            spec088_clip,
+            spec088_viewport,
+            clip_bounds,
+            clip_rounded,
+            scroll_offset,
+        ) = {
+            let node = self.tree.node(node_id)?;
+            (
+                self.tree
+                    .get_absolute_paint_rect(node_id)
+                    .unwrap_or(RectF::zero()),
+                self.tree.children(node_id),
+                node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some(),
+                self.tree.get_viewport(node_id).unwrap_or(RectF::zero()),
+                node.widget.clip_bounds(),
+                node.widget.clip_bounds_rounded(),
+                node.widget.scroll_offset(),
+            )
+        };
+
+        let mut builder = SceneBuilder::with_scale_factor(self.scale_factor);
+        builder.push_retained_fragment(local.clone());
+        let mut overlay_hit_regions = own_overlay_hit_regions.clone();
+        let mut tooltip_triggers = own_tooltip_triggers.clone();
+        #[cfg(debug_assertions)]
+        let mut key_widget_map = own_key_widget_map.clone();
+
+        if spec088_clip {
+            builder.begin_clip(spec088_viewport, None);
+        }
+        if let Some(clip_rect) = clip_bounds {
+            let abs_clip = RectF::new(
+                abs_rect.x + clip_rect.x,
+                abs_rect.y + clip_rect.y,
+                clip_rect.width,
+                clip_rect.height,
+            );
+            #[cfg(debug_assertions)]
+            if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
+                paint_clip_debug_outline(&mut builder, abs_clip);
+            }
+            builder.begin_clip(abs_clip, clip_rounded.map(Into::into));
+        }
+        if let Some(offset) = scroll_offset {
+            builder.begin_scroll(offset);
+        }
+
+        for child_id in children {
+            if let Some(child_rect) = self.tree.get_absolute_paint_rect(child_id) {
+                if child_rect.width <= 0.0 && child_rect.height <= 0.0 {
+                    continue;
+                }
+            }
+            if let Some(child) = self.build_fragment(child_id, depth + 1) {
+                builder.push_retained_fragment(child.composed.clone());
+                overlay_hit_regions.extend(child.overlay_hit_regions.iter().copied());
+                tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
+                #[cfg(debug_assertions)]
+                merge_retained_key_widget_map(&mut key_widget_map, &child.key_widget_map);
+            }
+        }
+
+        if scroll_offset.is_some() {
+            builder.end_scroll();
+        }
+        if clip_bounds.is_some() {
+            builder.end_clip();
+        }
+        if spec088_clip {
+            builder.end_clip();
+        }
+        builder.push_retained_fragment(overlay.clone());
+
+        let composed = Arc::<[SceneNode]>::from(builder.build().root);
+        let retained = RetainedWidgetScene {
+            local,
+            overlay,
+            own_overlay_hit_regions,
+            own_tooltip_triggers,
+            composed,
+            overlay_hit_regions,
+            tooltip_triggers,
+            #[cfg(debug_assertions)]
+            own_key_widget_map,
+            #[cfg(debug_assertions)]
+            key_widget_map,
+        };
+        self.cache.entries.insert(widget_id, retained.clone());
+        self.cleaned_nodes.push(node_id);
+        self.recomposed_fragments += 1;
+        Some(retained)
+    }
+
+    fn paint_local_fragments(
+        &mut self,
+        node_id: NodeId,
+        depth: usize,
+    ) -> Option<PaintedLocalFragments> {
+        let node = self.tree.node(node_id)?;
+        let widget_id = node.id;
+        let abs_rect = self
+            .tree
+            .get_absolute_paint_rect(node_id)
+            .unwrap_or(RectF::zero());
+        let visual_rect = self
+            .interpolated_rects
+            .get(&widget_id)
+            .copied()
+            .unwrap_or(abs_rect);
+        let children = self.tree.children(node_id);
+
+        let mut local_builder = SceneBuilder::with_scale_factor(self.scale_factor);
+        let mut local_overlay_hit_regions = Vec::new();
+        let mut local_tooltip_triggers = Vec::new();
+        {
+            let mut cx = PaintContext::new(
+                self.tree,
+                &mut local_builder,
+                self.theme,
+                self.text_engine,
+                self.icon_registry,
+                self.frame_time_ms,
+                self.timeline,
+                self.interpolated_rects,
+                &mut local_overlay_hit_regions,
+                &mut local_tooltip_triggers,
+                self.scale_factor,
+                self.focused_widget,
+                self.keyboard_mode,
+            );
+            crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
+            cx.set_current_node(node_id);
+            cx.scene.set_current_painting_widget(widget_id.0);
+            node.widget.paint(&mut cx, visual_rect, &children);
+            cx.paint_focus_indicator_for(widget_id, visual_rect);
+            if debug_outlines_enabled() {
+                paint_debug_outline(&mut cx, visual_rect, depth);
+            }
+            cx.scene.clear_current_painting_widget();
+        }
+        let local_scene = local_builder.build();
+        #[cfg(debug_assertions)]
+        let mut own_key_widget_map = local_scene.key_widget_map().clone();
+        let local = Arc::<[SceneNode]>::from(local_scene.root);
+
+        let mut overlay_builder = SceneBuilder::with_scale_factor(self.scale_factor);
+        let mut overlay_hit_regions = Vec::new();
+        let mut overlay_tooltip_triggers = Vec::new();
+        {
+            let mut cx = PaintContext::new(
+                self.tree,
+                &mut overlay_builder,
+                self.theme,
+                self.text_engine,
+                self.icon_registry,
+                self.frame_time_ms,
+                self.timeline,
+                self.interpolated_rects,
+                &mut overlay_hit_regions,
+                &mut overlay_tooltip_triggers,
+                self.scale_factor,
+                self.focused_widget,
+                self.keyboard_mode,
+            );
+            cx.set_current_node(node_id);
+            cx.scene.set_current_painting_widget(widget_id.0);
+            node.widget.paint_overlay(&mut cx, abs_rect, widget_id);
+            cx.scene.clear_current_painting_widget();
+        }
+        let overlay_scene = overlay_builder.build();
+        #[cfg(debug_assertions)]
+        merge_retained_key_widget_map(&mut own_key_widget_map, overlay_scene.key_widget_map());
+        let overlay = Arc::<[SceneNode]>::from(overlay_scene.root);
+
+        local_overlay_hit_regions.extend(overlay_hit_regions);
+        local_tooltip_triggers.extend(overlay_tooltip_triggers);
+        Some(PaintedLocalFragments {
+            local,
+            overlay,
+            overlay_hit_regions: local_overlay_hit_regions,
+            tooltip_triggers: local_tooltip_triggers,
+            #[cfg(debug_assertions)]
+            key_widget_map: own_key_widget_map,
+        })
+    }
+}
+
+#[cfg(debug_assertions)]
+fn merge_retained_key_widget_map(
+    destination: &mut HashMap<SceneNodeKey, u64>,
+    source: &HashMap<SceneNodeKey, u64>,
+) {
+    for (key, widget_id) in source {
+        let previous = destination.insert(*key, *widget_id);
+        debug_assert!(
+            previous.is_none(),
+            "SPEC-HAL-083: retained SceneNodeKey {:?} was emitted more than once",
+            key
+        );
+    }
+}
+
+fn paint_debug_outline(cx: &mut PaintContext, visual_rect: RectF, depth: usize) {
+    let one_px = 1.0 / cx.scale_factor;
+    let thick = 3.0 * one_px;
+    let outline_color = match depth % 4 {
+        0 => crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.8),
+        1 => crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.8),
+        2 => crate::core::paint::Color::from_srgb(0.0, 0.4, 1.0, 0.8),
+        _ => crate::core::paint::Color::from_srgb(1.0, 0.6, 0.0, 0.8),
+    };
+    cx.scene.push_rect(
+        RectF::new(visual_rect.x, visual_rect.y, visual_rect.width, thick),
+        outline_color,
+        99,
+        None,
+    );
+    cx.scene.push_rect(
+        RectF::new(
+            visual_rect.x,
+            visual_rect.y + visual_rect.height - thick,
+            visual_rect.width,
+            thick,
+        ),
+        outline_color,
+        99,
+        None,
+    );
+    cx.scene.push_rect(
+        RectF::new(visual_rect.x, visual_rect.y, thick, visual_rect.height),
+        outline_color,
+        99,
+        None,
+    );
+    cx.scene.push_rect(
+        RectF::new(
+            visual_rect.x + visual_rect.width - thick,
+            visual_rect.y,
+            thick,
+            visual_rect.height,
+        ),
+        outline_color,
+        99,
+        None,
+    );
+}
+
+#[cfg(debug_assertions)]
+fn paint_clip_debug_outline(builder: &mut SceneBuilder, rect: RectF) {
+    let color = crate::core::paint::Color::from_srgb(1.0, 0.0, 1.0, 0.8).into();
+    let width = 2.0;
+    builder.push_rect(
+        RectF::new(rect.x, rect.y, rect.width, width),
+        color,
+        100,
+        None,
+    );
+    builder.push_rect(
+        RectF::new(rect.x, rect.y + rect.height - width, rect.width, width),
+        color,
+        100,
+        None,
+    );
+    builder.push_rect(
+        RectF::new(rect.x, rect.y, width, rect.height),
+        color,
+        100,
+        None,
+    );
+    builder.push_rect(
+        RectF::new(rect.x + rect.width - width, rect.y, width, rect.height),
+        color,
+        100,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_tree_reusing(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    timeline: &crate::core::animation::Timeline,
+    interpolated_rects: &InterpolatedVisualRects,
+    scale_factor: f32,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    force_scene: bool,
+    recycled_scene: &mut Option<RecycledSceneStorage>,
+    retained_cache: &mut RetainedSceneCache,
+) -> RetainedPaintOutcome {
+    let structure_generation = tree.structure_generation();
+    if retained_cache.structure_generation != structure_generation {
+        retained_cache.entries.clear();
+        retained_cache.structure_generation = structure_generation;
+    }
+    let context_key = RetainedPaintContextKey {
+        scale_factor_bits: scale_factor.to_bits(),
+        focused_widget,
+        keyboard_mode,
+    };
+    if retained_cache.context_key != Some(context_key)
+        || debug_outlines_enabled()
+        || cfg!(debug_assertions) && std::env::var("HALCYON_DEBUG_CLIPS").is_ok()
+        || !interpolated_rects.is_empty()
+    {
+        tree.mark_subtree_paint_dirty(root);
+        retained_cache.context_key = Some(context_key);
+    }
+
+    let transient_state = RetainedTransientState {
+        drag: active_drag.map(|drag| RetainedDragState {
+            source_widget: drag.source_widget,
+            display_x_bits: drag.display_pos.x.to_bits(),
+            display_y_bits: drag.display_pos.y.to_bits(),
+            width_bits: drag.source_size.width.to_bits(),
+            height_bits: drag.source_size.height.to_bits(),
+            alpha_bits: drag.ghost_alpha.to_bits(),
+        }),
+        tooltip: tooltip_render.cloned(),
+    };
+    let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
+    retained_cache.transient_state = Some(transient_state);
+
+    let root_widget_id = tree.node(root).map(|node| node.id);
+    let root_is_clean = tree.node(root).is_some_and(|node| !node.dirty_composition);
+    if !force_scene && !transient_changed && root_is_clean {
+        if let Some(root_scene) =
+            root_widget_id.and_then(|widget_id| retained_cache.entries.get(&widget_id))
+        {
+            tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
+            return RetainedPaintOutcome {
+                scene: None,
+                overlay_hit_regions: root_scene.overlay_hit_regions.clone(),
+                visual_changed: false,
+            };
+        }
+    }
+
+    let (root_scene, cleaned_nodes, recomposed_fragments) = {
+        let mut environment = RetainedPaintEnvironment {
+            tree,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+            cache: retained_cache,
+            cleaned_nodes: Vec::new(),
+            recomposed_fragments: 0,
+        };
+        let root_scene = environment.build_fragment(root, 0).unwrap_or_default();
+        (
+            root_scene,
+            environment.cleaned_nodes,
+            environment.recomposed_fragments,
+        )
+    };
+
+    for node_id in cleaned_nodes {
+        if let Some(node) = tree.node_mut(node_id) {
+            node.dirty_paint = false;
+            node.dirty_composition = false;
+            node.dirty_flags = WidgetDirty::Unchanged;
+        }
+    }
+
+    tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
+    let mut overlay_hit_regions = root_scene.overlay_hit_regions;
+    let mut scene_builder = recycled_scene.take().map_or_else(
+        || SceneBuilder::with_scale_factor(scale_factor),
+        |storage| SceneBuilder::with_recycled_storage(scale_factor, storage),
+    );
+    scene_builder.set_clear_color(theme.colors.surfaces.base0.into());
+    scene_builder.push_retained_fragment(root_scene.composed);
+    #[cfg(debug_assertions)]
+    scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
+
+    {
+        let mut cx = PaintContext::new(
+            tree,
+            &mut scene_builder,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            &mut overlay_hit_regions,
+            tooltip_triggers,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+        );
+
+        if let Some(drag) = active_drag {
+            if drag.ghost_alpha > 0.001 {
+                if let Some(node_id) = cx.tree.find_node_by_widget_id(drag.source_widget) {
+                    let ghost_rect = RectF::new(
+                        drag.display_pos.x + 8.0,
+                        drag.display_pos.y + 8.0,
+                        drag.source_size.width,
+                        drag.source_size.height,
+                    );
+                    if let Some(node) = cx.tree.node(node_id) {
+                        node.widget
+                            .paint_drag_proxy(&mut cx, ghost_rect, drag.ghost_alpha);
+                    }
+                }
+            }
+        }
+
+        if let Some(tooltip) = tooltip_render {
+            crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
+                &mut cx,
+                tooltip.anchor,
+                &tooltip.content,
+            );
+        }
+    }
+
+    RetainedPaintOutcome {
+        scene: Some(scene_builder.build()),
+        overlay_hit_regions,
+        visual_changed: recomposed_fragments > 0 || transient_changed,
+    }
 }
 
 /// THE HALCYON COORDINATE MODEL - SPEC-HAL-024 Stage 7
@@ -3110,9 +3756,9 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // SPEC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
-        // (e.g., TextField caret blinking while focused)
-        if widget_tree.any_widget_needs_animation() {
+        // SPEC-HAL-354: Keep update ticks alive for animation and update-only
+        // widgets. Update-only polling does not imply paint invalidation.
+        if widget_tree.any_widget_needs_update() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
@@ -3515,7 +4161,7 @@ pub fn run_ui_loop<F>(
             }
         }
         // Deferred focus changed widget state — need another frame.
-        if widget_tree.any_widget_needs_animation() {
+        if widget_tree.any_widget_needs_update() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
@@ -8332,6 +8978,7 @@ impl App {
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
             DrawPlanBuilder::new();
         let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
+        let mut retained_scene_cache = RetainedSceneCache::default();
 
         let mut theme = self.config.theme.clone();
 
@@ -9097,14 +9744,15 @@ impl App {
                                     ticker.notify_reason(FrameReason::Animation);
                                 }
 
-                                // SPEC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
-                                if widget_tree.any_widget_needs_animation() {
+                                // SPEC-HAL-354: Signal update ticks for animation
+                                // and update-only widgets.
+                                if widget_tree.any_widget_needs_update() {
                                     ticker.notify_reason(FrameReason::Animation);
                                 }
 
-                                // Latch: any widget needs continuous animation frames
+                                // Latch: any widget needs continuous update ticks.
                                 animation_needed = widget_tree.any_scroll_needs_animation()
-                                    || widget_tree.any_widget_needs_animation()
+                                    || widget_tree.any_widget_needs_update()
                                     || transition_layer.has_active_animations();
 
                                 // SPEC-HAL-241: Update drag ghost smoothing
@@ -9892,9 +10540,10 @@ impl App {
                                     animation_needed = true;
                                 }
 
-                                // SPEC-HAL-021 / SPEC-HAL-101: Keep engine active during animations.
+                                // SPEC-HAL-021 / SPEC-HAL-354: Keep engine active during animations
+                                // and update-only polling.
                                 // Must run BEFORE should_throttle — mirrors run_ui_loop lines 2806-2814.
-                                if widget_tree.any_widget_needs_animation() {
+                                if widget_tree.any_widget_needs_update() {
                                     ticker.notify_reason(FrameReason::Animation);
                                     animation_needed = true;
                                 }
@@ -10299,7 +10948,7 @@ impl App {
                                 // same no-signal-delivery critical section as run_single_frame().
                                 let _frame_critical_section = FrameCriticalSectionGuard::enter();
                                 let mut tooltip_triggers = Vec::new();
-                                let scene = build_scene_reusing(
+                                let scene_outcome = build_scene_reusing(
                                     &mut widget_tree,
                                     active_root,
                                     constraints,
@@ -10319,7 +10968,9 @@ impl App {
                                     tooltip_render.as_ref(),
                                     focused_widget,
                                     keyboard_mode,
-                                    recycled_primary_scene.take(),
+                                    !runtime_child_windows.is_empty(),
+                                    &mut recycled_primary_scene,
+                                    &mut retained_scene_cache,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 
@@ -10372,11 +11023,17 @@ impl App {
 
                                 // Recompute animation_needed AFTER event routing + build_scene.
                                 // Widget state may have changed (e.g. capture entered, zone switched)
-                                // and needs_animation() may now return true when it didn't before.
-                                if widget_tree.any_widget_needs_animation() {
+                                // and needs_update() may now return true when it didn't before.
+                                if widget_tree.any_widget_needs_update() {
                                     animation_needed = true;
                                 }
 
+                                let should_present = scene_outcome.visual_changed
+                                    || !runtime_child_windows.is_empty();
+                                if should_present {
+                                    let scene = scene_outcome
+                                        .scene
+                                        .expect("presented frame must produce a scene");
                                 // ============================================================
                                 // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
                                 // Compute identity-based diff, then update the CPU-only scene cache.
@@ -10601,6 +11258,7 @@ impl App {
 
                                 // HAL_PROFILE_RESIZE: Count completed frames
                                 resize_profiler::inc_frame();
+                                }
 
                                 // Adaptive pacing: update EMA of frame cost
                                 #[cfg(target_os = "linux")]

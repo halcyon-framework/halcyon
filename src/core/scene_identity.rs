@@ -54,4 +54,6 @@ pub enum SceneNodeKind {
     GradientRect = 17,
     ColorPickerSv = 18,
     RadialGauge = 19,
+    /// SPEC-HAL-354: Engine-owned retained fragment boundary.
+    RetainedFragment = 20,
 }

@@ -4,6 +4,16 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.186.0-beta] — 2026-07-23
+
+### Added
+- **Retained widget scene fragments** (`SPEC-HAL-354`, `SceneNode::RetainedFragment`) — the App now caches immutable local, overlay, sidecar, and composed widget fragments by stable `TreeWidgetId`. Paint-only changes repaint the target widget and recompose only its ancestor path while clean parents, children, and siblings reuse their completed fragments; tree topology, theme/scale/focus context, transitions, debug presentation, drag overlays, and tooltips invalidate the required dependencies.
+- **Update-only widget cadence** (`Widget::needs_update`) — synchronized data polling and asynchronous completion can keep Halcyon's update phase alive without claiming that the widget visually changes every frame. `Widget::needs_animation` remains the explicit per-frame paint contract.
+
+### Performance
+- **No-op retained frames** — an unchanged retained frame now skips scene assembly, SceneGraph diff, draw-plan construction, renderer compilation, GPU rendering, and presentation. Removed widget lifetimes evict retained fragments through WidgetTree structure generations.
+- **Plot live-update classification** — Plot data channels and asynchronous offscreen rendering now use update-only cadence, coalesce channel bursts into paint-only invalidation, and present only when Plot state or a completed texture generation changes. A populated static Plot no longer forces continuous Halcyon repaint merely because it contains series data.
+
 ## [0.185.0-beta] — 2026-07-23
 
 ### Added

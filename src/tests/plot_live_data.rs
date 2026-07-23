@@ -25,6 +25,45 @@ fn candle(x_open: f64, x_close: f64) -> RenderCandle {
 }
 
 #[test]
+fn live_channel_polling_invalidates_paint_only_when_a_visual_update_is_consumed() {
+    let (mut plot, data_tx) = Plot::new()
+        .with_candles(vec![candle(0.0, 1.0)])
+        .with_data_channel();
+    let theme = Theme::dark();
+    let mut update_cx = UpdateContext::with_theme(None, &theme);
+
+    assert!(plot.needs_update());
+    assert!(
+        !plot.needs_animation(),
+        "a live receiver is update work, not a continuously changing visual"
+    );
+
+    update_cx.begin_widget_update();
+    plot.update(1.0 / 120.0, &mut update_cx);
+    assert_eq!(update_cx.take_widget_invalidations(), (false, false));
+
+    for index in 0..440 {
+        data_tx
+            .send(DataUpdate::UpdateLastCandle {
+                series_index: 0,
+                candle: candle(index as f64, index as f64 + 1.0),
+            })
+            .unwrap();
+    }
+    update_cx.begin_widget_update();
+    plot.update(1.0 / 120.0, &mut update_cx);
+    assert_eq!(
+        update_cx.take_widget_invalidations(),
+        (true, false),
+        "one engine update coalesces the burst into paint-only invalidation"
+    );
+
+    update_cx.begin_widget_update();
+    plot.update(1.0 / 120.0, &mut update_cx);
+    assert_eq!(update_cx.take_widget_invalidations(), (false, false));
+}
+
+#[test]
 fn pointer_scroll_zoom_suspends_live_channel_auto_follow_until_reset() {
     let mut view = ViewState::new(0.0, 100.0, 90.0, 110.0);
     view.follow_latest = true;

@@ -455,6 +455,8 @@ pub use crate::core::paint::{ColorStop, GradientDef, GradientKind};
 /// Scene graph node types
 #[derive(Debug, Clone)]
 pub enum SceneNode {
+    /// SPEC-HAL-354: Immutable engine-owned retained scene fragment.
+    RetainedFragment(RetainedFragmentNode),
     /// Solid filled rectangle
     Rect(RectNode),
     /// Rectangle with border
@@ -513,6 +515,7 @@ impl SceneNode {
     /// Returns `None` for ephemeral nodes (no identity).
     pub fn key(&self) -> Option<SceneNodeKey> {
         match self {
+            SceneNode::RetainedFragment(_) => None,
             SceneNode::Rect(n) => n.key,
             SceneNode::BorderRect(n) => n.key,
             SceneNode::RoundedRect(n) => n.key,
@@ -541,6 +544,7 @@ impl SceneNode {
     /// remain stable across frames for stable keys.
     pub fn kind(&self) -> SceneNodeKind {
         match self {
+            SceneNode::RetainedFragment(_) => SceneNodeKind::RetainedFragment,
             SceneNode::Rect(_) => SceneNodeKind::Rect,
             SceneNode::BorderRect(_) => SceneNodeKind::BorderRect,
             SceneNode::RoundedRect(_) => SceneNodeKind::RoundedRect,
@@ -562,6 +566,12 @@ impl SceneNode {
             SceneNode::RadialGauge(_) => SceneNodeKind::RadialGauge,
         }
     }
+}
+
+/// SPEC-HAL-354: Immutable scene nodes retained across presentation frames.
+#[derive(Debug, Clone)]
+pub struct RetainedFragmentNode {
+    pub children: Arc<[SceneNode]>,
 }
 
 /// Solid filled rectangle.
@@ -1156,6 +1166,7 @@ impl SceneGraph {
                 }
 
                 let nested = match node {
+                    SceneNode::RetainedFragment(n) => find_in_nodes(&n.children, key),
                     SceneNode::Clip(n) => find_in_nodes(&n.children, key),
                     SceneNode::Layer(n) => find_in_nodes(&n.children, key),
                     SceneNode::Scroll(n) => find_in_nodes(&n.children, key),
@@ -1325,6 +1336,32 @@ impl SceneBuilder {
             nodes.reserve(required_capacity);
         }
         nodes
+    }
+
+    /// SPEC-HAL-354: Append an immutable retained fragment without cloning its nodes.
+    pub(crate) fn push_retained_fragment(&mut self, children: Arc<[SceneNode]>) {
+        if !children.is_empty() {
+            self.nodes
+                .push(SceneNode::RetainedFragment(RetainedFragmentNode {
+                    children,
+                }));
+        }
+    }
+
+    /// SPEC-HAL-354: Restore debug identity testimony owned by a retained fragment.
+    #[cfg(debug_assertions)]
+    pub(crate) fn extend_retained_key_widget_map(
+        &mut self,
+        retained: &std::collections::HashMap<SceneNodeKey, u64>,
+    ) {
+        for (key, widget_id) in retained {
+            let previous = self.key_to_widget.insert(*key, *widget_id);
+            debug_assert!(
+                previous.is_none(),
+                "SPEC-HAL-083: retained SceneNodeKey {:?} was emitted more than once",
+                key
+            );
+        }
     }
 
     /// SPEC-HAL-266: Device pixel ratio for the current render target.

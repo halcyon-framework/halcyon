@@ -1858,6 +1858,11 @@ impl Batcher {
         current_frame: u64,
     ) {
         match node {
+            SceneNode::RetainedFragment(fragment) => {
+                for child in fragment.children.iter() {
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
+                }
+            }
             SceneNode::Rect(rect_node) => {
                 self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
             }
@@ -2474,6 +2479,14 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::RadialGauge { .. } => (4, 6), // SPEC-HAL-278: One quad per gauge
         PrimitiveData::SdfRect { .. } => (4, 6), // SPEC-R-022: One quad per SDF rect
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_flatten_counts(nodes: &[SceneNode]) -> (usize, usize) {
+    let mut batcher = Batcher::new();
+    batcher.begin_frame(SceneKey::BASE);
+    batcher.flatten_scene(nodes, &mut MeshCache::new(), 1.0, 0);
+    (batcher.primitives.len(), batcher.path_draws.len())
 }
 
 #[cfg(test)]

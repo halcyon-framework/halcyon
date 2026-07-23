@@ -2066,56 +2066,57 @@ impl Plot {
         self.do_render();
     }
 
-    fn present_completed_render(&mut self) {
+    fn present_completed_render(&mut self) -> bool {
         let Some(renderer) = self.renderer.as_ref() else {
-            return;
+            return false;
         };
         let completed = {
             let Ok(mut renderer) = renderer.lock() else {
-                return;
+                return false;
             };
             let Ok(mut completed) = self.completed_render.lock() else {
-                return;
+                return false;
             };
             if completed.is_none() {
-                return;
+                return false;
             }
             match renderer.present_pending_frame() {
                 Ok(true) => completed.take(),
-                Ok(false) | Err(_) => return,
+                Ok(false) | Err(_) => return false,
             }
         };
         let Some(completed) = completed else {
-            return;
+            return false;
         };
         let generation = completed.generation;
         completed.publish(&self.rendered_view_state);
         if generation < self.submission_generation {
             self.last_submission = None;
         }
+        true
     }
 
     /// Build RenderParams from current Plot state and submit to pool.
-    fn do_render(&mut self) {
-        self.present_completed_render();
+    fn do_render(&mut self) -> bool {
+        let presented = self.present_completed_render();
 
         let pool = match &self.render_pool {
             Some(p) => p,
-            None => return,
+            None => return presented,
         };
         let renderer = match &self.renderer {
             Some(r) => r.clone(),
-            None => return,
+            None => return presented,
         };
         let series_generation = match renderer.lock() {
             Ok(renderer) => renderer.series_generation(),
-            Err(_) => return,
+            Err(_) => return presented,
         };
 
         let w = self.texture_width as f32;
         let h = self.texture_height as f32;
         if w == 0.0 || h == 0.0 {
-            return;
+            return presented;
         }
 
         let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
@@ -2144,7 +2145,7 @@ impl Plot {
             selection_signature,
         };
         if self.last_submission.as_ref() == Some(&submission) {
-            return;
+            return presented;
         }
         self.last_submission = Some(submission);
         self.submission_generation = self.submission_generation.wrapping_add(1);
@@ -2211,6 +2212,32 @@ impl Plot {
             self.completed_render.clone(),
             market_detail_publication,
         );
+        presented
+    }
+
+    fn render_work_outstanding(&self) -> bool {
+        self.renderer
+            .as_ref()
+            .is_some_and(|renderer| match renderer.try_lock() {
+                Ok(renderer) => {
+                    renderer.presentation_pending()
+                        || renderer.last_rendered_generation() < self.submission_generation
+                }
+                Err(std::sync::TryLockError::WouldBlock) => true,
+                Err(std::sync::TryLockError::Poisoned(_)) => false,
+            })
+    }
+
+    fn price_level_animation_active(&self) -> bool {
+        let drag_id = self.level_drag.as_ref().map(|drag| drag.level_id);
+        let reference_id = self.market_detail_reference_level;
+        self.price_levels.iter().any(|level| {
+            if drag_id == Some(level.id) || reference_id == Some(level.id) {
+                return false;
+            }
+            let tolerance = f64::EPSILON * level.y.abs().max(1.0) * 8.0;
+            (level.y - level.display_y).abs() > tolerance
+        })
     }
 
     /// True if local crosshair should be suppressed (another Plot owns probe).
@@ -4103,6 +4130,9 @@ impl WidgetDowncast for Plot {
 
 impl Widget for Plot {
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
+        let previous_render_generation = self.render_generation;
+        let previous_view_state = self.view_state.clone();
+
         if let Some(theme) = cx.theme() {
             self.sync_color_scheme(theme);
         }
@@ -4170,7 +4200,13 @@ impl Widget for Plot {
             if drag_id == Some(level.id) || reference_id == Some(level.id) {
                 level.display_y = level.y;
             } else {
-                level.display_y += (level.y - level.display_y) * alpha;
+                let delta = level.y - level.display_y;
+                let tolerance = f64::EPSILON * level.y.abs().max(1.0) * 8.0;
+                if delta.abs() <= tolerance {
+                    level.display_y = level.y;
+                } else {
+                    level.display_y += delta * alpha;
+                }
             }
             price_level_moved |= level.display_y != previous;
         }
@@ -4179,8 +4215,12 @@ impl Widget for Plot {
         }
         self.sync_market_detail_reference_line();
 
-        if self.gpu_initialized {
-            self.do_render();
+        let presented_render = self.gpu_initialized && self.do_render();
+        if presented_render
+            || self.render_generation != previous_render_generation
+            || self.view_state != previous_view_state
+        {
+            cx.invalidate_paint();
         }
     }
 
@@ -4270,6 +4310,7 @@ impl Widget for Plot {
         if phase != EventPhase::Target {
             return false;
         }
+        cx.invalidate_paint();
 
         match event {
             Event::Pointer(pe) => {
@@ -5160,11 +5201,12 @@ impl Widget for Plot {
         self.gpu_initialized = false;
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
+        cx.invalidate_paint();
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         self.crosshair_pos = None;
         if let Some(ref probe) = self.probe {
@@ -5172,6 +5214,7 @@ impl Widget for Plot {
                 p.clear();
             }
         }
+        cx.invalidate_paint();
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -5190,26 +5233,23 @@ impl Widget for Plot {
         "Plot"
     }
 
+    fn needs_update(&self) -> bool {
+        self.data_rx.is_some()
+            || self.render_work_outstanding()
+            || self.price_level_animation_active()
+    }
+
     fn needs_animation(&self) -> bool {
-        let render_work_outstanding = self.renderer.as_ref().is_some_and(|renderer| match renderer
-            .try_lock()
-        {
-            Ok(renderer) => {
-                renderer.presentation_pending()
-                    || renderer.last_rendered_generation() < self.submission_generation
-            }
-            Err(std::sync::TryLockError::WouldBlock) => true,
-            Err(std::sync::TryLockError::Poisoned(_)) => false,
-        });
-        self.gpu_initialized && (!self.hit_entries.is_empty() || render_work_outstanding)
+        self.price_level_animation_active()
     }
 
     fn capture_eligible(&self) -> bool {
         true
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
         self.space_held = false;
+        cx.invalidate_paint();
     }
 }

@@ -6,7 +6,7 @@ use crate::utils::id::TreeWidgetId;
 
 /// Tooltip content payload.
 /// Plain data only — no callbacks, no behavior (INV-226-A1).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TooltipPayload {
     /// Plain text tooltip.
     Text(String),
@@ -17,6 +17,7 @@ pub enum TooltipPayload {
 // ============================================================================
 
 /// A tooltip trigger region registered by a widget during paint.
+#[derive(Debug, Clone)]
 pub struct TooltipTrigger {
     pub widget_id: TreeWidgetId,
     pub trigger_rect: RectF,

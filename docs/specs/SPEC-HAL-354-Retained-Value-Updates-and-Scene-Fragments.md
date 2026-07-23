@@ -249,6 +249,14 @@ The following changes invalidate paint even when application values are unchange
 `Widget::needs_animation()` opts that widget into per-frame local paint invalidation while true. It does not authorize
 unrelated subtree repaint or layout.
 
+`Widget::needs_update()` keeps Halcyon's update phase scheduled without implying visual change. It is the correct
+contract for synchronized data-channel polling and asynchronous completion. An update-only widget must explicitly call
+`UpdateContext::invalidate_paint()` or `UpdateContext::invalidate_layout()` when consumed work changes its projection.
+`needs_update()` does not dirty scene fragments and does not authorize presentation by itself.
+
+**INV-354-CADENCE-1:** Update cadence and paint cadence are distinct. Polling an empty channel or incomplete asynchronous
+producer may keep update ticks alive while every visual phase remains a no-op.
+
 Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
 text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
 
@@ -327,5 +335,12 @@ proof of completion.
 
 ## 9. Implementation Status
 
-Binding authority established. Implementation is incomplete until every requirement in §8 is proven on the public App
-path and the crate version/changelog record the completed contract.
+Halcyon 0.186.0-beta implements the public paint/layout invalidation split, update-only cadence, clean-root layout reuse,
+immutable retained widget scene fragments, retained sidecars, topology-bounded eviction, and unchanged-frame suppression
+through the production App path. Focused proof covers coalesced 440-update ingress, zero-layout paint replacement,
+changed-child/clean-sibling fragment reuse, unchanged-frame scene suppression, bounded topology eviction, retained-node
+renderer flattening, and Plot channel polling without unconditional animation paint.
+
+The remaining completion proof is consumer integration and measurement of the real StatusGrid/ListView/Plot workload
+under §8.10. A visually changed surface still traverses the full composed scene during draw-plan construction; existing
+renderer caches retain resources, but fragment-granular prepared draw-plan reuse is not claimed by this version.

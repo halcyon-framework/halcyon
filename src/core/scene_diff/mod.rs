@@ -314,6 +314,9 @@ fn collect_keyed_nodes_recursive(nodes: &[SceneNode], keys: &mut Vec<SceneNodeKe
 
         // Recurse into children (Clip and Layer nodes have children)
         match node {
+            SceneNode::RetainedFragment(fragment) => {
+                collect_keyed_nodes_recursive(&fragment.children, keys);
+            }
             SceneNode::Clip(clip) => {
                 collect_keyed_nodes_recursive(&clip.children, keys);
             }
@@ -331,6 +334,7 @@ fn collect_keyed_nodes_recursive(nodes: &[SceneNode], keys: &mut Vec<SceneNodeKe
 /// Extract the SceneNodeKey from a SceneNode, if present.
 fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
     match node {
+        SceneNode::RetainedFragment(_) => None,
         SceneNode::Rect(n) => n.key,
         SceneNode::BorderRect(n) => n.key,
         SceneNode::RoundedRect(n) => n.key,

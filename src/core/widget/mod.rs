@@ -2086,6 +2086,17 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default implementation does nothing.
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {}
 
+    /// SPEC-HAL-354: Whether this widget needs update-phase ticks without
+    /// implying that its visual projection changes every frame.
+    ///
+    /// Use this for synchronized data-channel polling and asynchronous work
+    /// completion. The widget must call `UpdateContext::invalidate_paint()` or
+    /// `UpdateContext::invalidate_layout()` when a consumed result changes its
+    /// visible projection.
+    fn needs_update(&self) -> bool {
+        false
+    }
+
     /// Handle an input event with phase-aware routing
     /// Return true if event was handled and should stop propagation
     /// Use cx to request pointer capture or keyboard focus
@@ -2310,7 +2321,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Use cases:
     /// - TextField: caret blinking while focused
     /// - Animations: smooth transitions
-    /// - Live data: real-time updates
+    /// - Continuously changing visual projections
     ///
     /// Default: false (widget does not need animation)
     fn needs_animation(&self) -> bool {

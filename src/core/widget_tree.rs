@@ -243,6 +243,8 @@ pub struct WidgetTree {
     /// SPEC-HAL-190: Intent buffers for deferred mutation phase.
     /// Keyed by TreeWidgetId of authority owner.
     intent_buffers: IntentBuffers,
+    /// SPEC-HAL-354: Monotonic topology generation for retained-scene eviction.
+    structure_generation: u64,
     /// Deferred focus request set during layout, applied after
     /// layout completes. Used by widgets that mount children
     /// during layout and need them focused immediately.
@@ -269,6 +271,7 @@ impl WidgetTree {
             layout_transition_store: LayoutTransitionStore::new(),
             authority_registry: AuthorityRegistry::new(),
             intent_buffers: IntentBuffers::new(),
+            structure_generation: 0,
             deferred_focus: None,
         }
     }
@@ -337,6 +340,7 @@ impl WidgetTree {
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
         self.root = Some(node_id);
+        self.structure_generation = self.structure_generation.wrapping_add(1);
 
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
@@ -395,6 +399,7 @@ impl WidgetTree {
 
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
+        self.structure_generation = self.structure_generation.wrapping_add(1);
 
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
@@ -421,6 +426,7 @@ impl WidgetTree {
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
+        let mut removed_any = false;
         // First, unlink the top-level node from its parent's child list
         if let Some(node) = &self.nodes[node_id.0] {
             if let Some(parent_id) = node.parent {
@@ -459,6 +465,7 @@ impl WidgetTree {
             self.authority_registry.unregister(current_id);
 
             if let Some(mut node) = self.nodes[current_id.0].take() {
+                removed_any = true;
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
 
@@ -480,6 +487,14 @@ impl WidgetTree {
                 self.free_list.push(current_id.0);
             }
         }
+        if removed_any {
+            self.structure_generation = self.structure_generation.wrapping_add(1);
+        }
+    }
+
+    /// Monotonic topology generation used by retained presentation caches.
+    pub(crate) fn structure_generation(&self) -> u64 {
+        self.structure_generation
     }
 
     /// Get node by NodeId
@@ -2373,6 +2388,21 @@ impl WidgetTree {
         for idx in 0..self.nodes.len() {
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if node.widget.needs_animation() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// SPEC-HAL-354: Check whether any widget needs update-phase ticks.
+    ///
+    /// Animation also implies update work, but update-only widgets do not
+    /// imply per-frame paint invalidation.
+    pub fn any_widget_needs_update(&self) -> bool {
+        for idx in 0..self.nodes.len() {
+            if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
+                if node.widget.needs_update() || node.widget.needs_animation() {
                     return true;
                 }
             }

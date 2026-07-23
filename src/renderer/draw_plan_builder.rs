@@ -45,6 +45,9 @@ fn count_bg_affecting(nodes: &[SceneNode]) -> usize {
     for node in nodes {
         match node {
             SceneNode::Rect(_) | SceneNode::RoundedRect(_) => count += 1,
+            SceneNode::RetainedFragment(fragment) => {
+                count += count_bg_affecting(&fragment.children)
+            }
             SceneNode::Clip(clip) => count += count_bg_affecting(&clip.children),
             SceneNode::Layer(layer) => count += count_bg_affecting(&layer.children),
             SceneNode::Scroll(scroll) => count += count_bg_affecting(&scroll.children),
