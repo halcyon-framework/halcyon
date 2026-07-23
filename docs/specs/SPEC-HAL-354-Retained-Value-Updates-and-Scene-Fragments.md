@@ -1,0 +1,331 @@
+# SPEC-HAL-354: Retained Value Updates and Scene Fragments
+
+## Pre-Flight
+
+- SPEC: SPEC-HAL-002, SPEC-HAL-015, SPEC-HAL-026, SPEC-HAL-035, SPEC-HAL-042, SPEC-HAL-083, and SPEC-HAL-083A read before writing this task: YES
+- Policy: N/A — core frame, invalidation, scene, and renderer machinery
+- Interaction added: NO
+- Forbidden behaviors checked: FORBID-354-DATA-DRIVEN-FRAME, FORBID-354-PAINT-AS-LAYOUT, FORBID-354-FRESH-WORLD, FORBID-354-STALE-FRAGMENT, FORBID-354-REFERENCE-CACHE, FORBID-354-CROSS-PHASE-MUTATION, FORBID-354-UNBOUNDED-RETENTION
+- Existing infrastructure: WidgetTree layout dirtiness and cached constraints, WidgetDirty/content snapshots, EngineTicker, SceneNodeKey, SceneGraph diff, SceneCache dispatch, recycled SceneBuilder storage, DrawPlanBuilder, renderer resource caches, DataSource invalidation, ListView visible-cell realization
+- Reinvention risk: Extends the existing dirty-tree, scene identity, cache-dispatch, and frame-loop machinery; it does not create a second widget tree, frame scheduler, renderer, application-state owner, or scene identity authority
+
+**Status:** Binding
+**Layer:** Core frame loop / WidgetTree invalidation / retained scene composition / renderer preparation
+**Owner:** Core Architecture
+**Applies To:** `App`, `WidgetTree`, `EventContext`, `UpdateContext`, scene construction, draw-plan preparation, renderer compilation, and data-backed widgets
+**Extends:** SPEC-HAL-015, SPEC-HAL-026, SPEC-HAL-035, SPEC-HAL-042, SPEC-HAL-083A
+**Depends on:** SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-026, SPEC-HAL-083, SPEC-HAL-083A, SPEC-HAL-141, SPEC-HAL-146, SPEC-HAL-163
+**Non-Goals:** Changing application data authority, allowing asynchronous WidgetTree mutation, changing widget interaction policy, partial OS damage presentation, introducing a second renderer, or weakening scene identity and cache-dispatch invariants
+
+---
+
+## 1. Problem and Authority Decision
+
+Halcyon owns frame timing, layout, composition, draw order, and rendering semantics. An application may publish data at any
+rate, but data arrival does not own frame cadence and does not authorize immediate layout or rendering.
+
+The current public path cannot express the common trading-UI event:
+
+```text
+value changed
+geometry and structure did not change
+```
+
+Consumers therefore use layout invalidation as a repaint signal. Under sustained data, that false geometry claim
+propagates to the root and repeatedly runs layout, scene construction, and renderer preparation for stable structure.
+
+The binding authority chain is:
+
+```text
+external data
+    -> synchronized application/data-source ingress
+    -> Halcyon update phase at engine cadence
+    -> coalesced semantic invalidation
+       -> no visual change: no scene work
+       -> paint-only change: retained fragment replacement
+       -> geometry/structure change: layout, then affected fragment replacement
+    -> immutable presented scene snapshot
+    -> SceneGraph diff
+    -> SceneCache dispatch
+    -> retained draw-plan / renderer preparation
+    -> GPU presentation when required
+```
+
+**INV-354-AUTH-1:** Data producers own data publication. Halcyon exclusively owns when a frame is admitted and which
+layout, scene, and renderer work that frame performs.
+
+**INV-354-AUTH-2:** An invalidation records changed meaning. It is not an imperative render call.
+
+**INV-354-AUTH-3:** Repeated equivalent invalidations before one admitted frame coalesce idempotently.
+
+---
+
+## 2. Invalidation Domains
+
+Halcyon has three distinct invalidation domains:
+
+```text
+Unchanged
+PaintOnly
+LayoutAndPaint
+```
+
+`PaintOnly` means the widget's visual projection changed while its size, child geometry, constraints, scroll extent, and
+tree structure remain valid.
+
+`LayoutAndPaint` means geometry may have changed. Layout invalidation continues to propagate upward under SPEC-HAL-026.
+
+### 2.1 Public paint invalidation
+
+WidgetTree exposes node-ID and widget-ID forms of paint invalidation. Event and update contexts expose the equivalent
+current-widget operation.
+
+Paint invalidation:
+
+1. marks the target widget's local paint fragment dirty;
+2. marks ancestor composition fragments dirty so the replacement remains in correct order and clip/scroll scope;
+3. does not set `dirty_layout`;
+4. does not dirty descendants whose own visual inputs are unchanged;
+5. does not request an immediate platform redraw outside the engine scheduler.
+
+Subtree paint invalidation is reserved for changes whose visual dependency is genuinely inherited, including theme,
+display scale, debug presentation, and another explicitly specified inherited paint input.
+
+### 2.2 Layout implication
+
+Layout invalidation always implies affected paint/composition invalidation. The implementation may conservatively
+invalidate the laid-out subtree's scene fragments after real geometry work, but it must never convert paint-only
+invalidation into layout invalidation.
+
+### 2.3 Data-backed widgets
+
+Data invalidation is classified by effect:
+
+- cell/value/color/quantity changes with stable geometry are paint-only;
+- row order, row count, column geometry, row height, wrapping width, scroll extent, child topology, and constraints are
+  layout-and-paint;
+- a provider invalidation that combines both classes is layout-and-paint;
+- an adapter must not upgrade a known value-only invalidation merely because paint invalidation is more convenient.
+
+**INV-354-DIRTY-1:** Paint dirtiness and layout dirtiness are separately observable engine state.
+
+**INV-354-DIRTY-2:** A clean root under identical constraints performs no widget layout calls and no full-tree geometry
+restamping.
+
+**INV-354-DIRTY-3:** A value-only update may repaint the affected widget without calling layout on that widget, its
+ancestors, or unrelated siblings.
+
+**INV-354-DIRTY-4:** Dirty classification is cleared only after the corresponding authoritative phase completes.
+
+---
+
+## 3. Retained Scene Fragment Model
+
+The retained unit is an engine-owned widget scene fragment identified by stable `TreeWidgetId` plus the widget's current
+mount lifetime. It is not a stored widget reference and it does not replace widget-owned `SceneNodeKey`.
+
+One retained widget entry contains:
+
+1. the widget's local primitives emitted before child traversal;
+2. the framework focus/debug projection owned by that widget;
+3. the widget's post-child overlay primitives;
+4. paint-produced sidecars such as overlay hit regions and tooltip triggers;
+5. a composed subtree projection that references retained child fragments through immutable engine-owned values;
+6. exact dependency generations for theme, display scale, geometry, focus/capture presentation, animation, and child
+   composition.
+
+The implementation may use immutable shared ownership for scene values. It must not retain `&Widget`, `&WidgetTree`,
+layout borrows, paint contexts, native renderer references, or other cross-frame borrows.
+
+### 3.1 Local versus composed dirtiness
+
+A child paint change dirties the child's local fragment and the composition chain to the root. It does not repaint the
+parent's local primitives. A parent composition rebuild reuses clean local and child fragments.
+
+A parent local paint change does not repaint clean children.
+
+### 3.2 Clips, scrolling, and order
+
+Retained composition preserves the exact fresh-paint order:
+
+```text
+widget local primitives
+    -> viewport clip
+    -> widget clip
+    -> scroll transform
+    -> ordered child fragments
+    -> close transforms/clips
+    -> widget overlay primitives
+```
+
+Clip, scroll, layer, z-order, focus-indicator, tooltip, and overlay-hit-region behavior must be byte-for-byte or
+structurally equivalent to a fresh scene for the same snapshots.
+
+### 3.3 Lifetime and eviction
+
+Removing or replacing a widget invalidates its mount lifetime and evicts its retained entries before they can be reused.
+Cache size is bounded by live WidgetTree membership plus explicitly bounded renderer resources. Historical widget IDs,
+removed fragments, and stale generations must not accumulate.
+
+**INV-354-FRAGMENT-1:** A clean retained fragment is immutable.
+
+**INV-354-FRAGMENT-2:** Reuse is permitted only when every declared dependency generation matches.
+
+**INV-354-FRAGMENT-3:** Reused sidecars are replayed with the fragment; they are not silently dropped.
+
+**INV-354-FRAGMENT-4:** Ephemeral `SceneNodeKey::None` primitives may be retained only as part of an otherwise clean
+widget fragment. Dirtying that fragment recreates them.
+
+**INV-354-FRAGMENT-5:** `SceneNodeKey` uniqueness, widget affinity, and SPEC-HAL-083 lifecycle guarantees remain
+unchanged.
+
+---
+
+## 4. Frame Execution
+
+SPEC-HAL-002 phase order remains immutable. A retained frame does not remove phases; it permits a phase to prove that no
+work is required or to reuse a completed immutable result.
+
+### 4.1 Update phase
+
+Cross-thread and asynchronous data enters through synchronized queues. Widgets and screens consume bounded/coalesced
+state during Halcyon's update authority. Update code reports the narrowest correct invalidation class.
+
+### 4.2 Layout phase
+
+If the root is layout-clean and root constraints are unchanged, layout is a no-op that reuses the last completed geometry
+generation. Paint is permitted against that valid generation. Halcyon must not require an O(tree) per-frame epoch stamp
+merely to prove unchanged geometry remains valid.
+
+### 4.3 Scene phase
+
+The scene phase replaces dirty local fragments, recomposes only dirty ancestor paths, replays retained sidecars, and
+publishes one immutable presented scene snapshot. If no visual dependency changed, it reuses the previous presented
+snapshot.
+
+### 4.4 Renderer preparation and presentation
+
+The existing mandatory order remains:
+
+```text
+presented scene
+    -> SceneGraph diff
+    -> SceneCache dispatch
+    -> render preparation
+```
+
+Unchanged retained fragments preserve their prepared renderer resources. A small fragment change must not require
+recreating or resending unrelated scene geometry or text.
+
+GPU presentation may redraw the target for an admitted visual frame. This SPEC does not require partial OS damage,
+swapchain preservation, or skipping a necessary GPU draw. It requires that CPU layout, scene emission, text work, draw
+planning, and buffer preparation remain proportional to the changed visual projection.
+
+**INV-354-FRAME-1:** One admitted engine frame performs at most one update/layout/scene/presentation sequence per
+surface.
+
+**INV-354-FRAME-2:** Data ingress frequency cannot increase presentation attempts above engine cadence.
+
+**INV-354-FRAME-3:** A frame with no visual, geometry, animation, focus, overlay, theme, or surface change performs no
+layout, scene replacement, draw-plan rebuild, GPU compilation, or presentation.
+
+**INV-354-FRAME-4:** A paint-only frame preserves the last completed geometry generation.
+
+---
+
+## 5. Required Dependency Invalidation
+
+The following changes invalidate paint even when application values are unchanged:
+
+- active theme generation;
+- display scale or pixel-snapping generation;
+- focus/capture presentation for the old and new focused widgets;
+- active layout-transition visual rects;
+- animation timeline values consumed by a widget;
+- hover/selection/caret state used by paint;
+- clip, scroll, layer, or overlay projection changes;
+- debug-outline or other engine-owned diagnostic presentation.
+
+`Widget::needs_animation()` opts that widget into per-frame local paint invalidation while true. It does not authorize
+unrelated subtree repaint or layout.
+
+Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
+text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
+
+---
+
+## 6. Public Consumer Contract
+
+Consumers follow this rule:
+
+```text
+data changed
+    -> update model/widget/data source
+    -> classify effect
+    -> mark paint only, or mark layout and paint
+    -> return control to Halcyon
+```
+
+Consumers must not call the platform renderer, request one frame per data event, or use layout invalidation as a generic
+"show new values" notification.
+
+Specific owner examples:
+
+- `StatusGrid::set_readout`: actual natural-height/flex change is layout-and-paint; unchanged row structure and height are
+  paint-only.
+- `ListView`: visible cell replacement is paint-only; row topology, row/column extent, or viewport geometry change is
+  layout-and-paint.
+- Plot and order-book channel updates: outer widget geometry remains paint-only unless the widget reports a real layout
+  dependency change. Internal GPU texture/render generations do not by themselves dirty surrounding layout.
+
+---
+
+## 7. Forbidden Behaviors
+
+**FORBID-354-DATA-DRIVEN-FRAME:** A data producer or consumer directly requests one render attempt per data event.
+
+**FORBID-354-PAINT-AS-LAYOUT:** A known content-only change calls layout invalidation as its repaint mechanism.
+
+**FORBID-354-FRESH-WORLD:** A localized paint change rebuilds every widget scene fragment or resends unrelated renderer
+geometry merely because the output surface is presented.
+
+**FORBID-354-STALE-FRAGMENT:** A fragment is reused after any undeclared or changed dependency.
+
+**FORBID-354-REFERENCE-CACHE:** A retained cache stores widget, tree, paint-context, layout, text-run, glyph-cluster, or
+renderer borrows across frames.
+
+**FORBID-354-CROSS-PHASE-MUTATION:** Layout, scene construction, renderer preparation, or GPU submission mutates
+WidgetTree or application data.
+
+**FORBID-354-UNBOUNDED-RETENTION:** Removed widget lifetimes, old fragment generations, draw plans, or staging resources
+accumulate without a live bounded owner.
+
+---
+
+## 8. Required Proof
+
+Completion requires focused public-path proof:
+
+1. A burst of at least 440 value publications before one engine tick produces one coalesced paint generation, zero
+   widget layout calls, and at most one presentation attempt.
+2. Repeated paint invalidation is idempotent.
+3. A changed widget repaints while an unchanged sibling's local paint function is not called.
+4. A child repaint recomposes ancestors without repainting their clean local primitives.
+5. A layout-affecting change still performs layout and produces the same geometry as a fresh frame.
+6. Retained and forced-fresh scene outputs are structurally equivalent for clips, scrolling, overlays, focus indicators,
+   tooltip triggers, and draw order.
+7. Theme, scale, focus/capture, animation, and structural changes invalidate all required dependencies.
+8. Removing and rebuilding widgets cannot reuse stale mount fragments; cache cardinality stabilizes under repetition.
+9. SceneGraph diff and SceneCache dispatch remain ordered before renderer preparation.
+10. A faithful live-data StatusGrid/ListView/Plot path demonstrates bounded layout and scene work under repeated updates.
+
+Performance proof reports separate counts or timings for update, widget layout, local paint, scene recomposition,
+draw-plan preparation, renderer compilation, GPU render, and presentation. A lower FPS or consumer-side throttle is not
+proof of completion.
+
+---
+
+## 9. Implementation Status
+
+Binding authority established. Implementation is incomplete until every requirement in §8 is proven on the public App
+path and the crate version/changelog record the completed contract.

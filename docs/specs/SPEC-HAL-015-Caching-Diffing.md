@@ -4,6 +4,7 @@
 **Status:** Draft
 **Scope:** Scene graph diffing, dirty-region tracking, GPU resource reuse, partial repaints.
 **Primary Use-Case:** 120–240 FPS trading dashboards with heavy charting, DOMs, and multiple views.
+**Adopted by:** SPEC-HAL-354 for binding value/paint invalidation, retained widget scene fragments, and proportional renderer preparation. This draft remains non-binding where it proposes incompatible or unimplemented detail.
 
 Depends on:
 
@@ -486,4 +487,3 @@ With SPEC-HAL-014 implemented:
 * Trading dashboards with multiple views can run at **120–240 FPS** without choking.
 * Heavy chart and DOM visuals become feasible without GPU buffer trashing.
 * Future optimizations (true partial repaints, scissor-based redraw, persistent command buffers) sit on top of this design.
-

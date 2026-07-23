@@ -4,6 +4,7 @@ Status: Implemented
 Author: JC / JC
 Depends on: SPEC-HAL-032 (Hit-Test Acceleration), SPEC-HAL-033 (Input Fusion Layer), SPEC-HAL-036 (Input Coalescing)
 Planned follow-ups: SPEC-HAL-043/044/045/046
+Extended by: SPEC-HAL-354 for cadence-neutral data invalidation, no-op clean phases, retained scene fragments, and proportional renderer preparation
 
 ---
 

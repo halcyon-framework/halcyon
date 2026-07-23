@@ -5,6 +5,7 @@
 **Status:** Final
 **Scope:** Core Layout System
 **Purpose:** Define the precise rules for when widgets must re-layout, how dirty flags propagate through the tree, and how size changes trigger parent invalidation.
+**Extended by:** SPEC-HAL-354, which separates paint-only invalidation from layout-and-paint invalidation and forbids using layout dirtiness as a generic value-refresh signal.
 
 ---
 

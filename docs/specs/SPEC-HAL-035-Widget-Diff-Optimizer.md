@@ -3,6 +3,7 @@
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
+**Adopted by:** SPEC-HAL-354 for binding dirty-domain separation, retained widget scene fragments, and public-path completion proof. This draft remains non-binding where it proposes incompatible or unimplemented detail.
 **Depends on:**
 
 * SPEC-HAL-001 – Core Architecture
