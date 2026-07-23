@@ -3,16 +3,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::animation::Timeline;
-use crate::core::app::{layout_tree, paint_tree, test_begin_frame_layout_tracking};
+use crate::core::app::{
+    layout_tree, paint_tree, pre_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking,
+};
 use crate::core::event::KeyboardAuthorityMode;
 use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::LAYER_SCROLLBAR;
-use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
 use crate::core::scene::{RectNode, SceneNode, TextNode};
+use crate::core::scroll_container::VerticalScrollLink;
 use crate::core::theme::Theme;
-use crate::core::widget_tree::WidgetTree;
+use crate::core::widget::Widget;
+use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::flex::Flex;
 use crate::widgets::list_view::{ListView, RowId};
@@ -154,6 +158,61 @@ fn clip_contains_point(rect: RectF, point: Point) -> bool {
         && point.y <= rect.y + rect.height
 }
 
+fn build_retained_scroll_list(
+    link: VerticalScrollLink,
+    row_count: usize,
+) -> (WidgetTree, NodeId, NodeId, NodeId) {
+    let (source, handle) = DynamicSource::new();
+    let rows: Vec<RowId> = (0..row_count).map(|_| RowId::new()).collect();
+    handle.replace_rows(rows);
+
+    let mut list_view = ListView::new(source);
+    list_view.add_column("Symbol", 280.0);
+    list_view.refresh_visible_cells();
+    let body = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(120.0));
+    let scroll = tree.add_child(
+        list,
+        Box::new(
+            ScrollArea::new_unwired()
+                .enable_vertical_scrollbar(true)
+                .with_vertical_scroll_link(link),
+        ),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    (tree, root, scroll, body)
+}
+
+fn collect_scroll_offsets(nodes: &[SceneNode], out: &mut Vec<(f32, f32)>) {
+    for node in nodes {
+        match node {
+            SceneNode::Clip(clip) => collect_scroll_offsets(&clip.children, out),
+            SceneNode::Layer(layer) => collect_scroll_offsets(&layer.children, out),
+            SceneNode::Scroll(scroll) => {
+                out.push(scroll.offset);
+                collect_scroll_offsets(&scroll.children, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn consumer_contract_listview_natural_height_uses_owned_band_and_row_geometry() {
     let (source, handle) = DynamicSource::new();
@@ -292,6 +351,174 @@ fn listview_body_layout_size_stays_viewport_sized_after_hydration() {
     assert_eq!(scroll_rect.height, 96.0);
     assert_eq!(body_rect.height, 96.0);
     assert_eq!(body_content.height, 2400.0);
+}
+
+#[test]
+fn listview_scroll_area_reconstruction_restores_first_paint_and_thumb() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let link = VerticalScrollLink::new();
+    let constraints = Constraints::tight(Size::new(320.0, 120.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let (mut old_tree, old_root, old_scroll, _) = build_retained_scroll_list(link.clone(), 100);
+    pre_layout_sync_scroll_to_lists(&mut old_tree);
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut old_tree,
+        old_root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
+    old_tree
+        .node_mut(old_scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(1200.0);
+
+    let (mut rebuilt_tree, rebuilt_root, rebuilt_scroll, _) = build_retained_scroll_list(link, 100);
+    drop(old_tree);
+
+    pre_layout_sync_scroll_to_lists(&mut rebuilt_tree);
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut rebuilt_tree,
+        rebuilt_root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let scroll = rebuilt_tree
+        .node(rebuilt_scroll)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ScrollArea>()
+        .unwrap();
+    assert!(approx_eq(scroll.logical_offset().y, 1200.0));
+    assert!(approx_eq(scroll.visual_scroll_y(), 1200.0));
+    assert_eq!(Widget::scroll_offset(scroll), Some((0.0, 1200.0)));
+
+    let scroll_rect = rebuilt_tree.get_rect(rebuilt_scroll).unwrap();
+    let content_height = scroll.content_extent_height();
+    let viewport_height = scroll_rect.height;
+    let max_scroll = content_height - viewport_height;
+    let track_height = scroll_rect.height;
+    let thumb_height = (track_height * (track_height / content_height))
+        .max(theme.scrollbar_geom.min_thumb_size)
+        .min(track_height);
+    let expected_thumb_y = scroll_rect.y + (track_height - thumb_height) * (1200.0 / max_scroll);
+
+    let icon_registry = builtin_registry();
+    let timeline = Timeline::new();
+    let interpolated_rects = HashMap::new();
+    let mut tooltip_triggers = Vec::new();
+    let _paint_guard = PaintAuthorityGuard::enter();
+    let (graph, _) = paint_tree(
+        &rebuilt_tree,
+        rebuilt_root,
+        &theme,
+        &mut text_engine,
+        &icon_registry,
+        0,
+        &timeline,
+        &interpolated_rects,
+        2.0,
+        None,
+        &mut tooltip_triggers,
+        None,
+        None,
+        KeyboardAuthorityMode::Navigation,
+    );
+
+    let mut offsets = Vec::new();
+    collect_scroll_offsets(&graph.root, &mut offsets);
+    assert!(offsets.iter().any(|(_, y)| approx_eq(*y, 1200.0)));
+
+    let mut rects = Vec::new();
+    collect_rects(&graph.root, &mut rects);
+    let thumb = rects
+        .iter()
+        .find(|node| {
+            node.z_index == LAYER_SCROLLBAR
+                && approx_eq(
+                    node.rect.x,
+                    scroll_rect.x + scroll_rect.width - theme.scrollbar_geom.thickness,
+                )
+                && approx_eq(node.rect.width, theme.scrollbar_geom.thickness)
+                && approx_eq(node.rect.height, thumb_height)
+        })
+        .expect("first painted vertical scrollbar thumb");
+    assert!(approx_eq(thumb.rect.y, expected_thumb_y));
+    assert!(!approx_eq(thumb.rect.y, scroll_rect.y));
+}
+
+#[test]
+fn fresh_listview_scroll_intent_cancels_pending_reconstruction_restore() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let link = VerticalScrollLink::new();
+    let constraints = Constraints::tight(Size::new(320.0, 120.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let (mut old_tree, old_root, old_scroll, _) = build_retained_scroll_list(link.clone(), 100);
+    pre_layout_sync_scroll_to_lists(&mut old_tree);
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut old_tree,
+        old_root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
+    old_tree
+        .node_mut(old_scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(1200.0);
+
+    let (mut rebuilt_tree, rebuilt_root, rebuilt_scroll, _) = build_retained_scroll_list(link, 100);
+    drop(old_tree);
+    rebuilt_tree
+        .node_mut(rebuilt_scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(0.0);
+
+    pre_layout_sync_scroll_to_lists(&mut rebuilt_tree);
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut rebuilt_tree,
+        rebuilt_root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let scroll = rebuilt_tree
+        .node(rebuilt_scroll)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ScrollArea>()
+        .unwrap();
+    assert!(approx_eq(scroll.logical_offset().y, 0.0));
+    assert!(approx_eq(scroll.visual_scroll_y(), 0.0));
 }
 
 #[test]

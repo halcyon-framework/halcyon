@@ -1084,6 +1084,22 @@ Mechanical links are permitted only for single-writer, single-scalar, engine-tim
 **INV-MECHANICAL-LINK-2:**
 Mechanical links MUST NOT carry semantic authority (selection, focus, predicates, etc.).
 
+### 17.4 VerticalScrollLink Justification
+
+`VerticalScrollLink` retains one presented Y coordinate while one `ScrollArea`
+instance is replaced by another. It remains a permitted mechanical link because:
+
+1. **Sequential single writer**: the outgoing and replacement `ScrollArea` do not
+   write concurrently.
+2. **Single scalar**: only the mechanical vertical coordinate is retained.
+3. **Engine timing**: the replacement consumes it once at the final tight-layout
+   boundary before paint.
+4. **No semantic authority**: selection, focused row, data identity, and content
+   interpretation remain owned elsewhere.
+
+It MUST NOT be used to synchronize simultaneously mounted vertical scroll areas;
+that contract belongs to `ScrollGroupId`.
+
 ---
 
 ## 18. Invalidation Granularity

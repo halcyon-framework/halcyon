@@ -738,6 +738,43 @@ INV-SCROLL-SYNC-SCOPE-1 — Nested ScrollArea Isolation
     to pre_layout_sync_scroll_to_lists().
 
 ────────────────────────────────────────────────────────────────────────────────
+L.6 Retained Vertical Position Across Reconstruction
+────────────────────────────────────────────────────────────────────────────────
+
+`VerticalScrollLink` is the owner-supported continuity primitive for replacing one
+`ScrollArea` with another while retaining the presented vertical coordinate.
+It is not a second scroll owner and is not a live multi-widget synchronization
+mechanism.
+
+INV-RETAINED-Y-1 — Sequential Single Writer
+    At most one mounted `ScrollArea` may write a `VerticalScrollLink`.
+    The link carries one mechanical scalar coordinate only. Simultaneously mounted
+    linked scrolling continues to use `ScrollGroupId`.
+
+INV-RETAINED-Y-2 — Deferred Final-Bounds Restore
+    Attaching a `VerticalScrollLink` creates a pending one-shot restore.
+    Measurement passes MUST NOT clamp or consume it. The first tight layout reads
+    the retained coordinate only after final viewport and content extents exist,
+    clamps it through `ScrollState`, and sets logical, target, and visual offsets
+    to the same result before paint.
+
+INV-RETAINED-Y-3 — Virtualization Sees First-Frame Position
+    While restoration is pending, pre-layout scroll synchronization observes the
+    retained coordinate. ListView, TreeView, and other virtualized content
+    therefore realize the retained region during the replacement's first layout,
+    not one frame after it.
+
+INV-RETAINED-Y-4 — Fresh Intent Wins
+    Any explicit programmatic, pointer, scrollbar, proximity, anchor, or linked
+    scroll intent received by the replacement before tight layout cancels the
+    pending restore. A stale retained coordinate MUST NOT overwrite newer intent.
+
+INV-RETAINED-Y-5 — First-Paint Geometry
+    Restoration is an immediate discontinuity, not smooth motion. The first paint
+    after reconstruction uses the restored visual offset, and scrollbar thumb
+    geometry is derived from that same clamped coordinate under INV-THUMB-1.
+
+────────────────────────────────────────────────────────────────────────────────
 SECTION K: Acceptance Criteria
 ────────────────────────────────────────────────────────────────────────────────
 
@@ -754,5 +791,7 @@ SPEC-HAL-131A is complete when:
 [ ] No ScrollState fields reference realization, slots, or widget bounds
 [ ] LayoutContext is sole delivery mechanism for scroll info to content
 [ ] Paint receives only resolved logical_offset, never anchor
+[ ] Reconstructed ScrollArea restores retained Y on first tight layout and first paint
+[ ] Fresh pre-layout scroll intent cancels a pending retained-Y restore
 
 ────────────────────────────────────────────────────────────────────────────────

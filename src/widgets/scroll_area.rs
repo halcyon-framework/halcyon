@@ -37,7 +37,7 @@ use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, LAYER_SCROLLBAR};
-use crate::core::scroll_container::{HorizontalScrollLink, ScrollContainer};
+use crate::core::scroll_container::{HorizontalScrollLink, ScrollContainer, VerticalScrollLink};
 use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
     AnchorId, AnchorResolver, ScrollAnchor, ScrollGroupId, ScrollState,
@@ -168,6 +168,10 @@ pub struct ScrollArea {
     /// When set, ScrollArea writes its visual horizontal offset to this link.
     /// Header/footer widgets read it to apply the same X translation.
     horizontal_scroll_link: Option<HorizontalScrollLink>,
+    /// Retained vertical coordinate shared with a sequential replacement.
+    vertical_scroll_link: Option<VerticalScrollLink>,
+    /// True until the first tight layout consumes the retained coordinate.
+    pending_vertical_restore: bool,
     /// Debug-only: Track if we've warned about missing tight constraints.
     /// Rate-limits the warning to once per instance until a final pass occurs.
     #[cfg(debug_assertions)]
@@ -266,6 +270,8 @@ impl ScrollArea {
             link_frame_token: 0,
             smooth: ScrollContainer::new(),
             horizontal_scroll_link: None,
+            vertical_scroll_link: None,
+            pending_vertical_restore: false,
             #[cfg(debug_assertions)]
             warned_no_tight_constraints: false,
             container_size: Size::zero(),
@@ -313,7 +319,7 @@ impl ScrollArea {
             !self.is_sealed(),
             "ScrollArea::wire_content called after seal (SPEC-HAL-154: wiring phase violation)"
         );
-        self.retire_layout_anchor_for_scroll_intent();
+        self.clear_layout_anchor();
         self.content.set(content);
     }
 
@@ -378,9 +384,33 @@ impl ScrollArea {
         self.active_layout_anchor = None;
     }
 
-    fn retire_layout_anchor_for_scroll_intent(&mut self) {
+    fn clear_layout_anchor(&mut self) {
         self.pending_layout_anchor = None;
         self.active_layout_anchor = None;
+    }
+
+    fn retire_layout_anchor_for_scroll_intent(&mut self) {
+        self.clear_layout_anchor();
+        self.pending_vertical_restore = false;
+    }
+
+    fn pending_retained_vertical_offset(&self) -> Option<f32> {
+        if self.pending_vertical_restore {
+            self.vertical_scroll_link
+                .as_ref()
+                .map(VerticalScrollLink::retained_offset)
+        } else {
+            None
+        }
+    }
+
+    fn publish_vertical_scroll_position(&self) {
+        if self.pending_vertical_restore {
+            return;
+        }
+        if let Some(link) = &self.vertical_scroll_link {
+            link.publish(self.effective_visual_scroll_y());
+        }
     }
 
     fn sync_smooth_geometry_for_layout_anchor(&mut self) {
@@ -396,7 +426,7 @@ impl ScrollArea {
                 || (previous.height - container_size.height).abs() > 0.01);
         self.layout_anchor_final_container_size = container_size;
         if resized {
-            self.retire_layout_anchor_for_scroll_intent();
+            self.clear_layout_anchor();
         }
     }
 
@@ -562,6 +592,32 @@ impl ScrollArea {
         self.horizontal_scroll_link = Some(link);
     }
 
+    /// Retain the presented vertical position across `ScrollArea` reconstruction.
+    ///
+    /// The replacement consumes the retained coordinate once its first tight
+    /// layout establishes final content and viewport extents. Restoration sets
+    /// logical and visual offsets together before first paint. Any explicit
+    /// scroll intent received before that layout cancels the pending restore.
+    ///
+    /// This is a sequential-lifetime continuity primitive, not a live linked
+    /// scrolling mechanism. Use a scroll group to coordinate simultaneously
+    /// mounted scroll areas.
+    pub fn with_vertical_scroll_link(mut self, link: VerticalScrollLink) -> Self {
+        self.state.clear_anchor();
+        self.clear_layout_anchor();
+        self.vertical_scroll_link = Some(link);
+        self.pending_vertical_restore = true;
+        self
+    }
+
+    /// Set retained vertical continuity after construction.
+    pub fn set_vertical_scroll_link(&mut self, link: VerticalScrollLink) {
+        self.state.clear_anchor();
+        self.clear_layout_anchor();
+        self.vertical_scroll_link = Some(link);
+        self.pending_vertical_restore = true;
+    }
+
     /// Set horizontal freeze flag for external scroll freezing.
     ///
     /// INV-RESIZE-HSCROLL-2: When true, delta_x is zeroed in scroll events.
@@ -657,6 +713,7 @@ impl ScrollArea {
             // Sync target for frame-driven convergence
             let new_offset = self.state.logical_offset;
             self.smooth.set_target_offset((new_offset.x, new_offset.y));
+            self.publish_vertical_scroll_position();
         }
         changed
     }
@@ -794,6 +851,7 @@ impl ScrollArea {
     ///
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
+        self.pending_vertical_restore = false;
         let clamped = y.clamp(0.0, self.state.max_scroll().y);
         if (clamped - self.state.logical_offset.y).abs() > 0.001 {
             self.retire_layout_anchor_for_scroll_intent();
@@ -802,11 +860,13 @@ impl ScrollArea {
         // Sync target for frame-driven convergence
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
+        self.publish_vertical_scroll_position();
     }
 
     /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
     /// Use when resetting both axes (e.g., return to Live mode).
     pub fn scroll_to(&mut self, x: f32, y: f32) {
+        self.pending_vertical_restore = false;
         let max = self.state.max_scroll();
         let clamped = Point::new(x.clamp(0.0, max.x), y.clamp(0.0, max.y));
         if (clamped.x - self.state.logical_offset.x).abs() > 0.001
@@ -818,12 +878,14 @@ impl ScrollArea {
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
         self.smooth.jump_to_offset((offset.x, offset.y));
+        self.publish_vertical_scroll_position();
     }
 
     /// Jump scroll to Y instantly — sets BOTH target and visual.
     /// No smooth animation. Use for auto-follow where entries should
     /// "pop" into view rather than slide.
     pub fn jump_to_y(&mut self, y: f32) {
+        self.pending_vertical_restore = false;
         let clamped = y.clamp(0.0, self.state.max_scroll().y);
         if (clamped - self.state.logical_offset.y).abs() > 0.001 {
             self.retire_layout_anchor_for_scroll_intent();
@@ -831,6 +893,7 @@ impl ScrollArea {
         self.state.set_offset_y(y);
         let offset = self.state.logical_offset;
         self.smooth.jump_to_offset((offset.x, offset.y));
+        self.publish_vertical_scroll_position();
     }
 
     /// Get the current target scroll X offset (logical).
@@ -842,14 +905,16 @@ impl ScrollArea {
     ///
     /// SPEC-HAL-114 Stage 8: For integration tests.
     pub fn target_scroll_y(&self) -> f32 {
-        self.state.logical_offset.y
+        self.pending_retained_vertical_offset()
+            .unwrap_or(self.state.logical_offset.y)
     }
 
     /// Get the current visual scroll Y offset.
     ///
     /// Returns the smoothed visual position (converges toward target each frame).
     pub fn visual_scroll_y(&self) -> f32 {
-        self.effective_visual_scroll_y()
+        self.pending_retained_vertical_offset()
+            .unwrap_or_else(|| self.effective_visual_scroll_y())
     }
 
     /// Current content extent height (read-only).
@@ -956,6 +1021,7 @@ impl ScrollArea {
         // Sync target for frame-driven convergence
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
+        self.publish_vertical_scroll_position();
     }
 
     // =========================================================================
@@ -1366,6 +1432,12 @@ impl ScrollArea {
     }
 }
 
+impl Drop for ScrollArea {
+    fn drop(&mut self) {
+        self.publish_vertical_scroll_position();
+    }
+}
+
 impl WidgetDowncast for ScrollArea {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -1455,6 +1527,7 @@ impl ScrollArea {
         self.state.logical_offset.y = clamped_y;
         // Smooth convergence via DRAG_LERP (same path as scrollbar thumb drag)
         self.smooth.set_target_offset((clamped_x, clamped_y));
+        self.publish_vertical_scroll_position();
     }
 
     /// SPEC-HAL-268: Deactivate proximity scroll and clean up
@@ -1692,10 +1765,16 @@ impl Widget for ScrollArea {
             );
             self.state.set_content_extent(content_size);
 
-            // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
-            // This ensures scrollbar paint uses a valid offset immediately, without
-            // waiting for the next scroll input. Fixes thumb snap-to-bottom on resize.
-            self.state.clamp_offset_on_resize();
+            let retained_vertical_offset = self.pending_retained_vertical_offset();
+            if let Some(retained_y) = retained_vertical_offset {
+                self.state.set_offset_y(retained_y);
+                self.pending_vertical_restore = false;
+            } else {
+                // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
+                // This ensures scrollbar paint uses a valid offset immediately, without
+                // waiting for the next scroll input. Fixes thumb snap-to-bottom on resize.
+                self.state.clamp_offset_on_resize();
+            }
 
             // Sync geometry to smooth container for frame-driven visual smoothing.
             // smooth mirrors state extents so update_visual() clamps correctly.
@@ -1703,10 +1782,14 @@ impl Widget for ScrollArea {
             self.smooth.set_viewport_size(domain_viewport);
             self.smooth.set_content_size(content_size);
 
-            // Stage 2.5: Clamp smooth offsets to new valid range on resize.
-            // This ensures scroll_offset() returns a valid visual position immediately,
-            // preventing content from rendering at an invalid scroll offset.
-            self.smooth.clamp_offsets_on_resize();
+            if retained_vertical_offset.is_some() {
+                self.smooth.jump_to_offset_y(self.state.logical_offset.y);
+            } else {
+                // Stage 2.5: Clamp smooth offsets to new valid range on resize.
+                // This ensures scroll_offset() returns a valid visual position immediately,
+                // preventing content from rendering at an invalid scroll offset.
+                self.smooth.clamp_offsets_on_resize();
+            }
 
             // SPEC-HAL-352: Preserve the effective offset while true bounds
             // absorb or release active tail slack.
@@ -1715,6 +1798,7 @@ impl Widget for ScrollArea {
             // Sync target offset: state.logical_offset is authoritative (input target).
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.publish_vertical_scroll_position();
 
             // SPEC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
             // During drag, we capture track geometry at mouse-down. If content changes
@@ -2160,6 +2244,7 @@ impl Widget for ScrollArea {
                         // Sync target to smooth container for frame-driven convergence
                         let offset = self.state.logical_offset;
                         self.smooth.set_target_offset((offset.x, offset.y));
+                        self.publish_vertical_scroll_position();
                         self.scrollbar_activity = true;
                         true
                     }
@@ -2214,6 +2299,7 @@ impl Widget for ScrollArea {
         if let Some(ref link) = self.horizontal_scroll_link {
             link.set(self.smooth.visual_offset().0);
         }
+        self.publish_vertical_scroll_position();
 
         const HIDE_DELAY: f32 = 1.5;
         const FADE_DURATION: f32 = 0.3;
@@ -2870,6 +2956,7 @@ impl ScrollArea {
             // Sync target for frame-driven convergence (drag mode uses snappier lerp)
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.publish_vertical_scroll_position();
             self.scrollbar_activity = true;
             return true;
         }

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.184.0-beta] — 2026-07-23
+
+### Added
+- **Retained vertical ScrollArea continuity** (`SPEC-HAL-131A`, `SPEC-HAL-190`, `VerticalScrollLink`) — consumers can retain one presented vertical coordinate across sequential `ScrollArea` reconstruction. The replacement exposes the retained coordinate to first-frame ListView/TreeView virtualization, then consumes it once after tight layout establishes final bounds, clamps through canonical `ScrollState`, and jumps logical and visual offsets together before paint. Fresh scroll intent cancels a pending restore, standalone behavior is unchanged, and live multi-widget coordination remains owned by `ScrollGroupId`.
+
 ## [0.183.2-beta] — 2026-07-23
 
 ### Performance

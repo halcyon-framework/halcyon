@@ -535,6 +535,36 @@ impl HorizontalScrollLink {
     }
 }
 
+/// Retained vertical scroll coordinate for sequential `ScrollArea` lifetimes.
+///
+/// Unlike [`HorizontalScrollLink`], this link does not continuously align two
+/// live widgets. One `ScrollArea` writes the presented coordinate, and a
+/// replacement `ScrollArea` consumes it once after its first tight layout has
+/// established the new scroll bounds.
+#[derive(Debug, Clone, Default)]
+pub struct VerticalScrollLink {
+    offset: Rc<Cell<f32>>,
+}
+
+impl VerticalScrollLink {
+    /// Create a retained vertical scroll link at offset zero.
+    pub fn new() -> Self {
+        Self {
+            offset: Rc::new(Cell::new(0.0)),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn retained_offset(&self) -> f32 {
+        self.offset.get()
+    }
+
+    #[inline]
+    pub(crate) fn publish(&self, offset: f32) {
+        self.offset.set(offset.max(0.0));
+    }
+}
+
 // ============================================================================
 // Test Harness (SPEC-HAL-109 Stage D)
 // ============================================================================

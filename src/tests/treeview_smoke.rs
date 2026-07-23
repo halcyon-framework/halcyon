@@ -8,14 +8,17 @@
 
 #![cfg(test)]
 
-use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+use crate::core::app::{
+    layout_tree, pre_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking,
+};
 use crate::core::event::KeyboardAuthorityMode;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::Size;
 use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::scroll_container::VerticalScrollLink;
 use crate::core::theme::Theme;
 use crate::core::widget::{EventContext, Widget};
-use crate::core::widget_tree::WidgetTree;
+use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::engines::hierarchical::NodeMeta;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::utils::id::TreeWidgetId;
@@ -152,6 +155,50 @@ fn make_tree_view(nodes: Vec<NodeMeta>) -> TreeView {
     tv
 }
 
+fn build_retained_scroll_tree(
+    link: VerticalScrollLink,
+    row_count: usize,
+) -> (WidgetTree, NodeId, NodeId) {
+    let nodes = (0..row_count)
+        .map(|index| NodeMeta {
+            node_id: index as u64,
+            parent_index: None,
+            depth: 0,
+            has_children: false,
+            label: format!("Node {index}"),
+        })
+        .collect();
+    let mut tree_view = make_tree_view(nodes);
+    let body = tree_view.create_body_widget();
+    let footer = tree_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let tree_node = tree.add_child(root, Box::new(tree_view), None, 0);
+    tree.set_flex(tree_node, FlexParams::fixed(120.0));
+    let scroll = tree.add_child(
+        tree_node,
+        Box::new(
+            ScrollArea::new_unwired()
+                .enable_vertical_scrollbar(true)
+                .with_vertical_scroll_link(link),
+        ),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(tree_node, Box::new(footer), None, 0);
+
+    (tree, root, scroll)
+}
+
 // =============================================================================
 // Construction
 // =============================================================================
@@ -234,6 +281,63 @@ fn hidden_treeview_header_moves_owned_body_to_top_edge() {
     let scroll_rect = tree.get_rect(scroll).unwrap();
     assert_eq!(scroll_rect.y, 0.0);
     assert_eq!(scroll_rect.height, 240.0);
+}
+
+#[test]
+fn treeview_scroll_area_reconstruction_clamps_retained_position_on_first_layout() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let link = VerticalScrollLink::new();
+    let constraints = Constraints::tight(Size::new(320.0, 120.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    let (mut old_tree, old_root, old_scroll) = build_retained_scroll_tree(link.clone(), 100);
+    pre_layout_sync_scroll_to_lists(&mut old_tree);
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut old_tree,
+        old_root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
+    old_tree
+        .node_mut(old_scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(1200.0);
+
+    let (mut rebuilt_tree, rebuilt_root, rebuilt_scroll) = build_retained_scroll_tree(link, 20);
+    drop(old_tree);
+
+    pre_layout_sync_scroll_to_lists(&mut rebuilt_tree);
+    test_begin_frame_layout_tracking();
+    layout_tree(
+        &mut rebuilt_tree,
+        rebuilt_root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        None,
+    );
+
+    let scroll = rebuilt_tree
+        .node(rebuilt_scroll)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ScrollArea>()
+        .unwrap();
+    let scroll_rect = rebuilt_tree.get_rect(rebuilt_scroll).unwrap();
+    let expected = (scroll.content_extent_height() - scroll_rect.height).max(0.0);
+    assert!(expected > 0.0);
+    assert!(expected < 1200.0);
+    assert!((scroll.logical_offset().y - expected).abs() < 0.001);
+    assert!((scroll.visual_scroll_y() - expected).abs() < 0.001);
 }
 
 // =============================================================================
