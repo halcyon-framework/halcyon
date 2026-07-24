@@ -1202,6 +1202,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         let hovered = self.hit_test_row(local_y);
                         if self.hovered_row != hovered {
                             self.hovered_row = hovered;
+                            cx.invalidate_paint();
                         }
 
                         if self.drag_active && self.drag_is_range {
@@ -1235,6 +1236,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                                 &intents,
                                                 Some(current_row),
                                             );
+                                        if callbacks.presentation_changed() {
+                                            cx.invalidate_paint();
+                                        }
                                         callbacks.invoke();
                                     }
                                     self.drag_last = hit_row;
@@ -1318,6 +1322,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 .core
                                 .borrow_mut()
                                 .dispatch_intents_and_focus(&intents, Some(row_id));
+                            if callbacks.presentation_changed() {
+                                cx.invalidate_paint();
+                            }
                             callbacks.invoke();
 
                             if is_range {
@@ -1416,6 +1423,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .core
                         .borrow_mut()
                         .dispatch_intents_and_focus(&intents, None);
+                    if callbacks.presentation_changed() {
+                        cx.invalidate_paint();
+                    }
                     callbacks.invoke();
 
                     let mut needs_invalidation = false;

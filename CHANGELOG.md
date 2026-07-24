@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.189.3-beta] — 2026-07-24
+
+### Fixed
+- **Retained ListView selection projection** (`SPEC-HAL-347`, `SPEC-HAL-354`) — pointer, keyboard, focus, hover, and selection changes now repaint the exact retained `ListViewBody` fragment without layout. Consumer callbacks and the visible selected row stay in the same event generation, all projected rows remain present, and unchanged re-selection remains paint-clean.
+
 ## [0.189.2-beta] — 2026-07-23
 
 ### Fixed

@@ -90,6 +90,7 @@ Focused-row notification and activation may both result from the same pointer ev
 - **INV-347-POLICY-1:** ListView owns exactly one `TabularIntentPolicy`; public configuration replaces that value and synchronizes the existing ordered-selection configuration.
 - **INV-347-POLICY-LOCK-1:** The first routed row interaction locks policy-backed selection configuration. Later different-policy requests fail atomically.
 - **INV-347-DRAG-1:** Range drag routes through `IntentInput::DragMove` and `TabularIntentPolicy::interpret()` before reducer dispatch.
+- **INV-347-PRESENTATION-1:** A routed selection or focused-row change invalidates the exact retained `ListViewBody` paint fragment in the same event boundary. Callback-observed identity and the visible selection/focus projection must not diverge; unchanged geometry does not authorize ListView layout invalidation.
 - **INV-347-CLOSED-1:** ListView remains a closed composite under SPEC-HAL-192. No child extension point, pub/sub system, or authority projection is introduced.
 
 ---
@@ -118,4 +119,5 @@ Mechanical tests must prove:
 5. Enter and double-click activation behavior remains intact;
 6. no callback is emitted for an unchanged focused `RowId`.
 7. range drag is policy-interpreted and emits focused `RowId` changes without direct intent construction;
-8. policy configuration succeeds before interaction and a different policy fails atomically after the first routed interaction.
+8. policy configuration succeeds before interaction and a different policy fails atomically after the first routed interaction;
+9. pointer and keyboard selection changes repaint the retained body without layout, preserve every projected row, and leave an unchanged re-selection paint-clean.

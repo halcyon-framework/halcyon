@@ -819,6 +819,12 @@ impl<S: DataSource> ListView<S> {
     // Keyboard Handling
     // =========================================================================
 
+    fn invalidate_body_paint(&self, cx: &mut EventContext) {
+        if let Some(body_id) = self.core.borrow().body_widget_id {
+            cx.invalidate_paint_by_id(body_id);
+        }
+    }
+
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
         if !event.is_down {
             return false;
@@ -845,10 +851,13 @@ impl<S: DataSource> ListView<S> {
             // Escape (focus reset, scope exit, etc.).
             let has_selection = !self.core.borrow().selection.is_selection_empty();
             if has_selection {
-                let mut core = self.core.borrow_mut();
-                core.dispatch_intent(&TabularIntent::Selection(
-                    crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
-                ));
+                {
+                    let mut core = self.core.borrow_mut();
+                    core.dispatch_intent(&TabularIntent::Selection(
+                        crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
+                    ));
+                }
+                self.invalidate_body_paint(cx);
                 return true;
             }
             return false;
@@ -917,6 +926,9 @@ impl<S: DataSource> ListView<S> {
                     .core
                     .borrow_mut()
                     .dispatch_intents_and_focus(&intents, Some(target_row_id));
+                if callbacks.presentation_changed() {
+                    self.invalidate_body_paint(cx);
+                }
                 callbacks.invoke();
             } else {
                 // No valid target (empty list). set_focus is a no-op but preserves behavior.
@@ -975,6 +987,9 @@ impl<S: DataSource> ListView<S> {
             .core
             .borrow_mut()
             .dispatch_intents_and_focus(&intents, None);
+        if callbacks.presentation_changed() {
+            self.invalidate_body_paint(cx);
+        }
         callbacks.invoke();
 
         // Post-dispatch: check for Activation and Expansion intents.
@@ -3499,12 +3514,28 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         true
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
-        self.core.borrow_mut().focused = true;
+    fn on_focus(&mut self, cx: &mut EventContext) {
+        let changed = {
+            let mut core = self.core.borrow_mut();
+            let changed = !core.focused;
+            core.focused = true;
+            changed
+        };
+        if changed {
+            self.invalidate_body_paint(cx);
+        }
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
-        self.core.borrow_mut().focused = false;
+        let changed = {
+            let mut core = self.core.borrow_mut();
+            let changed = core.focused;
+            core.focused = false;
+            changed
+        };
+        if changed {
+            self.invalidate_body_paint(cx);
+        }
 
         // INV-RESIZE-CLEAN-EXIT: Focus loss cancels resize.
         if self.is_resize_active() {

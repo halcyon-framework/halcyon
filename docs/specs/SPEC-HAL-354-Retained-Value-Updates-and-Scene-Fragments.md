@@ -351,6 +351,9 @@ Completion requires focused public-path proof:
     produces one narrow invalidation, and an identical final snapshot produces none.
 12. Under arbitrarily frequent platform scheduling opportunities, an unchanged update-only widget receives no more than
     the configured active engine cadence and produces no scene or presentation work.
+13. A closed composite whose reducer state is painted by a retained child invalidates that exact child fragment for
+    pointer, keyboard, focus, hover, and selection changes without using layout as a repaint mechanism; an unchanged
+    reducer result remains paint-clean.
 
 Performance proof reports separate counts or timings for update, widget layout, local paint, scene recomposition,
 draw-plan preparation, renderer compilation, GPU render, and presentation. A lower FPS or consumer-side throttle is not
@@ -367,6 +370,10 @@ coalesced 440-update ingress, zero-layout paint replacement, changed-child/clean
 scene suppression, bounded topology eviction, retained-node renderer flattening, and Plot/OrderBook/AlignedOrderBook
 channel polling without unconditional animation paint. Non-Linux platform redraw scheduling retains one stable 120 Hz
 deadline across event-loop callbacks, so empty update-only polling cannot bypass `WaitUntil` and spin `Screen::update`.
+
+Halcyon 0.189.3-beta closes the retained ListView selection dependency: pointer, keyboard, focus, and hover changes
+invalidate the exact `ListViewBody` paint fragment, while unchanged selection remains paint-clean and the completed
+layout epoch is reused.
 
 The remaining completion proof is consumer integration and measurement of the real StatusGrid/ListView/Plot workload
 under §8.10. A visually changed surface still traverses the full composed scene during draw-plan construction; existing

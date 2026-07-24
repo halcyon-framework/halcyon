@@ -996,31 +996,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn dispatch_intent(&mut self, intent: &TabularIntent) {
-        match intent {
-            TabularIntent::Selection(selection) => self.dispatch_selection_intent(selection),
-            TabularIntent::Focus(focus) => self.dispatch_focus_intent(focus),
-            TabularIntent::Expansion(expansion) => self.dispatch_expansion_intent(expansion),
-            TabularIntent::Resize(ResizeIntent::Commit {
-                column_id,
-                proposed_width,
-            }) => {
-                self.commit_user_resize(*column_id, *proposed_width);
-            }
-            TabularIntent::Resize(ResizeIntent::Begin { .. })
-            | TabularIntent::Resize(ResizeIntent::Update { .. })
-            | TabularIntent::Resize(ResizeIntent::Cancel { .. }) => {}
-            TabularIntent::Visibility(VisibilityIntent::SetVisible { column_id, visible }) => {
-                self.set_column_visible(*column_id, *visible);
-            }
-            TabularIntent::Width(WidthIntent::SetWidth { column_id, width }) => {
-                self.set_column_width(*column_id, *width);
-            }
-            TabularIntent::Reorder(ReorderIntent::Apply { new_order }) => {
-                self.reorder_columns(new_order);
-            }
-            TabularIntent::Sort(_) | TabularIntent::Edit(_) | TabularIntent::Tree(_) => {}
-            TabularIntent::Activation(_) => {}
-        }
+        let _ = self.dispatch_intent_with_selection_change(intent);
     }
 
     pub(crate) fn dispatch_intents_and_focus(
@@ -1033,6 +1009,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         let previous_focused_row = self.focused_row();
+        let mut selection_changed = false;
         let selection_sets_focus = intents.iter().any(|intent| {
             matches!(
                 intent,
@@ -1046,7 +1023,7 @@ impl<S: DataSource> ListViewCore<S> {
         });
 
         for intent in intents {
-            self.dispatch_intent(intent);
+            selection_changed |= self.dispatch_intent_with_selection_change(intent);
         }
         if let Some(row_id) = focus_row
             && !selection_sets_focus
@@ -1065,10 +1042,51 @@ impl<S: DataSource> ListViewCore<S> {
             .collect();
 
         ListViewDispatchCallbacks {
+            presentation_changed: selection_changed || previous_focused_row != focused_row,
             focused_row_callback: focused_row_change.and(self.focused_row_callback.clone()),
             focused_row_change,
             activation_callback: self.activation_callback.clone(),
             activation_rows,
+        }
+    }
+
+    fn dispatch_intent_with_selection_change(&mut self, intent: &TabularIntent) -> bool {
+        match intent {
+            TabularIntent::Selection(selection) => self.dispatch_selection_intent(selection),
+            TabularIntent::Focus(focus) => {
+                self.dispatch_focus_intent(focus);
+                false
+            }
+            TabularIntent::Expansion(expansion) => {
+                self.dispatch_expansion_intent(expansion);
+                false
+            }
+            TabularIntent::Resize(ResizeIntent::Commit {
+                column_id,
+                proposed_width,
+            }) => {
+                self.commit_user_resize(*column_id, *proposed_width);
+                false
+            }
+            TabularIntent::Resize(ResizeIntent::Begin { .. })
+            | TabularIntent::Resize(ResizeIntent::Update { .. })
+            | TabularIntent::Resize(ResizeIntent::Cancel { .. }) => false,
+            TabularIntent::Visibility(VisibilityIntent::SetVisible { column_id, visible }) => {
+                self.set_column_visible(*column_id, *visible);
+                false
+            }
+            TabularIntent::Width(WidthIntent::SetWidth { column_id, width }) => {
+                self.set_column_width(*column_id, *width);
+                false
+            }
+            TabularIntent::Reorder(ReorderIntent::Apply { new_order }) => {
+                self.reorder_columns(new_order);
+                false
+            }
+            TabularIntent::Sort(_)
+            | TabularIntent::Edit(_)
+            | TabularIntent::Tree(_)
+            | TabularIntent::Activation(_) => false,
         }
     }
 
@@ -1110,21 +1128,25 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    fn dispatch_selection_intent(&mut self, intent: &SelectionIntent) {
+    fn dispatch_selection_intent(&mut self, intent: &SelectionIntent) -> bool {
         match intent {
             SelectionIntent::SelectRow { row_id } => {
-                self.dispatch_selection_action(OrderedSelectionAction::Select { key: *row_id });
+                self.dispatch_selection_action(OrderedSelectionAction::Select { key: *row_id })
             }
             SelectionIntent::ExtendToRow { row_id } => {
-                self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: *row_id });
+                self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: *row_id })
             }
             SelectionIntent::ToggleRow { row_id } => {
-                self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: *row_id });
+                self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: *row_id })
             }
             SelectionIntent::ClearSelection => {
-                self.dispatch_selection_action(OrderedSelectionAction::ClearSelection);
+                self.dispatch_selection_action(OrderedSelectionAction::ClearSelection)
             }
             SelectionIntent::SetSelection { rows, anchor } => {
+                let selection_changed = self.selection.selected_keys.len() != rows.len()
+                    || rows
+                        .iter()
+                        .any(|row_id| !self.selection.selected_keys.contains(row_id));
                 self.selection.selected_keys.clear();
                 self.selection.selected_keys.extend(rows.iter().copied());
                 self.selection.anchor_key = *anchor;
@@ -1132,6 +1154,7 @@ impl<S: DataSource> ListViewCore<S> {
                 if let Some(row_id) = anchor {
                     self.request_scroll_to_reveal_row(*row_id);
                 }
+                selection_changed
             }
         }
     }
@@ -1165,7 +1188,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    fn dispatch_selection_action(&mut self, action: OrderedSelectionAction<RowId>) {
+    fn dispatch_selection_action(&mut self, action: OrderedSelectionAction<RowId>) -> bool {
         let index = ListViewSelectionIndex {
             row_ids: &self.row_ids,
             adapter: &self.adapter,
@@ -1178,6 +1201,7 @@ impl<S: DataSource> ListViewCore<S> {
             }
             self.request_scroll_to_reveal_row(row_id);
         }
+        result.selection_changed
     }
 
     fn request_scroll_to_reveal_row(&mut self, row_id: RowId) {
@@ -1242,6 +1266,7 @@ impl<S: DataSource> ListViewCore<S> {
 }
 
 pub(crate) struct ListViewDispatchCallbacks {
+    presentation_changed: bool,
     focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
     focused_row_change: Option<Option<RowId>>,
     activation_callback: Option<Rc<dyn Fn(RowId)>>,
@@ -1249,6 +1274,10 @@ pub(crate) struct ListViewDispatchCallbacks {
 }
 
 impl ListViewDispatchCallbacks {
+    pub(crate) fn presentation_changed(&self) -> bool {
+        self.presentation_changed
+    }
+
     pub(crate) fn invoke(self) {
         if let (Some(callback), Some(focused_row)) =
             (self.focused_row_callback, self.focused_row_change)

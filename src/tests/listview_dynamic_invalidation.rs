@@ -7,7 +7,10 @@ use crate::core::app::{
     RetainedSceneTestHarness, current_layout_epoch, layout_tree, paint_tree,
     pre_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking,
 };
-use crate::core::event::KeyboardAuthorityMode;
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
+    PointerEvent, PointerEventKind, PointerId, PointerType,
+};
 use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
@@ -18,7 +21,7 @@ use crate::core::rect_authority::{
 use crate::core::scene::{RectNode, SceneNode, TextNode};
 use crate::core::scroll_container::{HorizontalScrollLink, VerticalScrollLink};
 use crate::core::theme::Theme;
-use crate::core::widget::Widget;
+use crate::core::widget::{EventContext, Widget};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::flex::Flex;
@@ -107,6 +110,7 @@ fn collect_rects<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a RectNode>) {
     for node in nodes {
         match node {
             SceneNode::Rect(rect) => out.push(rect),
+            SceneNode::RetainedFragment(fragment) => collect_rects(&fragment.children, out),
             SceneNode::Clip(clip) => collect_rects(&clip.children, out),
             SceneNode::Layer(layer) => collect_rects(&layer.children, out),
             SceneNode::Scroll(scroll) => collect_rects(&scroll.children, out),
@@ -115,10 +119,72 @@ fn collect_rects<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a RectNode>) {
     }
 }
 
+fn dispatch_primary_pointer(
+    tree: &mut WidgetTree,
+    node: NodeId,
+    kind: PointerEventKind,
+    position: Point,
+) -> bool {
+    let widget_id = tree.node(node).unwrap().id;
+    let tree_ptr = tree as *mut WidgetTree;
+    let mut cx = EventContext::new(
+        widget_id,
+        tree_ptr,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    let event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (position.x, position.y),
+        local_pos: (position.x, position.y),
+        kind,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    });
+    tree.node_mut(node)
+        .unwrap()
+        .widget
+        .handle_event(&mut cx, &event, EventPhase::Target)
+}
+
+fn dispatch_key(tree: &mut WidgetTree, node: NodeId, key_code: KeyCode) -> bool {
+    let widget_id = tree.node(node).unwrap().id;
+    let tree_ptr = tree as *mut WidgetTree;
+    let mut cx = EventContext::new(
+        widget_id,
+        tree_ptr,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    let event = Event::Key(KeyEvent {
+        key_code,
+        is_down: true,
+        is_repeat: false,
+        modifiers: Modifiers::default(),
+        text: None,
+    });
+    tree.node_mut(node)
+        .unwrap()
+        .widget
+        .handle_event(&mut cx, &event, EventPhase::Target)
+}
+
 fn collect_texts<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a TextNode>) {
     for node in nodes {
         match node {
             SceneNode::Text(text) => out.push(text),
+            SceneNode::RetainedFragment(fragment) => collect_texts(&fragment.children, out),
             SceneNode::Clip(clip) => collect_texts(&clip.children, out),
             SceneNode::Layer(layer) => collect_texts(&layer.children, out),
             SceneNode::Scroll(scroll) => collect_texts(&scroll.children, out),
@@ -736,6 +802,160 @@ fn retained_listview_horizontal_scroll_repaints_linked_body_without_layout() {
         }),
         "the newly exposed far-column cell must be inside the repainted horizontal content clip: {:?}",
         text_clip_stacks
+    );
+}
+
+#[test]
+fn retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout() {
+    let (source, handle) = DynamicSource::new();
+    let rows: Vec<RowId> = (0..5).map(|_| RowId::new()).collect();
+    handle.replace_rows(rows.clone());
+
+    let mut list_view = ListView::new(source);
+    list_view.add_column("Value", 240.0);
+    list_view.refresh_visible_cells();
+    let body_widget = list_view.create_body_widget();
+    let footer = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::fixed(168.0));
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired()), None, 0);
+    let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer), None, 0);
+
+    let constraints = Constraints::tight(Size::new(320.0, 168.0));
+    let theme = Theme::default();
+    let mut text_engine = FontManagerTextEngine::new();
+    let icons = builtin_registry();
+    let mut harness = RetainedSceneTestHarness::new();
+
+    let first = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+    assert!(first.scene_built);
+    let completed_layout_epoch = current_layout_epoch();
+    let body_rect = tree.get_absolute_paint_rect(body).unwrap();
+    let second_row = Point::new(body_rect.x + 12.0, body_rect.y + 36.0);
+
+    dispatch_primary_pointer(&mut tree, body, PointerEventKind::Down, second_row);
+
+    assert!(
+        tree.node(body).unwrap().dirty_paint,
+        "selection intent must dirty the retained ListViewBody fragment"
+    );
+
+    let selected = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+    assert!(selected.scene_built);
+    assert!(selected.visual_changed);
+    assert_eq!(current_layout_epoch(), completed_layout_epoch);
+
+    let mut rects = Vec::new();
+    collect_rects(&selected.scene_root, &mut rects);
+    assert!(
+        rects.iter().any(|rect| {
+            rect.color == theme.colors.list.row_selected_inactive.into()
+                && approx_eq(rect.rect.y, body_rect.y + 24.0)
+                && approx_eq(rect.rect.height, 24.0)
+        }),
+        "the repainted retained body must present the newly selected second row"
+    );
+
+    let focused_row = tree
+        .node(list)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ListView<DynamicSource>>()
+        .unwrap()
+        .focused_row();
+    assert_eq!(focused_row, Some(rows[1]));
+
+    assert!(dispatch_key(&mut tree, list, KeyCode::Down));
+    assert!(
+        tree.node(body).unwrap().dirty_paint,
+        "keyboard selection intent must dirty the retained ListViewBody fragment"
+    );
+
+    let keyboard_selected = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+    assert!(keyboard_selected.scene_built);
+    assert!(keyboard_selected.visual_changed);
+    assert_eq!(current_layout_epoch(), completed_layout_epoch);
+
+    let mut rects = Vec::new();
+    collect_rects(&keyboard_selected.scene_root, &mut rects);
+    assert!(
+        rects.iter().any(|rect| {
+            rect.color == theme.colors.list.row_selected_inactive.into()
+                && approx_eq(rect.rect.y, body_rect.y + 48.0)
+                && approx_eq(rect.rect.height, 24.0)
+        }),
+        "the repainted retained body must present the keyboard-selected third row"
+    );
+    let mut texts = Vec::new();
+    collect_texts(&keyboard_selected.scene_root, &mut texts);
+    for row_id in &rows {
+        let expected = format!("Row {}", row_id.raw());
+        assert!(
+            texts.iter().any(|text| text.text == expected),
+            "selection repaint must retain the complete five-row body; missing {expected}"
+        );
+    }
+
+    let focused_row = tree
+        .node(list)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ListView<DynamicSource>>()
+        .unwrap()
+        .focused_row();
+    assert_eq!(focused_row, Some(rows[2]));
+
+    dispatch_primary_pointer(&mut tree, body, PointerEventKind::Down, second_row);
+    assert!(
+        tree.node(body).unwrap().dirty_paint,
+        "changing the selection back to the second row must repaint"
+    );
+    let _ = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+    dispatch_primary_pointer(&mut tree, body, PointerEventKind::Down, second_row);
+    assert!(
+        !tree.node(body).unwrap().dirty_paint,
+        "reselecting the already selected row must not dirty retained paint"
     );
 }
 
