@@ -33,7 +33,7 @@ the two working-tree-provenance guides on owner order, never staged.
 | `data-and-update-patterns.md` | current | |
 | `tabular-and-hierarchical-views.md` | current | no legacy-catalog reuse |
 | `agent-and-remote-control.md` | current | |
-| `examples-index.md` | current | 99+2 inventory; purposes mostly `unknown` by design |
+| `examples-index.md` | current | 99+2 inventory with complete per-file purposes/APIs/SPEC refs/build status (mechanical pass 2026-07-24); union proven against the live listing; fixed its own prior `time_picker` omission |
 | `generated/api-quick-reference.md` | current (generated) | method + omission table recorded |
 | `audits/contradictions.md` | current | C1-C14 |
 | `audits/implementation-status.md` | current | this file |
@@ -106,12 +106,12 @@ therefore cannot produce clean-revision attribution.
 | Data | data guide | 354 Binding · 188/188A Draft-binding · 189 Binding · 031 Draft | closed 2026-07-24: live provider impl read (`EventLogDataSource`, `src/widgets/event_log/data_source.rs:43-244`) and cited in the data guide §4 |
 | Tabular/HTS | tabular guide | 164 Implemented/Closed · 177/178 Closed · 259/262 Draft-amended | closed 2026-07-24: TabularSubstrate (151) and ListViewCore (116) member inventories complete in the generated reference |
 | Agent | agent guide | 317 in-code · 318 Draft | closed 2026-07-24: complete AgentEventKind variant set + bounded-query constants verified (`src/core/agent.rs:29-105`) and listed in the agent guide §3 |
-| Examples | examples index | file listing (complete) | per-file purposes `unknown` except 3 verified |
+| Examples | examples index | file listing (complete) | closed 2026-07-24: per-file purposes/APIs/SPEC refs extracted from every file's own header (agent-assisted, spot-verified), build status attached from the clean-checkout run, union proven mechanically |
 
 ## 5. Known Unknowns (explicit)
 
-Per-example purposes (mechanical pass in progress); anything in the four
-dirty files. Closed 2026-07-24: truncated member sets (all pagination
+Anything in the four dirty files. Closed 2026-07-24: per-example
+purposes (mechanical pass complete, union proven); truncated member sets (all pagination
 cursors followed to exhaustion), StyleSpec shape (C10 → divergent),
 ListView cell-read hot path (C13 → traced, tabular guide §4), the
 render/present tail, batcher per-function surface, compositor contract
