@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-plot
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: ad632311863157ce595903cbaf57c3f1bb780ee4
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-296
@@ -11,11 +11,14 @@ governing-specs:
 
 # Plot and Market-Detail Composition
 
-**Provenance:** base commit `ad632311863157ce595903cbaf57c3f1bb780ee4`
+**Provenance:** base commit `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`
 with four locally modified, uncommitted files present and cited on owner
 order (`examples/showcase/tab_plot.rs`, `src/tests/market_detail.rs`,
-`src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`); re-pin when
-that unit commits. Two-axis tags per SPEC-HAL-309 §7. Governing SPECs are
+`src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`); re-verified
+2026-07-24 at this base (dirty-file anchors re-checked on disk:
+`src/tests/market_detail.rs` is 1042 lines, the cited widget and
+showcase files present as described); final re-pin to a clean revision
+when that unit commits. Two-axis tags per SPEC-HAL-309 §7. Governing SPECs are
 Drafts: SPEC-HAL-296 (`:6`), amended by 296A (ScatterSeries) and 296B
 (connector primitives), both Draft — intent refined by live code below.
 
@@ -122,7 +125,10 @@ set at this tree state; exact names include:
 (:335), `explicit_price_step_is_validated_and_projects_on_its_global_grid`
 (:356), `logarithmic_price_ranges_use_stable_axis_coordinate_midpoints`
 (:383), among 12+ total. Execution status is recorded in
-`audits/implementation-status.md` §3.
+`audits/implementation-status.md` §3. At the clean base revision the
+committed `market_detail.rs` suite runs 28 passed / 2 failed
+(deterministic; names and panic sites in that §3 ledger); the failing
+pair sits in the area the uncommitted market-detail unit is changing.
 
 ## 6. Boundaries
 

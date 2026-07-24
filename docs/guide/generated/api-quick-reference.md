@@ -2,7 +2,7 @@
 doc-id: halcyon-generated-api-quick-reference
 class: generated
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-309
@@ -11,7 +11,7 @@ governing-specs:
 # API Quick Reference (Generated)
 
 **Generated mechanically** from rust-analyzer-backed Grip semantic
-inspection at revision `68216f25e43b532dbbd3cddec48c229cca913016`
+inspection at revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`
 (INV-309-8). Authority is exactly that revision — nothing more.
 
 **Method:** `grip serve --surface proxy`, workspace

@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-theming
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-002
@@ -12,7 +12,7 @@ governing-specs:
 # Theming and Density
 
 Theme token hierarchy, density, and runtime propagation at revision
-`68216f25e43b532dbbd3cddec48c229cca913016`. Two-axis tags per SPEC-HAL-309
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`. Two-axis tags per SPEC-HAL-309
 §7. SPEC-HAL-012 (Theming 2.0) is `Draft` [authority: draft-intent —
 SPEC-HAL-012:4]; the live shape below diverges from parts of it and the
 divergences are recorded, not smoothed over.

@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-runtime
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-001
@@ -19,7 +19,7 @@ governing-specs:
 
 This document traces the live production frame path — `App::run`'s event-loop
 closure in `src/core/app.rs` — at revision
-`68216f25e43b532dbbd3cddec48c229cca913016`. Two-axis claim tags per
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`. Two-axis claim tags per
 SPEC-HAL-309 §7. The four dirty working-tree files
 (`examples/showcase/tab_plot.rs`, `src/tests/market_detail.rs`,
 `src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`) are not cited.
@@ -274,11 +274,14 @@ scene" [implementation: implemented — `src/core/app.rs:1580-1633`].
 
 - What is implemented: unchanged-frame suppression (§4 step 17), bounded
   update-only cadence with one stable non-Linux 120 Hz deadline, and the
-  full retained pipeline — SPEC-HAL-354's own status section says so and
-  names the remaining gap: "fragment-granular prepared draw-plan reuse is
-  not claimed by this version"; a visually changed surface still traverses
-  the full composed scene during draw-plan construction
-  [authority: binding — SPEC-HAL-354:361-373 |
+  full retained pipeline — SPEC-HAL-354's own status section says so,
+  records the 0.189.3-beta closure of the retained ListView selection
+  dependency (pointer/keyboard/focus/hover changes invalidate the exact
+  `ListViewBody` paint fragment; unchanged selection stays paint-clean),
+  and names the remaining gap: "fragment-granular prepared draw-plan
+  reuse is not claimed by this version"; a visually changed surface still
+  traverses the full composed scene during draw-plan construction
+  [authority: binding — SPEC-HAL-354:364-380 |
   implementation: partial — per that same section].
 - Present-mode policy: SPEC-HAL-030 defines `PresentIntent`
   (LowLatency/BalancedVsync/StableVsync) and interactive present-mode
@@ -308,7 +311,7 @@ scene" [implementation: implemented — `src/core/app.rs:1580-1633`].
 4. SPEC-HAL-030 PresentIntent machinery: binding-narrowed authority +
    absent implementation (its own §10). No consumer surface exists.
 
-## 9. Executable Evidence Pointers (present, not executed in this unit)
+## 9. Executable Evidence (executed at this revision)
 
 `src/tests/retained_value_updates.rs` (453 lines) holds the SPEC-HAL-354
 proof set; exact test functions at this revision:
@@ -322,10 +325,12 @@ proof set; exact test functions at this revision:
 - `update_only_polling_is_admitted_at_engine_cadence_under_event_loop_pressure` (:384)
 - `retained_fragment_flattens_identically_to_fresh_scene_nodes` (:431)
 
-They were **not executed** for this document: the working tree carries four
-dirty files, so a run would evidence a mixed state, not revision
-`68216f25e43b532dbbd3cddec48c229cca913016` (SPEC-HAL-309 §7: tests are
-executable evidence only when run against the cited revision). Until a
-clean-tree run is recorded in `audits/implementation-status.md`, their
-result axis is `unknown`; the machinery they target is separately evidenced
-by the source citations above.
+Executed 2026-07-24 against a clean checkout of
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (scratch `git worktree`,
+`git status --porcelain` empty; rustc 1.97.1), command
+`cargo test -p halcyon --lib retained_value_updates`: **8 passed,
+0 failed** (1809 filtered out). Result axis for all eight pointers is
+PASS at this revision (SPEC-HAL-309 §7: tests are executable evidence
+only when run against the cited revision — this run satisfies that rule).
+The full run record and the crate-wide test census live in
+`audits/implementation-status.md` §3.

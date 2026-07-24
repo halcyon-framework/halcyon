@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-examples-index
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-000
@@ -12,7 +12,7 @@ governing-specs:
 # Examples Index
 
 Navigation over `examples/` at revision
-`68216f25e43b532dbbd3cddec48c229cca913016`: 99 top-level example files plus
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`: 99 top-level example files plus
 two directory examples (`showcase/`, `rfc018_demo/`) — inventory taken from
 the live file listing, complete at this revision.
 
@@ -32,7 +32,11 @@ Honesty rules for this index:
   into `generated/api-quick-reference.md`'s companion inventory
   (SPEC-HAL-309 §11 step 9); until then, treat unmarked purposes as
   `unknown`.
-- Build status of the example set was not verified in this unit.
+- Build status: verified 2026-07-24 at a clean checkout of this revision
+  — 99 of 101 example targets build (`cargo build --examples
+  --keep-going`); the two failures are `navigation_host` (E0382) and
+  `shape_primitives` (E0004); full record in
+  `audits/implementation-status.md` §3.
 - `examples/showcase/tab_plot.rs` is **dirty in the current working tree**
   (part of the unsettled market-detail unit) — excluded from all claims.
 - Examples demonstrate intended use; they do not prove general behavior

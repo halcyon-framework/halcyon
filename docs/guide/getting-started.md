@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-getting-started
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-001
@@ -13,7 +13,7 @@ governing-specs:
 # Getting Started
 
 The canonical consumer pattern at revision
-`68216f25e43b532dbbd3cddec48c229cca913016`, taken from a live example in
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`, taken from a live example in
 this repository — not invented for this guide. Run it directly:
 
 ```text

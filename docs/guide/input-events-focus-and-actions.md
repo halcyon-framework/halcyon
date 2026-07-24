@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-input
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-002
@@ -14,7 +14,7 @@ governing-specs:
 
 # Input, Events, Focus, and Actions
 
-Revision `68216f25e43b532dbbd3cddec48c229cca913016`; two-axis tags per
+Revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; two-axis tags per
 SPEC-HAL-309 §7. Constitutional ground rules: no direct UI mutation from
 callbacks, no interpretive intent resolution, deferred mutation only
 [authority: binding — SPEC-HAL-002 §3.7, §3.11, §4.2].

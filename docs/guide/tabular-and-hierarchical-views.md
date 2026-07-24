@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-tabular
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-164
@@ -17,7 +17,7 @@ governing-specs:
 
 The substrate/engine/widget stack behind ListView, TreeView, and every
 cell-addressed surface. Revision
-`68216f25e43b532dbbd3cddec48c229cca913016`; two-axis tags per SPEC-HAL-309
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; two-axis tags per SPEC-HAL-309
 §7. Nothing here was taken from the legacy `docs/WIDGET-CATALOG.md`; every
 claim below is independently sourced. The dirty working-tree files
 (including `src/widgets/mod.rs` and `src/widgets/aligned_order_book.rs`)
@@ -109,8 +109,9 @@ the scroll viewport), `footer.rs`, `cell_host.rs`, `row_host.rs`,
 `cell_painter.rs` (pluggable `CellPainter`), `actions.rs`,
 `column_config_overlay.rs` [implementation: implemented — file inventory].
 
-`ListViewCore` (`src/widgets/list_view/core.rs:111-201`, first 30 of 115
-members verified) is the composite's single shared state:
+`ListViewCore` (`src/widgets/list_view/core.rs:111-201`, 116 members at
+this revision, `inspect ListViewCore facets members` complete with zero
+omissions) is the composite's single shared state:
 
 - Substrate/data: `cms: CellMechanicsSubstrate` (the §2 CMS engine),
   `adapter: DataAdapter<S>`, `row_ids`, `row_count`, `row_heights`,
@@ -136,6 +137,26 @@ members verified) is the composite's single shared state:
 - Persistence: `view_id`, `app_namespace`,
   `config_store: Option<Box<dyn ViewConfigStore>>`,
   `default_column_config` (SPEC-HAL-185 persistence scope).
+
+Selection presentation invalidation (0.189.3-beta): a routed selection or
+focused-row change must repaint the exact retained `ListViewBody` paint
+fragment in the same event boundary, and unchanged geometry does not
+authorize layout invalidation — INV-347-PRESENTATION-1
+[authority: binding (`Active / Binding`, SPEC-HAL-347:3) —
+SPEC-HAL-347:93; SPEC-HAL-354:354-356]. Live mechanism: intent dispatch
+reports whether selection changed
+(`dispatch_intents_and_focus` returns `ListViewDispatchCallbacks` with
+`presentation_changed`, `src/widgets/list_view/core.rs:1002-1051`,
+`:1268-1279`); pointer paths repaint via `cx.invalidate_paint()` and the
+keyboard path via `invalidate_paint_by_id(body_widget_id)`
+(`src/widgets/list_view/body.rs:1202-1206` hover;
+`src/widgets/list_view/list_view.rs:822-826`)
+[implementation: implemented]. Executable evidence:
+`retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout`
+(`src/tests/listview_dynamic_invalidation.rs:809`) — PASS in the
+clean-checkout run at this revision recorded in
+`audits/implementation-status.md` §3; that file also carries two
+pre-existing failures on an unrelated paint-phase path, recorded there.
 
 ## 5. TreeView and the Hierarchical Stack
 
@@ -165,8 +186,11 @@ SPEC-HAL-172; hierarchical row math lives in `engines/hierarchical`
   substrate consumer is SPEC-HAL-189 (`Binding`); cache-eviction specifics
   are explicitly out of its scope (SPEC-HAL-189:3-8).
 
-## 7. Known Blocked Documentation
+## 7. Related Catalog Provenance
 
-The complete per-widget catalog (including `aligned_order_book` and other
-market-detail composites) waits on the dirty market-detail unit; see
-`index.md` registry. Nothing in this guide depends on those files.
+The complete per-widget catalog exists (`widget-catalog.md`, including
+`aligned_order_book` and the other market-detail composites) but is
+verified against the working tree — its base commit plus the four
+still-uncommitted market-detail files, on owner order; it re-pins to a
+clean revision when that unit commits (see `index.md` registry). Nothing
+in this guide depends on those files.

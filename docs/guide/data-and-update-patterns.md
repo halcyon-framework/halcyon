@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-data
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-002
@@ -15,7 +15,7 @@ governing-specs:
 # Data and Update Patterns
 
 How external data becomes pixels without owning the frame. Revision
-`68216f25e43b532dbbd3cddec48c229cca913016`; two-axis tags per SPEC-HAL-309
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; two-axis tags per SPEC-HAL-309
 §7. The governing chain is SPEC-HAL-354's authority decision: "Data
 producers own data publication. Halcyon exclusively owns when a frame is
 admitted and which layout, scene, and renderer work that frame performs"
@@ -146,6 +146,7 @@ SPEC-HAL-354:298-308]:
 
 SPEC-HAL-007 (state model) is Draft — its view-model discipline is intent;
 the enforceable machinery is what §1-§6 cite. The SPEC-HAL-354 status
-section records the implemented scope at 0.187.1-beta and its named
-remaining gap (draw-plan-granular reuse); see
-`runtime-and-frame-lifecycle.md` §7.
+section records the implemented scope at 0.187.1-beta, the 0.189.3-beta
+closure of the retained ListView selection dependency, and its named
+remaining gap (draw-plan-granular reuse) [authority: binding —
+SPEC-HAL-354:364-380]; see `runtime-and-frame-lifecycle.md` §7.

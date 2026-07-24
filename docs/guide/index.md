@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-index
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-002
@@ -62,35 +62,37 @@ architecture and never silently resolves contradictions.
 - **Audit documentation truth:** `audits/implementation-status.md` →
   `audits/contradictions.md`.
 
-Registry rows are authoritative for freshness; at 2026-07-24 all listed
-documents are `current`. The two market-detail-adjacent guides were
-written against `ad632311` plus the four still-uncommitted market-detail
-files, on owner order — their rows and metadata carry that provenance and
-they re-pin when that unit commits.
+Registry rows are authoritative for freshness; on 2026-07-24 the whole
+corpus was re-verified against HEAD `b3be05fc` and all listed documents
+are `current`. The two market-detail-adjacent guides remain verified
+against the working tree — the base commit plus the four
+still-uncommitted market-detail files, on owner order — their rows and
+metadata carry that provenance and they take a final clean re-pin when
+that unit commits.
 
 ## Document Registry
 
 | Path | Class | Freshness | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|-----------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
-| `overview.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
-| `getting-started.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-001/002/018 | First application, runnable |
-| `runtime-and-frame-lifecycle.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
-| `rendering-and-compositor.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
-| `layout-scrolling-and-geometry.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
-| `input-events-focus-and-actions.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/009/020/033/176 | Event routing, focus/capture, actions, input fusion |
-| `text-and-typography.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/006/029/034 | Shaping, rasterization, metrics, caches |
-| `theming-and-density.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/012 | Theme tokens, density, runtime propagation |
-| `data-and-update-patterns.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/007/031/188/354 | Channels, polling, update-only invalidation |
-| `widget-catalog.md` | first-class | current | `ad632311863157ce595903cbaf57c3f1bb780ee4` +4 dirty files | 2026-07-24 | SPEC-HAL-011/309 | Public widgets in coherent families; 81-module inventory (working-tree provenance noted in doc) |
-| `tabular-and-hierarchical-views.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-164/179/188/189/259/262 | TabularSubstrate, engines, ListView, TreeView |
-| `plot-and-market-detail.md` | first-class | current | `ad632311863157ce595903cbaf57c3f1bb780ee4` +4 dirty files | 2026-07-24 | SPEC-HAL-296/303 | Plot subsystem and market-detail composition (working-tree provenance noted in doc) |
-| `agent-and-remote-control.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-317/318 | Agent server, capability profiles, bounded querying, fused input |
-| `examples-index.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-000/309 | Example inventory and navigation; per-file purposes pending mechanical pass |
-| `generated/api-quick-reference.md` | generated | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via Grip inspect; coverage table records omissions |
-| `audits/implementation-status.md` | audit | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Coverage, evidence ledger, known unknowns |
-| `audits/contradictions.md` | audit | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Contradiction register C1-C14 |
-| `drafts/readme.md` | draft | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Draft-area rules (drafts are never canonical reading) |
+| `index.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
+| `getting-started.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018 | First application, runnable |
+| `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
+| `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
+| `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
+| `input-events-focus-and-actions.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/009/020/033/176 | Event routing, focus/capture, actions, input fusion |
+| `text-and-typography.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/006/029/034 | Shaping, rasterization, metrics, caches |
+| `theming-and-density.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/012 | Theme tokens, density, runtime propagation |
+| `data-and-update-patterns.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/007/031/188/354 | Channels, polling, update-only invalidation |
+| `widget-catalog.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-011/309 | Public widgets in coherent families; 81-module inventory (working-tree provenance noted in doc) |
+| `tabular-and-hierarchical-views.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-164/179/188/189/259/262 | TabularSubstrate, engines, ListView, TreeView |
+| `plot-and-market-detail.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` +4 dirty files | 2026-07-24 | SPEC-HAL-296/303 | Plot subsystem and market-detail composition (working-tree provenance noted in doc) |
+| `agent-and-remote-control.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-317/318 | Agent server, capability profiles, bounded querying, fused input |
+| `examples-index.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-000/309 | Example inventory and navigation; per-file purposes pending mechanical pass |
+| `generated/api-quick-reference.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via Grip inspect; coverage table records omissions |
+| `audits/implementation-status.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Coverage, evidence ledger, known unknowns |
+| `audits/contradictions.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Contradiction register C1-C14 |
+| `drafts/readme.md` | draft | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Draft-area rules (drafts are never canonical reading) |
 
 ## Governing SPECs Of The Documentation System
 

@@ -2,7 +2,7 @@
 doc-id: halcyon-audit-implementation-status
 class: audit
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-309
@@ -11,11 +11,11 @@ governing-specs:
 # Implementation Status and Coverage Audit
 
 State of the documentation programme at revision
-`68216f25e43b532dbbd3cddec48c229cca913016` (halcyon `0.189.2-beta`),
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (halcyon `0.189.3-beta`),
 2026-07-24. Working-tree caveat active throughout: four dirty market-detail
 files (`examples/showcase/tab_plot.rs`, `src/tests/market_detail.rs`,
-`src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`) — never cited,
-never staged.
+`src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`) — cited only by
+the two working-tree-provenance guides on owner order, never staged.
 
 ## 1. Corpus State
 
@@ -38,7 +38,7 @@ never staged.
 | `audits/contradictions.md` | current | C1-C14 |
 | `audits/implementation-status.md` | current | this file |
 | `drafts/readme.md` | current | rules only |
-| `widget-catalog.md` | current | written 2026-07-24 against `ad632311` + the four still-uncommitted market-detail files, on owner order; provenance in doc header; re-pin at unit commit |
+| `widget-catalog.md` | current | working-tree provenance: base `b3be05fc` + the four still-uncommitted market-detail files, on owner order; re-verified 2026-07-24; final clean re-pin at unit commit |
 | `plot-and-market-detail.md` | current | same provenance; cites `MarketDetailLink`/`AlignedOrderBook`/showcase tab + 12-test proof set |
 
 ## 2. Verification Method and Its Limits
@@ -47,6 +47,16 @@ never staged.
   same-session read of the cited lines via Grip semantic
   inspection/reads at the pinned revision; SPEC statuses are quoted as
   declared (SPEC-HAL-309 §7).
+- 2026-07-24 re-verification to `b3be05fc…` (SPEC-HAL-309 §8, no blind
+  replacement): the range `68216f25..b3be05fc` touches only
+  `CHANGELOG.md`, `Cargo.toml`/`Cargo.lock`, SPEC-HAL-347, SPEC-HAL-354,
+  `src/tests/listview_dynamic_invalidation.rs`, and
+  `src/widgets/list_view/{body,core,list_view}.rs` (plus the corpus
+  itself); citations into all other files carry over mechanically, and
+  every citation into the touched files was re-read at HEAD. Shifted
+  SPEC-HAL-354 status-section anchors were updated, the ListViewCore
+  member count re-inspected (116), and the new INV-347-PRESENTATION-1
+  behavior documented in the tabular guide with fresh citations.
 - Audit-time adversarial spot-check: five highest-risk claims re-read
   fresh from disk and CONFIRMED (list in `contradictions.md`
   §Audit-time re-verification).
@@ -57,17 +67,21 @@ never staged.
 
 ## 3. Executable Evidence Ledger
 
+All clean-checkout rows below share one environment: scratch
+`git worktree` checkout of `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`
+(`git status --porcelain` empty), rustc 1.97.1 / cargo 1.97.1, macOS,
+2026-07-24. Direct `cargo` was used because Grip `verify` binds to the
+active workspace, which carries the four dirty market-detail files and
+therefore cannot produce clean-revision attribution.
+
 | Evidence | Status | Reason |
 |---|---|---|
-| `src/tests/retained_value_updates.rs` (8 tests, names pinned in `runtime-and-frame-lifecycle.md` §9) | **executed 2026-07-24: 8 passed, 0 failed** — command `cargo test -p halcyon retained_value_updates` via `verify package halcyon test retained_value_updates`; lib target ran the 8 matching tests in 0.01s ("8 passed; 0 failed; 1810 filtered out"); the verify job itself reported exit 124 after a 300s cap while iterating unrelated zero-test integration binaries post-run — no compile errors, no test failures. Environment: working tree `ad632311` + the four uncommitted market-detail files (none of which is this test file); clean-tree attribution still pending (C5) | owner-ordered run on the live tree |
-| Example builds (`cargo run --example …`) | **not executed** | same |
+| `src/tests/retained_value_updates.rs` (8 tests, names pinned in `runtime-and-frame-lifecycle.md` §9) | **executed at clean `b3be05fc…`: 8 passed, 0 failed** — `cargo test -p halcyon --lib retained_value_updates` ("8 passed; 0 failed; 1809 filtered out; finished in 0.02s"). Supersedes the earlier owner-ordered dirty-tree run (same 8/8 result on `ad632311` + four dirty files). C5 resolved. | clean-checkout attribution |
+| `src/tests/listview_dynamic_invalidation.rs` (11 tests) | **executed at clean `b3be05fc…`: 9 passed, 2 failed — deterministic, in-suite and isolated** — failing: `listview_paints_fixed_header_chrome_above_hydrated_body` (`:963`) and `listview_scrollable_cells_remain_inside_content_clip_after_scroll` (`:597`), both panicking `SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active` at `src/core/rect_authority.rs:703`. Both pre-date `b3be05fc` — that commit added only two dispatch helpers and `retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout` (`:809`), which **passes**. Record-only: test fixes are outside documentation writes. | proof file for SPEC-HAL-347 §8.9 / SPEC-HAL-354 §8.13 |
+| Full lib test census | **executed at clean `b3be05fc…`: 1817 tests — 1808 passed, 9 failed** (single-threaded run; a parallel run varied 8-9, see renderer_staging row detail). Deterministic failures: the two listview rows above; `core::widget_tree::tests::test_SPEC088_clip_node_{for_overflow_clip,for_scroll_container,nesting,no_duplicate_push}` (panic `INV-PAINT-REQUIRES-LAYOUT-EPOCH VIOLATION` at `src/core/app.rs:3160`; also 4 failed when run focused); `tests::market_detail::{aligned_book_repaints_when_completed_reference_publication_changes,completed_plot_frame_publishes_reference_and_price_transform_together}` (assertions at `src/tests/market_detail.rs:640`, `:585`; focused run 28 passed / 2 failed — the failing pair sits in the area the uncommitted market-detail unit is changing). `tests::renderer_staging::repeated_path_compile_with_frame_advance_bounds_in_flight_staging` fails only in full-suite context (capacity assertion at `src/tests/renderer_staging.rs:112`, differing counts per run) and passes focused (2/2) — suite-order dependent. Record-only. | crate-wide truth at the pinned revision |
+| Example builds | **executed at clean `b3be05fc…`: 99 of 101 example targets build** — `cargo build --examples --keep-going`; failures: `navigation_host` (E0382, use of partially moved value `intent`) and `shape_primitives` (E0004, non-exhaustive match missing `SceneNode::RetainedFragment(_)`), both pre-existing at HEAD. Record-only. | clean-checkout attribution |
 | Benchmarks / runtime captures | **none exist in corpus** | no measurement taken; all performance axes `unknown` |
-| Compile health of the crate | **not run this programme** | docs-only units; `state health` intentionally skipped |
-
-First clean-tree action after the market-detail unit settles:
-`verify package halcyon test retained_value_updates timeout 600`, record
-PASS/FAIL per test here with the run's revision, then upgrade the §9
-pointers in the runtime guide.
+| Compile health of the crate | **lib and lib-test targets compile with 0 errors at `b3be05fc…`** (52 lib warnings / 47 lib-test warnings reported by the runs above) | evidenced by the same runs |
 
 ## 4. Subsystem Coverage Map
 
@@ -100,7 +114,10 @@ external readers may hold the same stale beliefs from earlier reports.
 ## 7. Stale-Document Detection
 
 Mechanical rule: any registry row whose revision ≠ current HEAD is stale
-(SPEC-HAL-309 §5/§8). At audit time HEAD equals the pinned revision for
-every `current` row. The legacy register (`index.md`) holds the
-pre-contract documents; `docs/OVERVIEW.md` + `docs/WIDGET-CATALOG.md`
-remain duplicated (387/666 lines) pending §10 supersession.
+(SPEC-HAL-309 §5/§8). At the 2026-07-24 re-verification HEAD is
+`b3be05fc…` and every row is re-pinned to it (method in §2); the two
+working-tree-provenance guides additionally depend on the four
+uncommitted files and take a final clean re-pin when that unit commits.
+The legacy register (`index.md`) holds the pre-contract documents;
+`docs/OVERVIEW.md` + `docs/WIDGET-CATALOG.md` remain duplicated
+(387/666 lines) pending §10 supersession.

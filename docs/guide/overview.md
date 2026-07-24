@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-overview
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-001
@@ -16,7 +16,7 @@ governing-specs:
 # Halcyon — Architecture Overview
 
 Everything below is a statement about revision
-`68216f25e43b532dbbd3cddec48c229cca913016` (halcyon `0.189.2-beta`,
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (halcyon `0.189.3-beta`,
 `Cargo.toml:1`). Claims carry two axes — Authority
 (`binding`/`draft-intent`/`none`/`contradictory`) and Implementation
 (`implemented`/`partial`/`absent`/`unknown`/`not-applicable`) — per

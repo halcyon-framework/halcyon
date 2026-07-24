@@ -2,7 +2,7 @@
 doc-id: halcyon-audit-contradictions
 class: audit
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-309
@@ -13,7 +13,7 @@ governing-specs:
 Authority/implementation disagreements and record-only findings collected
 while producing the guide corpus (SPEC-HAL-309 §7: contradictions are
 recorded with both citations, never harmonized into prose). Base revision
-`68216f25e43b532dbbd3cddec48c229cca913016`. "Record-only" means the fix is
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`. "Record-only" means the fix is
 outside the documentation programme's allowed writes.
 
 ## C1 — SPEC-HAL-004 frame narration vs live gated pipeline
@@ -54,13 +54,20 @@ Not Implemented (`SPEC-HAL-030:224-230`); live renderer holds only a fixed
 `default_present_mode` (`src/renderer/wgpu_renderer.rs:590`).
 **narrowed-binding + absent.**
 
-## C5 — Executable evidence not attributable to the pinned revision
+## C5 — Executable evidence not attributable to the pinned revision (RESOLVED 2026-07-24)
 
-`src/tests/retained_value_updates.rs` (8 named tests, `:140-431`) and the
-example set were **not executed**: the working tree carried four dirty
-market-detail files, so results would evidence a mixed state
-(SPEC-HAL-309 §7 rule). **Result axis `unknown` pending a clean-tree run
-recorded in `implementation-status.md`.**
+Original finding: `src/tests/retained_value_updates.rs` (8 named tests,
+`:140-431`) and the example set were **not executed** — the working tree
+carried four dirty market-detail files, so results would evidence a mixed
+state (SPEC-HAL-309 §7 rule); result axis was `unknown`.
+
+Resolution: executed 2026-07-24 against a clean scratch-worktree checkout
+of `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` (`git status --porcelain`
+empty; rustc 1.97.1): `cargo test -p halcyon --lib retained_value_updates`
+= **8 passed, 0 failed**; `cargo build --examples --keep-going` = 99 of
+101 targets build (two named pre-existing failures). Full record and the
+crate-wide census: `implementation-status.md` §3. The §9 pointers in the
+runtime guide are upgraded to PASS at this revision.
 
 ## C6 — SPEC-HAL-028 status prose vs live pipeline inventory
 

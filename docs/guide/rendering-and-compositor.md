@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-rendering
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-002
@@ -15,7 +15,7 @@ governing-specs:
 
 # Rendering and Compositor
 
-Scene-to-GPU path at revision `68216f25e43b532dbbd3cddec48c229cca913016`.
+Scene-to-GPU path at revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`.
 Two-axis claim tags per SPEC-HAL-309 §7. Frame admission and scene
 composition are covered in `runtime-and-frame-lifecycle.md`; this document
 starts where a presented scene exists.

@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-widget-catalog
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: ad632311863157ce595903cbaf57c3f1bb780ee4
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-011
@@ -14,11 +14,14 @@ governing-specs:
 Complete public widget-module inventory from `src/widgets/mod.rs:17-97` —
 the authoritative inventory (INV-309-0) — organized into coherent
 families. **Provenance:** base commit
-`ad632311863157ce595903cbaf57c3f1bb780ee4` with four locally modified,
+`b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` with four locally modified,
 uncommitted files present and used on owner order
 (`examples/showcase/tab_plot.rs`, `src/tests/market_detail.rs`,
-`src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`); re-pin this
-document when that unit commits. Two-axis tags per SPEC-HAL-309 §7.
+`src/widgets/aligned_order_book.rs`, `src/widgets/mod.rs`); re-verified
+2026-07-24 at this base (81-module inventory at `src/widgets/mod.rs:17-97`
+and the geometry house law at `:6-15` re-checked on disk); final re-pin
+to a clean revision when that unit commits. Two-axis tags per
+SPEC-HAL-309 §7.
 
 Catalog scope: identity, family, and evidenced role. Per-widget
 construction/method detail is Rustdoc territory (SPEC-HAL-309 §2.5);

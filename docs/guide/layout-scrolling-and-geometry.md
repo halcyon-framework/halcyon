@@ -2,7 +2,7 @@
 doc-id: halcyon-guide-layout
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+halcyon-revision: b3be05fcbd6bbb11d6750520991a1bacd3c1ccde
 verified-at: 2026-07-24
 governing-specs:
   - SPEC-HAL-002
@@ -13,7 +13,7 @@ governing-specs:
 
 # Layout, Scrolling, and Geometry
 
-Revision `68216f25e43b532dbbd3cddec48c229cca913016`; two-axis tags per
+Revision `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde`; two-axis tags per
 SPEC-HAL-309 §7. Invalidation timing lives in
 `runtime-and-frame-lifecycle.md` §5-§6; this document covers the geometry
 contracts themselves.
