@@ -38,8 +38,8 @@ never staged.
 | `audits/contradictions.md` | current | C1-C14 |
 | `audits/implementation-status.md` | current | this file |
 | `drafts/readme.md` | current | rules only |
-| `widget-catalog.md` | **blocked** | inventory source `src/widgets/mod.rs` is dirty; owner sequencing: wait for the market-detail unit |
-| `plot-and-market-detail.md` | **blocked** | same dirty unit (plot tab + aligned_order_book) |
+| `widget-catalog.md` | current | written 2026-07-24 against `ad632311` + the four still-uncommitted market-detail files, on owner order; provenance in doc header; re-pin at unit commit |
+| `plot-and-market-detail.md` | current | same provenance; cites `MarketDetailLink`/`AlignedOrderBook`/showcase tab + 12-test proof set |
 
 ## 2. Verification Method and Its Limits
 
@@ -59,7 +59,7 @@ never staged.
 
 | Evidence | Status | Reason |
 |---|---|---|
-| `src/tests/retained_value_updates.rs` (8 tests, names pinned in `runtime-and-frame-lifecycle.md` §9) | **not executed** | dirty tree ≠ pinned revision (C5) |
+| `src/tests/retained_value_updates.rs` (8 tests, names pinned in `runtime-and-frame-lifecycle.md` §9) | **executed 2026-07-24: 8 passed, 0 failed** — command `cargo test -p halcyon retained_value_updates` via `verify package halcyon test retained_value_updates`; lib target ran the 8 matching tests in 0.01s ("8 passed; 0 failed; 1810 filtered out"); the verify job itself reported exit 124 after a 300s cap while iterating unrelated zero-test integration binaries post-run — no compile errors, no test failures. Environment: working tree `ad632311` + the four uncommitted market-detail files (none of which is this test file); clean-tree attribution still pending (C5) | owner-ordered run on the live tree |
 | Example builds (`cargo run --example …`) | **not executed** | same |
 | Benchmarks / runtime captures | **none exist in corpus** | no measurement taken; all performance axes `unknown` |
 | Compile health of the crate | **not run this programme** | docs-only units; `state health` intentionally skipped |

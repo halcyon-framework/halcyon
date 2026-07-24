@@ -63,9 +63,10 @@ architecture and never silently resolves contradictions.
   `audits/contradictions.md`.
 
 Registry rows are authoritative for freshness; at 2026-07-24 all listed
-documents are `current` except `widget-catalog.md` and
-`plot-and-market-detail.md`, which stay `planned` until the dirty
-market-detail unit settles.
+documents are `current`. The two market-detail-adjacent guides were
+written against `ad632311` plus the four still-uncommitted market-detail
+files, on owner order — their rows and metadata carry that provenance and
+they re-pin when that unit commits.
 
 ## Document Registry
 
@@ -81,9 +82,9 @@ market-detail unit settles.
 | `text-and-typography.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/006/029/034 | Shaping, rasterization, metrics, caches |
 | `theming-and-density.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/012 | Theme tokens, density, runtime propagation |
 | `data-and-update-patterns.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/007/031/188/354 | Channels, polling, update-only invalidation |
-| `widget-catalog.md` | first-class | planned | — | — | set at writing | Public widgets in coherent families (blocked: inventory `src/widgets/mod.rs` is in the dirty market-detail unit) |
+| `widget-catalog.md` | first-class | current | `ad632311863157ce595903cbaf57c3f1bb780ee4` +4 dirty files | 2026-07-24 | SPEC-HAL-011/309 | Public widgets in coherent families; 81-module inventory (working-tree provenance noted in doc) |
 | `tabular-and-hierarchical-views.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-164/179/188/189/259/262 | TabularSubstrate, engines, ListView, TreeView |
-| `plot-and-market-detail.md` | first-class | planned | — | — | set at writing | Plot subsystem and market-detail composition (blocked on dirty market-detail unit) |
+| `plot-and-market-detail.md` | first-class | current | `ad632311863157ce595903cbaf57c3f1bb780ee4` +4 dirty files | 2026-07-24 | SPEC-HAL-296/303 | Plot subsystem and market-detail composition (working-tree provenance noted in doc) |
 | `agent-and-remote-control.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-317/318 | Agent server, capability profiles, bounded querying, fused input |
 | `examples-index.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-000/309 | Example inventory and navigation; per-file purposes pending mechanical pass |
 | `generated/api-quick-reference.md` | generated | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via Grip inspect; coverage table records omissions |
