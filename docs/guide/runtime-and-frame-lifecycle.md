@@ -204,11 +204,19 @@ Inside the primary window's `RedrawRequested` arm, after input routing
     primary surface takes the scene by move — "SceneGraphs must NEVER be
     cloned across surfaces" (INV-SCENE-001) — child-window surfaces get
     scenes painted via `paint_child_window_scene_modal_first`, all others
-    empty valid scenes — `:11240-11330`; then DrawPlan build and GPU
-    render/present through `WgpuRenderer`
+    empty valid scenes — `:11240-11330`; then the live multi-surface
+    tail, traced 2026-07-24: SPEC-HAL-295 deferred texture registrations
+    drain (`renderer.drain_pending_image_registrations()`, `:11337`) →
+    `draw_plan_builder.build_multi` over the surface scenes (`:11346`)
+    with the primary scene recycled into storage (`:11358-11360`) →
+    SPEC-HAL-081B compile phase (`renderer.compile_multi`, `:11366`) →
+    execute phase (`renderer.render_multi`, `:11373`) → per-target
+    platform submission (`submit_and_present`, INV-RG-013, `:11380`) →
+    `advance_frame` (`:11385`) → `ticker.mark_rendered` (`:11406`) and
+    the SPEC-HAL-317 `FrameRendered` agent event + frame counter
+    (`:11409-11419`)
     [authority: binding — SPEC-HAL-084 per code docs `:1982-1983`, `:2056` |
-    implementation: implemented — same pattern verified in
-    `run_single_frame`, `:1989-2060`].
+    implementation: implemented].
 
 `run_single_frame` (`:1989-2060`) is the canonical single-shot variant of
 steps 14-18 (SPEC-HAL-042 Phase-2: layout → paint → render), used where no

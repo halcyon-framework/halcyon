@@ -56,11 +56,18 @@ AgentActionSender)` [implementation: implemented —
 "if no agent is listening, events are dropped"; the channel never blocks
 the render loop (INV-317-3)
 [implementation: implemented — `src/core/agent.rs:1-25`].
-`AgentEventKind` starts with focus and input observation
-(`FocusChanged { old, new }`, `PointerDown { widget_id, button, x, y }`,
-`KeyDown { widget_id, key }`, …)
-[implementation: implemented — `src/core/agent.rs:27-45`; the enum
-continues past the cited range].
+`AgentEventKind` — complete variant set at this revision
+[implementation: implemented — `src/core/agent.rs:29-90`]:
+`FocusChanged { old, new }`, `PointerDown { widget_id, button, x, y }`,
+`KeyDown { widget_id, key }`, `TextInput { widget_id, text }`,
+`FrameRendered { frame_number, duration_us }`,
+`Custom { tag, payload }`, `QueryResult { query, data }`,
+`CompositionResult { action, success, widget_id, message }`,
+`BlueprintSnapshot { name, data }`, `CompositionDiff { diff }`
+(SPEC-HAL-319), `AssemblyResult { action, success, assembly_id, ids,
+message }` (SPEC-HAL-321). Bounded-query constants beside it
+(`:93-105`): channel capacity 10 000, find limit 32 default / 64 max,
+≤64 child IDs and ≤4 096 UTF-8 bytes per bounded widget-state record.
 
 ## 4. Control — AgentAction and Capability Profiles
 

@@ -149,6 +149,10 @@ escape their phase [authority: binding — SPEC-HAL-002 §4.8].
 
 - No rendering-latency or shaping-throughput numbers — no measurement was
   captured at this revision (`unknown`).
-- `TextMetrics`/`GlyphRun` internals, paragraph layout, and editing
-  substrate details are cited only at the entry points above; deeper item
+- `GlyphRun` and `TextMetrics` shapes are now verified:
+  `GlyphRun { glyphs: Vec<Glyph>, width, height, text, font_size, ascent,
+  descent }` (`src/core/text_engine.rs:20-34`) and
+  `TextMetrics { ascent, descent, line_gap, line_height }` (`:208-216`)
+  [implementation: implemented]. Paragraph layout and editing-substrate
+  details remain cited only at the entry points above; deeper item
   documentation belongs to Rustdoc beside the code (SPEC-HAL-309 §2.5).

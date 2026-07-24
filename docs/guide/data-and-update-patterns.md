@@ -112,7 +112,14 @@ SPEC-HAL-189 [authority: binding — SPEC-HAL-189:3 (`Status: Binding`)].
 Reference implementations: the `oracles` module provides canonical
 SPEC-HAL-188 oracles as ground truth for tests/examples/simple apps —
 production applications implement their own sources
-[implementation: implemented — `src/oracles/mod.rs:1-15`].
+[implementation: implemented — `src/oracles/mod.rs:1-15`]. A live
+in-tree provider: `EventLogDataSource`
+(`src/widgets/event_log/data_source.rs:43-54` — entries + `row_ids` +
+`RowId→index` map + per-column bindings + `pending_events`), whose
+`DataSource` impl (`:144`) answers `extent()` with `Extent::Exact`,
+`mode()` with `UniverseMode::Live`, and `read_cell` through the row
+index; a shared-handle variant `SharedEventLogSource` follows at
+`:214`/`:229` [implementation: implemented].
 
 ## 5. Worked Owner Examples (from the binding spec)
 

@@ -87,30 +87,36 @@ therefore cannot produce clean-revision attribution.
 
 | Subsystem | Guide | Backing authority spine | Weakest verified point |
 |---|---|---|---|
-| Engine assembly / frame | runtime guide | 002 §5 · 026 Final · 030 narrowed · 041/042/043 · 354 Binding | render/present tail cited via `run_single_frame` pattern, not re-traced past `src/core/app.rs:11330` |
-| Scene→GPU | rendering guide | 005 Draft · 027 Partially Implemented · 083/084 code-tagged · 040 epoch | batcher internals cited from module docs, not per-function |
-| Compositor | rendering guide §6 | 081A/B/C in-code, MWA CLOSED | contract structs beyond mod.rs exports unread |
-| Text | text guide | 065 in-code · 029 Implemented · 006 Draft · 034 absent | GlyphRun/TextMetrics internals unread (Rustdoc territory) |
-| Theme | theming guide | 012 Draft + live Theme | StyleSpec internals unknown (C10) |
+| Engine assembly / frame | runtime guide | 002 §5 · 026 Final · 030 narrowed · 041/042/043 · 354 Binding | closed 2026-07-24: live tail traced `src/core/app.rs:11337-11419` (texture drain → build_multi → compile_multi → render_multi → submit_and_present → advance_frame → FrameRendered) |
+| Scene→GPU | rendering guide | 005 Draft · 027 Partially Implemented · 083/084 code-tagged · 040 epoch | closed 2026-07-24: batcher per-function surface anchored (`src/renderer/batcher.rs:924-2367`) in the rendering guide §4 |
+| Compositor | rendering guide §6 | 081A/B/C in-code, MWA CLOSED | closed 2026-07-24: contract internals read (`src/compositor/contract.rs:55-269`) and anchored in the rendering guide §6 |
+| Text | text guide | 065 in-code · 029 Implemented · 006 Draft · 034 absent | closed 2026-07-24: GlyphRun (7 fields) + TextMetrics (4 fields) shapes verified (`src/core/text_engine.rs:20-34`, `:208-216`) |
+| Theme | theming guide | 012 Draft + live Theme | closed 2026-07-24: StyleSpec shape verified (`src/core/style.rs:423-431`); C10 resolved to implemented-divergent |
 | Layout/scroll | layout guide | 024 Stable/Complete · 026 Final · 086 in-code | closed 2026-07-24: full ScrollContainer struct read (`src/core/scroll_container.rs:28-120`) and recorded in the generated reference |
-| Input/actions | input guide | 020 family Design/Binding · 176 · 033 Draft | EventRouter internals cited by call sites only |
-| Data | data guide | 354 Binding · 188/188A Draft-binding · 189 Binding · 031 Draft | provider implementations beyond trait unread |
+| Input/actions | input guide | 020 family Design/Binding · 176 · 033 Draft | closed 2026-07-24: EventRouter 76-member inventory complete; routing pipeline anchored in the input guide |
+| Data | data guide | 354 Binding · 188/188A Draft-binding · 189 Binding · 031 Draft | closed 2026-07-24: live provider impl read (`EventLogDataSource`, `src/widgets/event_log/data_source.rs:43-244`) and cited in the data guide §4 |
 | Tabular/HTS | tabular guide | 164 Implemented/Closed · 177/178 Closed · 259/262 Draft-amended | closed 2026-07-24: TabularSubstrate (151) and ListViewCore (116) member inventories complete in the generated reference |
-| Agent | agent guide | 317 in-code · 318 Draft | AgentEventKind tail + query protocol shapes past cited ranges |
+| Agent | agent guide | 317 in-code · 318 Draft | closed 2026-07-24: complete AgentEventKind variant set + bounded-query constants verified (`src/core/agent.rs:29-105`) and listed in the agent guide §3 |
 | Examples | examples index | file listing (complete) | per-file purposes `unknown` except 3 verified |
 
 ## 5. Known Unknowns (explicit)
 
-StyleSpec shape; ListView cell-read hot path (C13); per-example
-purposes; anything in the four dirty files. (The truncated member sets
-formerly listed here were closed 2026-07-24 — every pagination cursor in
-`generated/api-quick-reference.md` followed to exhaustion.)
+Per-example purposes (mechanical pass in progress); anything in the four
+dirty files. Closed 2026-07-24: truncated member sets (all pagination
+cursors followed to exhaustion), StyleSpec shape (C10 → divergent),
+ListView cell-read hot path (C13 → traced, tabular guide §4), the
+render/present tail, batcher per-function surface, compositor contract
+internals, GlyphRun/TextMetrics shapes, EventRouter inventory, live
+provider implementation, AgentEventKind tail.
 
 ## 6. Corrections Made to Session Memory During the Programme
 
 Theme default (dark→light reversal observed and memory corrected);
-ListView cell-cache memory flagged suspect (C13). Recorded here because
-external readers may hold the same stale beliefs from earlier reports.
+ListView cell-cache memory flagged suspect (C13) and then proven wrong
+by trace 2026-07-24 — the realized-cell cache exists and paint performs
+zero `read_cell` calls (tabular guide §4); memory corrected. Recorded
+here because external readers may hold the same stale beliefs from
+earlier reports.
 
 ## 7. Stale-Document Detection
 

@@ -61,9 +61,18 @@ gesture/drag hooks [implementation: implemented —
 `:2515-2526` (hover), `:2550-2593` (gesture surface/commit/cancel),
 `:2739-2765` (drag payload/accept/drop)]. Event phases and
 tunnel/target/bubble routing are drafted in SPEC-HAL-009
-[authority: draft-intent — SPEC-HAL-009:5 (`Status: Draft`)]; verify
-specific routing behavior against `EventRouter` call sites before relying
-on details.
+[authority: draft-intent — SPEC-HAL-009:5 (`Status: Draft`)]. The live
+`EventRouter` (`src/core/event_router.rs:70-118` fields; 76 members
+inventoried 2026-07-24, `inspect EventRouter facets members` complete)
+implements the pipeline concretely: phase-asserted entry
+(`route_pointer_event` `:399`, `route_key_event` `:676`,
+`route_input_event` `:3685`), capture-phase-then-target-and-bubble
+dispatch (`dispatch_capture_phase_only` `:928`,
+`dispatch_target_and_bubble` `:978`, `dispatch_to_widget` `:1089`),
+gesture arbitration (`resolve_gesture_commits_for_pointer` `:1384`),
+pointer-session cancellation (`:1624-1810`), focus/scope/escape/
+directional navigation (`:2102-2986`), hover (`update_hover` `:3281`),
+and drop-target resolution (`:3652`) [implementation: implemented].
 
 Hit-testing is widget-tree-owned (`hit_test_grid`, `hit_test_nodes`,
 `overlay_hit_regions` — `src/core/widget_tree.rs:213-218`); the compositor

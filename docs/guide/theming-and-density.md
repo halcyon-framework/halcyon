@@ -125,9 +125,14 @@ revision (`unknown`).
 ## 6. Not Covered / Not Claimed
 
 - Per-component style *tables* exactly as drafted in SPEC-HAL-012 §4
-  (ButtonStyle/TextFieldStyle/PanelStyle/ScrollbarStyle) — the live `styles:
-  StyleSpec` field exists (:2013) but its internal shape was not verified in
-  this unit: implementation axis `unknown` beyond the field's existence.
+  (ButtonStyle/TextFieldStyle/PanelStyle/ScrollbarStyle) do not exist in
+  the live tree. `StyleSpec` was verified 2026-07-24: exactly four
+  fields — `focus_button: FocusButtonDefaults`,
+  `focus_checkbox: FocusCheckboxDefaults`, `hover: HoverStyleDefaults`,
+  `pressed: PressedStyleDefaults` (`src/core/style.rs:423-431`, Default
+  at `:469`) — focus/hover/pressed interaction defaults, not per-widget
+  style tables [authority: draft-intent — SPEC-HAL-012:120-199 |
+  implementation: implemented-divergent; contradiction recorded as C10].
 - Theme serialization (SPEC-HAL-012 §11) and theme-transition animation
   (§6): not verified in this unit; `unknown`.
 - Color values themselves: read them from `src/core/theme.rs` at your

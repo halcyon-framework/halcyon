@@ -104,12 +104,16 @@ replacement reverification.**
 DAEDALUS.md §Role: "SPEC authorship is attributed to JC, never Daedalus."
 **record-only (SPEC files outside documentation writes).**
 
-## C10 — SPEC-HAL-012 §4 style tables unverified against StyleSpec
+## C10 — SPEC-HAL-012 §4 style tables vs live StyleSpec (RESOLVED to divergent 2026-07-24)
 
 Authority: `SPEC-HAL-012:120-199` (ButtonStyle/TextFieldStyle/… tables).
-Implementation: `styles: StyleSpec` field exists
-(`src/core/theme.rs:2013`); internal shape not verified.
-**draft-intent + unknown.**
+Implementation, verified 2026-07-24: `styles: StyleSpec`
+(`src/core/theme.rs:2013`) resolves to a four-field
+focus/hover/pressed defaults holder — `focus_button`, `focus_checkbox`,
+`hover`, `pressed` (`src/core/style.rs:423-431`, Default `:469`) — no
+per-widget style tables exist.
+**draft-intent + implemented-divergent** (was `unknown`; theming guide
+§6 updated with the verified shape).
 
 ## C11 — SPEC-HAL-008/010 mixed authority within one document
 
@@ -131,10 +135,16 @@ paint. **draft-intent + implemented-coarser.**
   light (`src/core/theme.rs:2289-2293`, re-read at audit time). Memory
   corrected 2026-07-24.
 - Memory claimed ListView `read_cell` per visible cell every frame with
-  no cache; live `ListViewCore.realized_cell_values:
-  HashMap<(u64, ColumnId), ValueState<CellValue>>` exists
-  (`src/widgets/list_view/core.rs:201`); hot-path behavior not re-traced.
-  **hot-path axis unknown; no guide makes the claim.**
+  no cache. RESOLVED 2026-07-24 by trace: the cache exists
+  (`ListViewCore.realized_cell_values`,
+  `src/widgets/list_view/core.rs:201`) and `read_cell` runs only inside
+  `realize_visible_cells` during `ListViewBody::layout`
+  (`body.rs:391-397`, `core.rs:961-985`); paint consumes the caches
+  exclusively (`body.rs:739-751`, `core.rs:987-996`) — zero provider
+  reads on paint-only frames; viewport-changing scroll re-reads exactly
+  the visible window. **Memory claim wrong on both counts at this
+  revision; hot path documented in the tabular guide §4; session memory
+  corrected 2026-07-24.**
 
 ## C14 — Stale pointer observed outside scope
 

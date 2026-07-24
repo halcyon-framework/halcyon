@@ -98,6 +98,19 @@ The batcher is deterministic by construction
   `(z_index, clip_id, stroke_flag, debug_mode, insertion_order)`
   (SPEC-R-004 Stage 18 per module doc).
 
+Per-function surface, verified 2026-07-24 (`src/renderer/batcher.rs`):
+clip/scroll state (`push_clip` `:924`, `pop_clip` `:980`,
+`push_scroll`/`pop_scroll` `:990`/`:997`, `clip_state`/`clip_hash`
+`:1033`/`:1039`); one `add_*` ingress per primitive family — rect
+`:1097`, border rect `:1124`, rounded rect/border `:1158`/`:1220`, text
+`:1301`, image `:1334`, circle `:1366`, ellipse `:1393`, line `:1416`,
+polyline `:1453`, shape `:1494`, shadow `:1501`, gradient `:1577`,
+color-picker SV `:1637`, radial gauge `:1660`, path `:1791`; output
+accessors `primitives`/`path_draws`/`path_clip_rects` `:2357-2367`.
+Batch identity is `DrawBatchKey` with per-pipeline constructors
+(`:333-395`) over `PipelineId` (`:247`); frame output is `FrameBatches`
+(`:695-743`) [implementation: implemented].
+
 SPEC-HAL-027's strict rules (batch only identical pipeline state; clip
 change breaks batches; z-order preserved; text through the glyph atlas;
 rect grouping by fill/stroke; no batch reopening)
@@ -163,6 +176,17 @@ Authority is enumerated in the module doc
 Contracts: `BaseContract` (SPEC-HAL-081A, single base surface,
 `snapshot()`) vs `MultiSurfaceContract` (SPEC-HAL-081B, `snapshot_multi()`)
 [implementation: implemented — `src/compositor/mod.rs:16-20`, `:60-63`].
+Contract internals, verified 2026-07-24 (`src/compositor/contract.rs`):
+each marker implements `Contract { NAME, MAX_SURFACES }` —
+`BaseContract` = "current-contract"/1 (`:142-147`),
+`MultiSurfaceContract` = "multi-surface-contract"/`usize::MAX`
+(`:168-173`); bound-restriction traits `AssertBaseContract` /
+`AssertMultiSurfaceContract` (`:186-197`); the single-surface invariant
+panics in both debug and release
+(`assert_base_contract_surface_count`, `:211-219`); `Contracted<P>` is a
+zero-cost `PhantomData` marker carrying the contract at type level
+(`:241-269`); `SceneKey(NonZeroU64)` (`:55`)
+[implementation: implemented].
 Lockdown: `SurfaceStack` is `pub(crate)`; the only externally renderable
 surface data is a `SurfaceStackSnapshot` [implementation: implemented —
 `src/compositor/mod.rs:73-76`]. SPEC-HAL-081C role types compile but are

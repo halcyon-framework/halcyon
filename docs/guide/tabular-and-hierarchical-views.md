@@ -158,6 +158,21 @@ clean-checkout run at this revision recorded in
 `audits/implementation-status.md` §3; that file also carries two
 pre-existing failures on an unrelated paint-phase path, recorded there.
 
+Cell-read hot path (traced 2026-07-24): `DataSource::read_cell` runs
+once per visible row × body-slot column per **layout** evaluation —
+`ListViewBody::layout` resolves geometry, computes the visible window,
+and calls `realize_visible_cells`, which clears and refills the
+`realized_cell_values` cache and the CMS cell store
+(`src/widgets/list_view/body.rs:391-397`,
+`src/widgets/list_view/core.rs:961-985`). **Paint performs zero
+`read_cell` calls** — it consumes the caches only
+(`body.rs:739-751` via `cms.realized_cell_value` /
+`core.realized_cell_value_state`, `core.rs:987-996`). Consequence:
+paint-only invalidation (selection, hover, focus) never touches the
+provider; a viewport-changing scroll re-runs layout and therefore
+re-reads exactly the visible window (SPEC-HAL-354 §6: ListView
+viewport change ⇒ layout+paint) [implementation: implemented].
+
 ## 5. TreeView and the Hierarchical Stack
 
 TreeView is a peer of ListView composed over HTS + column geometry +
