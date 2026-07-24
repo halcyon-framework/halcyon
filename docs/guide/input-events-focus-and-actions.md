@@ -1,0 +1,162 @@
+---
+doc-id: halcyon-guide-input
+class: first-class
+authority: explanatory-non-binding
+halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+verified-at: 2026-07-24
+governing-specs:
+  - SPEC-HAL-002
+  - SPEC-HAL-009
+  - SPEC-HAL-020
+  - SPEC-HAL-033
+  - SPEC-HAL-176
+---
+
+# Input, Events, Focus, and Actions
+
+Revision `68216f25e43b532dbbd3cddec48c229cca913016`; two-axis tags per
+SPEC-HAL-309 §7. Constitutional ground rules: no direct UI mutation from
+callbacks, no interpretive intent resolution, deferred mutation only
+[authority: binding — SPEC-HAL-002 §3.7, §3.11, §4.2].
+
+## 1. The Input Path, End to End
+
+```text
+OS events (winit)                    platform transport only
+  -> InputFusion                     raw -> fused (SPEC-HAL-033)
+  -> Screen::handle_input            modals top-first, then base screen
+  -> widget-tree routing             EventRouter, phases, capture
+  -> global shortcuts / actions      binding registry -> ActionId
+  -> Screen::flush_pending_actions   same-frame sink polling
+  -> Deferred Mutation Phase         intents to authority owners (SPEC-HAL-190)
+```
+
+Order evidence: trait doc on `Screen::handle_input` ("Called on modals
+(top-first) and base screen before global shortcuts",
+`src/core/app.rs:4785-4909`), `flush_pending_actions` ("after widget tree
+routing, before build_scene", same trait), deferred mutation phase after
+routing and before layout (`src/core/app.rs:1288-1300`, `:10734-10738`).
+
+## 2. Input Fusion (SPEC-HAL-033)
+
+`InputFusion` converts raw platform events into fused high-level events:
+multi-click detection, drag recognition, scroll normalization, shortcut
+matching [authority: draft-intent — SPEC-HAL-033:5 (`Status: Draft`) |
+implementation: implemented — `src/core/input_fusion.rs:1-4`].
+Live constants: double-click window 200 ms (SPEC-HAL-036 Phase 5), click
+distance threshold 4 logical px
+[implementation: implemented — `src/core/input_fusion.rs:21-22`, `:44-45`].
+The fused vocabulary (`FusedInputEvent`, `KeyCode`, `Modifiers`,
+`PointerButton`, `WheelDelta`, `ScrollSource`, `ShortcutId`,
+`ShortcutScope`, `WindowId`, …) lives in `src/core/event/mod.rs`
+(imports at `src/core/input_fusion.rs:7-11`). The production loop owns one
+`InputFusion` instance [implementation: implemented —
+`src/core/app.rs:9208`].
+
+## 3. Widget Event Surface
+
+`Widget::handle_event(cx, event, phase) -> bool` plus focus/capture/hover/
+gesture/drag hooks [implementation: implemented —
+`src/core/widget/mod.rs:2121`, `:2353-2372` (focus/capture enter/leave),
+`:2515-2526` (hover), `:2550-2593` (gesture surface/commit/cancel),
+`:2739-2765` (drag payload/accept/drop)]. Event phases and
+tunnel/target/bubble routing are drafted in SPEC-HAL-009
+[authority: draft-intent — SPEC-HAL-009:5 (`Status: Draft`)]; verify
+specific routing behavior against `EventRouter` call sites before relying
+on details.
+
+Hit-testing is widget-tree-owned (`hit_test_grid`, `hit_test_nodes`,
+`overlay_hit_regions` — `src/core/widget_tree.rs:213-218`); the compositor
+is forbidden from hit-testing (INV-COMP-N11,
+`src/compositor/mod.rs:25`).
+
+## 4. Focus and Capture
+
+- Per-domain focus state: `InteractionDomains` (SPEC-HAL-151) holds
+  `focus_manager`, `pointer_capture_manager`, `keyboard_mode`, drag/drop
+  session [implementation: implemented — `src/core/app.rs:11060-11067`].
+- Focus recovery on rebuild: if the focused widget is destroyed, the router
+  rebuilds the focus chain and re-focuses by chain index
+  [implementation: implemented — `src/core/app.rs:10642-10666`].
+- Focus scopes sync with the modal stack every frame; focus is forced back
+  into the active scope [implementation: implemented —
+  `src/core/app.rs:10682-10694`]; scope filtering is tree-assisted
+  (`filter_focus_scopes`, `src/core/widget_tree.rs:933`;
+  `is_focus_scope`/`defines_focus_scope`,
+  `src/core/widget/mod.rs:2439`, `:2502`).
+- Deferred focus from layout-mounted children (SPEC-HAL-260): applied
+  after scene build, entering Capture only if the widget is
+  `capture_eligible()` [implementation: implemented —
+  `src/core/app.rs:11139-11162`].
+- Modal shielding: `Screen::covers_point` decides pointer blocking;
+  dismissal belongs to OverlayRoot via `Screen::dismiss_policy`
+  (SPEC-HAL-127 Stage 4) — the modal must not dismiss itself
+  [implementation: implemented — trait docs, `src/core/app.rs:4785-4909`].
+
+## 5. Keyboard Authority Modes (SPEC-HAL-176)
+
+Two live modes [authority: SPEC-HAL-176:3 (`Design / Binding`) |
+implementation: implemented — `src/core/event/mod.rs:62-69`]:
+
+- `Navigation` — "Keyboard events route through binding registry.
+  hjkl/arrows for spatial nav, Tab for structural nav, Enter to
+  activate/enter."
+- `Capture` — "Focused widget owns all keyboard input. Only
+  release_capture (Escape) is handled by the engine."
+
+The mode is per-domain state feeding scene build and tooltip suppression
+(`src/core/app.rs:11063`, `:11068-11073`).
+
+## 6. The Action System (SPEC-HAL-020/A/B/C/D)
+
+Authority: the 020 family is `Design / Binding` — core model (020A),
+resolution/dispatch (020B), binding/input mapping (020C), execution/scope
+lifecycle (020D) [authority: binding-design — SPEC-HAL-020:3,
+SPEC-HAL-020A:3, SPEC-HAL-020B:3, SPEC-HAL-020C:3, SPEC-HAL-020D:3].
+
+Live machinery in `src/runtime/` (SPEC-HAL-020 module,
+`src/runtime/mod.rs:1-11`):
+
+- `ActionRegistry { actions, shortcut_map, list, binding_registry }` with
+  `add`, `find_action_by_shortcut`, `execute(id, &mut AppContext)`,
+  `try_execute_shortcut`, scope filtering, and basic/fuzzy search (command
+  palette support) [implementation: implemented —
+  `src/runtime/actions.rs:333-620`].
+- `BindingRegistry` — four binding layers indexed by `BindingLayer`, a
+  resolved `InputPattern -> ResolvedBinding` map with dirty-flagged
+  `resolve()`, `lookup(pattern) -> Option<ActionId>`, tag-scoped removal
+  [implementation: implemented — `src/runtime/binding_registry.rs:123-221`].
+- `register_builtin_actions` installs the built-in set
+  [implementation: implemented — `src/runtime/mod.rs:7-11`].
+
+Consumer rule (project law, mirrored here): never hand-roll keyboard
+handling in widgets/screens for behavior the action system covers — define
+an `Action`, bind an `InputPattern`, let resolution dispatch it. In
+`Navigation` mode the binding registry IS the keyboard router (§5).
+
+## 7. Intents — Deferred by Construction
+
+Widget interactions that mutate an authority owner's state are expressed as
+intents, buffered on the tree (`intent_buffers`,
+`src/core/widget_tree.rs:245`, `:879-888`) and delivered once per frame in
+the Deferred Mutation Phase (SPEC-HAL-190 §15.1: INV-INTENT-PROCESS-1/2,
+best-effort on removed owners)
+[implementation: implemented — `src/core/app.rs:1288-1300`, `:10738`].
+Tabular widgets add their own typed intent queue on the substrate
+(`pending_intents: Vec<TabularIntent>`, `on_intent` observer —
+`src/widgets/tabular_view/mod.rs:436-439`; SPEC-HAL-177
+`Implemented / Closed`, SPEC-HAL-177:3). Same-frame *action sink* polling
+belongs in `Screen::flush_pending_actions`, not in per-event
+`handle_input` — per-event code cannot see same-frame sink writes from
+dispatch (trait doc, `src/core/app.rs:4785-4909`).
+
+## 8. Recorded Divergences
+
+- SPEC-HAL-009 is Draft and carries `Author: Daedalus`
+  (SPEC-HAL-009:3-5) — attribution contradicts DAEDALUS.md §Role ("SPEC
+  authorship is attributed to JC"); recorded for audit, not fixed here.
+- SPEC-HAL-033 is Draft while the fusion engine is live (§2):
+  draft-intent + implemented.
+- Gesture-driven redraw escalation is real (`Stage 42I` per
+  SPEC-HAL-030:18) — cadence effects of input are covered in
+  `runtime-and-frame-lifecycle.md` §3.

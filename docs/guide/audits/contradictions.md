@@ -1,0 +1,146 @@
+---
+doc-id: halcyon-audit-contradictions
+class: audit
+authority: explanatory-non-binding
+halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+verified-at: 2026-07-24
+governing-specs:
+  - SPEC-HAL-309
+---
+
+# Contradiction Register
+
+Authority/implementation disagreements and record-only findings collected
+while producing the guide corpus (SPEC-HAL-309 §7: contradictions are
+recorded with both citations, never harmonized into prose). Base revision
+`68216f25e43b532dbbd3cddec48c229cca913016`. "Record-only" means the fix is
+outside the documentation programme's allowed writes.
+
+## C1 — SPEC-HAL-004 frame narration vs live gated pipeline
+
+Authority: `SPEC-HAL-004:5` (`Status: Draft`), §3.4:120-146 (every-frame
+`app.handle_event` → `build_scene()` → present). Implementation: rebuild,
+layout, scene, and presentation are independently gated
+(`src/core/app.rs:5611-5690`, `:11193-11198`;
+`runtime-and-frame-lifecycle.md` §4/§6). SPEC-HAL-030:11-24 already
+records that frame timing moved to SPEC-HAL-041/042/043.
+**draft-intent + superseded-in-part.**
+
+## C2 — SPEC-HAL-018 Screen/App shapes vs live trait
+
+Authority: `SPEC-HAL-018:102-109`, `:283-325` (Screen::build over
+`ScreenContext`; `AppRoot impl App` with `build_scene()` = `unimplemented!()`;
+`Status: Draft`, :6). Implementation: live `Screen` trait
+(`src/core/app.rs:4785-4909`) uses `ScreenFrameContext`, adds
+input/signal/update/modal hooks; `App` is a config facade (`:9060-9074`).
+**draft-intent + implemented-divergent.**
+
+## C3 — SPEC-HAL-002 §5 phase set vs live inserted stages
+
+Authority: SPEC-HAL-002 §5 (immutable phase order). Implementation: live
+sequence inserts bounded stages (signal delivery SPEC-161, navigation
+projection SPEC-248, composition actions SPEC-319, deferred focus
+SPEC-260) around the constitutional phases
+(`src/core/app.rs:10580-11330`). SPEC-HAL-354:192-193 permits phases
+proving no-op, not reordering. **binding + implemented (refinement; no
+order violation observed at the cited lines).**
+
+## C4 — SPEC-HAL-030 PresentIntent machinery absent
+
+Authority: `SPEC-HAL-030:5` (`Design — Partially Implemented`), §5-§7
+(PresentIntent, overrides). Implementation: its own §10 declares explicit
+present-mode selection, PresentIntent, swapchain switching, and overrides
+Not Implemented (`SPEC-HAL-030:224-230`); live renderer holds only a fixed
+`default_present_mode` (`src/renderer/wgpu_renderer.rs:590`).
+**narrowed-binding + absent.**
+
+## C5 — Executable evidence not attributable to the pinned revision
+
+`src/tests/retained_value_updates.rs` (8 named tests, `:140-431`) and the
+example set were **not executed**: the working tree carried four dirty
+market-detail files, so results would evidence a mixed state
+(SPEC-HAL-309 §7 rule). **Result axis `unknown` pending a clean-tree run
+recorded in `implementation-status.md`.**
+
+## C6 — SPEC-HAL-028 status prose vs live pipeline inventory
+
+Authority: `SPEC-HAL-028:5` (`Design – Not Implemented`), `:14-16` ("basic
+inline WGSL shaders for rect and text pipelines"). Implementation: live
+`WgpuRenderer` fields include shadow, gradient, color-picker SV,
+radial-gauge, optional SDF-rect, and shape pipelines
+(`src/renderer/wgpu_renderer.rs:592-645`) plus a pipelines module
+(SPEC-R-003, `src/renderer/pipelines/mod.rs:1-9`); the modular *registry*
+the SPEC designs remains absent at the cited lines.
+**design-intent + (registry absent; SPEC status prose stale about the
+inventory).**
+
+## C7 — SPEC-HAL-012 runtime switching vs live mechanism
+
+Authority: `SPEC-HAL-012:318-340` (Draft; `ThemeManager { Arc<Theme> }`,
+"no widget rebuild … pure re-render"). Implementation:
+`take_theme_changed()` → `theme.clone()` +
+`mark_subtree_dirty(active_root)` — owned clone plus full subtree
+re-layout invalidation, no ThemeManager (`src/core/app.rs:10722-10726`).
+**draft-intent + implemented-divergent.**
+
+## C8 — Legacy overview claims HarfBuzz; live engine is rustybuzz
+
+Legacy: `docs/OVERVIEW.md:8` ("HarfBuzz shaping"). Implementation:
+SPEC-HAL-065 unified shaping via rustybuzz — "the ONLY shaping engine";
+native backends rasterize only (`src/core/text_shaper.rs:1-14`,
+`Cargo.toml:19`). **legacy-inaccuracy; feeds the SPEC-HAL-309 §10
+replacement reverification.**
+
+## C9 — Author attribution violations in SPEC headers
+
+`SPEC-HAL-009:3` and `SPEC-HAL-012:2` declare `Author: Daedalus`;
+DAEDALUS.md §Role: "SPEC authorship is attributed to JC, never Daedalus."
+**record-only (SPEC files outside documentation writes).**
+
+## C10 — SPEC-HAL-012 §4 style tables unverified against StyleSpec
+
+Authority: `SPEC-HAL-012:120-199` (ButtonStyle/TextFieldStyle/… tables).
+Implementation: `styles: StyleSpec` field exists
+(`src/core/theme.rs:2013`); internal shape not verified.
+**draft-intent + unknown.**
+
+## C11 — SPEC-HAL-008/010 mixed authority within one document
+
+Both carry a binding ScrollArea fixed-width law as the document header
+(`SPEC-HAL-008:4-8`, `SPEC-HAL-010:3-7`) atop draft-era bodies. Guides
+cite the header law only. **mixed authority; body = intent.**
+
+## C12 — SPEC-HAL-031 precision intent vs coarse live path
+
+Authority: `SPEC-HAL-031:5-7` (Draft; "precise invalidation and redraw").
+Implementation: `SignalStore::set` → `pending_dirty` → loop applies
+`mark_layout_dirty` (`src/model/signal_store.rs:83-111`,
+`src/core/app.rs:10728-10732`) — signals invalidate layout, not precise
+paint. **draft-intent + implemented-coarser.**
+
+## C13 — Session memory vs live disk (corrected during programme)
+
+- Memory claimed `Theme::default()` = dark (2026-05 charter flip); live:
+  light (`src/core/theme.rs:2289-2293`, re-read at audit time). Memory
+  corrected 2026-07-24.
+- Memory claimed ListView `read_cell` per visible cell every frame with
+  no cache; live `ListViewCore.realized_cell_values:
+  HashMap<(u64, ColumnId), ValueState<CellValue>>` exists
+  (`src/widgets/list_view/core.rs:201`); hot-path behavior not re-traced.
+  **hot-path axis unknown; no guide makes the claim.**
+
+## C14 — Stale pointer observed outside scope
+
+`DAEDALUS.md:42` references `docs/SHOWCASE.md`, absent from `docs/`.
+Observed and dropped (out of programme scope); `DAEDALUS.md:41`'s pointer
+to `docs/WIDGET-CATALOG.md` is handled by SPEC-HAL-309 §10.4 at legacy
+retirement.
+
+## Audit-time re-verification
+
+Five highest-risk claims were re-read from disk at audit time and
+CONFIRMED verbatim: presentation gate (`src/core/app.rs:11193-11198`),
+light default theme (`src/core/theme.rs:2289-2293`), invalidation triage
+(`src/core/app.rs:1265-1276`), INV-REBUILD-ROOT
+(`src/core/app.rs:5664-5668`), profile authorization
+(`src/core/agent_server.rs:41-51`).

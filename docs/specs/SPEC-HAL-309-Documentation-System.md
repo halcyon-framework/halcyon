@@ -2,432 +2,421 @@
 
 ### *AI-First Reference Documentation for Halcyon*
 
-**Author:** Daedalus
-**Status:** Draft
-**Depends on:** SPEC-HAL-002 (Constitution)
+**Author:** JC
+**Status:** Adopted
+**Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-000 §11 (Documentation Standards), SPEC-HAL-003 (Project Structure)
+**Adopted:** 2026-07-24, owner decision, reconciled at revision `68216f25e43b532dbbd3cddec48c229cca913016` (halcyon `0.189.2-beta`)
 
 ---
 
 # 1. Problem
 
-Halcyon has 250+ SPECs, 75+ widgets, a full rendering pipeline,
-a text engine, a layout system, and a Plot subsystem. None of
-this is documented for consumers. Every new conversation — human
-or AI — starts with rediscovery: reading mod.rs, grepping for
-symbols, guessing at APIs, asking questions that the codebase
-already answers.
+Halcyon's implemented surface — the runtime, rendering pipeline, text engine,
+layout system, widget corpus, tabular subsystem, Plot, and the agent server —
+is not documented for consumers. Every new session, human or AI, starts with
+rediscovery: reading `mod.rs`, grepping for symbols, guessing at APIs, asking
+questions the codebase already answers.
 
-Current documentation:
-- **SPECs** — design specs, not usage guides. Valuable for
-  understanding *why*, useless for "how do I add a button."
-- **ENGINEERING.md** — code quality standards, not API reference.
-- **CLAUDE.md** — CC operational rules, not Halcyon docs.
-- **Code comments** — SPEC citations on public items (good), but
-  scattered and not browsable.
-- **Examples** — exist but aren't indexed or explained.
-- **No API reference.** No widget catalog. No getting-started
-  guide. No architecture overview for consumers.
+The primary consumers of Halcyon documentation are AI agents building
+applications on Halcyon. Human developers benefit from the same corpus, but
+the structure is optimized for how LLMs consume information: dense, shallow,
+searchable, revision-pinned, with complete type signatures and runnable
+examples.
 
-The primary consumers of Halcyon documentation are AI agents
-(Claude instances building applications on Halcyon). Human
-developers benefit from the same docs, but the structure must
-be optimized for how LLMs consume information: dense, flat,
-searchable, with complete type signatures and concrete examples.
+The pre-existing material does not satisfy this:
 
----
+- **SPECs** (`docs/specs/`) are design authority, not usage guides, and each
+  carries exactly its declared status.
+- **`docs/OVERVIEW.md`** is duplicated verbatim as the head of
+  **`docs/WIDGET-CATALOG.md`**; both are unpinned legacy.
+- **`docs/ENGINEERING.md`** is an engineering standards manual, not an API or
+  architecture reference.
+- **Fable/Opus survey documents** are research artifacts pinned to old
+  revisions.
+- **Rustdoc comments** exist on public items but are item-local, not
+  connective.
+- **Examples** exist but are not indexed or explained.
 
-# 2. Documentation Structure
-
-All documentation lives in `docs/`. SPECs stay in `docs/SPECs/`.
-New documentation goes in `docs/guide/`.
-
-```
-docs/
-├── SPECs/                          # Existing (unchanged)
-├── guide/
-│   ├── OVERVIEW.md                # Architecture at a glance
-│   ├── GETTING-STARTED.md         # First app in 50 lines
-│   ├── WIDGET-CATALOG.md          # Every widget, one file
-│   ├── PLOT-GUIDE.md              # Chart/Plot subsystem
-│   ├── LAYOUT-GUIDE.md            # Flex, constraints, density
-│   ├── THEMING-GUIDE.md           # Colors, typography, geometry
-│   ├── TEXT-GUIDE.md              # Text engine, shaping, editing
-│   ├── EVENT-GUIDE.md             # Input, focus, capture
-│   ├── DATA-PATTERNS.md           # Channels, live updates, ring buffers
-│   ├── EXAMPLES-INDEX.md          # Every example, what it shows
-│   └── API-QUICK-REF.md           # Type signatures, no prose
-├── CHANGELOG.md                   # Version history
-├── ENGINEERING.md                 # Existing (unchanged)
-└── roadmap.md                     # Existing (unchanged)
-```
+This SPEC owns the documentation system that fixes this: the canonical guide
+corpus under `docs/guide/`, its document classes, its metadata and claim
+contracts, and the replacement plan for the legacy documents.
 
 ---
 
-# 3. Document Specifications
+# 2. Authority Model
 
-## 3.1 OVERVIEW.md — Architecture at a Glance
+Authority is separated and never collapses:
 
-One file. An AI agent reads this first and understands the
-entire system.
-
-Contents:
-- What Halcyon is (GPU-first retained-mode UI framework in Rust)
-- The frame loop (intake → mutations → rebuild → layout → scene → paint)
-- Widget tree model (IDs, not references; deferred mutation)
-- The rendering pipeline (scene graph → batcher → GPU)
-- Text engine (HarfBuzz shaping, glyph atlas, pixel-stable metrics)
-- Layout model (Flex, constraints, density modes)
-- State model (AppState, widget local state, ephemeral)
-- Event model (pointer, keyboard, focus, capture)
-- Navigation model (screen stack, NavEvents)
-- The Plot subsystem (offscreen texture, own GPU pipeline, own color scheme)
-- File structure: `src/core/`, `src/widgets/`, `src/plot/`, `src/renderer/`
-
-Target length: 300-500 lines. Dense. No fluff.
-
-## 3.2 GETTING-STARTED.md — First App in 50 Lines
-
-The minimum viable Halcyon application:
-
-```rust
-use halcyon::core::app::{App, AppConfig, Screen, ...};
-// ... complete, runnable example
-```
-
-Covers:
-- App + Screen pattern
-- Adding widgets to the tree
-- Handling input
-- Running the app
-
-Then a second example: adding a button that updates state.
-Then a third: a custom widget implementing the Widget trait.
-
-Every example must compile and run. No pseudocode. No
-`// ...` elisions in critical paths.
-
-## 3.3 WIDGET-CATALOG.md — Every Widget, One File
-
-The most important document for AI consumers. A single file
-containing every public widget with:
-
-```
-## Button
-
-**File:** `src/widgets/button.rs`
-**SPEC:** SPEC-HAL-112
-
-**Purpose:** Interactive push button with label, icon, and
-activation callback.
-
-**Construction:**
-\`\`\`rust
-Button::new("Click me")
-    .with_icon(icon_id)
-    .on_click(|cx| { cx.update(|s| s.count += 1); })
-\`\`\`
-
-**Key Methods:**
-- `set_label(&mut self, text: &str)`
-- `set_disabled(&mut self, disabled: bool)`
-- `with_style(self, style: ButtonStyle) -> Self`
-
-**Layout:** Intrinsic width from text + padding. Height from
-theme `button_geom.height`. Expands to fill if in Flex with
-flex > 0.
-
-**Events:** Emits activation on pointer click or Enter key
-when focused. Does NOT emit on Space (Space is for scrolling).
-
-**Notes:** Supports hover animation via `hover_t: Cell<f32>`.
-Gradient background via `paint_vertical_gradient`.
-```
-
-This block repeats for EVERY widget. The format is:
-1. Name + file + SPEC
-2. One-sentence purpose
-3. Construction example (runnable)
-4. Key methods (signatures only, one-line description)
-5. Layout behavior
-6. Events emitted
-7. Notes (gotchas, relationships to other widgets)
-
-**Critical rule:** The catalog must be regenerated or updated
-whenever a widget is added, renamed, or has its public API
-changed. This is part of the task definition for any widget
-work.
-
-The widget list is read from `src/widgets/mod.rs` — the
-authoritative inventory.
-
-## 3.4 PLOT-GUIDE.md — Chart/Plot Subsystem
-
-The Plot subsystem is complex enough for its own guide:
-
-- Plot architecture (offscreen texture, PlotRenderer, PlotRenderPool)
-- Creating a Plot (GpuResources, init, render registration)
-- Series types: CandleSeries, LineSeries, AreaSeries, BarSeries,
-  HistogramSeries, DepthBarSeries
-- Data model: RenderCandle, LinePoint, BarPoint, AreaPoint
-- Live data: with_data_channel() + DataUpdate enum
-- PlotColorScheme (dark/light, own theme)
-- ViewState (pan, zoom, auto-scale Y)
-- Axis labels: LabelConfig, formatters
-- Price levels: PriceLevel, PriceLevelLine, PriceLevelEvent
-- Tags: PlotTag, TagAnchor, TagLine
-- Regions: PlotRegion (world-coordinate rectangles)
-- Tools: PlotTool trait, MeasureTool
-- Interaction: box zoom, selection, series toggle
-- Multi-panel: AxisAuthority, shared X/Y, Probe
-- Examples: which demo shows what
-
-For each series type:
-```
-### LineSeries
-
-**Purpose:** Polyline connecting data points. Used for MAs,
-indicators, any continuous line.
-
-**Data:** Vec<LinePoint> where LinePoint { x: f64, y: f64 }
-
-**Construction:**
-\`\`\`rust
-let line = LineSeries::new()
-    .with_style(LineStyle { color: Color::from_hex(0xFFAA00), width: 1.5 })
-    .with_auto_scale_y(true);
-line.set_points(points);
-plot.add_series(Box::new(line));
-\`\`\`
-
-**Viewport culling:** Yes. Only builds vertices for visible
-range + 1-point margin.
-
-**Live updates:** ReplaceLinePoints, AppendLinePoint, UpdateLastLinePoint
-```
-
-## 3.5 LAYOUT-GUIDE.md
-
-- Flex model (row/column, spacing, alignment, flex weights)
-- Constraints (min/max width/height)
-- Density modes (Compact, Regular, Comfortable)
-- SplitPane (horizontal/vertical, resizable)
-- ScrollArea (vertical/horizontal, scrollbar visibility)
-- FixedSpacer, FlexSpacer
-- How layout relates to the Widget trait's `layout()` method
-
-## 3.6 THEMING-GUIDE.md
-
-- Theme structure (ColorSpec, TypographySpec, GeometrySpec)
-- Color tokens (surfaces, typography, borders, accents, semantic, list)
-- Dark theme values (actual hex codes)
-- Light theme (when it exists)
-- How widgets read from `cx.theme`
-- Density modes and geometry specs per widget
-
-## 3.7 TEXT-GUIDE.md
-
-- Text engine architecture (HarfBuzz, glyph atlas, font manager)
-- TextEngine trait: shape(), measure(), draw(), metrics()
-- GlyphRun model
-- TextField / TextArea / TextBlock usage
-- Text editing substrate
-- Pixel-stable metrics (SPEC-HAL-104)
-
-## 3.8 EVENT-GUIDE.md
-
-- Event types: Pointer, Key, Focus, Capture
-- Event phases: Tunnel, Target, Bubble
-- Focus model (focusable, tab order)
-- Pointer capture (capture_eligible, on_capture_escape)
-- Input fusion (raw OS → FusedInputEvent)
-- Event handling in Widget::handle_event
-
-## 3.9 DATA-PATTERNS.md
-
-- Channel pattern (crossbeam_channel for cross-thread data)
-- Draining in update() (try_recv loop)
-- Ring buffers (VecDeque with capacity)
-- Data update channels (Plot's with_data_channel)
-- OrderBook's update channel pattern
-- When to use Rc<RefCell> shared state vs channels
-
-## 3.10 EXAMPLES-INDEX.md
-
-Every file in `examples/` with:
-- Name
-- What it demonstrates
-- Key widgets/APIs used
-- How to run it
-
-## 3.11 API-QUICK-REF.md
-
-Dense type-signature-only reference. No prose. An AI agent
-that needs to know "what methods does ListView have" goes
-here. Format:
-
-```
-## ListView
-pub fn new() -> Self
-pub fn with_adapter(self, adapter: Box<dyn ListAdapter>) -> Self
-pub fn with_columns(self, cols: Vec<ColumnDef>) -> Self
-pub fn selected_row_id(&self) -> Option<RowId>
-pub fn set_selected(&mut self, row_id: RowId)
-// ... every public method
-```
-
-This is auto-generatable from `cargo doc` output or from
-`grip:symbols` with `top_level=false`. The AI-first format
-is a flat markdown file, not HTML — LLMs read markdown
-directly.
+1. SPEC-HAL-002 and its amendment process are supreme ("If any SPEC or
+   component contradicts this document, this document wins").
+2. A governing SPEC carries exactly its declared status. A Draft is intent,
+   not implemented truth.
+3. Source, tests, compiler output, and runtime evidence establish implemented
+   behavior at a particular revision.
+4. `docs/guide/` explains and connects those sources. It never creates
+   architecture and never silently resolves contradictions.
+5. Rustdoc owns item-level public API documentation beside the code. Guides
+   connect items; they do not replace item docs.
+6. Examples demonstrate intended use; they do not prove general behavior.
+7. Tests are executable evidence only when actually run against the cited
+   revision.
+8. Pre-existing top-level guides and Fable/Opus reports are legacy or audit
+   material until individually reverified and promoted.
 
 ---
 
-# 4. AI-First Design Principles
+# 3. Structure
 
-## 4.1 One File Per Topic
+SPECs stay in `docs/specs/` (unchanged). The canonical guide corpus lives in
+`docs/guide/`:
 
-An AI agent has a context window. It reads one file at a time.
-Every guide must be self-contained within its topic. No chains
-of "see also" that require reading 5 files to understand one
-concept.
-
-## 4.2 Complete Examples
-
-Every code example must be complete enough to compile if
-dropped into a file. No `fn main()` elisions. No `use ...`
-hand-waving. The AI copies the example, it runs.
-
-## 4.3 Flat Structure
-
-No nested directories beyond `docs/guide/`. An AI reading the
-file tree sees every guide at a glance. No `docs/guide/widgets/
-buttons/advanced/` nesting.
-
-## 4.4 Type Signatures First
-
-For reference docs, put the type signature before the
-explanation. An AI searching for "how to set ListView
-selection" finds `pub fn set_selected(&mut self, row_id: RowId)`
-immediately, then reads the explanation if needed.
-
-## 4.5 No Stale Docs
-
-Documentation that doesn't match the code is worse than no
-documentation. Every task that modifies a public API must
-include a documentation update step. The task template
-(authored by Daedalus) includes:
-
-```
-## Documentation Update
-Update the following docs if affected:
-- docs/guide/WIDGET-CATALOG.md (if widget API changed)
-- docs/guide/PLOT-GUIDE.md (if Plot API changed)
-- docs/guide/API-QUICK-REF.md (if any public signature changed)
+```text
+docs/guide/
+├── index.md
+├── overview.md
+├── getting-started.md
+├── runtime-and-frame-lifecycle.md
+├── rendering-and-compositor.md
+├── layout-scrolling-and-geometry.md
+├── input-events-focus-and-actions.md
+├── text-and-typography.md
+├── theming-and-density.md
+├── data-and-update-patterns.md
+├── widget-catalog.md
+├── tabular-and-hierarchical-views.md
+├── plot-and-market-detail.md
+├── agent-and-remote-control.md
+├── examples-index.md
+├── generated/
+│   └── api-quick-reference.md
+├── audits/
+│   ├── implementation-status.md
+│   └── contradictions.md
+└── drafts/
+    └── readme.md
 ```
 
-## 4.6 Changelog as Memory
+Rules:
 
-`CHANGELOG.md` at the workspace root is the chronological
-record. An AI reading the changelog understands what changed
-between any two points in time. Format:
+- Filenames are `lowercase-with-hyphens.md` (AGENTS.md §Project Structure).
+- Canonical first-class guides stay flat directly under `docs/guide/`. No
+  deeper nesting for canonical material.
+- `generated/`, `audits/`, and `drafts/` are the only subdirectories. They
+  physically separate non-canonical output so retrieval never mixes it with
+  verified documentation. (This amends the earlier absolute flat-directory
+  rule of this SPEC.)
+- `CHANGELOG.md` stays at the workspace root.
+- One doc per topic. Update existing docs instead of creating parallel ones.
 
+---
+
+# 4. Document Classes
+
+**First-class** — architecture and runtime explanations, subsystem guides,
+integration and data-flow guides, the widget catalog, getting-started
+material, the examples index. Canonical reading.
+
+**Generated** — public signature inventories, module/API inventories,
+mechanically derived cross-reference tables. Generated does not mean
+authoritative: its authority is exactly the source revision from which it was
+produced, and each generated file records that revision and the generation
+method.
+
+**Audit** — implementation coverage, contradiction records, stale-document
+detection, external review intake.
+
+**Draft** — proposed text, unverified AI output, speculative architecture,
+incomplete migration material. Never canonical reading.
+
+**Legacy** (transitional designation, not a class) — pre-contract documents
+outside `docs/guide/`: `docs/OVERVIEW.md`, `docs/WIDGET-CATALOG.md`,
+`docs/ENGINEERING.md`, `docs/DESIGN-INTELLIGENCE.md`, and the Fable/Opus
+survey artifacts. Held as source material and audit input until reverified
+and promoted, or retired under §10.
+
+---
+
+# 5. Index Contract
+
+`docs/guide/index.md` is the sole canonical entry point. It contains:
+
+- the authority hierarchy (§2);
+- recommended reading paths by task;
+- the document registry: every file under `docs/guide/`, its class, verified
+  revision, verification date, freshness state, and governing SPECs;
+- the governing SPECs of the documentation system;
+- the legacy/research register.
+
+No competing manifest or secondary table of contents may duplicate it. Drafts
+are never linked as normal reading; they appear in the registry only as
+bookkeeping rows.
+
+Freshness states: `planned` (registered, not yet written), `current`
+(verified revision equals HEAD at last check), `stale` (HEAD has advanced
+past the verified revision), `legacy` (§4). A stale guide is a true statement
+about its pinned revision, not retroactively false.
+
+---
+
+# 6. Document Metadata
+
+Every document under `docs/guide/` begins with:
+
+```yaml
+---
+doc-id: halcyon-guide-<topic>
+class: first-class | generated | audit | draft
+authority: explanatory-non-binding
+halcyon-revision: <full 40-character SHA>
+verified-at: <YYYY-MM-DD>
+governing-specs:
+  - SPEC-HAL-...
+---
 ```
-## [Unreleased]
 
-### Added
-- Sparkline widget (SPEC-HAL-308) — fill mode, Phase 1
-- PlotColorScheme — dark/light presets, own theme for Plot
+- `doc-id` is stable and unique.
+- `authority` is always `explanatory-non-binding`: nothing under
+  `docs/guide/` binds; binding authority lives in `docs/specs/`.
+- `halcyon-revision` is the exact revision the document's claims were
+  verified against. It is never advanced silently (§8).
+- `governing-specs` lists the SPECs whose areas the document explains.
 
-### Changed
-- OrderBook: 12px font, 19px rows, no headers, spread = ratio bar
-- Chart info: colored OHLCV spans (labels dim, values bright, Close by direction)
+Generated documents additionally record the generation method (exact command
+or procedure).
 
-### Fixed
-- LabelConfig defaults: from_linear → from_srgb
-- OrderBook hover: blue tint + edge bar (reads through depth bars)
+---
+
+# 7. Claims, Classification, and Citation
+
+Every material claim is classified on two independent axes:
+
+- **Authority:** `binding` | `draft-intent` | `none` | `contradictory`
+- **Implementation:** `implemented` | `partial` | `absent` | `unknown` |
+  `not-applicable`
+
+The axes never collapse into a single status. "binding + partial" and
+"draft-intent + implemented" are legal, meaningful states.
+
+Citation forms:
+
+```text
+Authority:
+docs/specs/<SPEC file>.md:<lines>
+status: <declared SPEC status>
+revision: <full SHA>
+
+Implementation:
+<src path>:<lines>
+symbol: <exact symbol>
+revision: <full SHA>
+
+Executable evidence:
+<test path>
+test: <exact test name>
+command: <exact command>
+result: PASS|FAIL
+revision: <full SHA>
+
+Runtime evidence:
+artifact: <path>
+captured-at: <timestamp>
+build-revision: <full SHA>
+environment: <exact platform/configuration>
 ```
 
-Each entry is one line, precise, grep-able. Date + version
-when released.
+Rules:
+
+- Missing evidence → the only valid implementation state is `unknown`.
+- Authority and implementation disagree → mark `contradictory`, cite both
+  sides, and record the contradiction in `audits/contradictions.md`. Never
+  harmonize a contradiction into clean prose.
+- Never infer implementation from a SPEC, filename, comment, example, or
+  external survey.
+- SPEC status is reported exactly as declared, never upgraded or
+  paraphrased.
 
 ---
 
-# 5. Document Ownership
+# 8. Revision Discipline
 
-| Document | Updated by | When |
-|----------|-----------|------|
-| WIDGET-CATALOG.md | Daedalus (in task) | Any widget add/rename/API change |
-| PLOT-GUIDE.md | Daedalus (in task) | Any Plot API change |
-| API-QUICK-REF.md | CC (automated) | Every commit that touches public API |
-| CHANGELOG.md | CC | Every commit |
-| OVERVIEW.md | Daedalus | Major architectural changes |
-| GETTING-STARTED.md | Daedalus | Rarely (core patterns are stable) |
-| Other guides | Daedalus | When the covered subsystem changes |
+Every canonical guide is a statement about one exact revision:
 
----
-
-# 6. Implementation Phases
-
-**Phase 1: Foundation** (immediate)
-- Create `docs/guide/` directory
-- Write OVERVIEW.md (architecture at a glance)
-- Write WIDGET-CATALOG.md (all 75+ widgets)
-- Write GETTING-STARTED.md (first app)
-- Create CHANGELOG.md at workspace root
-
-**Phase 2: Subsystem Guides**
-- PLOT-GUIDE.md
-- LAYOUT-GUIDE.md
-- THEMING-GUIDE.md
-- DATA-PATTERNS.md
-- EXAMPLES-INDEX.md
-
-**Phase 3: Reference**
-- API-QUICK-REF.md (auto-generatable)
-- TEXT-GUIDE.md
-- EVENT-GUIDE.md
-
-**Phase 4: Maintenance Integration**
-- Add documentation update step to task template
-- Verify CHANGELOG.md is updated every commit
+- Capture one base revision when work on a document starts. Never advance it
+  silently mid-document.
+- A newer HEAD makes a guide `stale`, not wrong. Re-verification against a
+  new revision updates `halcyon-revision` and `verified-at` together.
+- Performance or behavior numbers appear only with exact benchmark/runtime
+  evidence at a named revision.
 
 ---
 
-# 7. Invariants
+# 9. AI-First Design Principles
 
-**INV-309-0:** WIDGET-CATALOG.md must list every public module
-in `src/widgets/mod.rs`. If a widget exists in mod.rs but not
-in the catalog, the catalog is incomplete.
+**9.1 Self-contained topics.** One file per topic. A guide must be
+self-sufficient for its topic; cross-references add depth, they never
+substitute for the critical information in place.
 
-**INV-309-1:** Every code example in the docs must compile.
-No pseudocode, no elisions in critical paths.
+**9.2 Complete examples.** Every code example compiles if dropped into a
+file. No pseudocode, no elided `use` lines, no `// ...` in critical paths.
 
-**INV-309-2:** CHANGELOG.md is updated with every commit that
-changes behavior. Documentation-only commits are exempt.
+**9.3 Shallow structure.** Canonical guides sit flat under `docs/guide/`;
+only the three non-canonical subdirectories of §3 exist.
 
-**INV-309-3:** Docs are markdown. No HTML, no generated sites.
-AI agents read markdown directly.
+**9.4 Type signatures first.** In reference material, the signature precedes
+the explanation.
 
----
+**9.5 No stale docs without detection.** Staleness is not forbidden —
+undetected staleness is. Revision metadata (§6) plus the audits make
+staleness mechanically detectable. Work that changes a public API includes
+the corresponding documentation update in its task definition.
 
-# 8. Forbidden Behaviors
-
-**FORBID-309-0:** No auto-generated rustdoc as the primary
-documentation. Rustdoc is HTML, nested, and optimized for
-human browser navigation — hostile to LLM consumption. Flat
-markdown files are the primary format.
-
-**FORBID-309-1:** No documentation that requires running a
-build step to read. The docs are plain text files in the repo.
-
-**FORBID-309-2:** No "see X for details" without the critical
-information also being present in the current document. Cross-
-references are fine for depth; the current document must be
-self-sufficient for the reader's immediate need.
+**9.6 Changelog as memory.** Root `CHANGELOG.md` remains the chronological
+record, per AGENTS.md §Versioning And Changelog. One line per entry,
+precise, grep-able.
 
 ---
 
-# 9. Consistency Matrix (SPEC-HAL-002A)
+# 10. Legacy Replacement Plan
+
+Verified state at adoption (revision `68216f25e43b532dbbd3cddec48c229cca913016`):
+
+- `docs/OVERVIEW.md` (387 lines) is duplicated verbatim as the first 387
+  lines of `docs/WIDGET-CATALOG.md` (666 lines).
+- Both are unpinned: no revision metadata, no claim classification.
+- `docs/fable-5-codebase-survey.md` pins itself to 2026-06-10 at
+  `0.27.9-alpha` — a research artifact, not a current guide.
+- `docs/opus-4-8-survey.md` is a pasted research-session transcript — a
+  research artifact, not a current guide.
+- `docs/fable-5-external-review-ledger.md` declares itself non-authoritative
+  ("It is not authority.") — audit intake.
+
+Plan:
+
+1. `docs/guide/overview.md` supersedes `docs/OVERVIEW.md`.
+2. `docs/guide/widget-catalog.md` plus
+   `docs/guide/tabular-and-hierarchical-views.md` supersede
+   `docs/WIDGET-CATALOG.md`; the tabular/hierarchical material is extracted
+   into its own guide.
+3. No blind migration: legacy prose is source material only; every reused
+   claim is independently reverified and cited under §7 before it enters a
+   canonical guide.
+4. Legacy files remain in place, registered as `legacy` in the index, until
+   their superseding guides are written and verified; their retirement
+   (deletion or archival) is a separate owner-ordered unit. External
+   pointers to them (e.g. the DAEDALUS.md architecture pointer to
+   `docs/WIDGET-CATALOG.md`) are updated in that unit, not before.
+5. The surveys and the review ledger are not migrated; they remain
+   research/audit-intake material feeding `audits/`.
+
+---
+
+# 11. Adoption Sequence
+
+1. Reconcile this SPEC; create `docs/guide/index.md`.
+2. `overview.md`, `runtime-and-frame-lifecycle.md` — current architecture
+   and the actual frame/update/presentation lifecycle.
+3. `rendering-and-compositor.md`, `text-and-typography.md`,
+   `theming-and-density.md`.
+4. `layout-scrolling-and-geometry.md`, `input-events-focus-and-actions.md`,
+   `data-and-update-patterns.md`, `tabular-and-hierarchical-views.md`.
+5. `getting-started.md` and complete runnable examples; `examples-index.md`.
+6. `widget-catalog.md` from live public modules, in coherent families.
+7. `plot-and-market-detail.md` — only after the currently dirty
+   market-detail unit is settled.
+8. `agent-and-remote-control.md` — agent server, capability profiles,
+   bounded querying, fused input.
+9. `generated/api-quick-reference.md` and the example inventory,
+   mechanically.
+10. Adversarial audit: every major claim classified, cited, and checked
+    against its governing SPEC and implementation (`audits/`).
+11. Final integration pass; duplication removed; `index.md` updated once.
+
+One writer owns the active documentation unit and its index rows. Parallel
+writers are allowed only in separate worktrees, on disjoint guide files,
+with one integrator owning `index.md`.
+
+---
+
+# 12. Ownership
+
+- JC is sole owner and final authority; SPEC authorship is attributed to JC
+  (DAEDALUS.md §Role).
+- Documentation writer sessions operate as implementers under
+  AGENTS.md/CLAUDE.md. The Daedalus role is read-only and never writes
+  files (DAEDALUS.md §Laws); a writing session must not claim it.
+- Generated documents are produced mechanically; the producing command is
+  recorded in the file (§6).
+- Tasks that change a public API carry the affected-guide update step
+  (§9.5).
+
+---
+
+# 13. Invariants
+
+**INV-309-0:** The union of `widget-catalog.md`,
+`tabular-and-hierarchical-views.md`, and `plot-and-market-detail.md` must
+cover every public widget module in `src/widgets/mod.rs` at the catalog's
+verified revision. A public widget module absent from all of them means the
+catalog is incomplete.
+
+**INV-309-1:** Every code example in the docs must compile. No pseudocode,
+no elisions in critical paths.
+
+**INV-309-2:** Root `CHANGELOG.md` is updated with every commit that changes
+behavior. Documentation-only commits are exempt.
+
+**INV-309-3:** Docs are markdown. No HTML, no generated sites. AI agents
+read markdown directly.
+
+**INV-309-4:** Every document under `docs/guide/` carries the §6 metadata
+block with an exact 40-character revision.
+
+**INV-309-5:** Material claims carry the two-axis classification of §7; the
+axes are never collapsed.
+
+**INV-309-6:** Authority/implementation disagreements are recorded as
+`contradictory` with both citations; prose never harmonizes them.
+
+**INV-309-7:** `index.md` is the sole registry: every file under
+`docs/guide/` has exactly one registry row, and no competing manifest
+exists.
+
+**INV-309-8:** Generated documents record their exact source revision and
+generation method; they carry no authority beyond that revision.
+
+---
+
+# 14. Forbidden Behaviors
+
+**FORBID-309-0:** No rustdoc HTML output as the primary guide corpus.
+Rustdoc owns item-level API documentation beside the code (§2.5); the flat
+markdown corpus is the primary connective documentation.
+
+**FORBID-309-1:** No documentation that requires a build step to read. Docs
+are plain text files in the repo.
+
+**FORBID-309-2:** No "see X for details" deferral of critical information;
+the current document must be self-sufficient for the reader's immediate
+need. Cross-references are fine for depth.
+
+**FORBID-309-3:** No document under `docs/guide/` without the §6 metadata
+block.
+
+**FORBID-309-4:** No silent advancement of a document's `halcyon-revision`.
+
+**FORBID-309-5:** No draft linked as canonical reading from `index.md`.
+
+**FORBID-309-6:** No blind migration of legacy prose into canonical guides.
+
+**FORBID-309-7:** No collapse of the authority and implementation axes into
+one status.
+
+**FORBID-309-8:** No implementation claims inferred from SPECs, filenames,
+comments, examples, or external surveys.
+
+---
+
+# 15. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|
@@ -438,5 +427,36 @@ self-sufficient for the reader's immediate need.
 | E — GPU-First | N/A |
 | F — Sovereignty | N/A |
 
-No permanent invariants affected. This SPEC adds documentation
-infrastructure only.
+No permanent invariants affected. This SPEC governs documentation
+infrastructure only. It is not a constitutional amendment: SPEC-HAL-002A
+applies to changes to SPEC-HAL-002, which this SPEC does not touch.
+
+---
+
+# 16. Amendment Log
+
+**2026-07-24 — Reconciliation and adoption** (owner decision, JC).
+Reconciled the original Draft against live repository state at revision
+`68216f25e43b532dbbd3cddec48c229cca913016`, halcyon `0.189.2-beta`:
+
+- corrected the SPEC directory casing `docs/SPECs/` → `docs/specs/`;
+- replaced the UPPERCASE flat guide inventory with the §3
+  lowercase-with-hyphens structure;
+- amended the absolute flat-directory rule: canonical guides stay flat,
+  `generated/`, `audits/`, and `drafts/` are physically separated
+  subdirectories;
+- removed stale inventory claims (`docs/roadmap.md`, `docs/CHANGELOG.md`,
+  widget/SPEC counts) and the stale `grip:symbols` tooling reference
+  (superseded by the Grip proxy surface, AGENTS.md §Grip Proxy-Only
+  Invariant);
+- replaced the stale Daedalus/CC ownership table — the Daedalus role is
+  read-only (DAEDALUS.md §Laws) — and corrected author attribution to JC
+  (DAEDALUS.md §Role);
+- added: authority model (§2), document classes (§4), index contract (§5),
+  metadata contract (§6), two-axis claim classification and citation forms
+  (§7), revision discipline (§8), legacy replacement plan (§10), adoption
+  sequence (§11), ownership (§12); extended invariants (INV-309-4…8) and
+  forbidden behaviors (FORBID-309-3…8).
+
+Status: Draft → Adopted. The guide corpus itself is under construction per
+§11; per-document state is recorded in the `docs/guide/index.md` registry.

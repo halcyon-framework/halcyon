@@ -1,0 +1,127 @@
+---
+doc-id: halcyon-guide-index
+class: first-class
+authority: explanatory-non-binding
+halcyon-revision: 68216f25e43b532dbbd3cddec48c229cca913016
+verified-at: 2026-07-24
+governing-specs:
+  - SPEC-HAL-002
+  - SPEC-HAL-309
+---
+
+# Halcyon Documentation Index
+
+This file is the sole canonical entry point for `docs/guide/`
+(SPEC-HAL-309 §5, INV-309-7). No other manifest or table of contents may
+duplicate this registry. Everything under `docs/guide/` is
+explanatory-non-binding: it explains and connects sources; it never creates
+architecture and never silently resolves contradictions.
+
+## Authority Hierarchy
+
+1. SPEC-HAL-002 (Constitution) and its amendment process are supreme.
+2. A governing SPEC carries exactly its declared status. A Draft is intent,
+   not implemented truth.
+3. Source, tests, compiler output, and runtime evidence establish
+   implemented behavior at a particular revision.
+4. `docs/guide/` explains and connects those sources.
+5. Rustdoc owns item-level public API documentation beside the code.
+6. Examples demonstrate intended use but do not prove general behavior.
+7. Tests are executable evidence only when actually run against the cited
+   revision.
+8. Pre-existing top-level guides and Fable/Opus reports are legacy or audit
+   material until individually reverified and promoted.
+
+## How To Read These Documents
+
+- Every document begins with the SPEC-HAL-309 §6 metadata block. Its
+  `halcyon-revision` is the exact revision the claims were verified against.
+- Material claims carry two independent axes (SPEC-HAL-309 §7) — Authority:
+  `binding` / `draft-intent` / `none` / `contradictory`; Implementation:
+  `implemented` / `partial` / `absent` / `unknown` / `not-applicable`. The
+  axes are never collapsed.
+- A document whose revision is behind HEAD is `stale`: a true statement
+  about its pinned revision, not retroactively false.
+- Contradictions between authority and implementation are recorded in
+  `audits/contradictions.md`, never harmonized into prose.
+
+## Reading Paths By Task
+
+- **Build a first application:** `overview.md` → `getting-started.md` →
+  `widget-catalog.md` → `examples-index.md`.
+- **Understand the frame and update machinery:** `overview.md` →
+  `runtime-and-frame-lifecycle.md` → `data-and-update-patterns.md`.
+- **Rendering, text, and theming work:** `rendering-and-compositor.md` →
+  `text-and-typography.md` → `theming-and-density.md`.
+- **Layout, input, and interaction work:**
+  `layout-scrolling-and-geometry.md` → `input-events-focus-and-actions.md`.
+- **Tabular/hierarchical views (ListView, TreeView, engines):**
+  `tabular-and-hierarchical-views.md` → `data-and-update-patterns.md`.
+- **Plot and market-detail composition:** `plot-and-market-detail.md`.
+- **Drive Halcyon through the agent server:** `agent-and-remote-control.md`.
+- **Audit documentation truth:** `audits/implementation-status.md` →
+  `audits/contradictions.md`.
+
+Registry rows are authoritative for freshness; at 2026-07-24 all listed
+documents are `current` except `widget-catalog.md` and
+`plot-and-market-detail.md`, which stay `planned` until the dirty
+market-detail unit settles.
+
+## Document Registry
+
+| Path | Class | Freshness | Verified revision | Verified at | Governing SPECs | Purpose |
+|------|-------|-----------|-------------------|-------------|-----------------|---------|
+| `index.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `overview.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
+| `getting-started.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-001/002/018 | First application, runnable |
+| `runtime-and-frame-lifecycle.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
+| `rendering-and-compositor.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
+| `layout-scrolling-and-geometry.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |
+| `input-events-focus-and-actions.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/009/020/033/176 | Event routing, focus/capture, actions, input fusion |
+| `text-and-typography.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/006/029/034 | Shaping, rasterization, metrics, caches |
+| `theming-and-density.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/012 | Theme tokens, density, runtime propagation |
+| `data-and-update-patterns.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-002/007/031/188/354 | Channels, polling, update-only invalidation |
+| `widget-catalog.md` | first-class | planned | — | — | set at writing | Public widgets in coherent families (blocked: inventory `src/widgets/mod.rs` is in the dirty market-detail unit) |
+| `tabular-and-hierarchical-views.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-164/179/188/189/259/262 | TabularSubstrate, engines, ListView, TreeView |
+| `plot-and-market-detail.md` | first-class | planned | — | — | set at writing | Plot subsystem and market-detail composition (blocked on dirty market-detail unit) |
+| `agent-and-remote-control.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-317/318 | Agent server, capability profiles, bounded querying, fused input |
+| `examples-index.md` | first-class | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-000/309 | Example inventory and navigation; per-file purposes pending mechanical pass |
+| `generated/api-quick-reference.md` | generated | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via Grip inspect; coverage table records omissions |
+| `audits/implementation-status.md` | audit | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Coverage, evidence ledger, known unknowns |
+| `audits/contradictions.md` | audit | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Contradiction register C1-C14 |
+| `drafts/readme.md` | draft | current | `68216f25e43b532dbbd3cddec48c229cca913016` | 2026-07-24 | SPEC-HAL-309 | Draft-area rules (drafts are never canonical reading) |
+
+## Governing SPECs Of The Documentation System
+
+- **SPEC-HAL-002** — Constitution; supreme over all SPECs and documentation.
+- **SPEC-HAL-309** — Documentation System; Adopted 2026-07-24; owns this
+  corpus, its classes, metadata, claim classification, and the legacy
+  replacement plan.
+- **SPEC-HAL-000 §11** — Documentation Standards (code comments, SPEC
+  format, examples).
+- **SPEC-HAL-003** — Project Structure; repository layout the guides
+  describe.
+
+## Legacy And Research Register
+
+Pre-contract material outside `docs/guide/`. None of it is canonical
+reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
+
+| Path | Designation | State |
+|------|-------------|-------|
+| `docs/OVERVIEW.md` | legacy | Duplicated verbatim as the first 387 lines of `docs/WIDGET-CATALOG.md`; superseded by `overview.md` when written |
+| `docs/WIDGET-CATALOG.md` | legacy | 666 lines; head duplicates `docs/OVERVIEW.md`; superseded by `widget-catalog.md` + `tabular-and-hierarchical-views.md` when written |
+| `docs/ENGINEERING.md` | legacy | Engineering standards manual; not an API/architecture reference |
+| `docs/DESIGN-INTELLIGENCE.md` | legacy | Layout-composition principles for agents; unpinned |
+| `docs/fable-5-codebase-survey.md` | research artifact | Self-pinned 2026-06-10 at `0.27.9-alpha`; historical |
+| `docs/opus-4-8-survey.md` | research artifact | Pasted research-session transcript; historical |
+| `docs/fable-5-external-review-ledger.md` | audit intake | Self-declared "not authority"; feeds `audits/` |
+| Personal conversation | out of corpus | Outside the documentation corpus. |
+
+## Freshness Legend
+
+- `planned` — registered, not yet written.
+- `current` — verified revision equals HEAD at last check.
+- `stale` — HEAD has advanced past the verified revision; content remains
+  true of its pinned revision.
+- `legacy` — pre-contract material awaiting reverification or retirement.
