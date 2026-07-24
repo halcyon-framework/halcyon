@@ -92,18 +92,19 @@ therefore cannot produce clean-revision attribution.
 | Compositor | rendering guide §6 | 081A/B/C in-code, MWA CLOSED | contract structs beyond mod.rs exports unread |
 | Text | text guide | 065 in-code · 029 Implemented · 006 Draft · 034 absent | GlyphRun/TextMetrics internals unread (Rustdoc territory) |
 | Theme | theming guide | 012 Draft + live Theme | StyleSpec internals unknown (C10) |
-| Layout/scroll | layout guide | 024 Stable/Complete · 026 Final · 086 in-code | ScrollContainer fields past `:55` unread |
+| Layout/scroll | layout guide | 024 Stable/Complete · 026 Final · 086 in-code | closed 2026-07-24: full ScrollContainer struct read (`src/core/scroll_container.rs:28-120`) and recorded in the generated reference |
 | Input/actions | input guide | 020 family Design/Binding · 176 · 033 Draft | EventRouter internals cited by call sites only |
 | Data | data guide | 354 Binding · 188/188A Draft-binding · 189 Binding · 031 Draft | provider implementations beyond trait unread |
-| Tabular/HTS | tabular guide | 164 Implemented/Closed · 177/178 Closed · 259/262 Draft-amended | 111 TabularSubstrate members + 85 ListViewCore members unextracted |
+| Tabular/HTS | tabular guide | 164 Implemented/Closed · 177/178 Closed · 259/262 Draft-amended | closed 2026-07-24: TabularSubstrate (151) and ListViewCore (116) member inventories complete in the generated reference |
 | Agent | agent guide | 317 in-code · 318 Draft | AgentEventKind tail + query protocol shapes past cited ranges |
 | Examples | examples index | file listing (complete) | per-file purposes `unknown` except 3 verified |
 
 ## 5. Known Unknowns (explicit)
 
-Truncated member sets (continuation commands in
-`generated/api-quick-reference.md`); StyleSpec shape; ListView cell-read
-hot path (C13); per-example purposes; anything in the four dirty files.
+StyleSpec shape; ListView cell-read hot path (C13); per-example
+purposes; anything in the four dirty files. (The truncated member sets
+formerly listed here were closed 2026-07-24 — every pagination cursor in
+`generated/api-quick-reference.md` followed to exhaustion.)
 
 ## 6. Corrections Made to Session Memory During the Programme
 
