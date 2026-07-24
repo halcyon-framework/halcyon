@@ -25,14 +25,20 @@ consume it (Demo Law, DAEDALUS.md §Laws).
 
 ## 1. The Minimal Application
 
-Verbatim structure of `examples/checkbox.rs:1-119` (trimmed to the
-load-bearing lines; the file is the compilable authority):
+Complete and compilable (SPEC-HAL-309 §9.2 / INV-309-1); derived from
+`examples/checkbox.rs:1-141`, which remains the fuller in-tree
+authority. Compile-verified 2026-07-24: dropped into `examples/` in a
+clean scratch-worktree checkout of this revision and built with
+`cargo build --example guide_getting_started` — success, zero errors.
 
 ```rust
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::checkbox::Checkbox;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn main() {
     let app = App::new(AppConfig::new("Checkbox Demo").with_size(400.0, 300.0));
@@ -45,14 +51,26 @@ struct CheckboxDemoScreen {
     toggle_count: Rc<RefCell<u32>>,
 }
 
+impl CheckboxDemoScreen {
+    fn new() -> Self {
+        Self {
+            needs_rebuild: true,
+            placeholder: Label::new(""),
+            toggle_count: Rc::new(RefCell::new(0)),
+        }
+    }
+}
+
 impl Screen for CheckboxDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(16.0)));
 
-        cx.tree.add_child(root, Box::new(Label::new("Checkbox Demo")), None, 1);
+        cx.tree
+            .add_child(root, Box::new(Label::new("Checkbox Demo")), None, 1);
 
         let content_col =
-            cx.tree.add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 3);
+            cx.tree
+                .add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 3);
 
         let toggle_count = self.toggle_count.clone();
         let checkbox = Checkbox::new()
@@ -65,10 +83,28 @@ impl Screen for CheckboxDemoScreen {
 
         &mut self.placeholder
     }
+
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        if let FusedInputEvent::KeyDown { key_code, .. } = event {
+            if matches!(key_code, KeyCode::Escape) {
+                cx.request_exit();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.needs_rebuild)
+    }
 }
 ```
 
-[implementation: implemented — `examples/checkbox.rs:5-119`; every line
+[implementation: implemented — `examples/checkbox.rs:5-140`; every line
 above appears there in fuller form.]
 
 ## 2. What Each Piece Is

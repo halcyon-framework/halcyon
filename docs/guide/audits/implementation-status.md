@@ -60,6 +60,15 @@ the two working-tree-provenance guides on owner order, never staged.
 - Audit-time adversarial spot-check: five highest-risk claims re-read
   fresh from disk and CONFIRMED (list in `contradictions.md`
   §Audit-time re-verification).
+- INV-309-1/§9.2 compile rule, applied 2026-07-24: the corpus contains
+  exactly one usage-example rust fence (`getting-started.md` §1) — made
+  complete and compile-verified at this revision (dropped into
+  `examples/` in the clean scratch worktree;
+  `cargo build --example guide_getting_started` succeeded, zero
+  errors). The 14 rust fences in `generated/api-quick-reference.md` are
+  mechanical signature inventories, not usage examples: they are
+  governed by INV-309-8 (recorded revision + method), not by the
+  §9.2 drop-into-a-file rule, and are not claimed compilable.
 - Single-writer self-audit: writer and auditor are the same session.
   Independent read-only audit sessions (decision §7 concurrency
   arrangement) remain the recommended second pass; nothing here
