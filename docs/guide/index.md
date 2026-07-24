@@ -42,6 +42,11 @@ architecture and never silently resolves contradictions.
   axes are never collapsed.
 - A document whose revision is behind HEAD is `stale`: a true statement
   about its pinned revision, not retroactively false.
+- Pin convention: `halcyon-revision` names the last **code-bearing**
+  revision (a documentation commit cannot contain its own hash).
+  Documentation-only commits above the pin do not stale source or SPEC
+  claims when the range diff proves `src/` and `docs/specs/` untouched;
+  that proof is recorded in `audits/implementation-status.md` §2.
 - Contradictions between authority and implementation are recorded in
   `audits/contradictions.md`, never harmonized into prose.
 
@@ -65,12 +70,15 @@ architecture and never silently resolves contradictions.
   `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
 
 Registry rows are authoritative for freshness; on 2026-07-24 the whole
-corpus was re-verified against HEAD `b3be05fc` and all listed documents
-are `current`. The two market-detail-adjacent guides remain verified
-against the working tree — the base commit plus the four
-still-uncommitted market-detail files, on owner order — their rows and
-metadata carry that provenance and they take a final clean re-pin when
-that unit commits.
+corpus was re-verified against `b3be05fc` — the last code-bearing
+revision, which was HEAD at re-verification time; every commit above it
+is documentation-only (range diff: `src/` and `docs/specs/` untouched)
+— and all listed documents are `current` under the pin convention
+above. The two market-detail-adjacent guides remain verified against
+the working tree — the base commit plus the four still-uncommitted
+market-detail files, on owner order — their rows and metadata carry
+that provenance and they take a final clean re-pin when that unit
+commits.
 
 ## Document Registry
 
@@ -127,7 +135,9 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 ## Freshness Legend
 
 - `planned` — registered, not yet written.
-- `current` — verified revision equals HEAD at last check.
-- `stale` — HEAD has advanced past the verified revision; content remains
-  true of its pinned revision.
+- `current` — verified revision equals the last code-bearing revision at
+  last check (documentation-only commits above it do not stale source
+  claims; see the pin convention in How To Read These Documents).
+- `stale` — a code-bearing commit has advanced past the verified
+  revision; content remains true of its pinned revision.
 - `legacy` — pre-contract material awaiting reverification or retirement.

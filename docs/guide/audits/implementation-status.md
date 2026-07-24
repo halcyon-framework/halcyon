@@ -21,7 +21,7 @@ the two working-tree-provenance guides on owner order, never staged.
 
 | Document | State | Notes |
 |---|---|---|
-| `index.md` | current | sole registry; 19 rows |
+| `index.md` | current | sole registry; 20 rows |
 | `overview.md` | current | module map from live `src/lib.rs` |
 | `getting-started.md` | current | pattern from `examples/checkbox.rs`, source-cited, not executed |
 | `runtime-and-frame-lifecycle.md` | current | production frame sequence line-cited |
@@ -70,10 +70,23 @@ the two working-tree-provenance guides on owner order, never staged.
   mechanical signature inventories, not usage examples: they are
   governed by INV-309-8 (recorded revision + method), not by the
   §9.2 drop-into-a-file rule, and are not claimed compilable.
-- Single-writer self-audit: writer and auditor are the same session.
-  Independent read-only audit sessions (decision §7 concurrency
-  arrangement) remain the recommended second pass; nothing here
-  substitutes for them.
+- Independent adversarial second pass: performed 2026-07-24 by a
+  separate read-only auditor session over the finished corpus — 48
+  material claims checked across 13 corpus files (≈40 source-line
+  citations opened at their anchors + 26 SPEC status lines read from
+  the SPECs themselves): **44 confirmed, 4 imprecise, 0 refuted**. The
+  auditor independently established that every commit above the pin is
+  documentation-only (`git diff --name-only` over the range excluding
+  `docs/guide/` is empty), so all source/SPEC citations resolve against
+  the live tree. The four imprecisions — the unstated docs-only pin
+  convention presented as "HEAD", a `core.rs:111-201` struct end-anchor
+  (actual `:111-220`), a "19 rows" registry count (20 after the
+  accounting file), and a merged "Stable/Complete" status rendering for
+  SPEC-HAL-024 — were each fixed same-day; the pin convention is now
+  stated in `index.md`.
+- Prior limitation, retained for the record: the original programme was
+  a single-writer self-audit (writer and auditor the same session)
+  until the independent pass above.
 
 ## 3. Executable Evidence Ledger
 
@@ -102,7 +115,7 @@ therefore cannot produce clean-revision attribution.
 | Compositor | rendering guide §6 | 081A/B/C in-code, MWA CLOSED | closed 2026-07-24: contract internals read (`src/compositor/contract.rs:55-269`) and anchored in the rendering guide §6 |
 | Text | text guide | 065 in-code · 029 Implemented · 006 Draft · 034 absent | closed 2026-07-24: GlyphRun (7 fields) + TextMetrics (4 fields) shapes verified (`src/core/text_engine.rs:20-34`, `:208-216`) |
 | Theme | theming guide | 012 Draft + live Theme | closed 2026-07-24: StyleSpec shape verified (`src/core/style.rs:423-431`); C10 resolved to implemented-divergent |
-| Layout/scroll | layout guide | 024 Stable/Complete · 026 Final · 086 in-code | closed 2026-07-24: full ScrollContainer struct read (`src/core/scroll_container.rs:28-120`) and recorded in the generated reference |
+| Layout/scroll | layout guide | 024 (`Status: Stable`, `Implementation: Complete` — its own `:3-4`) · 026 Final · 086 in-code | closed 2026-07-24: full ScrollContainer struct read (`src/core/scroll_container.rs:28-120`) and recorded in the generated reference |
 | Input/actions | input guide | 020 family Design/Binding · 176 · 033 Draft | closed 2026-07-24: EventRouter 76-member inventory complete; routing pipeline anchored in the input guide |
 | Data | data guide | 354 Binding · 188/188A Draft-binding · 189 Binding · 031 Draft | closed 2026-07-24: live provider impl read (`EventLogDataSource`, `src/widgets/event_log/data_source.rs:43-244`) and cited in the data guide §4 |
 | Tabular/HTS | tabular guide | 164 Implemented/Closed · 177/178 Closed · 259/262 Draft-amended | closed 2026-07-24: TabularSubstrate (151) and ListViewCore (116) member inventories complete in the generated reference |

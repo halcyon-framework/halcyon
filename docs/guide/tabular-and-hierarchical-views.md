@@ -109,7 +109,7 @@ the scroll viewport), `footer.rs`, `cell_host.rs`, `row_host.rs`,
 `cell_painter.rs` (pluggable `CellPainter`), `actions.rs`,
 `column_config_overlay.rs` [implementation: implemented — file inventory].
 
-`ListViewCore` (`src/widgets/list_view/core.rs:111-201`, 116 members at
+`ListViewCore` (`src/widgets/list_view/core.rs:111-220`, 116 members at
 this revision, `inspect ListViewCore facets members` complete with zero
 omissions) is the composite's single shared state:
 
