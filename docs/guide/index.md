@@ -59,8 +59,10 @@ architecture and never silently resolves contradictions.
   `tabular-and-hierarchical-views.md` → `data-and-update-patterns.md`.
 - **Plot and market-detail composition:** `plot-and-market-detail.md`.
 - **Drive Halcyon through the agent server:** `agent-and-remote-control.md`.
+- **Look up a public signature:** `generated/api-quick-reference.md`
+  (complete member inventories, zero omissions).
 - **Audit documentation truth:** `audits/implementation-status.md` →
-  `audits/contradictions.md`.
+  `audits/contradictions.md` → `audits/legacy-claim-accounting.md`.
 
 Registry rows are authoritative for freshness; on 2026-07-24 the whole
 corpus was re-verified against HEAD `b3be05fc` and all listed documents
@@ -92,6 +94,7 @@ that unit commits.
 | `generated/api-quick-reference.md` | generated | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Mechanical signature extract via Grip inspect; member inventory complete, zero omissions |
 | `audits/implementation-status.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Coverage, evidence ledger, known unknowns |
 | `audits/contradictions.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Contradiction register C1-C14 |
+| `audits/legacy-claim-accounting.md` | audit | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Per-claim §10 accounting of all four legacy documents |
 | `drafts/readme.md` | draft | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-309 | Draft-area rules (drafts are never canonical reading) |
 
 ## Governing SPECs Of The Documentation System
@@ -112,10 +115,10 @@ reading; reuse requires per-claim reverification (SPEC-HAL-309 §10).
 
 | Path | Designation | State |
 |------|-------------|-------|
-| `docs/OVERVIEW.md` | legacy | Duplicated verbatim as the first 387 lines of `docs/WIDGET-CATALOG.md`; superseded by `overview.md` when written |
-| `docs/WIDGET-CATALOG.md` | legacy | 666 lines; head duplicates `docs/OVERVIEW.md`; superseded by `widget-catalog.md` + `tabular-and-hierarchical-views.md` when written |
-| `docs/ENGINEERING.md` | legacy | Engineering standards manual; not an API/architecture reference |
-| `docs/DESIGN-INTELLIGENCE.md` | legacy | Layout-composition principles for agents; unpinned |
+| `docs/OVERVIEW.md` | legacy | Duplicated verbatim as the first 387 lines of `docs/WIDGET-CATALOG.md`; fully claim-accounted 2026-07-24 (`audits/legacy-claim-accounting.md` §1) |
+| `docs/WIDGET-CATALOG.md` | legacy | 666 lines; head duplicates `docs/OVERVIEW.md`; unique tail fully claim-accounted (`audits/legacy-claim-accounting.md` §2) |
+| `docs/ENGINEERING.md` | legacy | Babylon engineering-process manual; Halcyon-factual roster verified at moved paths; accounted (`audits/legacy-claim-accounting.md` §3) |
+| `docs/DESIGN-INTELLIGENCE.md` | legacy | Composition guidance; advice layer retained-unique pending owner promotion; accounted (`audits/legacy-claim-accounting.md` §4) |
 | `docs/fable-5-codebase-survey.md` | research artifact | Self-pinned 2026-06-10 at `0.27.9-alpha`; historical |
 | `docs/opus-4-8-survey.md` | research artifact | Pasted research-session transcript; historical |
 | `docs/fable-5-external-review-ledger.md` | audit intake | Self-declared "not authority"; feeds `audits/` |

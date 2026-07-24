@@ -35,7 +35,8 @@ the two working-tree-provenance guides on owner order, never staged.
 | `agent-and-remote-control.md` | current | |
 | `examples-index.md` | current | 99+2 inventory with complete per-file purposes/APIs/SPEC refs/build status (mechanical pass 2026-07-24); union proven against the live listing; fixed its own prior `time_picker` omission |
 | `generated/api-quick-reference.md` | current (generated) | method + omission table recorded |
-| `audits/contradictions.md` | current | C1-C14 |
+| `audits/contradictions.md` | current | C1-C14; C5/C10 resolved, C13 traced |
+| `audits/legacy-claim-accounting.md` | current | §10 per-claim accounting of all four legacy documents; deviating claims evidenced |
 | `audits/implementation-status.md` | current | this file |
 | `drafts/readme.md` | current | rules only |
 | `widget-catalog.md` | current | working-tree provenance: base `b3be05fc` + the four still-uncommitted market-detail files, on owner order; re-verified 2026-07-24; final clean re-pin at unit commit |
@@ -136,4 +137,6 @@ working-tree-provenance guides additionally depend on the four
 uncommitted files and take a final clean re-pin when that unit commits.
 The legacy register (`index.md`) holds the pre-contract documents;
 `docs/OVERVIEW.md` + `docs/WIDGET-CATALOG.md` remain duplicated
-(387/666 lines) pending §10 supersession.
+(387/666 lines) and all four legacy files are now per-claim accounted
+(`audits/legacy-claim-accounting.md`); their retirement stays an
+owner-ordered §10.4 unit.
