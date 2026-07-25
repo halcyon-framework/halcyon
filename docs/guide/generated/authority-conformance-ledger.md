@@ -499,8 +499,10 @@ Membership rule, applied to the verbatim status string: include iff
 it contains any of `Binding|Adopted|Foundational|Final|Stable|
 Implemented|Closed|Active|Approved|Complete|Satisfied` AND none of
 `upon adoption|Draft|PROPOSED|Deprecated|Historical|Superseded|
-Not Implemented|Not binding|unresolved` (case-insensitive
-exclusions). The rule is a set constructor, not a reinterpretation:
+Not Implemented|Not binding|unresolved`. Inclusion tokens match
+case-sensitively; exclusion tokens match case-insensitively (so
+all-caps IMPLEMENTED or lowercase adopted do not admit membership).
+The rule is a set constructor, not a reinterpretation:
 every status string remains verbatim in §2 and in each §6 block.
 
 - Binding-set members: 196
@@ -709,8 +711,12 @@ binding: SPEC-R-021-RoundedRect-Pipeline-Contract.md
 ## 5. Binding-SPEC × src Identifier Anchor Join (Phase 2 seed)
 
 For every binding-set SPEC: its named identifiers joined against
-identifier mentions in `src/` (first anchor `path:line`; a
-production anchor is outside `src/tests/`). An anchor locates an
+identifier mentions in `src/`. The displayed anchor is the
+lexicographically-first `path:line` under `LC_ALL=C` (NOT the
+lowest line number, and possibly a `src/tests/` path);
+prod/test-only classification is by EXISTENCE of any occurrence
+outside `src/tests/`, independent of the displayed anchor. An
+anchor locates an
 enforcement/citation site; it is NOT an implementation claim —
 implementation classification lives in
 `audits/conformance-census.md` and only cites semantic or executed
@@ -1077,7 +1083,7 @@ SPEC-HAL-261-A1-Topology-Orchestration-Boundary-Freeze.md :: unknown (no src ide
 SPEC-HAL-261-Engine-Boundary-and-Ownership-Law.md :: unknown (anchored: 3/3 identifiers cited in production src; not semantically verified in this census)
 SPEC-HAL-263-Image-Pipeline-and-Texture-Resource-Architecture.md :: implemented — image pipeline (registration drain traced :11334-11337; INV-IMG-005 example)
 SPEC-HAL-266-Device-Pixel-Ratio-Scene-Propagation.md :: unknown (anchored: 3/10 identifiers cited in production src; not semantically verified in this census)
-SPEC-HAL-268-Proximity-Scroll-Edge-Driven-Cursor-Scrolling.md :: implemented — force_animate proximity-scroll field (scroll_container.rs:78)
+SPEC-HAL-268-Proximity-Scroll-Edge-Driven-Cursor-Scrolling.md :: implemented — proximity-scroll force_animate wiring: field scroll_container.rs:78 + set_force_animate(true) call sites scroll_area.rs:2107/:2128 with dead-zone logic
 SPEC-HAL-270-Notification-Log-System.md :: unknown (no src identifier anchor; 7 identifiers)
 SPEC-HAL-271-MenuSurfaceOverlay-Hover-Animation.md :: unknown (anchored: 2/9 identifiers cited in production src; not semantically verified in this census)
 SPEC-HAL-272-ColorPicker-Structural-Contract-and-Invariants.md :: unknown (no src identifier anchor; 48 identifiers)
@@ -1113,7 +1119,7 @@ SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md :: 
 SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md :: implemented (scope per own §9) — runtime/data guides; 8/8 retained_value_updates PASS at pin
 SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md :: unknown (no src identifier anchor; 0 identifiers)
 SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md :: unknown (no src identifier anchor; 0 identifiers)
-SPEC-PM-002-Coordinate-Space-Confusion-in-Scroll-Containers.md :: implemented (refined) — runtime guide §1-§8, phases traced app.rs:10580-11419; C3
+SPEC-PM-002-Coordinate-Space-Confusion-in-Scroll-Containers.md :: unknown (no src identifier anchor; 3 identifiers)
 SPEC-PM-003-Post-Reconciliation-Behavioral-Test-Debt.md :: unknown (no src identifier anchor; 0 identifiers)
 SPEC-PM-004-Geometry-Authoring-Space-Contract-Drift.md :: unknown (no src identifier anchor; 3 identifiers)
 SPEC-PM-005-ScrollArea-Flex-Constraint-Feedback-Oscillation.md :: unknown (anchored: 1/1 identifiers cited in production src; not semantically verified in this census)

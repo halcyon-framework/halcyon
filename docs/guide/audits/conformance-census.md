@@ -70,19 +70,30 @@ events `:29-90`) · 319 C3 stage + composition examples build · 321
 8/8 PASS at pin.
 
 Map entries whose SPEC is outside the binding set are inert (the rule
-decides membership, not the map).
+decides membership, not the map). Map keys are family-qualified
+(`HAL-002`, `HAL-024`, …) — a Phase-7 fix after the bare-number key
+`002` let SPEC-HAL-002's evidence bleed onto SPEC-PM-002 (the sole
+cross-family numeric collision). The `HAL-268` entry now cites the
+verified wiring (`set_force_animate(true)` at
+`scroll_area.rs:2107/:2128` plus dead-zone logic), not only the
+tagged field.
 
 ## 3. Classification Coverage (from ledger §5a)
 
 | Bucket | Count |
 |---|---|
 | binding-set SPECs | 196 |
-| implemented (corpus/test evidence) | 27 |
+| implemented (corpus/test evidence) | 26 |
 | partial (own status; verified scope) | 1 (SPEC-HAL-027) |
 | narrowed-binding + absent (own §10; C4) | 1 (SPEC-HAL-030) |
 | contradictory evidence (tests fail at pin) | 1 (SPEC-HAL-088) |
 | unknown — production-anchored identifiers, unverified | 69 |
-| unknown — no src identifier anchor | 97 |
+| unknown — no src identifier anchor | 98 |
+
+(Counts corrected by the Phase-7 refutation pass — see §9: the
+original 27th `implemented` row was SPEC-PM-002, mis-keyed onto
+SPEC-HAL-002's evidence by a bare-number map collision; the map is now
+family-qualified and PM-002 is `unknown`.)
 
 Identifier-level totals (ledger §5): 2698 identifier instances across
 binding SPECs — 780 production-anchored, 10 test-only, 1908
@@ -298,3 +309,41 @@ edited during this census.
 7. Rustdoc warnings: 23 doc-build warnings (§6a) and the 2 stale doc
    comments plus 9 material omissions from the quality sample — Rust
    edits, owner-bound.
+
+## 9. Independent Adversarial Refutation (Phase 7)
+
+A separate read-only session attempted to refute the finished census
+(~70 checks; every authority family HAL/R/PM/MC covered):
+
+- **Every mechanical union count reproduced exactly** from source:
+  452 files/blocks; 3272 INV + 362 FORBID distinct; 4062/383 citation
+  pairs; 2994+278 / 345+17 single/multi owners; 2131 binding-verb
+  lines; binding set 196 as an exact set match; join 2698/780/10/1908
+  re-derived; 196 classification rows; rustdoc 330 modules and
+  6187/4054/2133 with the missing list summing to its own total; the
+  constitutional split 110 + 85 + the 002 baseline = 196; no
+  truncation anywhere (per-block identifier sums equal the §1 totals);
+  §6a doc-warning list = exactly 23.
+- **Five adversarial challenges failed** (census upheld): 081B
+  `:11366/:11373` exact; 146 guard anchor; 167 `core.rs:201`;
+  test-anchor prod-classification semantics; ten Draft/upon-adoption
+  evidence-map SPECs all correctly excluded — no Draft was upgraded,
+  and 100 %-anchored `unknown` rows were never promoted.
+- **One confirmed defect, fixed same-pass**: SPEC-PM-002 was
+  classified `implemented` with SPEC-HAL-002's evidence string via the
+  bare-number map-key collision. Fixed: family-qualified keys,
+  PM-002 → `unknown (no src identifier anchor; 3 identifiers)`,
+  coverage corrected to 26 implemented / 98 unanchored-unknown.
+- **Four wording imprecisions, fixed same-pass**: the §4 rule now
+  states inclusion tokens match case-sensitively (case-insensitive
+  inclusion would wrongly admit all-caps `IMPLEMENTED` (151) and
+  lowercase `adopted` (339) — both verified sound exclusions); the §5
+  preamble now defines the displayed anchor as lexicographically-first
+  under `LC_ALL=C` (possibly a test path) with prod/test
+  classification by existence of a production occurrence; the
+  `HAL-268` evidence entry now cites its verified wiring; the
+  `app.rs:3160` panic anchor was confirmed as the runtime-reported
+  panic site (string literal at `:3162`) — encompassing, kept.
+- Executed-test truth: every §6 row matches `implementation-status.md`
+  §3; nothing claims an execution without a ledger record; the doc
+  build is the census's only new run and is declared as such.
