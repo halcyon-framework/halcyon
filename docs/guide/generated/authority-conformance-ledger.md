@@ -493,7 +493,646 @@ distinct FORBID tokens: 52. The conformance sections
 classify these against the spec universe. Reproduce:
 `grep -rEoh 'INV-[A-Z0-9]+(-[A-Z0-9]+)*' src | sort -u`.
 
-## 4. Per-SPEC Inventory (452 blocks, filename-sorted)
+## 4. Binding Set (Phase 2 — mechanical rule, no Draft upgrade)
+
+Membership rule, applied to the verbatim status string: include iff
+it contains any of `Binding|Adopted|Foundational|Final|Stable|
+Implemented|Closed|Active|Approved|Complete|Satisfied` AND none of
+`upon adoption|Draft|PROPOSED|Deprecated|Historical|Superseded|
+Not Implemented|Not binding|unresolved` (case-insensitive
+exclusions). The rule is a set constructor, not a reinterpretation:
+every status string remains verbatim in §2 and in each §6 block.
+
+- Binding-set members: 196
+- Outside the binding set (Draft/Proposed/Deprecated/…): 256
+- Membership reproduce: apply the rule above to each §6 status line.
+
+```text
+binding: SPEC-HAL-001-Core-Architecture.md
+binding: SPEC-HAL-002-Constitution-and-Architectural-Invariants.md
+binding: SPEC-HAL-003-Project-Structure.md
+binding: SPEC-HAL-011-Tier1-Widgets.md
+binding: SPEC-HAL-020-Action-System.md
+binding: SPEC-HAL-020A-Action-System-Core-Model-and-Invariants.md
+binding: SPEC-HAL-020B-Contextual-Action-Resolution-and-Dispatch-Contract.md
+binding: SPEC-HAL-020C-Action-Binding-and-Input-Mapping.md
+binding: SPEC-HAL-020D-Action-Execution-and-Scope-Lifecycle.md
+binding: SPEC-HAL-024-Coordinate-Model.md
+binding: SPEC-HAL-026-Dirty-Flag-Layout-Invalidation.md
+binding: SPEC-HAL-027-SceneGraph-Batching.md
+binding: SPEC-HAL-029-Glyph-Atlas-Cache.md
+binding: SPEC-HAL-030-Presentation-Policy-and-Swapchain-Semantics.md
+binding: SPEC-HAL-038-Focus-Model-Input-Routing.md
+binding: SPEC-HAL-040-GPU-Resource-Lifetime-Management.md
+binding: SPEC-HAL-042-Frame-Loop-and-Engine-Ticker.md
+binding: SPEC-HAL-046-High-Frequency-Scheduler.md
+binding: SPEC-HAL-048-Text-Layout-Engine.md
+binding: SPEC-HAL-049-Font-Collections-and-Fallback.md
+binding: SPEC-HAL-050-HarfBuzz-Shaping-Integration.md
+binding: SPEC-HAL-051-Font-Loading-and-Asset-Management.md
+binding: SPEC-HAL-052-Interactive-Text-Editing-Model.md
+binding: SPEC-HAL-066-Unified-Glyph-Raster-Pipeline.md
+binding: SPEC-HAL-078-Layout-Transitions-v1.md
+binding: SPEC-HAL-078A-Layout-Transition-Authorization-and-Policy-Gate.md
+binding: SPEC-HAL-078B-Layout-Transition-Authorization-and-Conflict-Law.md
+binding: SPEC-HAL-081A-Compositor-Enforcement-and-Invariant-Hardening.md
+binding: SPEC-HAL-081B-Multi-Surface-Compositor.md
+binding: SPEC-HAL-081C-Overlay-Surface-Integration.md
+binding: SPEC-HAL-082A-Multi-Window-Architecture-Amendment.md
+binding: SPEC-HAL-083-Unified-SceneGraph-Diff-Engine-v2.md
+binding: SPEC-HAL-084-RenderGraph-v2.md
+binding: SPEC-HAL-085A-Shader-Suite-v2-Binding.md
+binding: SPEC-HAL-086-Scroll-and-Viewport-System.md
+binding: SPEC-HAL-088-Unified-Viewport-and-Overflow-Model.md
+binding: SPEC-HAL-089-Focus-Memory-Policy.md
+binding: SPEC-HAL-092A-Optical-Baseline-Adjustment-Contract.md
+binding: SPEC-HAL-101-TextField-Widget.md
+binding: SPEC-HAL-107-TextField-Editing-Substrate-Wiring-Invariants.md
+binding: SPEC-HAL-108-Text-Editing-Policy.md
+binding: SPEC-HAL-109-TextArea-Viewport-and-Editing-Wiring-Invariants.md
+binding: SPEC-HAL-110-Scroll-Overlay-and-Viewport-Contract.md
+binding: SPEC-HAL-111-Checkbox-and-RadioButton-Interaction-Contract.md
+binding: SPEC-HAL-112-Button-Interaction-and-Activation-Contract.md
+binding: SPEC-HAL-113-Toggle-and-Switch-Behavior.md
+binding: SPEC-HAL-114-List-and-ListItem-Selection-Model.md
+binding: SPEC-HAL-115-Dropdown-and-ComboBox-Contract.md
+binding: SPEC-HAL-116-Tree-and-TreeItem-Interaction-Model.md
+binding: SPEC-HAL-119-Tree-Visual-Affordances-and-Structural-Guides.md
+binding: SPEC-HAL-120-Tree-Expand-Collapse-Animation-Semantics.md
+binding: SPEC-HAL-121-Tree-Drag-and-Drop-Reordering-Contract.md
+binding: SPEC-HAL-122-Menu-and-MenuItem-Interaction-Contract.md
+binding: SPEC-HAL-123-Tooltip-and-Popover-Interaction-Contract.md
+binding: SPEC-HAL-124-Keyboard-Type-Ahead-Search-Contract.md
+binding: SPEC-HAL-125-Accessibility-State-Projection-Layer.md
+binding: SPEC-HAL-126-Focus-Traversal-and-Tab-Order-Contract.md
+binding: SPEC-HAL-127-Overlay-Stack-and-Input-Capture-Contract.md
+binding: SPEC-HAL-128-Pointer-Capture-and-Gesture-Arbitration.md
+binding: SPEC-HAL-129-No-Stub-Test-Policy-and-RFC-107V-Reconciliation-Gate.md
+binding: SPEC-HAL-131A-Scroll-Substrate-and-Input-Arbitration.md
+binding: SPEC-HAL-131B-Realization-and-Virtualization.md
+binding: SPEC-HAL-131C-Input-Projection-Contract.md
+binding: SPEC-HAL-131D-Selection-Focus-Projection.md
+binding: SPEC-HAL-132-Platform-Parity-Capabilities-and-System-Integration-Contracts.md
+binding: SPEC-HAL-133-Linked-and-Synchronized-Scrolling.md
+binding: SPEC-HAL-134-Variable-Item-Height-Virtualization.md
+binding: SPEC-HAL-135-List-Selection-Range-and-Drag-Semantics.md
+binding: SPEC-HAL-136-Transactional-Selection-and-Commit.md
+binding: SPEC-HAL-137-Overlay-Stack-Hardening-and-Modal-Contract.md
+binding: SPEC-HAL-137B-Overlay-Focus-Capture-and-Modal-Boundary-Enforcement.md
+binding: SPEC-HAL-138-Confirmation-and-Validation-Pipeline.md
+binding: SPEC-HAL-139-Host-OS-Integration-Surface.md
+binding: SPEC-HAL-140-Focus-vs-Capture-Interaction-Authority-Separation.md
+binding: SPEC-HAL-141-Rect-Mutation-Authority.md
+binding: SPEC-HAL-142-Visual-vs-Interaction-State-Separation.md
+binding: SPEC-HAL-142A-Visual-vs-Interaction-State-Enforcement.md
+binding: SPEC-HAL-143-Navigation-Cursor-Semantics.md
+binding: SPEC-HAL-144-Intent-Routing-and-Provenance.md
+binding: SPEC-HAL-145-Layout-Transitions-and-Reflow-Authority.md
+binding: SPEC-HAL-146-Temporal-Ownership-of-Geometry.md
+binding: SPEC-HAL-147-Animation-as-Authorized-State-Interpolation.md
+binding: SPEC-HAL-148-Stable-Widget-Identity.md
+binding: SPEC-HAL-149-Virtualized-Structures-with-Persistent-State.md
+binding: SPEC-HAL-150-Compositor-Authority-and-Limits.md
+binding: SPEC-HAL-152-OS-Event-Ingress-and-Sanitization.md
+binding: SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md
+binding: SPEC-HAL-157-PointerDown-Capture-First-Routing-Authority-Contract.md
+binding: SPEC-HAL-158B-Dirty-Authority-Contract.md
+binding: SPEC-HAL-161-Cross-Window-Communication-and-Signals.md
+binding: SPEC-HAL-162-Window-and-Domain-Lifecycle-and-Signal-Teardown.md
+binding: SPEC-HAL-163-Surface-Scoped-Scene-Partitioning.md
+binding: SPEC-HAL-164-TabularSubstrate-Root-Abstraction-and-Invariants.md
+binding: SPEC-HAL-165-TabularSubstrate-Column-Model.md
+binding: SPEC-HAL-166-TabularSubstrate-Header-Domain.md
+binding: SPEC-HAL-167-TabularSubstrate-Body-and-Row-Projection.md
+binding: SPEC-HAL-168-TabularSubstrate-Horizontal-Geometry-Resolution.md
+binding: SPEC-HAL-169-TabularSubstrate-Column-Resize-Interaction-Contract.md
+binding: SPEC-HAL-170-TabularSubstrate-Column-Separators-and-Visual-Guides.md
+binding: SPEC-HAL-171-TabularSubstrate-Sort-and-Header-Affordances.md
+binding: SPEC-HAL-172-Tree-Projection-over-TabularSubstrate.md
+binding: SPEC-HAL-173-TabularSubstrate-Cell-Content-Projection-Contract.md
+binding: SPEC-HAL-174-TabularSubstrate-Inline-Editing-Lifecycle-and-Intent-Model.md
+binding: SPEC-HAL-174A-Deferred-Comparator-Application-During-Edit.md
+binding: SPEC-HAL-175-TabularSubstrate-Cell-Focus-and-Navigation-Semantics.md
+binding: SPEC-HAL-176-Explicit-Keyboard-Authority-Modes.md
+binding: SPEC-HAL-177-Deferred-Intent-Queue-Semantics.md
+binding: SPEC-HAL-178-TabularSubstrate-Selection-Semantics.md
+binding: SPEC-HAL-187-Pre-ListView-Lock-In-Laws.md
+binding: SPEC-HAL-189-Row-and-Cell-Reuse-and-Dirty-Flag-Law.md
+binding: SPEC-HAL-192-ListView-Closed-Composite-Lock.md
+binding: SPEC-HAL-201-ComboBox-Widget-Resolver-Driven.md
+binding: SPEC-HAL-202-ComboBox-Composition-Audit.md
+binding: SPEC-HAL-206-ComboBox-Binding-Invariants.md
+binding: SPEC-HAL-207-Application-Layer-Value-Binding-and-UI-Boundary-Law.md
+binding: SPEC-HAL-208-Labeled-Controls-Ownership-Layout-and-Interaction-Invariants.md
+binding: SPEC-HAL-208A-Configurable-Label-Side.md
+binding: SPEC-HAL-209-Switch-Toggle-Control-Invariants.md
+binding: SPEC-HAL-210-Slider-Control-and-Value-Exposure-Invariants.md
+binding: SPEC-HAL-211-Progress-and-Busy-Indicator-Invariants.md
+binding: SPEC-HAL-212-SpinBox-Control-Invariants.md
+binding: SPEC-HAL-213-Divider-Primitive-Invariants.md
+binding: SPEC-HAL-214-SectionHeader-Primitive-Invariants.md
+binding: SPEC-HAL-215-CollapsibleSection-Controller-Invariants.md
+binding: SPEC-HAL-216-PopupMenu-Control-Invariants.md
+binding: SPEC-HAL-217-ContextMenu-Control-Invariants.md
+binding: SPEC-HAL-218-DropdownMenu-Control-Invariants.md
+binding: SPEC-HAL-219-TabBar-Control-Invariants.md
+binding: SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md
+binding: SPEC-HAL-221-SeparatorGroup-Layout-Helper-Invariants.md
+binding: SPEC-HAL-222-MenuItem-Primitive-Invariants.md
+binding: SPEC-HAL-223-MenuSurface-Contract-Invariants.md
+binding: SPEC-HAL-224-DisclosureIndicator-Primitive-Invariants.md
+binding: SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md
+binding: SPEC-HAL-238-Date-and-Time-Picker-Primitive-Invariants.md
+binding: SPEC-HAL-246-SurfaceStack-Navigation-Projection-Contract.md
+binding: SPEC-HAL-247-Runtime-Authority-Map-Post-Navigation.md
+binding: SPEC-HAL-248-Runtime-Navigation-Projection-Pull.md
+binding: SPEC-HAL-260A-PropertyEditor.md
+binding: SPEC-HAL-261-A1-Topology-Orchestration-Boundary-Freeze.md
+binding: SPEC-HAL-261-Engine-Boundary-and-Ownership-Law.md
+binding: SPEC-HAL-263-Image-Pipeline-and-Texture-Resource-Architecture.md
+binding: SPEC-HAL-266-Device-Pixel-Ratio-Scene-Propagation.md
+binding: SPEC-HAL-268-Proximity-Scroll-Edge-Driven-Cursor-Scrolling.md
+binding: SPEC-HAL-270-Notification-Log-System.md
+binding: SPEC-HAL-271-MenuSurfaceOverlay-Hover-Animation.md
+binding: SPEC-HAL-272-ColorPicker-Structural-Contract-and-Invariants.md
+binding: SPEC-HAL-273-TimePicker-Structural-Contract-and-Invariants.md
+binding: SPEC-HAL-276-MultiSelect-Structural-Contract-and-Invariants.md
+binding: SPEC-HAL-278-Track-Widget-Display-Styles.md
+binding: SPEC-HAL-284-Infinite-Canvas.md
+binding: SPEC-HAL-285-Canvas-Item-Protocol.md
+binding: SPEC-HAL-286-Node-Widget.md
+binding: SPEC-HAL-287-Port-Model.md
+binding: SPEC-HAL-288-Wire-Rendering.md
+binding: SPEC-HAL-289-Connection-Interaction.md
+binding: SPEC-HAL-290-Node-Selection-and-Multi-Select.md
+binding: SPEC-HAL-291-Node-Search-Quick-Add.md
+binding: SPEC-HAL-292-Frame-and-Comment-Group.md
+binding: SPEC-HAL-293-Node-Graph-Model.md
+binding: SPEC-HAL-294-Node-Flow-Editor.md
+binding: SPEC-HAL-295-Custom-Render-Pass.md
+binding: SPEC-HAL-299-Plot-Price-Levels.md
+binding: SPEC-HAL-309-Documentation-System.md
+binding: SPEC-HAL-313-Tabular-Row-Expansion.md
+binding: SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md
+binding: SPEC-HAL-328A-Category-K-Amendment.md
+binding: SPEC-HAL-333-Menu-Bar-Host-and-Native-Projection.md
+binding: SPEC-HAL-345-ListView-TreeView-Performance-Diagnostic-and-Remediation.md
+binding: SPEC-HAL-347-ListView-Focused-Row-Observation.md
+binding: SPEC-HAL-348-Optional-Tabular-Header-Band.md
+binding: SPEC-HAL-349-SectionHeader-Emphasis.md
+binding: SPEC-HAL-350-Readout-Typography.md
+binding: SPEC-HAL-351-Section-Surface-Family.md
+binding: SPEC-HAL-352-Transient-Scroll-Anchoring-Transactions.md
+binding: SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md
+binding: SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md
+binding: SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md
+binding: SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md
+binding: SPEC-PM-002-Coordinate-Space-Confusion-in-Scroll-Containers.md
+binding: SPEC-PM-003-Post-Reconciliation-Behavioral-Test-Debt.md
+binding: SPEC-PM-004-Geometry-Authoring-Space-Contract-Drift.md
+binding: SPEC-PM-005-ScrollArea-Flex-Constraint-Feedback-Oscillation.md
+binding: SPEC-PM-006-Rendering-Pre-Flight-Checklist.md
+binding: SPEC-PM-009-Dual-Source-Geometry-Drift.md
+binding: SPEC-PM-010-Incremental-Cache-Fragility.md
+binding: SPEC-PM-011-Overlay-Text-Rendering-Pipeline-Mismatch.md
+binding: SPEC-PM-013-TextLayoutCache-Default-Font-Size-Mismatch.md
+binding: SPEC-PM-014-Composite-Widget-Embedded-Field-Management.md
+binding: SPEC-PM-015-Hit-Area-Inflation-in-Stretched-Containers.md
+binding: SPEC-PM-016-Paint-Phase-Cell-Content-Resolution.md
+binding: SPEC-R-001-Clip-Stack-Rework.md
+binding: SPEC-R-003-GPU-Path-Rendering-Primer.md
+binding: SPEC-R-004-GPU-Path-Renderer.md
+binding: SPEC-R-020-GPU-Scissoring-Layered-Rect-Clips-and-Stencilless-Clip-Regions.md
+binding: SPEC-R-021-RoundedRect-Pipeline-Contract.md
+```
+
+## 5. Binding-SPEC × src Identifier Anchor Join (Phase 2 seed)
+
+For every binding-set SPEC: its named identifiers joined against
+identifier mentions in `src/` (first anchor `path:line`; a
+production anchor is outside `src/tests/`). An anchor locates an
+enforcement/citation site; it is NOT an implementation claim —
+implementation classification lives in
+`audits/conformance-census.md` and only cites semantic or executed
+evidence. Identifiers with no anchor remain `unknown` there.
+
+| Totals | Value |
+|---|---|
+| Identifier instances across binding SPECs | 2698 |
+| With a production anchor in src/ | 780 |
+| With test-only anchors (src/tests/) | 10 |
+| With no src anchor | 1908 |
+
+Per-SPEC rows (spec · identifiers · prod-anchored · test-only · unanchored · anchors):
+
+```text
+SPEC-HAL-001-Core-Architecture.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-002-Constitution-and-Architectural-Invariants.md | 6 | 0 | 0 | 6 | -
+SPEC-HAL-003-Project-Structure.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-011-Tier1-Widgets.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-020-Action-System.md | 22 | 0 | 0 | 22 | -
+SPEC-HAL-020A-Action-System-Core-Model-and-Invariants.md | 27 | 0 | 0 | 27 | -
+SPEC-HAL-020B-Contextual-Action-Resolution-and-Dispatch-Contract.md | 27 | 0 | 0 | 27 | -
+SPEC-HAL-020C-Action-Binding-and-Input-Mapping.md | 25 | 7 | 0 | 18 | FORBID-ACT-BIND-MULTI@src/runtime/binding_registry.rs:172 INV-ACT-BIND-CONF-1@src/runtime/binding_registry.rs:172 INV-ACT-BIND-PERF-1@src/runtime/binding_registry.rs:128 INV-ACT-BIND-PERF-2@src/runtime/binding_registry.rs:129 INV-ACT-BIND-PRI-1@src/runtime/binding_registry.rs:82 INV-ACT-BIND-PRI-2@src/runtime/binding_registry.rs:83 INV-ACT-BIND-TBL-1@src/runtime/binding_registry.rs:64
+SPEC-HAL-020D-Action-Execution-and-Scope-Lifecycle.md | 31 | 0 | 0 | 31 | -
+SPEC-HAL-024-Coordinate-Model.md | 4 | 1 | 0 | 3 | INV-SA-GEOM-1@src/widgets/scroll_area.rs:1730
+SPEC-HAL-026-Dirty-Flag-Layout-Invalidation.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-027-SceneGraph-Batching.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-029-Glyph-Atlas-Cache.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-030-Presentation-Policy-and-Swapchain-Semantics.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-038-Focus-Model-Input-Routing.md | 16 | 4 | 0 | 12 | INV-FOCUS-COORDSPACE@src/core/event/mod.rs:810 INV-FOCUS-ENTRY-SCROLL-NEUTRALITY@src/core/event_router.rs:2124 INV-FOCUS-VIEWPORT-ENTRY@src/core/event/mod.rs:803 INV-INTERACTION-STATE-5@src/core/event_router.rs:1109
+SPEC-HAL-040-GPU-Resource-Lifetime-Management.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-042-Frame-Loop-and-Engine-Ticker.md | 8 | 1 | 0 | 7 | INV-PAINT-REQUIRES-LAYOUT-EPOCH@src/core/app.rs:126
+SPEC-HAL-046-High-Frequency-Scheduler.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-048-Text-Layout-Engine.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-049-Font-Collections-and-Fallback.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-050-HarfBuzz-Shaping-Integration.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-051-Font-Loading-and-Asset-Management.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-052-Interactive-Text-Editing-Model.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-066-Unified-Glyph-Raster-Pipeline.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-078-Layout-Transitions-v1.md | 13 | 11 | 0 | 2 | INV-1@src/core/animation.rs:9 INV-10@src/widgets/button.rs:758 INV-12@src/core/layout_transition.rs:20 INV-2@src/core/animation.rs:12 INV-3@src/core/animation.rs:15 INV-4@src/core/animation.rs:18 INV-5@src/core/animation.rs:21 INV-6@src/core/animation.rs:24 INV-7@src/core/animation.rs:27 INV-8@src/core/animation.rs:30 INV-9@src/core/animation.rs:319
+SPEC-HAL-078A-Layout-Transition-Authorization-and-Policy-Gate.md | 7 | 7 | 0 | 0 | INV-1@src/core/animation.rs:9 INV-2@src/core/animation.rs:12 INV-3@src/core/animation.rs:15 INV-4@src/core/animation.rs:18 INV-5@src/core/animation.rs:21 INV-6@src/core/animation.rs:24 INV-7@src/core/animation.rs:27
+SPEC-HAL-078B-Layout-Transition-Authorization-and-Conflict-Law.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-081A-Compositor-Enforcement-and-Invariant-Hardening.md | 36 | 15 | 0 | 21 | INV-COMP-N01@src/compositor/mod.rs:27 INV-COMP-N02@src/compositor/authority_firewall_guard.rs:20 INV-COMP-N03@src/compositor/authority_firewall_guard.rs:22 INV-COMP-N04@src/compositor/authority_firewall_guard.rs:18 INV-COMP-N05@src/compositor/mod.rs:170 INV-COMP-N06@src/compositor/mod.rs:32 INV-COMP-N11@src/compositor/authority_firewall_guard.rs:21 INV-COMP-N12@src/compositor/authority_firewall_guard.rs:19 INV-COMP-P01@src/compositor/mod.rs:35 INV-COMP-P02@src/compositor/mod.rs:36 INV-COMP-P03@src/compositor/mod.rs:375 INV-COMP-P04@src/compositor/mod.rs:38 INV-COMP-P05@src/compositor/mod.rs:39 INV-COMP-P06@src/compositor/mod.rs:40 INV-COMP-P07@src/compositor/mod.rs:41
+SPEC-HAL-081B-Multi-Surface-Compositor.md | 32 | 14 | 0 | 18 | INV-COMP-N@src/compositor/contract.rs:166 INV-COMP-N01@src/compositor/mod.rs:27 INV-COMP-N05@src/compositor/mod.rs:170 INV-COMP-N11@src/compositor/authority_firewall_guard.rs:21 INV-COMP-P01@src/compositor/mod.rs:35 INV-COMP-P03@src/compositor/mod.rs:375 INV-COMP-P04@src/compositor/mod.rs:38 INV-PROV@src/compositor/surface_role.rs:106 INV-RG-002@src/renderer/draw_plan.rs:25 INV-RT-004@src/renderer/render_target.rs:11 INV-RT-005@src/renderer/render_target.rs:12 INV-SURF-ROLE@src/compositor/surface_role.rs:75 INV-ZORD@src/compositor/stack.rs:304 INV-ZORD-02@src/compositor/stack.rs:103
+SPEC-HAL-081C-Overlay-Surface-Integration.md | 41 | 15 | 0 | 26 | INV-COMP-P03@src/compositor/mod.rs:375 INV-LIFE-04@src/compositor/stack.rs:120 INV-LIFE-05@src/compositor/stack.rs:120 INV-PROV@src/compositor/surface_role.rs:106 INV-PROV-01@src/compositor/stack.rs:785 INV-PROV-02@src/compositor/stack.rs:748 INV-PROV-03@src/compositor/surface_role.rs:110 INV-PROV-07@src/compositor/surface_role.rs:111 INV-SURF-ROLE@src/compositor/surface_role.rs:75 INV-SURF-ROLE-01@src/compositor/surface_role.rs:77 INV-SURF-ROLE-02@src/compositor/surface_role.rs:78 INV-SURF-ROLE-03@src/compositor/stack.rs:83 INV-SURF-ROLE-04@src/compositor/surface_role.rs:80 INV-ZORD@src/compositor/stack.rs:304 INV-ZORD-02@src/compositor/stack.rs:103
+SPEC-HAL-082A-Multi-Window-Architecture-Amendment.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-083-Unified-SceneGraph-Diff-Engine-v2.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-084-RenderGraph-v2.md | 19 | 9 | 0 | 10 | INV-COMPILE-003@src/renderer/compiled_draw_plan.rs:22 INV-RG-001@src/renderer/draw_plan.rs:24 INV-RG-002@src/renderer/draw_plan.rs:25 INV-RG-003@src/renderer/render_graph/graph.rs:17 INV-RG-005@src/renderer/render_graph/mod.rs:29 INV-RG-007@src/renderer/draw_plan.rs:26 INV-RG-011@src/renderer/render_graph/mod.rs:31 INV-RG-013@src/core/app.rs:11377 INV-RG-015@src/renderer/render_graph/executor.rs:233
+SPEC-HAL-085A-Shader-Suite-v2-Binding.md | 1 | 0 | 0 | 1 | -
+SPEC-HAL-086-Scroll-and-Viewport-System.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-088-Unified-Viewport-and-Overflow-Model.md | 2 | 2 | 0 | 0 | INV-SCROLL-FINITE-MEASURE@src/widgets/scroll_area.rs:1578 INV-SCROLL-TIGHT-CONSTRAINTS@src/widgets/scroll_area.rs:1945
+SPEC-HAL-089-Focus-Memory-Policy.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-092A-Optical-Baseline-Adjustment-Contract.md | 5 | 0 | 0 | 5 | -
+SPEC-HAL-101-TextField-Widget.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-107-TextField-Editing-Substrate-Wiring-Invariants.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-108-Text-Editing-Policy.md | 9 | 3 | 0 | 6 | INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-109-TextArea-Viewport-and-Editing-Wiring-Invariants.md | 8 | 1 | 2 | 5 | INV-C@src/tests/tabular_substrate.rs:129(test-only) INV-D@src/tests/tabular_substrate.rs:281 INV-E@src/tests/tabular_substrate.rs:411(test-only)
+SPEC-HAL-110-Scroll-Overlay-and-Viewport-Contract.md | 17 | 10 | 0 | 7 | INV-C1@src/model/menu_surface.rs:8 INV-D1@src/widgets/breadcrumbs.rs:13 INV-F1@src/model/menu_surface.rs:7 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-SCROLLBAR-CONTAINER-SPACE@src/widgets/scroll_area.rs:184 INV-SCROLLBAR-GUTTER@src/widgets/scroll_area.rs:2450 INV-VIEWPORT-CONTENT-ONLY@src/widgets/scroll_area.rs:2464
+SPEC-HAL-111-Checkbox-and-RadioButton-Interaction-Contract.md | 39 | 15 | 0 | 24 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-D4@src/widgets/menu_bar.rs:10 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-L1@src/widgets/scrollbar.rs:19 INV-T2@src/widgets/radio_group.rs:77 INV-T4@src/widgets/radio_group.rs:77
+SPEC-HAL-112-Button-Interaction-and-Activation-Contract.md | 14 | 7 | 0 | 7 | INV-A1@src/model/menu_model.rs:2 INV-D1@src/widgets/breadcrumbs.rs:13 INV-E1@src/core/app.rs:5825 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24
+SPEC-HAL-113-Toggle-and-Switch-Behavior.md | 12 | 1 | 0 | 11 | INV-D1@src/widgets/breadcrumbs.rs:13
+SPEC-HAL-114-List-and-ListItem-Selection-Model.md | 24 | 8 | 0 | 16 | INV-A1@src/model/menu_model.rs:2 INV-D1@src/widgets/breadcrumbs.rs:13 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-L1@src/widgets/scrollbar.rs:19
+SPEC-HAL-115-Dropdown-and-ComboBox-Contract.md | 24 | 12 | 0 | 12 | INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-D4@src/widgets/menu_bar.rs:10 INV-E1@src/core/app.rs:5825 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24
+SPEC-HAL-116-Tree-and-TreeItem-Interaction-Model.md | 30 | 10 | 0 | 20 | INV-D1@src/widgets/breadcrumbs.rs:13 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25 INV-T2@src/widgets/radio_group.rs:77 INV-T4@src/widgets/radio_group.rs:77
+SPEC-HAL-119-Tree-Visual-Affordances-and-Structural-Guides.md | 7 | 1 | 0 | 6 | INV-E1@src/core/app.rs:5825
+SPEC-HAL-120-Tree-Expand-Collapse-Animation-Semantics.md | 9 | 6 | 0 | 3 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-A4@src/model/menu_model.rs:37 INV-C1@src/model/menu_surface.rs:8 INV-E1@src/core/app.rs:5825
+SPEC-HAL-121-Tree-Drag-and-Drop-Reordering-Contract.md | 12 | 0 | 0 | 12 | -
+SPEC-HAL-122-Menu-and-MenuItem-Interaction-Contract.md | 12 | 7 | 0 | 5 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-D1@src/widgets/breadcrumbs.rs:13 INV-E1@src/core/app.rs:5825 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-H1@src/model/menu_surface.rs:11
+SPEC-HAL-123-Tooltip-and-Popover-Interaction-Contract.md | 9 | 3 | 0 | 6 | INV-E1@src/core/app.rs:5825 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268
+SPEC-HAL-124-Keyboard-Type-Ahead-Search-Contract.md | 14 | 0 | 0 | 14 | -
+SPEC-HAL-125-Accessibility-State-Projection-Layer.md | 10 | 0 | 0 | 10 | -
+SPEC-HAL-126-Focus-Traversal-and-Tab-Order-Contract.md | 14 | 4 | 0 | 10 | INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-F8@src/widgets/property_editor/property_editor.rs:1285 INV-F9@src/core/event/mod.rs:11
+SPEC-HAL-127-Overlay-Stack-and-Input-Capture-Contract.md | 14 | 0 | 0 | 14 | -
+SPEC-HAL-128-Pointer-Capture-and-Gesture-Arbitration.md | 29 | 24 | 0 | 5 | INV-GA1@src/core/event/mod.rs:1299 INV-GA2@src/core/event/mod.rs:1335 INV-GA3@src/core/event/mod.rs:1393 INV-GA4@src/core/event/mod.rs:1665 INV-GA5@src/core/event/mod.rs:1673 INV-GA6@src/core/event/mod.rs:1677 INV-GS1@src/core/event_router.rs:1568 INV-GS2@src/core/event_router.rs:1572 INV-GS3@src/core/event_router.rs:1573 INV-GS4@src/core/event_router.rs:1574 INV-GS7@src/core/widget/mod.rs:2583 INV-GS8@src/core/event_router.rs:1381 INV-GS9@src/core/event_router.rs:1382 INV-PC1@src/core/event/mod.rs:1033 INV-PC2@src/core/event/mod.rs:1034 INV-PC3@src/core/event/mod.rs:1086 INV-PC4@src/core/event/mod.rs:1618 INV-PC5@src/core/event/mod.rs:1618 INV-PC6@src/core/event/mod.rs:1004 INV-PC7@src/core/event/mod.rs:1618 INV-PT2@src/core/event/mod.rs:119 INV-PT3@src/core/event/mod.rs:1495 INV-PT4@src/core/event/mod.rs:1501 INV-PT5@src/core/event/mod.rs:129
+SPEC-HAL-129-No-Stub-Test-Policy-and-RFC-107V-Reconciliation-Gate.md | 5 | 0 | 0 | 5 | -
+SPEC-HAL-131A-Scroll-Substrate-and-Input-Arbitration.md | 90 | 30 | 0 | 60 | FORBID-SCROLL-QUERY@src/core/scroll_state.rs:1140 INV-ANCHOR-1@src/core/scroll_state.rs:122 INV-ANCHOR-2@src/core/scroll_state.rs:1061 INV-ANCHOR-RESOLVE-1@src/core/app.rs:1698 INV-ANCHOR-RESOLVE-2@src/core/app.rs:1699 INV-CHAIN-2@src/core/scroll_state.rs:1069 INV-EXTENT-2@src/core/scroll_state.rs:197 INV-FOCUS-ENTRY-SCROLL-NEUTRALITY@src/core/event_router.rs:2124 INV-GESTURE-1@src/core/scroll_state.rs:1239 INV-GESTURE-2@src/core/scroll_state.rs:1259 INV-INPUT-PRIORITY-STRICT@src/core/scroll_state.rs:1240 INV-PRE-SYNC-1@src/core/app.rs:1118 INV-PRE-SYNC-2@src/core/app.rs:1119 INV-PRE-SYNC-3@src/core/app.rs:1120 INV-REALIZE-ORDER-1@src/core/app.rs:1018 INV-RESIZE-3@src/core/scroll_state.rs:248 INV-SA-GEOM-1@src/widgets/scroll_area.rs:1730 INV-SCROLL-BOUNDARY-STRICT@src/core/scroll_state.rs:1136 INV-SCROLL-CORE-6@src/core/scroll_state.rs:832 INV-SCROLL-DIRTY-3@src/core/app.rs:235 INV-SCROLL-INTENT-1@src/core/event/mod.rs:2379 INV-SCROLL-INTENT-2@src/core/event/mod.rs:2380 INV-SCROLL-INTENT-3@src/core/event/mod.rs:2381 INV-SCROLL-SYNC-5@src/core/app.rs:1186 INV-STATE-1@src/core/scroll_state.rs:182 INV-STATE-2@src/core/scroll_state.rs:177 INV-STATE-3@src/core/scroll_state.rs:196 INV-STATE-4@src/core/scroll_state.rs:202 INV-THUMB-1@src/core/scroll_state.rs:1098 INV-THUMB-2@src/core/scroll_state.rs:1117
+SPEC-HAL-131B-Realization-and-Virtualization.md | 144 | 20 | 0 | 124 | FORBID-VIRT-1@src/core/scroll_state.rs:76 FORBID-VIRT-2@src/core/scroll_state.rs:77 FORBID-VIRT-3@src/core/scroll_state.rs:78 FORBID-VIRT-4@src/core/scroll_state.rs:79 FORBID-VIRT-5@src/core/scroll_state.rs:80 INV-INPUT-PROJ-1@src/core/event_router.rs:752 INV-INPUT-PROJ-2@src/core/event_router.rs:753 INV-INPUT-PROJ-3@src/core/event_router.rs:754 INV-LAYOUT-AUTHORITY-1@src/widgets/scroll_area.rs:1682 INV-LIST-VIEWPORT-1@src/widgets/list_view/list_view.rs:2418 INV-PROJECTION-SNAPSHOT-1@src/core/app.rs:1336 INV-SEL-1@src/core/ordered_selection/mod.rs:21 INV-SEL-2@src/core/ordered_selection/mod.rs:27 INV-SEL-3@src/core/ordered_selection/mod.rs:32 INV-SEL-4@src/core/ordered_selection/mod.rs:37 INV-VIRT-DECOUPLE-1@src/core/app.rs:1399 INV-VIRT-SCROLL-1@src/core/scroll_state.rs:50 INV-VIRT-SCROLL-2@src/core/scroll_state.rs:55 INV-VIRT-SCROLL-3@src/core/scroll_state.rs:60 INV-VIRT-SCROLL-4@src/core/scroll_state.rs:65
+SPEC-HAL-131C-Input-Projection-Contract.md | 12 | 4 | 0 | 8 | INV-INPUT-IDENTITY-1@src/core/input_projection.rs:136 INV-INPUT-PROJECTION-1@src/core/app.rs:1337 INV-INPUT-PROJECTION-2@src/core/app.rs:1338 INV-PROJECTION-SNAPSHOT-1@src/core/app.rs:1336
+SPEC-HAL-131D-Selection-Focus-Projection.md | 4 | 2 | 0 | 2 | INV-NO-IMPLICIT-REALIZE-1@src/core/event_router.rs:1911 INV-STATE-IDENTITY-1@src/core/event_router.rs:1912
+SPEC-HAL-132-Platform-Parity-Capabilities-and-System-Integration-Contracts.md | 19 | 0 | 0 | 19 | -
+SPEC-HAL-133-Linked-and-Synchronized-Scrolling.md | 18 | 10 | 0 | 8 | FORBID-LINK-SHARED-STATE@src/core/scroll_link.rs:131 FORBID-LINK-WIDGET-COORDINATION@src/core/scroll_link.rs:132 INV-LINK-LOOP-1@src/core/scroll_link.rs:10 INV-LINK-LOOP-2@src/core/scroll_link.rs:11 INV-LINK-MODE-ANCHOR-1@src/core/scroll_state.rs:888 INV-LINK-MODE-OFFSET-1@src/core/scroll_state.rs:887 INV-LINK-MODE-OFFSET-2@src/core/scroll_state.rs:94 INV-LINK-ORDER-1@src/core/app.rs:4103 INV-LINK-ORDER-2@src/core/app.rs:4104 INV-LINK-ORDER-3@src/core/app.rs:4105
+SPEC-HAL-134-Variable-Item-Height-Virtualization.md | 59 | 5 | 0 | 54 | INV-INPUT-PROJ-1@src/core/event_router.rs:752 INV-INPUT-PROJ-2@src/core/event_router.rs:753 INV-INPUT-PROJ-3@src/core/event_router.rs:754 INV-PAINT-REQUIRES-LAYOUT-EPOCH@src/core/app.rs:126 INV-STATE-IDENTITY-1@src/core/event_router.rs:1912
+SPEC-HAL-135-List-Selection-Range-and-Drag-Semantics.md | 17 | 0 | 0 | 17 | -
+SPEC-HAL-136-Transactional-Selection-and-Commit.md | 37 | 0 | 0 | 37 | -
+SPEC-HAL-137-Overlay-Stack-Hardening-and-Modal-Contract.md | 34 | 1 | 0 | 33 | INV-OVL-INPUT-1@src/core/app.rs:5259
+SPEC-HAL-137B-Overlay-Focus-Capture-and-Modal-Boundary-Enforcement.md | 15 | 1 | 0 | 14 | INV-OVL-FOCUS-TRAP-PARITY-1@src/core/event_router.rs:2377
+SPEC-HAL-138-Confirmation-and-Validation-Pipeline.md | 15 | 0 | 0 | 15 | -
+SPEC-HAL-139-Host-OS-Integration-Surface.md | 21 | 0 | 0 | 21 | -
+SPEC-HAL-140-Focus-vs-Capture-Interaction-Authority-Separation.md | 14 | 0 | 0 | 14 | -
+SPEC-HAL-141-Rect-Mutation-Authority.md | 18 | 4 | 0 | 14 | INV-RECT-AUTH-ENFORCED@src/core/rect_authority.rs:215 INV-RECT-LAYOUT-EXCLUSIVE@src/core/rect_authority.rs:111 INV-RECT-LAYOUT-ONLY@src/core/rect_authority.rs:24 INV-RECT-O@src/core/rect_authority.rs:26
+SPEC-HAL-142-Visual-vs-Interaction-State-Separation.md | 16 | 0 | 0 | 16 | -
+SPEC-HAL-142A-Visual-vs-Interaction-State-Enforcement.md | 11 | 0 | 0 | 11 | -
+SPEC-HAL-143-Navigation-Cursor-Semantics.md | 15 | 0 | 0 | 15 | -
+SPEC-HAL-144-Intent-Routing-and-Provenance.md | 15 | 0 | 0 | 15 | -
+SPEC-HAL-145-Layout-Transitions-and-Reflow-Authority.md | 14 | 0 | 0 | 14 | -
+SPEC-HAL-146-Temporal-Ownership-of-Geometry.md | 12 | 0 | 0 | 12 | -
+SPEC-HAL-147-Animation-as-Authorized-State-Interpolation.md | 8 | 0 | 0 | 8 | -
+SPEC-HAL-148-Stable-Widget-Identity.md | 12 | 0 | 0 | 12 | -
+SPEC-HAL-149-Virtualized-Structures-with-Persistent-State.md | 11 | 0 | 0 | 11 | -
+SPEC-HAL-150-Compositor-Authority-and-Limits.md | 13 | 0 | 0 | 13 | -
+SPEC-HAL-152-OS-Event-Ingress-and-Sanitization.md | 12 | 0 | 0 | 12 | -
+SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md | 8 | 1 | 0 | 7 | FORBID-SEAL-1@src/core/deferred_wiring.rs:18
+SPEC-HAL-157-PointerDown-Capture-First-Routing-Authority-Contract.md | 11 | 0 | 0 | 11 | -
+SPEC-HAL-158B-Dirty-Authority-Contract.md | 3 | 2 | 0 | 1 | INV-DIRTY-SCROLL-1@src/widgets/scroll_area.rs:762 INV-DIRTY-TEXT-1@src/widgets/text_area.rs:417
+SPEC-HAL-161-Cross-Window-Communication-and-Signals.md | 8 | 8 | 0 | 0 | INV-XWIN-001@src/core/signal_bus.rs:196 INV-XWIN-002@src/core/signal_bus.rs:197 INV-XWIN-003@src/core/app.rs:149 INV-XWIN-004@src/core/app.rs:2111 INV-XWIN-005@src/core/app.rs:2112 INV-XWIN-006@src/core/signal_bus.rs:646 INV-XWIN-007@src/core/signal_bus.rs:107 INV-XWIN-008@src/core/signal_bus.rs:200
+SPEC-HAL-162-Window-and-Domain-Lifecycle-and-Signal-Teardown.md | 8 | 8 | 0 | 0 | INV-BG-PREPASS@src/renderer/render_graph/passes/background_prepass.rs:74 INV-LIFE-001@src/core/lifecycle.rs:120 INV-LIFE-002@src/core/app.rs:2113 INV-LIFE-003@src/core/app.rs:2114 INV-LIFE-004@src/core/app.rs:2115 INV-LIFE-005@src/core/lifecycle.rs:106 INV-LIFE-006@src/core/lifecycle.rs:20 INV-LIFE-007@src/core/lifecycle.rs:21
+SPEC-HAL-163-Surface-Scoped-Scene-Partitioning.md | 6 | 5 | 0 | 1 | INV-BG-TEXT-COHERENCE@src/renderer/draw_plan.rs:176 INV-SCENE-001@src/core/app.rs:11245 INV-SCENE-002@src/renderer/compiled_draw_plan.rs:157 INV-SCENE-004@src/renderer/compiled_draw_plan.rs:200 INV-SCENE-005@src/core/app.rs:11251
+SPEC-HAL-164-TabularSubstrate-Root-Abstraction-and-Invariants.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-165-TabularSubstrate-Column-Model.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-166-TabularSubstrate-Header-Domain.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-167-TabularSubstrate-Body-and-Row-Projection.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-168-TabularSubstrate-Horizontal-Geometry-Resolution.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-169-TabularSubstrate-Column-Resize-Interaction-Contract.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-170-TabularSubstrate-Column-Separators-and-Visual-Guides.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-171-TabularSubstrate-Sort-and-Header-Affordances.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-172-Tree-Projection-over-TabularSubstrate.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-173-TabularSubstrate-Cell-Content-Projection-Contract.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-174-TabularSubstrate-Inline-Editing-Lifecycle-and-Intent-Model.md | 7 | 5 | 0 | 2 | INV-174-1@src/widgets/tabular_view/mod.rs:107 INV-174-2@src/widgets/tabular_view/mod.rs:104 INV-174-3@src/widgets/tabular_view/mod.rs:108 INV-174-4@src/widgets/tabular_view/mod.rs:1641 INV-174-5@src/widgets/tabular_view/mod.rs:1086
+SPEC-HAL-174A-Deferred-Comparator-Application-During-Edit.md | 3 | 0 | 0 | 3 | -
+SPEC-HAL-175-TabularSubstrate-Cell-Focus-and-Navigation-Semantics.md | 9 | 0 | 0 | 9 | -
+SPEC-HAL-176-Explicit-Keyboard-Authority-Modes.md | 25 | 5 | 0 | 20 | FORBID-KBD-ESCAPE-SEMANTICS@src/widgets/property_editor/property_editor.rs:1212 INV-F8@src/widgets/property_editor/property_editor.rs:1285 INV-F9@src/core/event/mod.rs:11 INV-KBD-MODE-4@src/core/app.rs:3506 INV-KBD-MODE-5@src/core/event_router.rs:2836
+SPEC-HAL-177-Deferred-Intent-Queue-Semantics.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-178-TabularSubstrate-Selection-Semantics.md | 13 | 9 | 3 | 1 | INV-178-1@src/tests/tabular_view/selection.rs:56 INV-178-2@src/tests/tabular_view/selection.rs:117 INV-178-3@src/tests/tabular_view/selection.rs:10 INV-178-4@src/tests/tabular_view/selection.rs:11(test-only) INV-178-5@src/tests/tabular_view/selection.rs:12 INV-178-6@src/tests/tabular_view/selection.rs:13(test-only) INV-178-7@src/tests/tabular_view/selection.rs:14 INV-178-8@src/tests/tabular_view/selection.rs:15(test-only) INV-SEL-1@src/core/ordered_selection/mod.rs:21 INV-SEL-4@src/core/ordered_selection/mod.rs:37 INV-TAB-SEL-1@src/widgets/tabular_view/mod.rs:1406 INV-TAB-SEL-3@src/widgets/tabular_view/mod.rs:1418
+SPEC-HAL-187-Pre-ListView-Lock-In-Laws.md | 2 | 2 | 0 | 0 | INV-ROW-BASE-REPLACE@src/oracles/baseline_data_oracle.rs:270 INV-ROW-INDEX-EPHEMERAL@src/tests/listview_smoke.rs:191
+SPEC-HAL-189-Row-and-Cell-Reuse-and-Dirty-Flag-Law.md | 17 | 12 | 2 | 3 | INV-189-BASE-ORDER-REPLACED@src/tests/listview_data_contract.rs:305(test-only) INV-189-CELL-IDENTITY@src/widgets/tabular_view/cell_lifecycle.rs:13 INV-189-CELL-REUSE@src/tests/listview_dirty_enforcement.rs:236 INV-189-CELLHOST@src/tests/listview_dirty_enforcement.rs:551 INV-189-CELLS-INVALIDATED@src/tests/listview_dirty_enforcement.rs:241 INV-189-CLEAN-NOOP@src/tests/listview_dirty_enforcement.rs:484 INV-189-DIRTY-EXHAUSTIVE@src/tests/listview_dirty_enforcement.rs:441 INV-189-EXTENT-CHANGED@src/tests/listview_dirty_enforcement.rs:396(test-only) INV-189-FORBIDDEN@src/tests/listview_dirty_enforcement.rs:202 INV-189-POLICY-INVALIDATED@src/tests/listview_dirty_enforcement.rs:291 INV-189-RECREATION@src/tests/listview_dirty_enforcement.rs:333 INV-189-ROW-IDENTITY@src/widgets/list_view/row_host.rs:25 INV-189-ROW-REUSE@src/tests/listview_dirty_enforcement.rs:146 INV-189-ROWHOST@src/tests/listview_dirty_enforcement.rs:525
+SPEC-HAL-192-ListView-Closed-Composite-Lock.md | 3 | 0 | 0 | 3 | -
+SPEC-HAL-201-ComboBox-Widget-Resolver-Driven.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-202-ComboBox-Composition-Audit.md | 25 | 7 | 0 | 18 | INV-174-1@src/widgets/tabular_view/mod.rs:107 INV-174-2@src/widgets/tabular_view/mod.rs:104 INV-174-3@src/widgets/tabular_view/mod.rs:108 INV-174-5@src/widgets/tabular_view/mod.rs:1086 INV-A1@src/model/menu_model.rs:2 INV-ROW-BASE-REPLACE@src/oracles/baseline_data_oracle.rs:270 INV-ROW-INDEX-EPHEMERAL@src/tests/listview_smoke.rs:191
+SPEC-HAL-206-ComboBox-Binding-Invariants.md | 26 | 24 | 0 | 2 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-A4@src/model/menu_model.rs:37 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-207-Application-Layer-Value-Binding-and-UI-Boundary-Law.md | 12 | 0 | 0 | 12 | -
+SPEC-HAL-208-Labeled-Controls-Ownership-Layout-and-Interaction-Invariants.md | 20 | 19 | 0 | 1 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821
+SPEC-HAL-208A-Configurable-Label-Side.md | 15 | 12 | 0 | 3 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-C1@src/model/menu_surface.rs:8 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D3@src/widgets/breadcrumbs.rs:15 INV-G1@src/core/app.rs:4367 INV-G3@src/core/app.rs:5821 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-209-Switch-Toggle-Control-Invariants.md | 18 | 18 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821
+SPEC-HAL-210-Slider-Control-and-Value-Exposure-Invariants.md | 22 | 21 | 0 | 1 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-211-Progress-and-Busy-Indicator-Invariants.md | 21 | 21 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-212-SpinBox-Control-Invariants.md | 21 | 21 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-213-Divider-Primitive-Invariants.md | 12 | 12 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18
+SPEC-HAL-214-SectionHeader-Primitive-Invariants.md | 17 | 16 | 0 | 1 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-D4@src/widgets/menu_bar.rs:10 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148
+SPEC-HAL-215-CollapsibleSection-Controller-Invariants.md | 15 | 14 | 0 | 1 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148
+SPEC-HAL-216-PopupMenu-Control-Invariants.md | 18 | 18 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-217-ContextMenu-Control-Invariants.md | 19 | 19 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-218-DropdownMenu-Control-Invariants.md | 18 | 18 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821
+SPEC-HAL-219-TabBar-Control-Invariants.md | 18 | 18 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821
+SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md | 22 | 21 | 0 | 1 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-221-SeparatorGroup-Layout-Helper-Invariants.md | 15 | 14 | 0 | 1 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148
+SPEC-HAL-222-MenuItem-Primitive-Invariants.md | 16 | 16 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821
+SPEC-HAL-223-MenuSurface-Contract-Invariants.md | 18 | 18 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-H1@src/model/menu_surface.rs:11 INV-H2@src/widgets/breadcrumbs.rs:24 INV-H3@src/widgets/breadcrumbs.rs:25
+SPEC-HAL-224-DisclosureIndicator-Primitive-Invariants.md | 12 | 12 | 0 | 0 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18
+SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md | 7 | 0 | 0 | 7 | -
+SPEC-HAL-238-Date-and-Time-Picker-Primitive-Invariants.md | 55 | 2 | 0 | 53 | INV-238-KBD-5@src/widgets/date_picker.rs:222 INV-BG-FILL@src/widgets/toast.rs:4
+SPEC-HAL-246-SurfaceStack-Navigation-Projection-Contract.md | 7 | 0 | 0 | 7 | -
+SPEC-HAL-247-Runtime-Authority-Map-Post-Navigation.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-248-Runtime-Navigation-Projection-Pull.md | 12 | 0 | 3 | 9 | INV-248-01@src/tests/navigation_projection_boundary_guard.rs:314(test-only) INV-248-04@src/tests/navigation_projection_boundary_guard.rs:101(test-only) INV-248-07@src/tests/navigation_projection_boundary_guard.rs:263(test-only)
+SPEC-HAL-260A-PropertyEditor.md | 26 | 16 | 0 | 10 | FORBID-DLS-1@src/widgets/property_editor/core.rs:196 FORBID-KBD-ESCAPE-SEMANTICS@src/widgets/property_editor/property_editor.rs:1212 FORBID-PE-AUTO-MATCH-AT-COMMIT@src/widgets/cell_editor_factory.rs:262 FORBID-PE-COLUMN-ID-CARVE-OUT@src/widgets/property_editor/body.rs:705 INV-ARCHETYPE-HIERARCHY@src/widgets/property_editor/core.rs:820 INV-CELL-2@src/widgets/property_editor/body.rs:1094 INV-CELL-FOCUS-WELLFORMED@src/engines/cell_mechanics/mod.rs:79 INV-CELL-PAINT-UNIFORM@src/widgets/property_editor/body.rs:507 INV-DLS-1@src/widgets/property_editor/core.rs:764 INV-F8@src/widgets/property_editor/property_editor.rs:1285 INV-PE-CELL-FOCUS-ONLY@src/widgets/property_editor/body.rs:532 INV-PE-INTENT-FUNNEL@src/engines/cell_mechanics/mod.rs:221 INV-PE-SINGLE-EDIT@src/engines/cell_mechanics/mod.rs:1158 INV-PE-SOVEREIGNTY@src/widgets/property_editor/policy.rs:33 INV-PE-TAB-PE-DRIVEN@src/widgets/property_editor/property_editor.rs:1239 INV-PE-TREE-DEFERRED@src/engines/cell_mechanics/mod.rs:1202
+SPEC-HAL-261-A1-Topology-Orchestration-Boundary-Freeze.md | 0 | 0 | 0 | 0 | -
+SPEC-HAL-261-Engine-Boundary-and-Ownership-Law.md | 3 | 3 | 0 | 0 | INV-1@src/core/animation.rs:9 INV-2@src/core/animation.rs:12 INV-3@src/core/animation.rs:15
+SPEC-HAL-263-Image-Pipeline-and-Texture-Resource-Architecture.md | 8 | 3 | 0 | 5 | INV-IMG-001@src/renderer/render_graph/passes/pipeline_dispatch.rs:261 INV-IMG-002@src/renderer/wgpu_renderer.rs:4169 INV-IMG-005@src/renderer/render_graph/passes/pipeline_dispatch.rs:276
+SPEC-HAL-266-Device-Pixel-Ratio-Scene-Propagation.md | 10 | 3 | 0 | 7 | INV-CM-004@src/renderer/wgpu_renderer.rs:5023 INV-DPR-002@src/core/scene/mod.rs:1260 INV-SCISSOR-001@src/renderer/render_target.rs:168
+SPEC-HAL-268-Proximity-Scroll-Edge-Driven-Cursor-Scrolling.md | 5 | 0 | 0 | 5 | -
+SPEC-HAL-270-Notification-Log-System.md | 7 | 0 | 0 | 7 | -
+SPEC-HAL-271-MenuSurfaceOverlay-Hover-Animation.md | 9 | 2 | 0 | 7 | INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268
+SPEC-HAL-272-ColorPicker-Structural-Contract-and-Invariants.md | 48 | 0 | 0 | 48 | -
+SPEC-HAL-273-TimePicker-Structural-Contract-and-Invariants.md | 45 | 1 | 0 | 44 | INV-273-CAP3@src/widgets/time_picker.rs:1037
+SPEC-HAL-276-MultiSelect-Structural-Contract-and-Invariants.md | 58 | 0 | 0 | 58 | -
+SPEC-HAL-278-Track-Widget-Display-Styles.md | 4 | 0 | 0 | 4 | -
+SPEC-HAL-284-Infinite-Canvas.md | 29 | 0 | 0 | 29 | -
+SPEC-HAL-285-Canvas-Item-Protocol.md | 18 | 0 | 0 | 18 | -
+SPEC-HAL-286-Node-Widget.md | 25 | 0 | 0 | 25 | -
+SPEC-HAL-287-Port-Model.md | 18 | 0 | 0 | 18 | -
+SPEC-HAL-288-Wire-Rendering.md | 18 | 0 | 0 | 18 | -
+SPEC-HAL-289-Connection-Interaction.md | 20 | 0 | 0 | 20 | -
+SPEC-HAL-290-Node-Selection-and-Multi-Select.md | 24 | 0 | 0 | 24 | -
+SPEC-HAL-291-Node-Search-Quick-Add.md | 25 | 0 | 0 | 25 | -
+SPEC-HAL-292-Frame-and-Comment-Group.md | 25 | 0 | 0 | 25 | -
+SPEC-HAL-293-Node-Graph-Model.md | 25 | 0 | 0 | 25 | -
+SPEC-HAL-294-Node-Flow-Editor.md | 15 | 0 | 0 | 15 | -
+SPEC-HAL-295-Custom-Render-Pass.md | 17 | 4 | 0 | 13 | INV-295-6@src/renderer/custom_render_pass.rs:417 INV-RG-001@src/renderer/draw_plan.rs:24 INV-RG-002@src/renderer/draw_plan.rs:25 INV-RG-015@src/renderer/render_graph/executor.rs:233
+SPEC-HAL-299-Plot-Price-Levels.md | 14 | 0 | 0 | 14 | -
+SPEC-HAL-309-Documentation-System.md | 18 | 0 | 0 | 18 | -
+SPEC-HAL-313-Tabular-Row-Expansion.md | 15 | 11 | 0 | 4 | FORBID-313-DIRECT-KEYCODE-1@src/widgets/list_view/list_view.rs:947 FORBID-313-SELECTION-OVERLAY-BLEED-1@src/widgets/list_view/body.rs:589 FORBID-313-WIDGET-FACTORY-IN-MODEL-1@src/model/tabular/row_expansion.rs:77 INV-313-CAP-WRAP-1@src/model/tabular/row_expansion.rs:57 INV-313-FACTORY-FN-1@src/widgets/list_view/list_view.rs:465 INV-313-FACTORY-PURE-1@src/widgets/list_view/list_view.rs:466 INV-313-FALLTHROUGH-1@src/widgets/list_view/list_view.rs:950 INV-313-FILTER-UNMOUNT-1@src/model/tabular/row_expansion.rs:258 INV-313-PHASE-SEP-1@src/model/tabular/row_expansion.rs:172 INV-313-SUBSTRATE-OWNS-1@src/engines/hierarchical/mod.rs:130 INV-313-VIRT-BOUND-1@src/widgets/tabular_view/expandable_row_host.rs:18
+SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md | 58 | 16 | 0 | 42 | FORBID-FC-CAPTURE-COLOR@src/core/theme.rs:2125 FORBID-FC-INLINE-PAINT@src/core/widget/mod.rs:2399 FORBID-KBD-ESCAPE-SEMANTICS@src/widgets/property_editor/property_editor.rs:1212 INV-F1@src/model/menu_surface.rs:7 INV-F8@src/widgets/property_editor/property_editor.rs:1285 INV-F9@src/core/event/mod.rs:11 INV-FC-3@src/widgets/range_slider.rs:478 INV-FC-COLOR@src/core/widget/mod.rs:701 INV-FC-CONTROL-BORDER@src/core/theme.rs:2134 INV-FC-NO-NEW-GEOMETRY@src/widgets/slider.rs:882 INV-FC-NO-PARALLEL-STATE@src/core/widget/mod.rs:118 INV-FC-SINGLETON@src/core/widget/mod.rs:696 INV-FC-WIDGET-GEOMETRY@src/core/widget/mod.rs:2397 INV-FC-WIDTHS@src/core/widget/mod.rs:699 INV-KBD-MODE-4@src/core/app.rs:3506 INV-KBD-MODE-5@src/core/event_router.rs:2836
+SPEC-HAL-328A-Category-K-Amendment.md | 17 | 16 | 0 | 1 | FORBID-KBD-ESCAPE-SEMANTICS@src/widgets/property_editor/property_editor.rs:1212 FORBID-KBE-ESCAPE-OVERRIDE@src/widgets/keybind_editor.rs:251 FORBID-KBE-MODIFIER-ONLY-COMMIT@src/widgets/keybind_editor.rs:260 FORBID-KBE-MULTI-COMMIT@src/widgets/keybind_editor.rs:278 FORBID-KBE-NORMALIZATION@src/widgets/keybind_editor.rs:848 FORBID-KBE-REGISTRY-ACCESS@src/widgets/keybind_editor.rs:327 FORBID-KBE-TAB-OVERRIDE@src/widgets/keybind_editor.rs:251 INV-KBE-BACKSPACE-CLEARS@src/widgets/cell_editor_factory.rs:352 INV-KBE-DISPLAY-CANONICAL@src/widgets/keybind_editor.rs:11 INV-KBE-EXPLICIT-COMMIT@src/widgets/keybind_editor.rs:186 INV-KBE-NO-OVERRIDE-ESCAPE@src/widgets/cell_editor_factory.rs:342 INV-KBE-NO-OVERRIDE-TAB@src/widgets/keybind_editor.rs:769 INV-KBE-NO-REGISTRY@src/widgets/keybind_editor.rs:10 INV-KBE-ONE-SHOT@src/widgets/keybind_editor.rs:338 INV-KBE-SOVEREIGNTY@src/widgets/keybind_editor.rs:12 INV-KBE-VERBATIM-COMMIT@src/widgets/keybind_editor.rs:315
+SPEC-HAL-333-Menu-Bar-Host-and-Native-Projection.md | 40 | 27 | 0 | 13 | INV-A1@src/model/menu_model.rs:2 INV-A2@src/model/menu_model.rs:7 INV-A3@src/widgets/busy_indicator.rs:7 INV-A4@src/model/menu_model.rs:37 INV-A5@src/core/app.rs:4527 INV-A6@src/model/menu_model.rs:11 INV-B1@src/widgets/breadcrumbs.rs:7 INV-B2@src/widgets/breadcrumbs.rs:8 INV-B3@src/core/widget_tree.rs:787 INV-B5@src/core/widget_tree.rs:782 INV-C1@src/model/menu_surface.rs:8 INV-C2@src/model/menu_surface.rs:58 INV-C3@src/model/menu_surface.rs:10 INV-D1@src/widgets/breadcrumbs.rs:13 INV-D2@src/widgets/breadcrumbs.rs:14 INV-D3@src/widgets/breadcrumbs.rs:15 INV-D4@src/widgets/menu_bar.rs:10 INV-D5@src/widgets/menu_bar.rs:11 INV-E1@src/core/app.rs:5825 INV-E2@src/widgets/breadcrumbs.rs:17 INV-E3@src/widgets/breadcrumbs.rs:18 INV-F1@src/model/menu_surface.rs:7 INV-F2@src/widgets/breadcrumbs.rs:148 INV-G1@src/core/app.rs:4367 INV-G2@src/core/app.rs:5268 INV-G3@src/core/app.rs:5821 INV-G4@src/widgets/radio_group.rs:28
+SPEC-HAL-345-ListView-TreeView-Performance-Diagnostic-and-Remediation.md | 6 | 0 | 0 | 6 | -
+SPEC-HAL-347-ListView-Focused-Row-Observation.md | 9 | 0 | 0 | 9 | -
+SPEC-HAL-348-Optional-Tabular-Header-Band.md | 6 | 0 | 0 | 6 | -
+SPEC-HAL-349-SectionHeader-Emphasis.md | 6 | 0 | 0 | 6 | -
+SPEC-HAL-350-Readout-Typography.md | 6 | 0 | 0 | 6 | -
+SPEC-HAL-351-Section-Surface-Family.md | 12 | 0 | 0 | 12 | -
+SPEC-HAL-352-Transient-Scroll-Anchoring-Transactions.md | 61 | 2 | 0 | 59 | FORBID-SCROLL-QUERY@src/core/scroll_state.rs:1140 INV-E2@src/widgets/breadcrumbs.rs:17
+SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md | 20 | 0 | 0 | 20 | -
+SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md | 25 | 0 | 0 | 25 | -
+SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md | 0 | 0 | 0 | 0 | -
+SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md | 0 | 0 | 0 | 0 | -
+SPEC-PM-002-Coordinate-Space-Confusion-in-Scroll-Containers.md | 3 | 0 | 0 | 3 | -
+SPEC-PM-003-Post-Reconciliation-Behavioral-Test-Debt.md | 0 | 0 | 0 | 0 | -
+SPEC-PM-004-Geometry-Authoring-Space-Contract-Drift.md | 3 | 0 | 0 | 3 | -
+SPEC-PM-005-ScrollArea-Flex-Constraint-Feedback-Oscillation.md | 1 | 1 | 0 | 0 | INV-LAYOUT-AUTHORITY-1@src/widgets/scroll_area.rs:1682
+SPEC-PM-006-Rendering-Pre-Flight-Checklist.md | 0 | 0 | 0 | 0 | -
+SPEC-PM-009-Dual-Source-Geometry-Drift.md | 3 | 0 | 0 | 3 | -
+SPEC-PM-010-Incremental-Cache-Fragility.md | 3 | 0 | 0 | 3 | -
+SPEC-PM-011-Overlay-Text-Rendering-Pipeline-Mismatch.md | 2 | 0 | 0 | 2 | -
+SPEC-PM-013-TextLayoutCache-Default-Font-Size-Mismatch.md | 2 | 0 | 0 | 2 | -
+SPEC-PM-014-Composite-Widget-Embedded-Field-Management.md | 3 | 0 | 0 | 3 | -
+SPEC-PM-015-Hit-Area-Inflation-in-Stretched-Containers.md | 1 | 0 | 0 | 1 | -
+SPEC-PM-016-Paint-Phase-Cell-Content-Resolution.md | 4 | 0 | 0 | 4 | -
+SPEC-R-001-Clip-Stack-Rework.md | 0 | 0 | 0 | 0 | -
+SPEC-R-003-GPU-Path-Rendering-Primer.md | 0 | 0 | 0 | 0 | -
+SPEC-R-004-GPU-Path-Renderer.md | 0 | 0 | 0 | 0 | -
+SPEC-R-020-GPU-Scissoring-Layered-Rect-Clips-and-Stencilless-Clip-Regions.md | 4 | 2 | 0 | 2 | INV-01@src/renderer/shaders/rect.wgsl:109 INV-SCISSOR-001@src/renderer/render_target.rs:168
+SPEC-R-021-RoundedRect-Pipeline-Contract.md | 0 | 0 | 0 | 0 | -
+```
+
+## 5a. Binding-SPEC Implementation Classification (196 rows)
+
+One row per binding-set SPEC. `implemented`/`partial`/`absent`/
+`contradictory` appear ONLY where the embedded evidence map points
+at corpus-verified citations or tests executed at the pin (map
+reproduced in `audits/conformance-census.md`); everything else is
+`unknown` with its anchor profile. Anchors never imply
+implementation. Row count MUST equal binding-set size (§4).
+
+```text
+SPEC-HAL-001-Core-Architecture.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-002-Constitution-and-Architectural-Invariants.md :: implemented (refined) — runtime guide §1-§8, phases traced app.rs:10580-11419; C3
+SPEC-HAL-003-Project-Structure.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-011-Tier1-Widgets.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-020-Action-System.md :: unknown (no src identifier anchor; 22 identifiers)
+SPEC-HAL-020A-Action-System-Core-Model-and-Invariants.md :: unknown (no src identifier anchor; 27 identifiers)
+SPEC-HAL-020B-Contextual-Action-Resolution-and-Dispatch-Contract.md :: unknown (no src identifier anchor; 27 identifiers)
+SPEC-HAL-020C-Action-Binding-and-Input-Mapping.md :: unknown (anchored: 7/25 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-020D-Action-Execution-and-Scope-Lifecycle.md :: unknown (no src identifier anchor; 31 identifiers)
+SPEC-HAL-024-Coordinate-Model.md :: implemented — layout guide §1; SPEC self-declares Status Stable / Implementation Complete (:3-4)
+SPEC-HAL-026-Dirty-Flag-Layout-Invalidation.md :: implemented — layout guide; runtime guide §5 (finite constraints law)
+SPEC-HAL-027-SceneGraph-Batching.md :: partial (per own status) — rendering guide §4; batching rules verified, image batching/instancing/layering absent per SPEC :13-22
+SPEC-HAL-029-Glyph-Atlas-Cache.md :: implemented — text guide §1-§7 (shaping→atlas→GPU verified)
+SPEC-HAL-030-Presentation-Policy-and-Swapchain-Semantics.md :: narrowed-binding + absent — own §10 :224-230; wgpu_renderer.rs:590 (C4)
+SPEC-HAL-038-Focus-Model-Input-Routing.md :: unknown (anchored: 4/16 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-040-GPU-Resource-Lifetime-Management.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-042-Frame-Loop-and-Engine-Ticker.md :: unknown (anchored: 1/8 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-046-High-Frequency-Scheduler.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-048-Text-Layout-Engine.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-049-Font-Collections-and-Fallback.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-050-HarfBuzz-Shaping-Integration.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-051-Font-Loading-and-Asset-Management.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-052-Interactive-Text-Editing-Model.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-066-Unified-Glyph-Raster-Pipeline.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-078-Layout-Transitions-v1.md :: unknown (anchored: 11/13 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-078A-Layout-Transition-Authorization-and-Policy-Gate.md :: unknown (anchored: 7/7 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-078B-Layout-Transition-Authorization-and-Conflict-Law.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-081A-Compositor-Enforcement-and-Invariant-Hardening.md :: implemented — rendering §6; contract.rs:142-147 + release assert :211-219
+SPEC-HAL-081B-Multi-Surface-Compositor.md :: implemented — runtime step 18 traced (compile_multi :11366, render_multi :11373); contract.rs:168-173
+SPEC-HAL-081C-Overlay-Surface-Integration.md :: unknown (anchored: 15/41 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-082A-Multi-Window-Architecture-Amendment.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-083-Unified-SceneGraph-Diff-Engine-v2.md :: implemented — runtime step 18 (identity diff + dispatch_cache_operations :11200-11238)
+SPEC-HAL-084-RenderGraph-v2.md :: implemented — runtime step 18 (:1982-2060 pattern; INV-RG-013 submission :11380)
+SPEC-HAL-085A-Shader-Suite-v2-Binding.md :: unknown (no src identifier anchor; 1 identifiers)
+SPEC-HAL-086-Scroll-and-Viewport-System.md :: implemented — full ScrollContainer struct verified (scroll_container.rs:28-120; stages 3/4/7/8/12)
+SPEC-HAL-088-Unified-Viewport-and-Overflow-Model.md :: contradictory evidence — 4 SPEC088 clip tests FAIL at pin (INV-PAINT-REQUIRES-LAYOUT-EPOCH panic app.rs:3160); census §3 ledger
+SPEC-HAL-089-Focus-Memory-Policy.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-092A-Optical-Baseline-Adjustment-Contract.md :: unknown (no src identifier anchor; 5 identifiers)
+SPEC-HAL-101-TextField-Widget.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-107-TextField-Editing-Substrate-Wiring-Invariants.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-108-Text-Editing-Policy.md :: unknown (anchored: 3/9 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-109-TextArea-Viewport-and-Editing-Wiring-Invariants.md :: unknown (anchored: 1/8 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-110-Scroll-Overlay-and-Viewport-Contract.md :: unknown (anchored: 10/17 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-111-Checkbox-and-RadioButton-Interaction-Contract.md :: unknown (anchored: 15/39 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-112-Button-Interaction-and-Activation-Contract.md :: unknown (anchored: 7/14 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-113-Toggle-and-Switch-Behavior.md :: unknown (anchored: 1/12 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-114-List-and-ListItem-Selection-Model.md :: unknown (anchored: 8/24 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-115-Dropdown-and-ComboBox-Contract.md :: unknown (anchored: 12/24 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-116-Tree-and-TreeItem-Interaction-Model.md :: unknown (anchored: 10/30 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-119-Tree-Visual-Affordances-and-Structural-Guides.md :: unknown (anchored: 1/7 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-120-Tree-Expand-Collapse-Animation-Semantics.md :: unknown (anchored: 6/9 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-121-Tree-Drag-and-Drop-Reordering-Contract.md :: unknown (no src identifier anchor; 12 identifiers)
+SPEC-HAL-122-Menu-and-MenuItem-Interaction-Contract.md :: unknown (anchored: 7/12 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-123-Tooltip-and-Popover-Interaction-Contract.md :: unknown (anchored: 3/9 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-124-Keyboard-Type-Ahead-Search-Contract.md :: unknown (no src identifier anchor; 14 identifiers)
+SPEC-HAL-125-Accessibility-State-Projection-Layer.md :: unknown (no src identifier anchor; 10 identifiers)
+SPEC-HAL-126-Focus-Traversal-and-Tab-Order-Contract.md :: unknown (anchored: 4/14 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-127-Overlay-Stack-and-Input-Capture-Contract.md :: unknown (no src identifier anchor; 14 identifiers)
+SPEC-HAL-128-Pointer-Capture-and-Gesture-Arbitration.md :: unknown (anchored: 24/29 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-129-No-Stub-Test-Policy-and-RFC-107V-Reconciliation-Gate.md :: unknown (no src identifier anchor; 5 identifiers)
+SPEC-HAL-131A-Scroll-Substrate-and-Input-Arbitration.md :: unknown (anchored: 30/90 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-131B-Realization-and-Virtualization.md :: unknown (anchored: 20/144 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-131C-Input-Projection-Contract.md :: unknown (anchored: 4/12 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-131D-Selection-Focus-Projection.md :: unknown (anchored: 2/4 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-132-Platform-Parity-Capabilities-and-System-Integration-Contracts.md :: unknown (no src identifier anchor; 19 identifiers)
+SPEC-HAL-133-Linked-and-Synchronized-Scrolling.md :: unknown (anchored: 10/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-134-Variable-Item-Height-Virtualization.md :: unknown (anchored: 5/59 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-135-List-Selection-Range-and-Drag-Semantics.md :: unknown (no src identifier anchor; 17 identifiers)
+SPEC-HAL-136-Transactional-Selection-and-Commit.md :: unknown (no src identifier anchor; 37 identifiers)
+SPEC-HAL-137-Overlay-Stack-Hardening-and-Modal-Contract.md :: unknown (anchored: 1/34 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-137B-Overlay-Focus-Capture-and-Modal-Boundary-Enforcement.md :: unknown (anchored: 1/15 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-138-Confirmation-and-Validation-Pipeline.md :: unknown (no src identifier anchor; 15 identifiers)
+SPEC-HAL-139-Host-OS-Integration-Surface.md :: unknown (no src identifier anchor; 21 identifiers)
+SPEC-HAL-140-Focus-vs-Capture-Interaction-Authority-Separation.md :: unknown (no src identifier anchor; 14 identifiers)
+SPEC-HAL-141-Rect-Mutation-Authority.md :: unknown (anchored: 4/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-142-Visual-vs-Interaction-State-Separation.md :: unknown (no src identifier anchor; 16 identifiers)
+SPEC-HAL-142A-Visual-vs-Interaction-State-Enforcement.md :: unknown (no src identifier anchor; 11 identifiers)
+SPEC-HAL-143-Navigation-Cursor-Semantics.md :: unknown (no src identifier anchor; 15 identifiers)
+SPEC-HAL-144-Intent-Routing-and-Provenance.md :: unknown (no src identifier anchor; 15 identifiers)
+SPEC-HAL-145-Layout-Transitions-and-Reflow-Authority.md :: unknown (no src identifier anchor; 14 identifiers)
+SPEC-HAL-146-Temporal-Ownership-of-Geometry.md :: implemented guard, violations recorded — panic site rect_authority.rs:703 fires; 2 listview tests fail against it at pin
+SPEC-HAL-147-Animation-as-Authorized-State-Interpolation.md :: unknown (no src identifier anchor; 8 identifiers)
+SPEC-HAL-148-Stable-Widget-Identity.md :: unknown (no src identifier anchor; 12 identifiers)
+SPEC-HAL-149-Virtualized-Structures-with-Persistent-State.md :: unknown (no src identifier anchor; 11 identifiers)
+SPEC-HAL-150-Compositor-Authority-and-Limits.md :: unknown (no src identifier anchor; 13 identifiers)
+SPEC-HAL-152-OS-Event-Ingress-and-Sanitization.md :: unknown (no src identifier anchor; 12 identifiers)
+SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md :: unknown (anchored: 1/8 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-157-PointerDown-Capture-First-Routing-Authority-Contract.md :: unknown (no src identifier anchor; 11 identifiers)
+SPEC-HAL-158B-Dirty-Authority-Contract.md :: unknown (anchored: 2/3 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-161-Cross-Window-Communication-and-Signals.md :: implemented — signal delivery stage traced in production sequence (C3; app.rs:10580-11330)
+SPEC-HAL-162-Window-and-Domain-Lifecycle-and-Signal-Teardown.md :: unknown (anchored: 8/8 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-163-Surface-Scoped-Scene-Partitioning.md :: unknown (anchored: 5/6 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-164-TabularSubstrate-Root-Abstraction-and-Invariants.md :: implemented — tabular guide §3; TabularSubstrate 151 members complete
+SPEC-HAL-165-TabularSubstrate-Column-Model.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-166-TabularSubstrate-Header-Domain.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-167-TabularSubstrate-Body-and-Row-Projection.md :: implemented — realized-cell cache traced (core.rs:201, :961-996)
+SPEC-HAL-168-TabularSubstrate-Horizontal-Geometry-Resolution.md :: implemented — column_geometry INVARIANT-1..7 (engines mod docs; tabular §2)
+SPEC-HAL-169-TabularSubstrate-Column-Resize-Interaction-Contract.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-170-TabularSubstrate-Column-Separators-and-Visual-Guides.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-171-TabularSubstrate-Sort-and-Header-Affordances.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-172-Tree-Projection-over-TabularSubstrate.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-173-TabularSubstrate-Cell-Content-Projection-Contract.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-174-TabularSubstrate-Inline-Editing-Lifecycle-and-Intent-Model.md :: unknown (anchored: 5/7 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-174A-Deferred-Comparator-Application-During-Edit.md :: unknown (no src identifier anchor; 3 identifiers)
+SPEC-HAL-175-TabularSubstrate-Cell-Focus-and-Navigation-Semantics.md :: unknown (no src identifier anchor; 9 identifiers)
+SPEC-HAL-176-Explicit-Keyboard-Authority-Modes.md :: implemented — input guide (KeyboardAuthorityMode verified; EventRouter inventory)
+SPEC-HAL-177-Deferred-Intent-Queue-Semantics.md :: implemented — tabular §6 deferred intent queue (take_intents/process_pending)
+SPEC-HAL-178-TabularSubstrate-Selection-Semantics.md :: implemented — tabular §4 selection (amended by 347; OrderedSelectionState)
+SPEC-HAL-187-Pre-ListView-Lock-In-Laws.md :: unknown (anchored: 2/2 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-189-Row-and-Cell-Reuse-and-Dirty-Flag-Law.md :: implemented — tabular §6 reuse law (Binding; SPEC :3-8 scope verified)
+SPEC-HAL-192-ListView-Closed-Composite-Lock.md :: implemented — closed-composite law upheld in 347 context (INV-347-CLOSED-1)
+SPEC-HAL-201-ComboBox-Widget-Resolver-Driven.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-202-ComboBox-Composition-Audit.md :: unknown (anchored: 7/25 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-206-ComboBox-Binding-Invariants.md :: unknown (anchored: 24/26 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-207-Application-Layer-Value-Binding-and-UI-Boundary-Law.md :: unknown (no src identifier anchor; 12 identifiers)
+SPEC-HAL-208-Labeled-Controls-Ownership-Layout-and-Interaction-Invariants.md :: unknown (anchored: 19/20 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-208A-Configurable-Label-Side.md :: unknown (anchored: 12/15 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-209-Switch-Toggle-Control-Invariants.md :: unknown (anchored: 18/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-210-Slider-Control-and-Value-Exposure-Invariants.md :: unknown (anchored: 21/22 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-211-Progress-and-Busy-Indicator-Invariants.md :: unknown (anchored: 21/21 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-212-SpinBox-Control-Invariants.md :: unknown (anchored: 21/21 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-213-Divider-Primitive-Invariants.md :: unknown (anchored: 12/12 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-214-SectionHeader-Primitive-Invariants.md :: unknown (anchored: 16/17 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-215-CollapsibleSection-Controller-Invariants.md :: unknown (anchored: 14/15 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-216-PopupMenu-Control-Invariants.md :: unknown (anchored: 18/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-217-ContextMenu-Control-Invariants.md :: unknown (anchored: 19/19 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-218-DropdownMenu-Control-Invariants.md :: unknown (anchored: 18/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-219-TabBar-Control-Invariants.md :: unknown (anchored: 18/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-220-Breadcrumbs-Navigation-Control-Invariants.md :: unknown (anchored: 21/22 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-221-SeparatorGroup-Layout-Helper-Invariants.md :: unknown (anchored: 14/15 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-222-MenuItem-Primitive-Invariants.md :: unknown (anchored: 16/16 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-223-MenuSurface-Contract-Invariants.md :: unknown (anchored: 18/18 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-224-DisclosureIndicator-Primitive-Invariants.md :: unknown (anchored: 12/12 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md :: unknown (no src identifier anchor; 7 identifiers)
+SPEC-HAL-238-Date-and-Time-Picker-Primitive-Invariants.md :: unknown (anchored: 2/55 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-246-SurfaceStack-Navigation-Projection-Contract.md :: unknown (no src identifier anchor; 7 identifiers)
+SPEC-HAL-247-Runtime-Authority-Map-Post-Navigation.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-248-Runtime-Navigation-Projection-Pull.md :: implemented — navigation projection stage in production sequence (C3)
+SPEC-HAL-260A-PropertyEditor.md :: unknown (anchored: 16/26 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-261-A1-Topology-Orchestration-Boundary-Freeze.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-HAL-261-Engine-Boundary-and-Ownership-Law.md :: unknown (anchored: 3/3 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-263-Image-Pipeline-and-Texture-Resource-Architecture.md :: implemented — image pipeline (registration drain traced :11334-11337; INV-IMG-005 example)
+SPEC-HAL-266-Device-Pixel-Ratio-Scene-Propagation.md :: unknown (anchored: 3/10 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-268-Proximity-Scroll-Edge-Driven-Cursor-Scrolling.md :: implemented — force_animate proximity-scroll field (scroll_container.rs:78)
+SPEC-HAL-270-Notification-Log-System.md :: unknown (no src identifier anchor; 7 identifiers)
+SPEC-HAL-271-MenuSurfaceOverlay-Hover-Animation.md :: unknown (anchored: 2/9 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-272-ColorPicker-Structural-Contract-and-Invariants.md :: unknown (no src identifier anchor; 48 identifiers)
+SPEC-HAL-273-TimePicker-Structural-Contract-and-Invariants.md :: unknown (anchored: 1/45 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-276-MultiSelect-Structural-Contract-and-Invariants.md :: unknown (no src identifier anchor; 58 identifiers)
+SPEC-HAL-278-Track-Widget-Display-Styles.md :: unknown (no src identifier anchor; 4 identifiers)
+SPEC-HAL-284-Infinite-Canvas.md :: unknown (no src identifier anchor; 29 identifiers)
+SPEC-HAL-285-Canvas-Item-Protocol.md :: unknown (no src identifier anchor; 18 identifiers)
+SPEC-HAL-286-Node-Widget.md :: unknown (no src identifier anchor; 25 identifiers)
+SPEC-HAL-287-Port-Model.md :: unknown (no src identifier anchor; 18 identifiers)
+SPEC-HAL-288-Wire-Rendering.md :: unknown (no src identifier anchor; 18 identifiers)
+SPEC-HAL-289-Connection-Interaction.md :: unknown (no src identifier anchor; 20 identifiers)
+SPEC-HAL-290-Node-Selection-and-Multi-Select.md :: unknown (no src identifier anchor; 24 identifiers)
+SPEC-HAL-291-Node-Search-Quick-Add.md :: unknown (no src identifier anchor; 25 identifiers)
+SPEC-HAL-292-Frame-and-Comment-Group.md :: unknown (no src identifier anchor; 25 identifiers)
+SPEC-HAL-293-Node-Graph-Model.md :: unknown (no src identifier anchor; 25 identifiers)
+SPEC-HAL-294-Node-Flow-Editor.md :: unknown (no src identifier anchor; 15 identifiers)
+SPEC-HAL-295-Custom-Render-Pass.md :: implemented — deferred texture registrations drained pre-compile (:11334-11337)
+SPEC-HAL-299-Plot-Price-Levels.md :: unknown (no src identifier anchor; 14 identifiers)
+SPEC-HAL-309-Documentation-System.md :: implemented — the docs corpus itself (20 registered files; INV-309-0..8 held; audits)
+SPEC-HAL-313-Tabular-Row-Expansion.md :: unknown (anchored: 11/15 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md :: unknown (anchored: 16/58 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-328A-Category-K-Amendment.md :: unknown (anchored: 16/17 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-333-Menu-Bar-Host-and-Native-Projection.md :: unknown (anchored: 27/40 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-345-ListView-TreeView-Performance-Diagnostic-and-Remediation.md :: unknown (no src identifier anchor; 6 identifiers)
+SPEC-HAL-347-ListView-Focused-Row-Observation.md :: implemented — tabular §4 INV-347-PRESENTATION-1 + proof test PASS at pin (listview_dynamic_invalidation.rs:809)
+SPEC-HAL-348-Optional-Tabular-Header-Band.md :: unknown (no src identifier anchor; 6 identifiers)
+SPEC-HAL-349-SectionHeader-Emphasis.md :: unknown (no src identifier anchor; 6 identifiers)
+SPEC-HAL-350-Readout-Typography.md :: unknown (no src identifier anchor; 6 identifiers)
+SPEC-HAL-351-Section-Surface-Family.md :: unknown (no src identifier anchor; 12 identifiers)
+SPEC-HAL-352-Transient-Scroll-Anchoring-Transactions.md :: unknown (anchored: 2/61 identifiers cited in production src; not semantically verified in this census)
+SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md :: unknown (no src identifier anchor; 20 identifiers)
+SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md :: implemented (scope per own §9) — runtime/data guides; 8/8 retained_value_updates PASS at pin
+SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-PM-002-Coordinate-Space-Confusion-in-Scroll-Containers.md :: implemented (refined) — runtime guide §1-§8, phases traced app.rs:10580-11419; C3
+SPEC-PM-003-Post-Reconciliation-Behavioral-Test-Debt.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-PM-004-Geometry-Authoring-Space-Contract-Drift.md :: unknown (no src identifier anchor; 3 identifiers)
+SPEC-PM-005-ScrollArea-Flex-Constraint-Feedback-Oscillation.md :: unknown (anchored: 1/1 identifiers cited in production src; not semantically verified in this census)
+SPEC-PM-006-Rendering-Pre-Flight-Checklist.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-PM-009-Dual-Source-Geometry-Drift.md :: unknown (no src identifier anchor; 3 identifiers)
+SPEC-PM-010-Incremental-Cache-Fragility.md :: unknown (no src identifier anchor; 3 identifiers)
+SPEC-PM-011-Overlay-Text-Rendering-Pipeline-Mismatch.md :: unknown (no src identifier anchor; 2 identifiers)
+SPEC-PM-013-TextLayoutCache-Default-Font-Size-Mismatch.md :: unknown (no src identifier anchor; 2 identifiers)
+SPEC-PM-014-Composite-Widget-Embedded-Field-Management.md :: unknown (no src identifier anchor; 3 identifiers)
+SPEC-PM-015-Hit-Area-Inflation-in-Stretched-Containers.md :: unknown (no src identifier anchor; 1 identifiers)
+SPEC-PM-016-Paint-Phase-Cell-Content-Resolution.md :: unknown (no src identifier anchor; 4 identifiers)
+SPEC-R-001-Clip-Stack-Rework.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-R-003-GPU-Path-Rendering-Primer.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-R-004-GPU-Path-Renderer.md :: unknown (no src identifier anchor; 0 identifiers)
+SPEC-R-020-GPU-Scissoring-Layered-Rect-Clips-and-Stencilless-Clip-Regions.md :: unknown (anchored: 2/4 identifiers cited in production src; not semantically verified in this census)
+SPEC-R-021-RoundedRect-Pipeline-Contract.md :: unknown (no src identifier anchor; 0 identifiers)
+```
+
+## 6. Per-SPEC Inventory (452 blocks, filename-sorted)
 
 ### SPEC-HAL-000-Glossary-Naming-Principles
 
