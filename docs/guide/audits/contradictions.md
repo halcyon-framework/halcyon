@@ -153,6 +153,19 @@ Observed and dropped (out of programme scope); `DAEDALUS.md:41`'s pointer
 to `docs/WIDGET-CATALOG.md` is handled by SPEC-HAL-309 §10.4 at legacy
 retirement.
 
+## C15 — SPEC-HAL-088 clip-node authority vs failing guard tests at the pin
+
+Authority: SPEC-HAL-088 (binding-set member by verbatim status;
+`generated/authority-conformance-ledger.md` §4/§6 block). Implementation
+evidence: its four named clip-node tests
+`core::widget_tree::tests::test_SPEC088_clip_node_{for_overflow_clip,
+for_scroll_container,nesting,no_duplicate_push}` FAIL deterministically
+(in-suite and focused) at clean `b3be05fc…` with
+`INV-PAINT-REQUIRES-LAYOUT-EPOCH VIOLATION` panics at
+`src/core/app.rs:3160` (`implementation-status.md` §3 census).
+**binding + contradictory-evidence (guard machinery fires against the
+SPEC's own proof tests); production-code disposition is owner-bound.**
+
 ## Audit-time re-verification
 
 Five highest-risk claims were re-read from disk at audit time and

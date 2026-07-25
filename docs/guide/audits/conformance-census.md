@@ -120,10 +120,91 @@ set halves against SPEC-HAL-002/002A; their both-sides findings land
 here and, where they are true authority/implementation
 contradictions, as new numbered entries in `contradictions.md`.
 
-## 6. Executable Evidence (Phase 4)
+## 6. Executable Evidence Map (Phase 4)
 
-Pending: focused Grip verification families and the carried
-clean-pin census (`implementation-status.md` §3).
+Executed evidence at the pin (clean scratch-worktree runs recorded in
+`implementation-status.md` §3; not re-run here — re-running equivalent
+green checks is banned) plus this census's own Grip run. Every
+executed claim carries its exact command, result, and revision.
+
+| Requirement family | Symbol(s) | Tests | Command | Result @ revision |
+|---|---|---|---|---|
+| SPEC-HAL-354 retained pipeline (§8.1-8.12) | invalidation split, retained fragments, cadence (`src/core/app.rs`, widget tree) | 8 named `retained_value_updates` tests (`:140-431`) | `cargo test -p halcyon --lib retained_value_updates` (clean worktree) | 8 passed / 0 failed @ `b3be05fc` |
+| SPEC-HAL-347 §8.9 / 354 §8.13 selection repaint | `dispatch_intents_and_focus` → `ListViewDispatchCallbacks.presentation_changed` (`core.rs:1002-1051`) | `retained_listview_pointer_and_keyboard_selection_repaint_body_without_layout` (`:809`) | `cargo test -p halcyon --lib listview_dynamic_invalidation` (clean worktree) | PASS; file family 9 passed / 2 pre-existing failures @ `b3be05fc` |
+| SPEC-HAL-088 clip nodes | widget-tree clip machinery | 4 × `test_SPEC088_clip_node_*` | `cargo test -p halcyon --lib test_SPEC088` (clean worktree) | 4 FAIL deterministic @ `b3be05fc` (C15) |
+| SPEC-HAL-146 paint-phase guard | `AllowPaintMutationGuard` (`src/core/rect_authority.rs:703`) | firing evidenced by the two listview failures above | same family run | guard fires @ `b3be05fc`; no dedicated guard-test enumeration — that mapping is `unknown` |
+| Whole lib census | crate | 1817 lib tests | `cargo test -p halcyon --lib -- --test-threads=1` (clean worktree) | 1808 passed / 9 failed (named) @ `b3be05fc`; `renderer_staging` failure is suite-order-dependent (passes focused 2/2) |
+| market-detail family | plot/market_detail seam | 30 tests | `cargo test -p halcyon --lib tests::market_detail` (clean worktree) | 28 passed / 2 failed @ `b3be05fc` (area of the uncommitted owner unit) |
+| Examples build | all example targets | n/a | `cargo build --examples --keep-going` (clean worktree) | 99/101 @ `b3be05fc` (`navigation_host` E0382, `shape_primitives` E0004) |
+| Crate documentation build | rustdoc over the exported API | n/a | `verify package halcyon doc timeout 900` (Grip, live tree: pin + the four dirty files — mixed-state caveat) | first run hit the runner's 300 s cargo cap while documenting dependencies (recorded verbatim); immediate rerun with cached dependency docs: **exit 0 in 18.11 s** — `halcyon (lib doc) generated 23 warnings`, zero errors |
+
+Missing/insufficient proof (explicit): the 166 `unknown` binding
+SPECs have no requirement-mapped executed evidence beyond the blanket
+lib census; identifier-level test mapping exists only for the 10
+test-anchored identifiers (ledger §5). No production code was fixed
+or touched during this census.
+
+## 6a. Rustdoc Census (Phase 5)
+
+Mechanical layer: `generated/rustdoc-inventory.md` — 330 exported
+module files (pub-mod chain from `lib.rs`), 6187 exported items, 4054
+with a rustdoc line, 2133 missing (every one listed there); module
+`//!` docs present in 84 of 330 files. Restricted-visibility items are
+excluded; container members are cross-verified in
+`generated/api-quick-reference.md`.
+
+Quality axes (independent 40-item sample, ten families, doc read
+against implementation): **29 complete-and-source-faithful ·
+9 present-but-incomplete · 2 misleading-or-stale ·
+0 broken-link-risk.** The two stale docs, both sides read:
+
+- `src/core/widget_tree.rs:1410` `mark_subtree_dirty` — doc says
+  "(downward only)" but the body's first call is
+  `mark_layout_dirty(node_id)`, which propagates dirty upward through
+  ancestors. Doc contradicts code.
+- `src/core/scroll_container.rs:221` `update_visual` — doc says "call
+  this each frame (typically in paint)" but the body asserts
+  Update-phase mutation authority (SPEC-HAL-146); calling in paint
+  panics in debug. Doc predates the phase-guard.
+
+Representative incompleteness (full list in the sample record):
+`WidgetTree::add_child` omits sibling-append ordering;
+`Theme::set_density` also rebuilds spacing/list_geom;
+`WgpuRenderer::gpu_resources` returns a placeholder scale_factor 1.0;
+`AppConfig::with_tower` and `start_agent_server_with_profile` have
+undocumented debug panics; `visible_rows_for_viewport` can be
+transiently empty under windowed async order.
+
+Broken-link-risk census (from the executed doc build — complete list,
+8 `rustdoc::broken_intra_doc_links` + 15 `rustdoc::invalid_html_tags`
+= 23):
+
+- Unresolved intra-doc links: `src/agent/orchestrator/id.rs:12` (×2,
+  `[Task:8]`/`[Instruction:8]` bit-layout brackets),
+  `src/core/editing.rs:1262`,
+  `src/engines/temporal/time_geometry.rs:169` (×2, `tiers[0]`/`[1]`),
+  `src/widgets/list_view/list_view.rs:529`/`:530` (`children[0]`/`[1]`),
+  `src/engines/hierarchical/mod.rs:829` (`sorted_indices[index]`).
+- Invalid HTML tags (unescaped generics in docs):
+  `src/platform/backend_text_engine.rs:1`, `src/plot/mod.rs:483`,
+  `src/renderer/vertex.rs:192,193,206,207,208`,
+  `src/runtime/binding_registry.rs:206`,
+  `src/widgets/radio_group_widget.rs:152`,
+  `src/widgets/scroll_area.rs:296`,
+  `src/widgets/tabular_view/intent_policy.rs:232`,
+  `src/widgets/tabular_view/row.rs:160`,
+  `src/widgets/tabular_view/sort.rs:174`,
+  `src/widgets/tabular_view/mod.rs:451`,
+  `src/engines/hierarchical/mod.rs:822`.
+
+All are warning-class (docs still generate); fixes are Rust edits —
+owner-bound, outside this census's writes. The same run reproduced the
+52 known lib dead-code warnings verbatim.
+
+Classification policy applied corpus-wide: sampled items carry their
+judged class above; every other documented item is **unverified**;
+every undocumented item is **missing** (inventory §3). No Rustdoc was
+edited during this census.
 
 ## 7. Unknowns Register
 

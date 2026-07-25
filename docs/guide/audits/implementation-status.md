@@ -37,6 +37,9 @@ the two working-tree-provenance guides on owner order, never staged.
 | `generated/api-quick-reference.md` | current (generated) | method + omission table recorded |
 | `audits/contradictions.md` | current | C1-C14; C5/C10 resolved, C13 traced |
 | `audits/legacy-claim-accounting.md` | current | §10 per-claim accounting of all four legacy documents; deviating claims evidenced |
+| `generated/authority-conformance-ledger.md` | current | 2026-07-25 census: 452 SPECs, 3272+362 identifiers, binding set 196, 196 classification rows; union proofs embedded |
+| `audits/conformance-census.md` | current | census methodology, evidence map, coverage, boundary dispositions, unknowns register |
+| `generated/rustdoc-inventory.md` | current | public-API census: 330 exported modules, 6187 items, per-item rustdoc presence, missing list |
 | `audits/implementation-status.md` | current | this file |
 | `drafts/readme.md` | current | rules only |
 | `widget-catalog.md` | current | working-tree provenance: base `b3be05fc` + the four still-uncommitted market-detail files, on owner order; re-verified 2026-07-24; final clean re-pin at unit commit |
