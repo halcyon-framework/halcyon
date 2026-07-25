@@ -115,10 +115,47 @@ strings, none reinterpreted:
 
 ## 5. Constitutional Consistency (Phase 3)
 
-Pending: two independent read-only auditors are sweeping the binding
-set halves against SPEC-HAL-002/002A; their both-sides findings land
-here and, where they are true authority/implementation
-contradictions, as new numbered entries in `contradictions.md`.
+Two independent read-only auditors swept the full binding set against
+SPEC-HAL-002/002A (baselines read whole): 110 SPECs (001-199 half) +
+85 SPECs (200+/R/PM half) = all 195 non-baseline members covered —
+full/bounded reads plus targeted risk-keyword scans; integrity
+statements recorded in the session transcripts. **Ten findings, both
+sides quoted verbatim in the auditors' records; none harmonized.**
+Zero binding SPECs textually amend SPEC-HAL-002; every `Amends:`
+targets a non-002 SPEC (legitimate). The shared root cause: the
+Constitution's absolute wording (exactly-six-phase frame model,
+Phase-2-only mutation, no async widget-state mutation, exclusive
+frame-loop sovereignty, §1 supremacy) is narrowed by later binding
+engine patterns with no 002A Type-A clarifying amendment folding the
+carve-outs back into 002 — exactly the "silent conflicting rules"
+002A §2.2 guards against.
+
+| # | SPEC vs constitutional clause | Character |
+|---|---|---|
+| CC-1 | SPEC-HAL-026 §7/§8 (`node.parent` dirty-marking pseudocode, child→parent propagation during layout) vs 002 §3.1 (no parent pointers), §3.2/§4.7 (no mutation during layout) | scope-ambiguity with direct-conflict aspect |
+| CC-2 | SPEC-HAL-042 §3.2 ("authoritative frame loop": events→fusion→routing→animation→layout→scene→GPU; no Phase 2 Deferred Mutations, no Phase 3 Rebuild) vs 002 §5 "exactly this order" | scope-ambiguity (two rival authoritative orderings) |
+| CC-3 | SPEC-HAL-081A INV-MW-04 ("Window focus is managed by platform, not compositor") vs 002 INV-SOV-SEMANTIC-OWNERSHIP (Focus = Halcyon-exclusive; "No 'let OS handle focus' paths") | direct-conflict (reconcilable only as an unstated advisory-signal reading) |
+| CC-4 | SPEC-HAL-082A self-labels "constitutional amendment" while amending 082 and skipping 002A §4 Step-1 declaration/type/matrix | amendment-needed (terminological/process) |
+| CC-5 | SPEC-HAL-024:32-34 ("override *all* other documentation… absolute truth") vs 002 §1 supremacy ("this document wins") | latent scope-ambiguity (content itself consistent) |
+| CC-6 | SPEC-HAL-260A INV-PE-TREE-DEFERRED + §14.2 (editor child insert/remove **during Body's layout pass**) vs 002 §3.8 (structural ops only between frames) / §3.2 | superseded-tension / amendment-needed |
+| CC-7 | SPEC-HAL-352 INV-352-PIPELINE-1/-3 (post-layout, pre-paint engine phase mutating ScrollArea scroll state) vs 002 §5 fixed phases / §4.2 Phase-2-only mutation | superseded-tension (engine-owned state, dedicated phase — mitigating) |
+| CC-8 | SPEC-HAL-295 (widget-owned offscreen GPU loop "decoupled… 120fps", optional dedicated thread; INV-295-2) vs 002 §3.3 (no thread mutates Widget state) — hinges on whether a widget's GPU cache is constitutional "widget state" | scope-ambiguity (295 §11 claims Pillar B preserved) |
+| CC-9 | SPEC-HAL-333 INV-C10 (native macOS menu tracking "may… stall Halcyon's frame loop"; accepted) vs 002 Pillar F (Frame Loop Semantics non-delegable; "OS MUST NOT be treated as authoritative") | superseded-tension |
+| CC-10 | SPEC-HAL-354 INV-354-FRAME-3 (no-change frame performs no layout/scene/GPU/present) vs 002 §5 "exactly this order" — 354:192 self-reconciles ("permits a phase to prove that no work is required") | scope-ambiguity, self-reconciled (weakest) |
+
+Auditors' minor observations (hygiene, not constitutional):
+`SPEC-HAL-328A` file is internally titled SPEC-HAL-329 (no 329 file
+exists); `SPEC-HAL-285` filename says "Canvas-Item" for the deprecated
+concept its own INV-285-A4 forbids; SPEC-HAL-328 §11.2 self-declares a
+transitional violation of its own INV-KBD-MODE-3 and its §16 index
+contradicts its rewritten §12.6 (internal to 328); SPEC-HAL-232 uses
+"constitutional amendment" wording loosely; SPEC-HAL-268 is Active
+with open questions ("draft-shaped yet binding by the mechanical
+rule"). Owner dispositions in §8.
+
+Register linkage: recorded as C16 in `contradictions.md` (this table
+is the authoritative detail; both-sides verbatim quotes preserved in
+the audit transcripts and reproducible from the cited lines).
 
 ## 6. Executable Evidence Map (Phase 4)
 
@@ -215,6 +252,33 @@ edited during this census.
 - 1908 binding-spec identifiers without src anchors; 10 test-only.
 - Anything inside the four dirty working-tree files.
 
+## 7a. Cross-Corpus Reconciliation (Phase 6)
+
+- **First-class guides**: no census finding contradicts a guide claim.
+  The two stale Rustdoc comments (§6a) do not appear in any guide —
+  the theming guide/C7 describe `mark_subtree_dirty(active_root)` as
+  full-subtree re-layout invalidation, which remains true; the stale
+  part is the comment's "(downward only)" clause, not the guide.
+- **`generated/api-quick-reference.md`**: granularities reconcile —
+  it holds complete member inventories (including private members) for
+  its named types; the Rustdoc inventory counts exported items only.
+  No conflicting counts are asserted between them.
+- **`audits/implementation-status.md`**: §1 table extended with the
+  three census artifacts; §3 ledger unchanged (this census re-executed
+  nothing it records; the one new execution — the doc build — is
+  §6 here).
+- **`audits/contradictions.md`**: C15 added (SPEC-HAL-088); no
+  existing entry proved stale by the census.
+- **`audits/legacy-claim-accounting.md`**: untouched by census
+  findings; its dispositions stand.
+- **`examples-index.md`**: build-status rows agree with the §6
+  evidence map (99/101, same two named failures).
+- **Root `CHANGELOG.md`**: the 0.189.3-beta entry matches the
+  SPEC-347/354 closure the corpus documents; used as historical
+  evidence only.
+- **Registry**: all three census artifacts registered exactly once in
+  `index.md` (union check re-run clean at batch time).
+
 ## 8. Owner Dispositions Summary
 
 1. Status-line hygiene: 8 missing status headers; boundary strings in
@@ -224,3 +288,13 @@ edited during this census.
    production-code work, outside documentation writes).
 4. SPEC-HAL-146 paint-phase guard: two listview tests fail against
    the live guard (recorded in `implementation-status.md` §3).
+5. Constitutional carve-outs CC-1..CC-10 (§5; C16): owner-authored
+   002A Type-A clarifying amendments to §3.3/§3.8/§5/Pillar F and the
+   024 precedence clause would close the family.
+6. SPEC hygiene from the constitutional pass: 328A file/title drift
+   (internally SPEC-HAL-329), 285 filename carries the deprecated
+   "Item" concept, 328's §16 index vs its §12.6, 232's loose
+   "constitutional amendment" wording.
+7. Rustdoc warnings: 23 doc-build warnings (§6a) and the 2 stale doc
+   comments plus 9 material omissions from the quality sample — Rust
+   edits, owner-bound.

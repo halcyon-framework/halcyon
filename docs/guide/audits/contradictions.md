@@ -166,6 +166,20 @@ for_scroll_container,nesting,no_duplicate_push}` FAIL deterministically
 **binding + contradictory-evidence (guard machinery fires against the
 SPEC's own proof tests); production-code disposition is owner-bound.**
 
+## C16 — Constitutional absolutes vs later binding engine patterns (authority-authority family)
+
+The 2026-07-25 constitutional consistency audit (both binding-set
+halves, 195/195 non-baseline members, independent read-only auditors)
+found ten authority-vs-authority findings — CC-1..CC-10, each with
+both sides quoted — sharing one root cause: SPEC-HAL-002's absolute
+frame/phase/mutation/sovereignty wording is narrowed by later binding
+SPECs (026, 042, 081A, 082A, 024, 260A, 352, 295, 333, 354) with no
+SPEC-HAL-002A amendment folding the carve-outs back into the
+Constitution's text. Zero SPECs textually amend 002. Full table with
+clause citations: `conformance-census.md` §5. **Record-only:
+resolution requires owner-authored 002A Type-A clarifying amendments
+(SPEC edits are outside documentation writes).**
+
 ## Audit-time re-verification
 
 Five highest-risk claims were re-read from disk at audit time and
