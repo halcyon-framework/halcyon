@@ -16,7 +16,7 @@ use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::signal_bus::{SignalPayload, SignalSource};
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::{NodeId, WidgetDirty};
+use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::form_binder::FormBinder;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
@@ -778,7 +778,6 @@ impl ShowcaseScreen {
 
 impl ShowcaseScreen {
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        use halcyon::core::widget_tree::WidgetDirty;
         use halcyon::widgets::gauge::Gauge;
         use halcyon::widgets::linear_gauge::LinearGauge;
         use halcyon::widgets::sparkline::Sparkline;
@@ -792,11 +791,16 @@ impl ShowcaseScreen {
             &self.engine.omega,
         ];
         for (&node_id, metric) in self.gauge_ids.iter().zip(gauge_metrics.iter()) {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(gauge) = node.widget.as_any_mut().downcast_mut::<Gauge>() {
                     gauge.set_value(metric.value);
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
 
@@ -811,11 +815,16 @@ impl ShowcaseScreen {
             &self.engine.spark_b,
         ];
         for (&node_id, metric) in self.core_ids.iter().zip(core_bar_metrics.iter()) {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
                     lg.set_value(metric.value);
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
 
@@ -830,13 +839,18 @@ impl ShowcaseScreen {
             &self.engine.spark_b,
         ];
         for (&node_id, metric) in self.sparkline_ids.iter().zip(spark_metrics.iter()) {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(spark) = node.widget.as_any_mut().downcast_mut::<Sparkline>() {
                     if let Some(hist) = &metric.history {
                         spark.set_data(hist.iter().copied().collect());
                     }
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
 
@@ -855,11 +869,16 @@ impl ShowcaseScreen {
             .iter()
             .zip(spark_label_metrics.iter())
         {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!("{:.1}", metric.value));
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
 
@@ -869,7 +888,7 @@ impl ShowcaseScreen {
             (self.engine.omega.value / 100.0) as f32,
         ];
         for (&node_id, &val) in self.progress_ids.iter().zip(pb_values.iter()) {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(pb) = node
                     .widget
                     .as_any_mut()
@@ -877,7 +896,12 @@ impl ShowcaseScreen {
                 {
                     pb.set_value(val);
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
     }
@@ -887,19 +911,23 @@ impl ShowcaseScreen {
     /// Display-only (gated on `gauge_ids`) — this MUST run every frame on every
     /// tab, the same way `refresh_proc_label` does.
     fn refresh_clock_labels(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        use halcyon::core::widget_tree::WidgetDirty;
         if let Some(node_id) = self.fps_label_id {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!("{:>3.0} fps", self.fps));
                 }
-                node.dirty_flags = WidgetDirty::LayoutAndPaint;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
 
         if let Some(node_id) = self.uptime_label_id {
             let uptime = self.engine.uptime();
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!(
                         "uptime: {:02}:{:02}:{:02}",
@@ -908,20 +936,29 @@ impl ShowcaseScreen {
                         uptime.as_secs() % 60,
                     ));
                 }
-                node.dirty_flags = WidgetDirty::LayoutAndPaint;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
     }
 
     fn refresh_proc_label(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        use halcyon::core::widget_tree::WidgetDirty;
         if let Some(node_id) = self.proc_label_id {
             let text = proc_status_text(&self.proc_metrics);
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(stat) = node.widget.as_any_mut().downcast_mut::<LiveStat>() {
                     stat.set_text(text);
                 }
-                node.dirty_flags = WidgetDirty::LayoutAndPaint;
+                true
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
     }
@@ -1302,7 +1339,7 @@ impl Screen for ShowcaseScreen {
                 } else {
                     "idle"
                 };
-                if let Some(node) = tree.node_mut(id) {
+                let updated = if let Some(node) = tree.node_mut(id) {
                     if let Some(grid) = node
                         .widget
                         .as_any_mut()
@@ -1354,8 +1391,15 @@ impl Screen for ShowcaseScreen {
                                 ),
                             ],
                         );
-                        node.dirty_flags = WidgetDirty::PaintOnly;
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
+                };
+                if updated {
+                    tree.mark_paint_dirty(id);
                 }
             }
         }

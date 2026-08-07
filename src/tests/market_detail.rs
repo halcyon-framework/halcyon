@@ -13,7 +13,7 @@ use crate::plot::{
 };
 use crate::widgets::order_book::OrderBookConfig;
 use crate::widgets::order_book::OrderBookUpdate;
-use crate::widgets::{AlignedOrderBook, AlignedOrderBookSelection};
+use crate::widgets::{AlignedOrderBook, AlignedOrderBookRowLayout, AlignedOrderBookSelection};
 use std::sync::{Arc, Mutex};
 
 fn level(price: f64, quantity: f64, metadata: &str) -> BookLevel {
@@ -214,6 +214,98 @@ fn default_grouping_uses_the_exact_label_bearing_collision_floor() {
     assert_eq!(config.min_bucket_height, 10.0);
     assert!((interval - 350.0 / 950.0).abs() < 1e-8);
     assert!((row.height - 10.0).abs() < 1e-3);
+}
+
+#[test]
+fn readable_anchored_layout_decouples_clickable_rows_from_price_collision_grouping() {
+    let link = MarketDetailLink::new(90.0, 110.0);
+    let (bids, asks) = dense_book(100.0, 40, 0.01);
+    let mut strict = AlignedOrderBook::new(link.clone()).with_book(bids.clone(), asks.clone());
+    strict.project_viewport_for_test(300.0, 400.0);
+    let strict_count = strict.presented_projection_for_test().levels.len();
+
+    let mut readable = AlignedOrderBook::new(link)
+        .with_row_layout(AlignedOrderBookRowLayout::ReadableAnchored)
+        .with_book(bids, asks);
+    readable.project_viewport_for_test(300.0, 400.0);
+    let projection = readable.presented_projection_for_test();
+    let rows = readable.presented_rows_for_test();
+
+    assert_eq!(
+        strict.row_layout_for_test(),
+        AlignedOrderBookRowLayout::PriceAligned
+    );
+    assert!(projection.levels.len() > strict_count);
+    assert!(!rows.is_empty());
+    assert!(rows.len() <= ((400.0 - 2.0 * 18.0) / 19.0) as usize);
+    for pair in rows.windows(2) {
+        assert!(pair[0].1 + pair[0].2 <= pair[1].1 + 1e-4);
+    }
+    assert!(
+        rows.iter()
+            .all(|(_, _, height, _)| (*height - 19.0).abs() < 1e-4)
+    );
+    assert!(
+        rows.iter()
+            .any(|(level, y, _, _)| (level.y - *y).abs() > 1.0)
+    );
+
+    let transform = PriceTransform::new(90.0, 110.0, AxisKind::Linear, 400.0);
+    for (level, _, _, anchor_y) in &rows {
+        assert!(
+            (transform
+                .price_to_px(level.price)
+                .expect("projected price anchor")
+                - anchor_y)
+                .abs()
+                < 1e-3
+        );
+    }
+
+    let displayed_source_count: usize = rows
+        .iter()
+        .map(|(level, _, _, _)| level.source_level_count)
+        .sum();
+    let (above, below) = readable.presented_summaries_for_test();
+    assert_eq!(
+        displayed_source_count + above.level_count + below.level_count,
+        80
+    );
+}
+
+#[test]
+fn readable_anchored_rows_keep_exact_source_hover_and_selection() {
+    let link = MarketDetailLink::new(99.0, 101.0);
+    let (bids, asks) = dense_book(100.0, 12, 0.01);
+    let mut ladder = AlignedOrderBook::new(link)
+        .with_row_layout(AlignedOrderBookRowLayout::ReadableAnchored)
+        .with_book(bids, asks);
+    ladder.project_viewport_for_test(200.0, 160.0);
+    let (row, y, height, _) = ladder
+        .presented_rows_for_test()
+        .into_iter()
+        .find(|(row, _, _, _)| row.side == BookSideKind::Bid)
+        .expect("readable bid row");
+    let pointer_y = y + height * 0.5;
+
+    assert!(ladder.hover_at_for_test(40.0, pointer_y));
+    let hovered_price = match ladder.take_events().as_slice() {
+        [
+            crate::widgets::order_book::OrderBookEvent::LevelHoverEnter {
+                price,
+                side: BookSideKind::Bid,
+                ..
+            },
+        ] => *price,
+        events => panic!("unexpected hover events: {events:?}"),
+    };
+    assert!(hovered_price >= row.price_range.min && hovered_price <= row.price_range.max);
+
+    let selection = ladder
+        .select_at_for_test(40.0, pointer_y)
+        .expect("readable row selection");
+    assert_eq!(selection.side, BookSideKind::Bid);
+    assert_eq!(selection.price, hovered_price);
 }
 
 #[test]

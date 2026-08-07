@@ -9,7 +9,7 @@ use halcyon::plot::{
     PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor,
     TagLine, ViewState,
 };
-use halcyon::widgets::AlignedOrderBook;
+use halcyon::widgets::{AlignedOrderBook, AlignedOrderBookRowLayout};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -671,7 +671,9 @@ impl ShowcaseScreen {
         let plot_id = cx.tree.add_child(row_id, Box::new(plot), None, 0);
         cx.tree.set_flex(plot_id, FlexParams::flexible(1.0));
 
-        let ladder = AlignedOrderBook::new(market_detail).with_book(bids, asks);
+        let ladder = AlignedOrderBook::new(market_detail)
+            .with_row_layout(AlignedOrderBookRowLayout::ReadableAnchored)
+            .with_book(bids, asks);
         let ladder_id = cx.tree.add_child(row_id, Box::new(ladder), None, 0);
         cx.tree.set_flex(ladder_id, FlexParams::fixed(300.0));
     }

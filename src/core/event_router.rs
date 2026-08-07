@@ -1217,6 +1217,7 @@ impl EventRouter {
                                     domain_state.keyboard_mode,
                                 );
                                 tnode.widget.on_capture_enter(&mut cx2);
+                                tree.mark_paint_dirty(target_node);
                             }
                         } else {
                             // Target doesn't support Capture — release to Navigation.
@@ -1270,6 +1271,7 @@ impl EventRouter {
                                     domain_state.keyboard_mode,
                                 );
                                 node.widget.on_capture_enter(&mut cx2);
+                                tree.mark_paint_dirty(node_id);
                             }
                             tracing::debug!(
                                 "SPEC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
@@ -1300,6 +1302,7 @@ impl EventRouter {
                                 domain_state.keyboard_mode,
                             );
                             node.widget.on_capture_leave(&mut cx2);
+                            tree.mark_paint_dirty(node_id);
                         }
                         // SPEC-HAL-328 §15: framework guarantees a continuous
                         // frame on mode transition.
@@ -1337,6 +1340,10 @@ impl EventRouter {
                 // Last widget to request wins.
                 if let Some(cursor) = cx.cursor_requested() {
                     self.requested_cursor = Some(cursor);
+                }
+
+                if handled {
+                    tree.mark_paint_dirty(node_id);
                 }
 
                 return handled;
@@ -2153,6 +2160,7 @@ impl EventRouter {
                             domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_leave(&mut cx);
+                        tree.mark_paint_dirty(node_id);
                     }
                 }
             }
@@ -2174,6 +2182,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     node.widget.on_blur(&mut cx);
+                    tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-038: on_blur called for TreeWidgetId({:?})",
                         old_id.0
@@ -2204,6 +2213,7 @@ impl EventRouter {
                     // start clean.
                     cx.set_focus_entry_direction(self.pending_focus_entry_direction.take());
                     node.widget.on_focus(&mut cx);
+                    tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-038: on_focus called for TreeWidgetId({:?})",
                         new_id.0
@@ -2306,6 +2316,7 @@ impl EventRouter {
                 domain_state.keyboard_mode,
             );
             node.widget.on_capture_enter(&mut cx);
+            tree.mark_paint_dirty(node_id);
         }
         // SPEC-HAL-328 §15: framework guarantees a continuous frame on
         // pointer-initiated capture entry.
@@ -2343,6 +2354,7 @@ impl EventRouter {
                             domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_leave(&mut cx);
+                        tree.mark_paint_dirty(node_id);
                     }
                 }
             }
@@ -2361,6 +2373,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     node.widget.on_blur(&mut cx);
+                    tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
                         old_id.0
@@ -2448,6 +2461,7 @@ impl EventRouter {
                 domain_state.keyboard_mode,
             );
             node.widget.on_capture_leave(&mut cx);
+            tree.mark_paint_dirty(node_id);
         }
     }
 
@@ -3182,6 +3196,7 @@ impl EventRouter {
                             domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_enter(&mut cx);
+                        tree.mark_paint_dirty(node_id);
                     }
                     // SPEC-HAL-328 §15: framework guarantees a continuous frame
                     // on mode transition.
@@ -3335,6 +3350,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     node.widget.on_hover_leave(&mut cx);
+                    tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-021 Stage 4: on_hover_leave for TreeWidgetId({:?}) with animation={}",
                         old_id.0,
@@ -3362,6 +3378,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     node.widget.on_hover_enter(&mut cx);
+                    tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-021 Stage 4: on_hover_enter for TreeWidgetId({:?}) with animation={}",
                         new_id.0,
@@ -4784,6 +4801,7 @@ impl EventRouter {
                                                 domain_state.keyboard_mode,
                                             );
                                             node.widget.on_capture_enter(&mut cx);
+                                            tree.mark_paint_dirty(node_id);
                                         }
                                     }
                                 }
@@ -5228,7 +5246,7 @@ mod tests {
     use crate::core::math::{Point, RectF, Size};
     use crate::core::rect_authority::LayoutAuthorityGuard;
     use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-    use crate::core::widget_tree::{NodeId, WidgetTree};
+    use crate::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
     use crate::utils::id::{TreeWidgetId, WidgetInternalId};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -5288,6 +5306,170 @@ mod tests {
             }
             false
         }
+    }
+
+    struct VisualMutationWidget {
+        internal_id: WidgetInternalId,
+        handled_events: Rc<RefCell<usize>>,
+        hover_enters: Rc<RefCell<usize>>,
+        hover_leaves: Rc<RefCell<usize>>,
+    }
+
+    impl VisualMutationWidget {
+        fn new(
+            handled_events: Rc<RefCell<usize>>,
+            hover_enters: Rc<RefCell<usize>>,
+            hover_leaves: Rc<RefCell<usize>>,
+        ) -> Self {
+            Self {
+                internal_id: WidgetInternalId::new(),
+                handled_events,
+                hover_enters,
+                hover_leaves,
+            }
+        }
+    }
+
+    impl WidgetDowncast for VisualMutationWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for VisualMutationWidget {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(40.0, 24.0))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetInternalId {
+            self.internal_id
+        }
+
+        fn handle_event(
+            &mut self,
+            _cx: &mut crate::core::widget::EventContext,
+            _event: &Event,
+            _phase: EventPhase,
+        ) -> bool {
+            *self.handled_events.borrow_mut() += 1;
+            true
+        }
+
+        fn on_hover_enter(&mut self, _cx: &mut crate::core::widget::EventContext) {
+            *self.hover_enters.borrow_mut() += 1;
+        }
+
+        fn on_hover_leave(&mut self, _cx: &mut crate::core::widget::EventContext) {
+            *self.hover_leaves.borrow_mut() += 1;
+        }
+    }
+
+    fn clear_retained_dirty(tree: &mut WidgetTree, ids: &[NodeId]) {
+        for &id in ids {
+            let node = tree.node_mut(id).expect("test node");
+            node.dirty_layout = false;
+            node.dirty_paint = false;
+            node.dirty_composition = false;
+            node.dirty_flags = WidgetDirty::Unchanged;
+        }
+    }
+
+    #[test]
+    fn handled_dispatch_invalidates_retained_paint_path() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+        let root_events = Rc::new(RefCell::new(Vec::new()));
+        let root = tree.create_root(Box::new(RecordingWidget::new(1, root_events)), None, 0);
+        let handled_events = Rc::new(RefCell::new(0));
+        let hover_enters = Rc::new(RefCell::new(0));
+        let hover_leaves = Rc::new(RefCell::new(0));
+        let child = tree.add_child(
+            root,
+            Box::new(VisualMutationWidget::new(
+                handled_events.clone(),
+                hover_enters,
+                hover_leaves,
+            )),
+            None,
+            0,
+        );
+        let widget_id = tree.node(child).expect("child node").id;
+        clear_retained_dirty(&mut tree, &[root, child]);
+
+        let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+        router.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
+        let handled = router.dispatch_to_widget(
+            &mut tree,
+            widget_id,
+            &Event::Pointer(PointerEvent {
+                id: PointerId::MOUSE,
+                global_pos: (4.0, 4.0),
+                local_pos: (4.0, 4.0),
+                kind: PointerEventKind::Down,
+                button: Some(PointerButton::Primary),
+                modifiers: Modifiers::default(),
+                pointer_type: PointerType::Mouse,
+            }),
+            EventPhase::Target,
+            None,
+            &mut domain_state,
+            None,
+        );
+        router.exit_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
+
+        assert!(handled);
+        assert_eq!(*handled_events.borrow(), 1);
+        assert!(tree.node(child).expect("child node").dirty_paint);
+        assert!(tree.node(root).expect("root node").dirty_composition);
+    }
+
+    #[test]
+    fn hover_lifecycle_invalidates_retained_paint_path() {
+        let _guard = LayoutAuthorityGuard::enter();
+        let mut tree = WidgetTree::new();
+        let root_events = Rc::new(RefCell::new(Vec::new()));
+        let root = tree.create_root(Box::new(RecordingWidget::new(1, root_events)), None, 0);
+        let handled_events = Rc::new(RefCell::new(0));
+        let hover_enters = Rc::new(RefCell::new(0));
+        let hover_leaves = Rc::new(RefCell::new(0));
+        let child = tree.add_child(
+            root,
+            Box::new(VisualMutationWidget::new(
+                handled_events,
+                hover_enters.clone(),
+                hover_leaves.clone(),
+            )),
+            None,
+            0,
+        );
+        let widget_id = tree.node(child).expect("child node").id;
+        clear_retained_dirty(&mut tree, &[root, child]);
+
+        let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+        router.update_hover(&mut tree, Some(widget_id), None, &mut domain_state);
+
+        assert_eq!(*hover_enters.borrow(), 1);
+        assert!(tree.node(child).expect("child node").dirty_paint);
+        assert!(tree.node(root).expect("root node").dirty_composition);
+
+        clear_retained_dirty(&mut tree, &[root, child]);
+        router.update_hover(&mut tree, None, None, &mut domain_state);
+
+        assert_eq!(*hover_leaves.borrow(), 1);
+        assert!(tree.node(child).expect("child node").dirty_paint);
+        assert!(tree.node(root).expect("root node").dirty_composition);
     }
 
     /// SPEC-HAL-024 Stage 6: Verify local_pos is computed from absolute_paint_rect

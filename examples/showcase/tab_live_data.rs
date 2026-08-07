@@ -7,7 +7,7 @@ use std::rc::Rc;
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
 use halcyon::core::text_selection::TextSelectionPolicy;
-use halcyon::core::widget_tree::{NodeId, WidgetDirty};
+use halcyon::core::widget_tree::NodeId;
 use halcyon::engines::cell_source::{Cell as SourceCell, CellSource, PropertyValue, Severity};
 use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -588,11 +588,18 @@ impl ShowcaseScreen {
         metrics: Vec<StatusGridMetric>,
     ) {
         if let Some(node_id) = node_id {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(grid) = node.widget.as_any_mut().downcast_mut::<StatusGrid>() {
                     grid.set_readout(cells, wide_rows, metrics);
-                    node.dirty_flags = WidgetDirty::PaintOnly;
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
     }
@@ -603,11 +610,18 @@ impl ShowcaseScreen {
         rows: Vec<Vec<ReadoutCell>>,
     ) {
         if let Some(node_id) = node_id {
-            if let Some(node) = tree.node_mut(node_id) {
+            let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(table) = node.widget.as_any_mut().downcast_mut::<ReadoutTable>() {
                     table.set_rows(rows);
-                    node.dirty_flags = WidgetDirty::PaintOnly;
+                    true
+                } else {
+                    false
                 }
+            } else {
+                false
+            };
+            if updated {
+                tree.mark_paint_dirty(node_id);
             }
         }
     }
@@ -655,9 +669,7 @@ impl ShowcaseScreen {
             }
         }
         if let Some(body_id) = self.live_data_body_id {
-            if let Some(node) = tree.node_mut(body_id) {
-                node.dirty_flags = WidgetDirty::PaintOnly;
-            }
+            tree.mark_paint_dirty(body_id);
         }
         if let Some(tree_id) = self.live_data_tree_id {
             if let Some(node) = tree.node_mut(tree_id) {
@@ -667,9 +679,7 @@ impl ShowcaseScreen {
             }
         }
         if let Some(body_id) = self.live_data_tree_body_id {
-            if let Some(node) = tree.node_mut(body_id) {
-                node.dirty_flags = WidgetDirty::PaintOnly;
-            }
+            tree.mark_paint_dirty(body_id);
         }
     }
 

@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.189.4-beta] — 2026-08-07
+
+### Added
+- **Readable anchored aligned order-book rows** (`SPEC-HAL-303`, `AlignedOrderBookRowLayout::ReadableAnchored`) — Plot-linked order books can keep exact Plot-owned price anchors while packing displayed rows to a readable labeled height. Hover and selection resolve through the displayed row geometry, and hidden-liquidity summaries preserve the exact source count.
+
+### Fixed
+- **Retained input and live-data repaint propagation** (`SPEC-HAL-354`, `EventRouter`, HF Data showcase) — handled widget events plus hover/focus/capture lifecycle callbacks now dirty the affected retained paint fragment through `WidgetTree`, so Controls and Inputs repaint on the event that mutates them. The HF Data showcase also routes status grids, readout tables, ListView/TreeView bodies, and live status labels through paint-only tree invalidation instead of mutating dirty flags directly.
+
 ## [0.189.3-beta] — 2026-07-24
 
 ### Fixed
