@@ -1504,6 +1504,18 @@ impl NodeGraphDemoWidget {
                 }
             }
             SessionIntent::Search(search) => self.apply_search_intent(search),
+            SessionIntent::BeginRubberBand { start, additive } => {
+                self.session.begin_rubber_band(start, additive);
+                self.status = "Rubber-band selection started".to_string();
+            }
+            SessionIntent::UpdateRubberBand { current } => {
+                self.session.update_rubber_band(current);
+                self.status = "Rubber-band selection updated".to_string();
+            }
+            SessionIntent::CancelRubberBand => {
+                self.session.cancel_rubber_band();
+                self.status = "Rubber-band selection cancelled".to_string();
+            }
             SessionIntent::BeginWireDrag { endpoint, cursor } => {
                 let _ =
                     self.session

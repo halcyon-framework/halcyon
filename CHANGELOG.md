@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.190.0-beta] — 2026-08-15
+
+### Added
+- **Owner-correct retained node-flow surface** (`SPEC-HAL-294`, `SPEC-HAL-343`) — added public `NodeFlowSurface` and `NodeFlowSurfaceBinding` APIs. Owners publish immutable document/session/catalog/registry snapshots, the surface paints through node-graph/canvas/spatial mechanisms, and selection, rubber-band, node-move, wire, pan, zoom, context-menu, and capture-mode keyboard behavior is emitted as `NodeEditorIntent` values for owner application.
+- **Complete rubber-band session intent transport** — added begin, update, and cancel session intents so a mounted surface can preserve external `NodeEditorSession` authority throughout box selection.
+
 ## [0.189.5-beta] — 2026-08-15
 
 ### Fixed

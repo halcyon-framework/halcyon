@@ -26,6 +26,8 @@ Define the top-level composition surface that assembles all node graph subsystem
 
 `NodeFlowView` owns no graph document and no editor session authority. Applications provide `NodeGraphDocument`, `NodeEditorSession`, `NodeTypeCatalog`, and `PortTypeRegistry`. The view builds a disposable `CanvasProjection`, delegates coordinate behavior to `InfiniteCanvas`, and emits intents. The owning application applies session changes and graph transactions.
 
+The retained Widget adapter is `NodeFlowSurface`. It consumes owner-published snapshots through `NodeFlowSurfaceBinding` and exposes the same `NodeEditorIntent` boundary. `NodeFlowView` / `NodeFlowCoordinator` remains the model-level composition and intent coordinator used by the Widget.
+
 ---
 
 # 2. Authority Architecture
@@ -47,6 +49,19 @@ pub struct NodeFlowInputs<'a> {
     pub catalog: &'a NodeTypeCatalog,
     pub port_registry: &'a PortTypeRegistry,
     pub execution_overlay: Option<&'a ExecutionOverlay>,
+}
+
+pub struct NodeFlowSurfaceBinding {
+    inner: Rc<RefCell<NodeFlowSurfaceMailbox>>,
+}
+
+pub struct NodeFlowSurface {
+    id: WidgetInternalId,
+    binding: NodeFlowSurfaceBinding,
+    coordinator: NodeFlowCoordinator,
+    interaction_policy: SpatialInteractionPolicy,
+    // Pointer capture mechanics only; never session authority.
+    gesture: SurfaceGesture,
 }
 ```
 
@@ -73,6 +88,12 @@ Selection, viewport, active interaction, search overlay, clipboard, and inline e
 
 **INV-294-A3: Projection Is Disposable**
 Node, port, wire, and frame visuals are rebuilt into `CanvasProjection` from `NodeGraphDocument + NodeEditorSession + catalogs`. The view MUST NOT store `node_visuals`, `wire_visuals`, or `frame_visuals` as authoritative mutable state.
+
+**INV-294-A4: Retained Snapshot Staging Is Not Authority**
+`NodeFlowSurfaceBinding::publish` may replace an immutable snapshot containing cloned document/session/catalog/registry inputs and their derived projection so retained paint and input phases do not borrow application state. The snapshot has no write-back path, is replaced wholesale, and MUST NOT be mutated or treated as current authority. The owner applies emitted intents to the real authorities and republishes afterward.
+
+**INV-294-A5: Widget State Is Mechanical Only**
+`NodeFlowSurface` may retain pointer button, last pointer position, and gesture classification needed for capture continuity. Selection, viewport, node/frame deltas, rubber-band geometry, wire-drag state, search, clipboard, and inline editing remain in `NodeEditorSession` and arrive through the next published snapshot.
 
 ---
 
@@ -114,6 +135,23 @@ NodeFlowView::new()
 ```
 
 The owning application stores the document/session/catalog/registry and passes them through `NodeFlowInputs` during event, layout, and paint phases.
+
+Retained mounting uses the owner/widget mailbox:
+
+```rust
+let config = NodeFlowConfig::default();
+let binding = NodeFlowSurfaceBinding::new(config);
+binding.publish(NodeFlowInputs {
+    document: &document,
+    session: &session,
+    catalog: &catalog,
+    port_registry: &port_registry,
+    execution_overlay: None,
+})?;
+let surface = NodeFlowSurface::new(binding.clone());
+```
+
+After routed widget events, the owner drains `binding.take_intents()`, applies each intent through its existing session/document transaction handling, and republishes `NodeFlowInputs`. One binding is paired with one mounted surface. The owner publishes initially and after any authority change that affects projection or interaction state.
 
 ---
 
@@ -189,6 +227,9 @@ pub enum NodeEditorIntent {
 
 **INV-294-E2: Read-Only Gate**
 When `read_only` is true, `NodeFlowView` MUST NOT emit graph-mutating `GraphTransaction` intents. It may still emit session intents for selection, pan, zoom, hover, and inspection.
+
+**INV-294-E3: Widget Uses Existing Intent Paths**
+`NodeFlowSurface` routes keyboard actions through `NodeFlowCoordinator`, viewport mechanics through `InfiniteCanvas`, hit testing through `CanvasProjection`, wire commits through the node-editor connection transaction path, and node movement through `move_drag_transaction`. It MUST NOT apply an emitted session intent or graph transaction itself.
 
 ---
 
@@ -285,6 +326,21 @@ impl NodeFlowView {
     pub fn pan_to_intent(&self, pos: WorldPoint) -> SessionIntent;
     pub fn reset_view_intent(&self) -> SessionIntent;
 }
+
+impl NodeFlowSurfaceBinding {
+    pub fn new(config: NodeFlowConfig) -> Self;
+    pub fn publish(
+        &self,
+        inputs: NodeFlowInputs<'_>,
+    ) -> Result<ProjectionRevision, NodeFlowBuildError>;
+    pub fn take_intents(&self) -> Vec<NodeEditorIntent>;
+    pub fn has_snapshot(&self) -> bool;
+}
+
+impl NodeFlowSurface {
+    pub fn new(binding: NodeFlowSurfaceBinding) -> Self;
+    pub fn binding(&self) -> NodeFlowSurfaceBinding;
+}
 ```
 
 **INV-294-API1: No Graph Ownership API**
@@ -292,6 +348,9 @@ impl NodeFlowView {
 
 **INV-294-API2: No External Catalog Mutation API**
 Catalog and registry updates happen by changing the external inputs supplied by the owner. `NodeFlowView` does not store or mutate them.
+
+**INV-294-API3: Capture-Mode Keyboard Authority**
+`NodeFlowSurface` is focusable and capture-eligible. It handles graph/session-changing keyboard commands only while `EventContext.keyboard_mode == Capture`; pointer selection, pointer gestures, and viewport scroll follow their ordinary routed input authority.
 
 ---
 
@@ -311,6 +370,7 @@ Catalog and registry updates happen by changing the external inputs supplied by 
 - Zoom-to-fit frames all nodes
 - `NodeFlowView` owns no graph document, editor session, catalog, registry, or mutable visual maps
 - All graph changes are emitted as `GraphTransaction` intents and applied by the owner
+- `NodeFlowSurface` mounts through `Widget`, stages only immutable owner snapshots, and exposes emitted intents through `NodeFlowSurfaceBinding`
 
 ---
 

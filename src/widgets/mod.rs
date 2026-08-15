@@ -51,6 +51,7 @@ pub mod list_view;
 pub mod menu_bar;
 pub mod menu_surface;
 pub mod navigator;
+pub mod node_flow_surface;
 pub mod notification_log;
 pub mod order_book;
 pub mod order_book_body;
@@ -135,6 +136,9 @@ pub use tab_bar::{TabBar, TabId};
 pub use menu_bar::{
     BarTitle, InWindowMenuHost, MenuBar, MenuBarMailbox, MenuBarPolicy, OpenTrigger,
 };
+
+// SPEC-HAL-294: externally-owned node-flow editor Widget adapter.
+pub use node_flow_surface::{NodeFlowSurface, NodeFlowSurfaceBinding};
 
 // SPEC-HAL-321: TabSwitcher (content multiplexer for tab layouts)
 pub use tab_switcher::TabSwitcher;

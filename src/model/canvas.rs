@@ -345,6 +345,18 @@ impl InfiniteCanvas {
         self.emit_viewport_changed(viewport.transform);
     }
 
+    pub fn pan_by_screen_delta(
+        &mut self,
+        viewport: &mut CanvasViewportState,
+        delta_x: f32,
+        delta_y: f32,
+    ) {
+        let zoom = viewport.transform.zoom.max(f64::EPSILON);
+        viewport.transform.offset_x -= delta_x as f64 / zoom;
+        viewport.transform.offset_y -= delta_y as f64 / zoom;
+        self.emit_viewport_changed(viewport.transform);
+    }
+
     pub fn zoom_to(&mut self, viewport: &mut CanvasViewportState, zoom: f64) {
         viewport.transform.zoom = self.clamp_zoom(zoom);
         self.emit_viewport_changed(viewport.transform);

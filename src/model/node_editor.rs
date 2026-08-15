@@ -287,6 +287,14 @@ pub enum NodeSearchIntent {
 pub enum SessionIntent {
     Selection(SelectionIntent),
     Search(NodeSearchIntent),
+    BeginRubberBand {
+        start: WorldPoint,
+        additive: bool,
+    },
+    UpdateRubberBand {
+        current: WorldPoint,
+    },
+    CancelRubberBand,
     BeginWireDrag {
         endpoint: PortEndpoint,
         cursor: WorldPoint,
@@ -500,6 +508,34 @@ impl NodeFlowCoordinator {
 
     pub fn zoom_out_intent(&mut self, session: &NodeEditorSession) -> SessionIntent {
         self.zoom_by_intent(session, 1.0 / 1.2)
+    }
+
+    pub fn pan_by_screen_delta_intent(
+        &mut self,
+        session: &NodeEditorSession,
+        delta_x: f32,
+        delta_y: f32,
+    ) -> SessionIntent {
+        let mut viewport = session.viewport;
+        self.canvas
+            .pan_by_screen_delta(&mut viewport, delta_x, delta_y);
+        let _ = self.canvas.take_intents();
+        SessionIntent::SetViewport(viewport)
+    }
+
+    pub fn zoom_around_screen_point_intent(
+        &mut self,
+        session: &NodeEditorSession,
+        factor: f64,
+        screen_x: f32,
+        screen_y: f32,
+    ) -> SessionIntent {
+        let mut viewport = session.viewport;
+        let zoom = viewport.transform.zoom * factor;
+        self.canvas
+            .zoom_around_screen_point(&mut viewport, zoom, screen_x, screen_y);
+        let _ = self.canvas.take_intents();
+        SessionIntent::SetViewport(viewport)
     }
 
     pub fn action_intents(
@@ -1033,6 +1069,12 @@ impl NodeEditorSession {
         }
     }
 
+    pub fn cancel_rubber_band(&mut self) {
+        if self.rubber_band.take().is_some() {
+            self.bump_revision();
+        }
+    }
+
     pub fn begin_wire_drag(
         &mut self,
         document: &NodeGraphDocument,
@@ -1101,50 +1143,7 @@ impl NodeEditorSession {
         let Some(wire_drag) = self.wire_drag.take() else {
             return Err(NodeEditorSessionError::NoWireDrag);
         };
-
-        let transaction = match (&wire_drag.origin, target) {
-            (WireDragOrigin::Output(source), Some(target)) => {
-                connection_transaction(document, catalog, registry, *source, target)?
-            }
-            (WireDragOrigin::Input(input), Some(target)) => {
-                connection_transaction(document, catalog, registry, target, *input)?
-            }
-            (
-                WireDragOrigin::Reroute {
-                    connection_id,
-                    output,
-                    original_input,
-                },
-                Some(target),
-            ) => {
-                let (from, to) = match target.direction {
-                    PortDirection::Output => (target, *original_input),
-                    PortDirection::Input => (*output, target),
-                };
-                validate_connection_endpoints(document, catalog, registry, from, to)?;
-                if from.node_id == output.node_id
-                    && from.port_id == output.port_id
-                    && to.node_id == original_input.node_id
-                    && to.port_id == original_input.port_id
-                {
-                    None
-                } else {
-                    Some(GraphTransaction::ReplaceConnection {
-                        old_connection_id: *connection_id,
-                        from_node: from.node_id,
-                        from_port: from.port_id,
-                        to_node: to.node_id,
-                        to_port: to.port_id,
-                    })
-                }
-            }
-            (WireDragOrigin::Reroute { connection_id, .. }, None) => {
-                Some(GraphTransaction::RemoveConnection {
-                    connection_id: *connection_id,
-                })
-            }
-            (WireDragOrigin::Output(_) | WireDragOrigin::Input(_), None) => None,
-        };
+        let transaction = wire_drag_transaction(document, catalog, registry, &wire_drag, target)?;
 
         self.bump_revision();
         Ok(transaction)
@@ -2082,6 +2081,58 @@ pub fn move_drag_transaction(
     }
 }
 
+pub fn wire_drag_transaction(
+    document: &NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+    wire_drag: &WireDragSession,
+    target: Option<PortEndpoint>,
+) -> Result<Option<GraphTransaction>, NodeEditorSessionError> {
+    match (&wire_drag.origin, target) {
+        (WireDragOrigin::Output(source), Some(target)) => {
+            connection_transaction(document, catalog, registry, *source, target)
+        }
+        (WireDragOrigin::Input(input), Some(target)) => {
+            connection_transaction(document, catalog, registry, target, *input)
+        }
+        (
+            WireDragOrigin::Reroute {
+                connection_id,
+                output,
+                original_input,
+            },
+            Some(target),
+        ) => {
+            let (from, to) = match target.direction {
+                PortDirection::Output => (target, *original_input),
+                PortDirection::Input => (*output, target),
+            };
+            validate_connection_endpoints(document, catalog, registry, from, to)?;
+            if from.node_id == output.node_id
+                && from.port_id == output.port_id
+                && to.node_id == original_input.node_id
+                && to.port_id == original_input.port_id
+            {
+                Ok(None)
+            } else {
+                Ok(Some(GraphTransaction::ReplaceConnection {
+                    old_connection_id: *connection_id,
+                    from_node: from.node_id,
+                    from_port: from.port_id,
+                    to_node: to.node_id,
+                    to_port: to.port_id,
+                }))
+            }
+        }
+        (WireDragOrigin::Reroute { connection_id, .. }, None) => {
+            Ok(Some(GraphTransaction::RemoveConnection {
+                connection_id: *connection_id,
+            }))
+        }
+        (WireDragOrigin::Output(_) | WireDragOrigin::Input(_), None) => Ok(None),
+    }
+}
+
 pub fn frame_resize_transaction(
     document: &NodeGraphDocument,
     resize: &FrameResizeSession,
@@ -2166,6 +2217,9 @@ fn cancel_action_intents(session: &NodeEditorSession) -> Vec<NodeEditorIntent> {
     if session.wire_drag.is_some() {
         return vec![NodeEditorIntent::Session(SessionIntent::CancelWireDrag)];
     }
+    if session.rubber_band.is_some() {
+        return vec![NodeEditorIntent::Session(SessionIntent::CancelRubberBand)];
+    }
     if session.drag.is_some() {
         return vec![NodeEditorIntent::Session(SessionIntent::Selection(
             SelectionIntent::CancelMove,
@@ -2197,7 +2251,28 @@ fn union_world_rect(left: WorldRect, right: WorldRect) -> WorldRect {
 fn read_only_allows_intent(intent: &NodeEditorIntent) -> bool {
     match intent {
         NodeEditorIntent::Session(session_intent) => match session_intent {
-            SessionIntent::Selection(_) | SessionIntent::SetViewport(_) => true,
+            SessionIntent::Selection(
+                SelectionIntent::Replace(_)
+                | SelectionIntent::Toggle(_)
+                | SelectionIntent::SelectAll
+                | SelectionIntent::Clear
+                | SelectionIntent::RubberBandCommit { .. }
+                | SelectionIntent::CancelMove,
+            )
+            | SessionIntent::BeginRubberBand { .. }
+            | SessionIntent::UpdateRubberBand { .. }
+            | SessionIntent::CancelRubberBand
+            | SessionIntent::SetViewport(_) => true,
+            SessionIntent::Selection(
+                SelectionIntent::BeginMove { .. }
+                | SelectionIntent::UpdateMove { .. }
+                | SelectionIntent::CommitMove
+                | SelectionIntent::DeleteSelected
+                | SelectionIntent::DuplicateSelected
+                | SelectionIntent::CopySelected
+                | SelectionIntent::PasteClipboard { .. }
+                | SelectionIntent::CutSelected,
+            ) => false,
             SessionIntent::SetTool(NodeEditorTool::Select | NodeEditorTool::Pan) => true,
             SessionIntent::SetTool(NodeEditorTool::Connect) => false,
             SessionIntent::Search(NodeSearchIntent::Close) => true,
