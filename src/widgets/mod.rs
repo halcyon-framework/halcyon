@@ -51,6 +51,7 @@ pub mod list_view;
 pub mod menu_bar;
 pub mod menu_surface;
 pub mod navigator;
+pub mod node_graph;
 pub mod notification_log;
 pub mod order_book;
 pub mod order_book_body;
@@ -125,6 +126,9 @@ pub use section_surfaces::{
 
 // SPEC-HAL-187/188: ListView (TabularSubstrate consumer)
 pub use list_view::ListView;
+
+// SPEC-HAL-294: reusable node graph editing/viewing surface.
+pub use node_graph::NodeGraphSurface;
 
 // SPEC-HAL-219: TabBar (Pure Navigation Selector)
 pub use tab_bar::{TabBar, TabId};

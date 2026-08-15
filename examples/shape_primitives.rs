@@ -126,6 +126,7 @@ fn main() {
     // Verify node types in scene
     for (i, node) in scene.root.iter().enumerate() {
         let node_type = match node {
+            SceneNode::RetainedFragment(_) => "RetainedFragment",
             SceneNode::Circle(_) => "Circle",
             SceneNode::Ellipse(_) => "Ellipse",
             SceneNode::Line(_) => "Line",

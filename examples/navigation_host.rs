@@ -141,7 +141,7 @@ impl Screen for NavigationHostDemoScreen {
                 };
                 if let Some(intent) = intent {
                     let desc = match intent {
-                        NavigationIntent::NavigateTo(entry) => {
+                        NavigationIntent::NavigateTo(ref entry) => {
                             let id = entry.node_id();
                             format!("NavigateTo({} id={})", label_for_node(id.0), id.0)
                         }
