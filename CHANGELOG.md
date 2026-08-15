@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.189.5-beta] — 2026-08-15
+
+### Fixed
+- **All-target example compatibility** — `navigation_host` now borrows the payload while describing a `NavigationIntent::NavigateTo` before applying the owned intent, and `shape_primitives` accounts for retained scene fragments when identifying scene-node variants.
+
+### Removed
+- **Unaccepted duplicate node-graph widget path** (`SPEC-HAL-284`, `SPEC-HAL-285`, `SPEC-HAL-286`, `SPEC-HAL-288`, `SPEC-HAL-293`, `SPEC-HAL-294`, `SPEC-HAL-338`, `SPEC-HAL-343`) — removed `NodeGraphSurface`, which bypassed the existing `NodeFlowView`/`NodeFlowCoordinator`, canvas/spatial projection, route-geometry, and external session-intent authority boundaries.
+
 ## [0.189.4-beta] — 2026-08-07
 
 ### Added
