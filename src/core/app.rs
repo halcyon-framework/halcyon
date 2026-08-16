@@ -39,7 +39,7 @@ use crate::core::scroll_link::ScrollLinkCoordinator;
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::transition::TransitionLayer;
-use crate::core::widget::{LayoutContext, PaintContext, UpdateContext};
+use crate::core::widget::{LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
 use crate::model::navigation_host::{NavigationHost, NavigationNodeId};
 use crate::model::notification::{
@@ -1142,18 +1142,25 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     for (_scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         while let Some(current_id) = to_visit.pop() {
-            let changed = if let Some(node) = tree.node_mut(current_id) {
+            let invalidation = if let Some(node) = tree.node_mut(current_id) {
                 // Skip ScrollAreas (they own their own sync)
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue;
                 }
-                node.widget.sync_scroll(scroll_y)
+                if node.widget.sync_scroll(scroll_y) {
+                    Some(node.widget.scroll_sync_invalidation())
+                } else {
+                    None
+                }
             } else {
-                false
+                None
             };
 
-            if changed {
-                tree.mark_layout_dirty(current_id);
+            if let Some(invalidation) = invalidation {
+                match invalidation {
+                    ScrollSyncInvalidation::Layout => tree.mark_layout_dirty(current_id),
+                    ScrollSyncInvalidation::Paint => tree.mark_paint_dirty(current_id),
+                }
             }
 
             // Add children to visit queue
@@ -1187,18 +1194,25 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     for (scroll_id, scroll_y, content_id) in work {
         let mut to_visit = vec![content_id];
         while let Some(current_id) = to_visit.pop() {
-            let changed = if let Some(node) = tree.node_mut(current_id) {
+            let invalidation = if let Some(node) = tree.node_mut(current_id) {
                 // Skip ScrollAreas (they own their own sync)
                 if node.widget.as_any().downcast_ref::<ScrollArea>().is_some() {
                     continue;
                 }
-                node.widget.sync_scroll(scroll_y)
+                if node.widget.sync_scroll(scroll_y) {
+                    Some(node.widget.scroll_sync_invalidation())
+                } else {
+                    None
+                }
             } else {
-                false
+                None
             };
 
-            if changed {
-                tree.mark_layout_dirty(current_id);
+            if let Some(invalidation) = invalidation {
+                match invalidation {
+                    ScrollSyncInvalidation::Layout => tree.mark_layout_dirty(current_id),
+                    ScrollSyncInvalidation::Paint => tree.mark_paint_dirty(current_id),
+                }
             }
 
             // Add children to visit queue
@@ -4209,8 +4223,8 @@ pub fn run_ui_loop<F>(
                 }
             }
         }
-        // Deferred focus changed widget state — need another frame.
-        if widget_tree.any_widget_needs_update() {
+        // Deferred focus or layout-owned scroll changes may need another frame.
+        if widget_tree.any_widget_needs_update() || widget_tree.any_scroll_needs_animation() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
@@ -11184,9 +11198,11 @@ impl App {
                                 }
 
                                 // Recompute animation_needed AFTER event routing + build_scene.
-                                // Widget state may have changed (e.g. capture entered, zone switched)
-                                // and needs_update() may now return true when it didn't before.
-                                if widget_tree.any_widget_needs_update() {
+                                // Widget state may have changed (e.g. capture entered, zone switched),
+                                // and layout can set a new smooth-scroll target.
+                                if widget_tree.any_widget_needs_update()
+                                    || widget_tree.any_scroll_needs_animation()
+                                {
                                     animation_needed = true;
                                 }
 

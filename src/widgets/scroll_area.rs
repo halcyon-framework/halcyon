@@ -413,6 +413,18 @@ impl ScrollArea {
         }
     }
 
+    fn notify_scroll_input(&self, cx: &mut EventContext, previous: Point) {
+        let current = self.state.logical_offset;
+        let horizontal_changed = (current.x - previous.x).abs() > 0.001;
+        let vertical_changed = (current.y - previous.y).abs() > 0.001;
+        if horizontal_changed || vertical_changed {
+            cx.invalidate_paint();
+        }
+        if vertical_changed {
+            cx.invalidate_scroll_dependent_ancestor_layout();
+        }
+    }
+
     pub(crate) fn publish_horizontal_scroll_position(&self) -> bool {
         let Some(link) = &self.horizontal_scroll_link else {
             return false;
@@ -2044,7 +2056,7 @@ impl Widget for ScrollArea {
                         PointerEventKind::Move => {
                             #[cfg(debug_assertions)]
                             tracing::debug!("[SCROLLAREA] Drag continuation: handling Move");
-                            return self.handle_scrollbar_drag(pe);
+                            return self.handle_scrollbar_drag(cx, pe);
                         }
                         PointerEventKind::Up => {
                             // SPEC-HAL-131A: End drag mode
@@ -2069,8 +2081,10 @@ impl Widget for ScrollArea {
                 if let PointerEventKind::Move = pe.kind {
                     // Active proximity scroll: update position and check deactivation
                     if self.proximity.active {
+                        let previous = self.state.logical_offset;
                         self.proximity.cursor_pos = (pe.local_pos.0, pe.local_pos.1);
                         self.apply_proximity_offset();
+                        self.notify_scroll_input(cx, previous);
                         cx.request_cursor(crate::core::event::CursorIcon::Hidden);
 
                         // Check modifier release for modifier-activated modes
@@ -2251,12 +2265,14 @@ impl Widget for ScrollArea {
 
                         // SPEC-HAL-131A: Use scroll_by for incremental scroll
                         self.retire_layout_anchor_for_scroll_intent();
+                        let previous = self.state.logical_offset;
                         self.state
                             .scroll_by(Point::new(-effective_delta_x, -delta_y));
                         // Sync target to smooth container for frame-driven convergence
                         let offset = self.state.logical_offset;
                         self.smooth.set_target_offset((offset.x, offset.y));
                         self.publish_vertical_scroll_position();
+                        self.notify_scroll_input(cx, previous);
                         self.scrollbar_activity = true;
                         true
                     }
@@ -2847,10 +2863,12 @@ impl ScrollArea {
                 let click_ratio = (point.y - layout.track.y) / layout.track.height;
                 let new_scroll = click_ratio * max_y;
                 self.retire_layout_anchor_for_scroll_intent();
+                let previous = self.state.logical_offset;
                 self.state.set_offset(Point::new(scroll_x, new_scroll));
                 // Sync target for jump
                 let offset = self.state.logical_offset;
                 self.smooth.set_target_offset((offset.x, offset.y));
+                self.notify_scroll_input(cx, previous);
                 self.scrollbar_activity = true;
 
                 // Begin drag session with the NEW scroll position
@@ -2920,10 +2938,12 @@ impl ScrollArea {
                 let click_ratio = (point_h.x - layout.track.x) / layout.track.width;
                 let new_scroll = click_ratio * max_x;
                 self.retire_layout_anchor_for_scroll_intent();
+                let previous = self.state.logical_offset;
                 self.state.set_offset(Point::new(new_scroll, scroll_y));
                 // Sync target for jump
                 let offset = self.state.logical_offset;
                 self.smooth.set_target_offset((offset.x, offset.y));
+                self.notify_scroll_input(cx, previous);
                 self.scrollbar_activity = true;
 
                 // Begin drag session with the NEW scroll position
@@ -2950,26 +2970,34 @@ impl ScrollArea {
     ///
     /// SPEC-HAL-131A: Scrollbar uses captured values from begin_drag() for stable ratio.
     /// Scrollbar drag uses snappier smoothing via smooth.begin_drag() mode.
-    fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
+    fn handle_scrollbar_drag(
+        &mut self,
+        cx: &mut EventContext,
+        pe: &crate::core::event::PointerEvent,
+    ) -> bool {
         let (global_x, global_y) = pe.global_pos;
 
         if self.scrollbar_v.dragging {
             let raw_scroll = self.scrollbar_v.update_drag(global_y);
+            let previous = self.state.logical_offset;
             self.state.set_offset_y(raw_scroll);
             // Sync target for frame-driven convergence (drag mode uses snappier lerp)
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
             self.publish_vertical_scroll_position();
+            self.notify_scroll_input(cx, previous);
             self.scrollbar_activity = true;
             return true;
         }
 
         if self.scrollbar_h.dragging {
             let raw_scroll = self.scrollbar_h.update_drag(global_x);
+            let previous = self.state.logical_offset;
             self.state.set_offset_x(raw_scroll);
             // Sync target for frame-driven convergence
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
+            self.notify_scroll_input(cx, previous);
             self.scrollbar_activity = true;
             return true;
         }

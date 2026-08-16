@@ -798,6 +798,26 @@ impl WidgetTree {
         self.node(node_id).and_then(|n| n.parent)
     }
 
+    pub(crate) fn mark_nearest_scroll_dependent_ancestor_layout(
+        &mut self,
+        widget_id: TreeWidgetId,
+    ) {
+        let Some(node_id) = self.find_by_id(widget_id) else {
+            return;
+        };
+        let mut current = self.parent(node_id);
+        while let Some(ancestor_id) = current {
+            let Some(ancestor) = self.node(ancestor_id) else {
+                return;
+            };
+            if ancestor.widget.layout_depends_on_descendant_scroll() {
+                self.mark_layout_dirty(ancestor_id);
+                return;
+            }
+            current = ancestor.parent;
+        }
+    }
+
     // ========================================================================
     // SPEC-HAL-190: Authority Projection Lookup
     // ========================================================================
@@ -2356,13 +2376,24 @@ impl WidgetTree {
     /// Widgets that expose a scroll container via `scroll_container_mut()` will
     /// have their visual offsets updated. Other widgets are skipped.
     pub fn update_scroll_animations(&mut self, dt_secs: f32) {
-        // Iterate all nodes and update scroll containers
+        let mut changed_scroll_nodes = Vec::new();
         for idx in 0..self.nodes.len() {
             if let Some(node) = self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
                 if let Some(scroll) = node.widget.scroll_container_mut() {
+                    let previous = scroll.visual_offset();
                     scroll.update_visual(dt_secs);
+                    if scroll.visual_offset() != previous {
+                        changed_scroll_nodes.push(NodeId(idx));
+                    }
                 }
             }
+        }
+
+        // The presented scroll transform belongs to the ScrollArea's retained
+        // fragment. Advancing it is paint-only, but replaying the old fragment
+        // would replay the old transform indefinitely.
+        for node_id in changed_scroll_nodes {
+            self.mark_paint_dirty(node_id);
         }
     }
 

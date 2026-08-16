@@ -50,6 +50,15 @@ pub use sealed::WidgetDowncast;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WidgetContentKey(pub u64);
 
+/// How a changed ScrollArea sync affects a descendant widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollSyncInvalidation {
+    /// Scroll-synced state affects geometry, realization, or child layout.
+    Layout,
+    /// Scroll-synced state affects only this widget's local paint output.
+    Paint,
+}
+
 /// Context provided during layout phase
 pub struct LayoutContext<'a> {
     pub tree: &'a mut WidgetTree,
@@ -1701,6 +1710,15 @@ impl<'a> EventContext<'a> {
         }
     }
 
+    /// Mark the nearest ancestor whose layout observes this widget's scroll input.
+    pub fn invalidate_scroll_dependent_ancestor_layout(&mut self) {
+        unsafe {
+            if let Some(tree) = self.tree.as_mut() {
+                tree.mark_nearest_scroll_dependent_ancestor_layout(self.widget_id);
+            }
+        }
+    }
+
     /// SPEC-HAL-026: Mark a specific widget as needing layout by its TreeWidgetId.
     /// Propagates dirty flag up to ancestors.
     ///
@@ -2192,6 +2210,12 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Whether this widget's layout-owned state observes user-driven scrolling
+    /// in a descendant ScrollArea.
+    fn layout_depends_on_descendant_scroll(&self) -> bool {
+        false
+    }
+
     /// Whether this widget requires bounded viewport constraints from a parent ScrollArea.
     ///
     /// Virtualizing widgets (List, ListView) return `true` because they use
@@ -2215,6 +2239,15 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// INV-SCROLL-SOT-1: Scroll offsets originate from ScrollArea (single source of truth).
     fn sync_scroll(&mut self, _scroll_y: f32) -> bool {
         false
+    }
+
+    /// Invalidation required when `sync_scroll()` reports a change.
+    ///
+    /// Virtualized widgets keep the default because their scroll state changes
+    /// realization geometry. Paint-windowed widgets may opt into paint-only
+    /// invalidation when their layout and child geometry are unchanged.
+    fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
+        ScrollSyncInvalidation::Layout
     }
 
     /// Take and return any pending scroll Y request.

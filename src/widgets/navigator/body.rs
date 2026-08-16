@@ -8,7 +8,9 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::ordered_selection::{OrderedSelectionAction, reduce_ordered_selection};
 use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ShadowMode};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::model::navigation_host::NavigationIntent;
 use crate::utils::id::WidgetInternalId;
@@ -693,6 +695,10 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         }
         state.scroll_y = scroll_y;
         (old - scroll_y).abs() > 0.5
+    }
+
+    fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
+        ScrollSyncInvalidation::Paint
     }
 
     fn id(&self) -> WidgetInternalId {

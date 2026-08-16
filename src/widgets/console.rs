@@ -18,7 +18,8 @@ use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan
 use crate::core::sliding_window::SlidingWindow;
 use crate::core::text_selection::{find_word_boundaries, hit_test_run, x_for_offset};
 use crate::core::widget::{
-    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+    EventContext, LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext, Widget,
+    WidgetDowncast,
 };
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::engines::virtualization::VirtualizationEngine;
@@ -428,6 +429,12 @@ pub(crate) struct ConsoleState {
     pub snapshot: Option<Vec<ConsoleLine>>,
     /// Monotonic push counter. Incremented on every push.
     pub push_count: u64,
+    /// Push generation represented by `row_heights`.
+    row_heights_push_count: u64,
+    /// Active view represented by `row_heights`.
+    row_heights_view_mode: ConsoleViewMode,
+    /// A visible wrapped entry replaced an estimate with an exact height.
+    wrap_height_correction_pending: bool,
     /// Push count at the moment the snapshot was taken.
     pub snapshot_push_count: u64,
     /// SPEC-HAL-305 §13.2: Active text selection.
@@ -455,6 +462,9 @@ impl ConsoleState {
             view_mode: ConsoleViewMode::Live,
             snapshot: None,
             push_count: 0,
+            row_heights_push_count: 0,
+            row_heights_view_mode: ConsoleViewMode::Live,
+            wrap_height_correction_pending: false,
             snapshot_push_count: 0,
             text_selection: None,
             scroll_x: 0.0,
@@ -488,6 +498,72 @@ impl ConsoleState {
             &self.sorted_indices,
             self.topology_stamp,
         );
+    }
+
+    fn reset_wrap_row_heights(&mut self) {
+        let line_count = self.effective_line_count();
+        let estimate = self.config.row_height;
+        self.row_heights = RowHeights::with_variable_heights();
+        for _ in 0..line_count {
+            self.row_heights.push_with_height(estimate);
+        }
+        self.row_heights_push_count = self.push_count;
+        self.row_heights_view_mode = self.view_mode;
+        self.topology_stamp += 1;
+    }
+
+    fn sync_wrap_row_heights(&mut self, width_changed: bool) -> bool {
+        if width_changed
+            || self.row_heights.fixed_height().is_some()
+            || self.row_heights_view_mode != self.view_mode
+        {
+            self.reset_wrap_row_heights();
+            return true;
+        }
+
+        let line_count = self.effective_line_count();
+        let estimate = self.config.row_height;
+        if self.view_mode == ConsoleViewMode::Review {
+            let changed = self.row_heights.len() != line_count;
+            if changed {
+                self.reset_wrap_row_heights();
+            } else {
+                self.row_heights_push_count = self.push_count;
+            }
+            return changed;
+        }
+
+        let Ok(new_entries) =
+            usize::try_from(self.push_count.saturating_sub(self.row_heights_push_count))
+        else {
+            self.reset_wrap_row_heights();
+            return true;
+        };
+        let old_len = self.row_heights.len();
+        let Some(pre_eviction_len) = old_len.checked_add(new_entries) else {
+            self.reset_wrap_row_heights();
+            return true;
+        };
+        let evicted = pre_eviction_len.saturating_sub(line_count);
+        if evicted > old_len || pre_eviction_len.saturating_sub(evicted) != line_count {
+            self.reset_wrap_row_heights();
+            return true;
+        }
+
+        for _ in 0..evicted {
+            self.row_heights.remove(0);
+        }
+        for _ in 0..new_entries {
+            self.row_heights.push_with_height(estimate);
+        }
+        self.row_heights_push_count = self.push_count;
+        evicted > 0 || new_entries > 0
+    }
+
+    fn total_content_height(&self) -> f32 {
+        (0..self.effective_line_count())
+            .map(|index| self.row_heights.height_at(index))
+            .sum()
     }
 }
 
@@ -706,7 +782,9 @@ impl Console {
         state.topology_stamp += 1;
         state.max_content_width = 0.0;
         let new_row_h = state.config.row_height;
-        if state.row_heights.fixed_height().is_some() {
+        if state.config.overflow == ConsoleOverflowMode::Wrap {
+            state.reset_wrap_row_heights();
+        } else if state.row_heights.fixed_height().is_some() {
             state.row_heights.set_fixed_height(new_row_h);
         }
     }
@@ -1252,43 +1330,37 @@ impl Widget for Console {
         // keep the last known viewport so the rest of layout — including the
         // auto-scroll target — never operates on a bogus height (which would
         // collapse the scroll target to 0).
-        {
+        let wrap_width_changed = {
             let mut state = self.state.borrow_mut();
+            let width_changed = state.config.overflow == ConsoleOverflowMode::Wrap
+                && (state.viewport_w - w).abs() > 0.5;
             if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
                 state.viewport_h = constraints.max_height;
             }
             state.viewport_w = w;
-        }
+            width_changed
+        };
         let h = self.state.borrow().viewport_h;
 
-        // Sync row_heights to the active line count (Wrap mode). Moved here from
-        // ConsoleBody::layout: the ScrollArea subtree is no longer force-relaid
-        // every content frame, so ConsoleBody::layout does not run on append.
-        // Console::layout runs every content frame via the consumer's dirty-mark
-        // (INV-305-9), so the count-sync must live here, before step 1 / step 3
-        // read row_heights and before ConsoleBody::compute_visible_range.
-        {
+        let (wrap_geometry_changed, height_correction_pending) = {
             let mut state = self.state.borrow_mut();
-            if state.config.overflow == ConsoleOverflowMode::Wrap {
-                let line_count = state.effective_line_count();
-                let base_line_height = state.config.row_height;
-                if state.row_heights.fixed_height() != Some(base_line_height) {
-                    state.row_heights = RowHeights::with_fixed_height(base_line_height);
-                }
-                while state.row_heights.len() < line_count {
-                    state.row_heights.push();
-                }
-                while state.row_heights.len() > line_count {
-                    state.row_heights.remove(0);
-                }
-            }
+            let geometry_changed = state.config.overflow == ConsoleOverflowMode::Wrap
+                && state.sync_wrap_row_heights(wrap_width_changed);
+            let correction_pending = state.wrap_height_correction_pending;
+            state.wrap_height_correction_pending = false;
+            (geometry_changed, correction_pending)
+        };
+        if height_correction_pending && !self.manual_scroll {
+            self.pending_scroll_to_bottom = true;
         }
 
-        // Pre-step (non-wrap only): force subtree re-layout when pending scroll
-        // so ConsoleBody re-reports content_extent. Wrap mode reconciles the
-        // extent directly below without a relayout.
+        // Decide whether the subtree needs fresh content geometry before laying
+        // it out. Dirtying it after this point would leave retained paint with
+        // invalid completed geometry.
+        let content_changed = self.state.borrow().push_count != self.last_push_count;
         if self.pending_scroll_to_bottom
-            && self.state.borrow().config.overflow != ConsoleOverflowMode::Wrap
+            || (content_changed && !self.manual_scroll)
+            || wrap_geometry_changed
         {
             if let Some(sa_id) = self.scroll_area_id {
                 _cx.tree.mark_layout_dirty(sa_id);
@@ -1315,33 +1387,6 @@ impl Widget for Console {
             return LayoutResult::fit(Size::new(w, h));
         }
 
-        // Wrap-mode content-extent reconciliation. Drive ScrollArea.content_extent
-        // to the authoritative content height (line_count × row_height) through
-        // the production-legal incremental API instead of forcing a per-frame
-        // subtree relayout. The delta is computed against ScrollArea's CURRENT
-        // extent, so this is the sole writer and self-corrects: on a structural
-        // relayout that already reported the absolute extent, delta is ~0.
-        // INV-305-12 / FORBID-305-8 are unaffected — the auto-scroll target is
-        // still set once per content update in step 3.
-        if self.state.borrow().config.overflow == ConsoleOverflowMode::Wrap {
-            let content_h = {
-                let state = self.state.borrow();
-                state.effective_line_count() as f32 * state.config.row_height
-            };
-            if let Some(sa_id) = self.scroll_area_id {
-                if let Some(node) = _cx.tree.node_mut(sa_id) {
-                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
-                        let delta = content_h - sa.content_extent_height();
-                        if delta > 0.0 {
-                            sa.extend_content_height(delta);
-                        } else if delta < 0.0 {
-                            sa.trim_content_bottom(-delta);
-                        }
-                    }
-                }
-            }
-        }
-
         // ── Auto-scroll logic ──────────────────────────────
         //
         // CRITICAL ORDER:
@@ -1364,11 +1409,9 @@ impl Widget for Console {
                         self.state.borrow_mut().scroll_x = sa.target_scroll_x();
                         let state = self.state.borrow();
                         let content_h = if state.config.overflow == ConsoleOverflowMode::Wrap {
-                            (0..state.lines.len())
-                                .map(|i| state.row_heights.height_at(i))
-                                .sum::<f32>()
+                            state.total_content_height()
                         } else {
-                            state.lines.len() as f32 * state.config.row_height
+                            state.effective_line_count() as f32 * state.config.row_height
                         };
                         let max_scroll = (content_h - h).max(0.0);
                         let at_bottom = max_scroll < 1.0
@@ -1401,6 +1444,11 @@ impl Widget for Console {
                 state.sorted_indices.clear();
                 state.sorted_indices.extend(0..count);
                 state.topology_stamp += 1;
+                drop(state);
+
+                self.indicator_alpha = 1.0;
+                self.indicator_timer = 2.0;
+                self.indicator_hovered = false;
             }
         }
 
@@ -1408,22 +1456,11 @@ impl Widget for Console {
         {
             let state = self.state.borrow();
             let push_count = state.push_count;
-            let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
             drop(state);
             if push_count != self.last_push_count {
                 self.last_push_count = push_count;
                 if !self.manual_scroll {
                     self.pending_scroll_to_bottom = true;
-                    // Non-wrap refreshes content_extent via relayout. Wrap mode
-                    // reconciles the extent above without a relayout.
-                    if !is_wrap {
-                        if let Some(sa_id) = self.scroll_area_id {
-                            _cx.tree.mark_layout_dirty(sa_id);
-                            for child_id in _cx.tree.children(sa_id) {
-                                _cx.tree.mark_layout_dirty(child_id);
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1436,11 +1473,9 @@ impl Widget for Console {
             let target = {
                 let state = self.state.borrow();
                 let content_h = if state.config.overflow == ConsoleOverflowMode::Wrap {
-                    (0..state.lines.len())
-                        .map(|i| state.row_heights.height_at(i))
-                        .sum::<f32>()
+                    state.total_content_height()
                 } else {
-                    state.lines.len() as f32 * state.config.row_height
+                    state.effective_line_count() as f32 * state.config.row_height
                 };
                 (content_h - h).max(0.0)
             }; // state dropped here.
@@ -1514,25 +1549,19 @@ impl Widget for Console {
         if new_lines && !self.manual_scroll {
             self.pending_scroll_to_bottom = true;
         }
-
-        // Review indicator fade logic.
-        const INDICATOR_SHOW_DELAY: f32 = 2.0;
-        const INDICATOR_FADE_DURATION: f32 = 0.3;
+        if self.has_pending_activity {
+            if self.manual_scroll {
+                _cx.invalidate_paint();
+            } else {
+                _cx.invalidate_layout();
+            }
+        }
 
         if self.state.borrow().view_mode == ConsoleViewMode::Review {
-            if self.indicator_hovered {
-                // Mouse over indicator — stay fully visible.
-                self.indicator_alpha = 1.0;
-                self.indicator_timer = INDICATOR_SHOW_DELAY;
-            } else if self.indicator_timer > 0.0 {
-                // Timer counting down — stay visible.
-                self.indicator_timer -= _dt;
-                self.indicator_alpha = 1.0;
-            } else if self.indicator_alpha > 0.0 {
-                // Fading out.
-                self.indicator_alpha =
-                    (self.indicator_alpha - _dt / INDICATOR_FADE_DURATION).max(0.0);
-            }
+            // INV-305-14: this is the sole cue and return-to-Live control for
+            // the frozen snapshot, so it remains visible for all of Review.
+            self.indicator_alpha = 1.0;
+            self.indicator_timer = 0.0;
         } else {
             self.indicator_alpha = 0.0;
             self.indicator_timer = 0.0;
@@ -1586,6 +1615,7 @@ impl Widget for Console {
                             self.pending_horizontal_reset = true;
                             self.selection_dragging = false;
                             self.selection_auto_review = false;
+                            _cx.invalidate_layout();
                             return true;
                         }
                     }
@@ -1674,6 +1704,7 @@ impl Widget for Console {
                         state.topology_stamp += 1;
                         self.selection_auto_review = true;
                         self.manual_scroll = true;
+                        _cx.invalidate_layout();
                     }
 
                     return true;
@@ -1894,6 +1925,7 @@ impl Widget for Console {
                         self.pending_horizontal_reset = true;
                         self.selection_dragging = false;
                         self.selection_auto_review = false;
+                        _cx.invalidate_layout();
                         true
                     }
                     KeyCode::Escape => {
@@ -1910,6 +1942,7 @@ impl Widget for Console {
                                 self.manual_scroll = false;
                                 self.pending_scroll_to_bottom = true;
                                 self.pending_horizontal_reset = true;
+                                _cx.invalidate_layout();
                             }
                             return true;
                         }
@@ -2007,6 +2040,10 @@ impl Widget for Console {
     }
 
     fn wants_scroll(&self) -> bool {
+        true
+    }
+
+    fn layout_depends_on_descendant_scroll(&self) -> bool {
         true
     }
 
@@ -2138,6 +2175,9 @@ pub struct ConsoleBody {
     shape_gen: Cell<u64>,
     /// Font size the cached runs were shaped at. A change clears the cache.
     shaped_font_size: Cell<f32>,
+    /// Exact paint-time measurements need one following layout pass to update
+    /// ScrollArea's extent and the virtualization prefix sums.
+    height_layout_pending: Cell<bool>,
 }
 
 impl ConsoleBody {
@@ -2149,6 +2189,7 @@ impl ConsoleBody {
             wrap_cache: RefCell::new(std::collections::HashMap::new()),
             shape_gen: Cell::new(0),
             shaped_font_size: Cell::new(0.0),
+            height_layout_pending: Cell::new(false),
         }
     }
 }
@@ -2169,15 +2210,8 @@ impl Widget for ConsoleBody {
         // Do NOT use constraints.max_height — ScrollArea passes unbounded.
 
         if is_wrap {
-            let base_line_height = state.config.row_height;
-
-            // row_heights count-sync is owned by Console::layout (container),
-            // which runs every content frame. ConsoleBody no longer relays out
-            // per frame, so it must not own the sync. row_heights is already
-            // synced to the active line count before this runs.
             state.compute_visible_range();
-
-            let content_h = line_count as f32 * base_line_height;
+            let content_h = state.total_content_height();
 
             LayoutResult::new(
                 Size::new(viewport_width, content_h),
@@ -2248,7 +2282,7 @@ impl Widget for ConsoleBody {
 
             // Collect visible entries, drop state borrow.
             struct VisEntry {
-                _index: usize,
+                index: usize,
                 line: ConsoleLine,
                 sel_range: Option<(usize, usize)>,
             }
@@ -2278,7 +2312,7 @@ impl Widget for ConsoleBody {
                         Some((sb, eb))
                     });
                     vis_entries.push(VisEntry {
-                        _index: i,
+                        index: i,
                         line,
                         sel_range,
                     });
@@ -2288,6 +2322,7 @@ impl Widget for ConsoleBody {
 
             // Paint with on-the-fly wrapping. Accumulate exact heights.
             let mut entry_y = rect.y + first_y_offset_val;
+            let mut measured_heights = Vec::with_capacity(vis_entries.len());
 
             for vis in &vis_entries {
                 let wrapped = {
@@ -2304,6 +2339,7 @@ impl Widget for ConsoleBody {
                     )
                 };
                 let exact_height = wrapped.len().max(1) as f32 * row_h;
+                measured_heights.push((vis.index, exact_height));
 
                 let level_color = match vis.line.level {
                     Some(ConsoleLevel::Trace) => cx.theme.colors.typography.muted,
@@ -2397,6 +2433,19 @@ impl Widget for ConsoleBody {
                 }
 
                 entry_y += exact_height;
+            }
+
+            let mut state = self.state.borrow_mut();
+            let mut changed = false;
+            for (index, measured_height) in measured_heights {
+                if (state.row_heights.height_at(index) - measured_height).abs() > 0.01 {
+                    state.row_heights.set_height(index, measured_height);
+                    changed = true;
+                }
+            }
+            if changed {
+                state.wrap_height_correction_pending = true;
+                self.height_layout_pending.set(true);
             }
             return;
         }
@@ -2532,6 +2581,20 @@ impl Widget for ConsoleBody {
         state.scroll_y = scroll_y;
         state.compute_visible_range();
         true
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if self.height_layout_pending.replace(false) {
+            cx.invalidate_layout();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.height_layout_pending.get()
+    }
+
+    fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
+        ScrollSyncInvalidation::Paint
     }
 
     fn id(&self) -> WidgetInternalId {

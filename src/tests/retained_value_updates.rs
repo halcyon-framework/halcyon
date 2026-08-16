@@ -1,19 +1,22 @@
 use crate::core::app::{
     ContinuousFramePacer, RetainedSceneTestHarness, current_layout_epoch, layout_tree,
-    test_begin_frame_layout_tracking,
+    post_layout_sync_scroll_to_lists, test_begin_frame_layout_tracking,
 };
 use crate::core::icon::IconRegistry;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::Color;
-use crate::core::rect_authority::LayoutAuthorityGuard;
+use crate::core::rect_authority::{LayoutAuthorityGuard, UpdateAuthorityGuard};
 use crate::core::scene::SceneBuilder;
 use crate::core::theme::Theme;
-use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    LayoutContext, PaintContext, ScrollSyncInvalidation, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::renderer::batcher::test_flatten_counts;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::scroll_area::ScrollArea;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -136,6 +139,63 @@ impl Widget for ChannelProbe {
     }
 }
 
+struct PaintOnlyScrollSyncProbe {
+    id: WidgetInternalId,
+    seen_scroll_y: Rc<Cell<f32>>,
+}
+
+impl PaintOnlyScrollSyncProbe {
+    fn new(seen_scroll_y: Rc<Cell<f32>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            seen_scroll_y,
+        }
+    }
+}
+
+impl WidgetDowncast for PaintOnlyScrollSyncProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for PaintOnlyScrollSyncProbe {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let size = Size::new(constraints.max_width, 600.0);
+        LayoutResult::new(size, size)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        cx.scene
+            .push_rect(rect, Color::from_srgb(0.7, 0.2, 0.2, 1.0), 0, None);
+    }
+
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        if (self.seen_scroll_y.get() - scroll_y).abs() < 0.001 {
+            return false;
+        }
+        self.seen_scroll_y.set(scroll_y);
+        true
+    }
+
+    fn scroll_sync_invalidation(&self) -> ScrollSyncInvalidation {
+        ScrollSyncInvalidation::Paint
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+}
+
 #[test]
 fn clean_root_and_paint_only_invalidation_reuse_completed_layout_geometry() {
     let layouts = Rc::new(Cell::new(0));
@@ -212,6 +272,124 @@ fn paint_invalidation_reaches_ancestor_composition_without_dirtying_sibling_layo
     assert!(!sibling_node.dirty_layout);
     assert!(!sibling_node.dirty_paint);
     assert!(!sibling_node.dirty_composition);
+}
+
+#[test]
+fn post_layout_scroll_sync_can_invalidate_paint_without_dirtying_completed_layout() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(LayoutProbe::new(Rc::new(Cell::new(0)))), None, 0);
+    let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let seen_scroll_y = Rc::new(Cell::new(0.0));
+    let content = tree.add_child(
+        scroll,
+        Box::new(PaintOnlyScrollSyncProbe::new(seen_scroll_y.clone())),
+        None,
+        0,
+    );
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    test_begin_frame_layout_tracking();
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        layout_tree(&mut tree, root, constraints, &theme, &mut text, None);
+    }
+    for node_id in [root, scroll, content] {
+        assert!(!tree.node(node_id).unwrap().dirty_layout);
+    }
+
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(120.0);
+    post_layout_sync_scroll_to_lists(&mut tree);
+
+    assert_eq!(seen_scroll_y.get(), 120.0);
+    assert!(!tree.node(root).unwrap().dirty_layout);
+    assert!(!tree.node(scroll).unwrap().dirty_layout);
+    assert!(!tree.node(content).unwrap().dirty_layout);
+    assert!(tree.node(root).unwrap().dirty_composition);
+    assert!(tree.node(content).unwrap().dirty_paint);
+}
+
+#[test]
+fn smooth_scroll_target_keeps_engine_animation_active_and_invalidates_its_fragment() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(LayoutProbe::new(Rc::new(Cell::new(0)))), None, 0);
+    let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let content = tree.add_child(
+        scroll,
+        Box::new(PaintOnlyScrollSyncProbe::new(Rc::new(Cell::new(0.0)))),
+        None,
+        0,
+    );
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    test_begin_frame_layout_tracking();
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        layout_tree(&mut tree, root, constraints, &theme, &mut text, None);
+    }
+
+    {
+        let mut cx = UpdateContext::new(None);
+        let scroll_widget = tree
+            .node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap();
+        scroll_widget.update(2.0, &mut cx);
+        scroll_widget.update(1.0, &mut cx);
+    }
+    assert!(!tree.any_widget_needs_update());
+
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .scroll_to_y(120.0);
+
+    assert!(tree.any_scroll_needs_animation());
+    assert!(!tree.any_widget_needs_update());
+
+    for node_id in [root, scroll, content] {
+        let node = tree.node_mut(node_id).unwrap();
+        node.dirty_paint = false;
+        node.dirty_composition = false;
+    }
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.update_scroll_animations(1.0 / 60.0);
+    }
+
+    let scroll_node = tree.node(scroll).unwrap();
+    assert!(!scroll_node.dirty_layout);
+    assert!(scroll_node.dirty_paint);
+    assert!(tree.node(root).unwrap().dirty_composition);
 }
 
 #[test]
