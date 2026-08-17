@@ -103,7 +103,7 @@ impl PassExecutor for MainPassExecutor {
                 if !text_quads.is_empty() {
                     render_pass.set_pipeline(&render_resources.text_pipeline.pipeline);
                     render_pass.set_vertex_buffer(0, vb.slice(..));
-                    render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                    render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                     render_pass.set_bind_group(
                         0,
                         render_resources.rect_globals_bind_group,

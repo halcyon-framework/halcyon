@@ -1171,7 +1171,14 @@ pub fn pre_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
     }
 }
 
-pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PostLayoutScrollSyncResult {
+    pub layout_deferred: bool,
+}
+
+pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) -> PostLayoutScrollSyncResult {
+    let mut result = PostLayoutScrollSyncResult::default();
+
     // Phase 1: Collect (scroll_node_id, scroll_y, content_node_id) tuples
     // Read-only pass to gather scroll offsets and content roots
     let mut work: Vec<(NodeId, f32, NodeId)> = Vec::new();
@@ -1210,7 +1217,10 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
 
             if let Some(invalidation) = invalidation {
                 match invalidation {
-                    ScrollSyncInvalidation::Layout => tree.mark_layout_dirty(current_id),
+                    ScrollSyncInvalidation::Layout => {
+                        tree.mark_layout_dirty(current_id);
+                        result.layout_deferred = true;
+                    }
                     ScrollSyncInvalidation::Paint => tree.mark_paint_dirty(current_id),
                 }
             }
@@ -1240,6 +1250,8 @@ pub fn post_layout_sync_scroll_to_lists(tree: &mut WidgetTree) {
             }
         }
     }
+
+    result
 }
 
 /// Per-frame widget update for time-based state changes.
@@ -1649,6 +1661,7 @@ pub fn build_scene(
 struct SceneBuildOutcome {
     scene: Option<SceneGraph>,
     visual_changed: bool,
+    needs_next_frame: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1763,7 +1776,7 @@ fn build_scene_reusing(
     }
 
     // 5. Post-layout scroll→List sync (SPEC-HAL-134)
-    post_layout_sync_scroll_to_lists(widget_tree);
+    let post_layout_scroll_sync = post_layout_sync_scroll_to_lists(widget_tree);
     // SPEC-HAL-141: Exit layout authority scope before transition/paint.
     // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
@@ -1774,6 +1787,14 @@ fn build_scene_reusing(
     // Transition binding (below) legally starts animations post-layout.
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_ended();
+
+    if post_layout_scroll_sync.layout_deferred {
+        return SceneBuildOutcome {
+            scene: None,
+            visual_changed: false,
+            needs_next_frame: true,
+        };
+    }
 
     // =========================================================================
     // SPEC-HAL-078 FIX: Candidate Collection/Binding (AFTER layout)
@@ -1900,6 +1921,7 @@ fn build_scene_reusing(
     SceneBuildOutcome {
         scene: paint_outcome.scene,
         visual_changed: paint_outcome.visual_changed,
+        needs_next_frame: false,
     }
 }
 
@@ -1969,6 +1991,7 @@ impl RetainedSceneTestHarness {
         RetainedSceneTestFrame {
             scene_built,
             visual_changed: outcome.visual_changed,
+            needs_next_frame: outcome.needs_next_frame,
             cache_entries: self.cache.entries.len(),
             scene_root,
         }
@@ -1979,6 +2002,7 @@ impl RetainedSceneTestHarness {
 pub(crate) struct RetainedSceneTestFrame {
     pub scene_built: bool,
     pub visual_changed: bool,
+    pub needs_next_frame: bool,
     pub cache_entries: usize,
     pub scene_root: Vec<SceneNode>,
 }
@@ -4180,7 +4204,9 @@ pub fn run_ui_loop<F>(
         };
 
         let mut tooltip_triggers = Vec::new();
-        let scene = build_scene(
+        let mut frame_retained_cache = RetainedSceneCache::default();
+        let mut frame_recycled_scene = None;
+        let scene_outcome = build_scene_reusing(
             &mut widget_tree,
             active_root,
             constraints,
@@ -4200,7 +4226,17 @@ pub fn run_ui_loop<F>(
             tooltip_render.as_ref(),
             focused_widget,
             keyboard_mode,
+            true,
+            &mut frame_recycled_scene,
+            &mut frame_retained_cache,
         );
+        if scene_outcome.needs_next_frame {
+            ticker.notify_reason(FrameReason::Animation);
+            continue;
+        }
+        let scene = scene_outcome
+            .scene
+            .expect("fresh build_scene must produce a scene");
 
         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
         if let Some(focus_node) = widget_tree.deferred_focus.take() {
@@ -11149,6 +11185,11 @@ impl App {
                                     &mut retained_scene_cache,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+                                if scene_outcome.needs_next_frame {
+                                    ticker.notify_reason(FrameReason::Animation);
+                                    animation_needed = true;
+                                    return;
+                                }
 
                                 // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
                                 // Mirrors run_ui_loop deferred-focus handling. Required for widgets that mount

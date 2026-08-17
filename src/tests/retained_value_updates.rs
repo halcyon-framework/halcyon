@@ -196,6 +196,82 @@ impl Widget for PaintOnlyScrollSyncProbe {
     }
 }
 
+struct LayoutScrollSyncProbe {
+    id: WidgetInternalId,
+    seen_scroll_y: Rc<Cell<f32>>,
+    content_height: Rc<Cell<f32>>,
+    skip_next_sync: Rc<Cell<bool>>,
+}
+
+impl LayoutScrollSyncProbe {
+    fn new(
+        seen_scroll_y: Rc<Cell<f32>>,
+        content_height: Rc<Cell<f32>>,
+        skip_next_sync: Rc<Cell<bool>>,
+    ) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            seen_scroll_y,
+            content_height,
+            skip_next_sync,
+        }
+    }
+}
+
+impl WidgetDowncast for LayoutScrollSyncProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for LayoutScrollSyncProbe {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        let width = constraints.max_width;
+        let content_height = self.content_height.get();
+        for child_id in children {
+            let child_size = cx.layout_child(*child_id, Constraints::tight(Size::new(width, 24.0)));
+            cx.set_child_rect(
+                *child_id,
+                RectF::new(0.0, 400.0, child_size.width, child_size.height),
+            );
+        }
+        LayoutResult::new(
+            Size::new(width, content_height),
+            Size::new(width, content_height),
+        )
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        cx.scene
+            .push_rect(rect, Color::from_srgb(0.3, 0.3, 0.8, 1.0), 0, None);
+    }
+
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        if self.skip_next_sync.get() {
+            self.skip_next_sync.set(false);
+            return false;
+        }
+        if (self.seen_scroll_y.get() - scroll_y).abs() < 0.001 {
+            return false;
+        }
+        self.seen_scroll_y.set(scroll_y);
+        true
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+}
+
 #[test]
 fn clean_root_and_paint_only_invalidation_reuse_completed_layout_geometry() {
     let layouts = Rc::new(Cell::new(0));
@@ -321,6 +397,79 @@ fn post_layout_scroll_sync_can_invalidate_paint_without_dirtying_completed_layou
     assert!(!tree.node(content).unwrap().dirty_layout);
     assert!(tree.node(root).unwrap().dirty_composition);
     assert!(tree.node(content).unwrap().dirty_paint);
+}
+
+#[test]
+fn retained_scene_defers_paint_when_post_layout_scroll_sync_requests_layout() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(LayoutProbe::new(Rc::new(Cell::new(0)))), None, 0);
+    let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let seen_scroll_y = Rc::new(Cell::new(0.0));
+    let content_height = Rc::new(Cell::new(600.0));
+    let skip_next_sync = Rc::new(Cell::new(false));
+    let content = tree.add_child(
+        scroll,
+        Box::new(LayoutScrollSyncProbe::new(
+            seen_scroll_y.clone(),
+            content_height.clone(),
+            skip_next_sync.clone(),
+        )),
+        None,
+        0,
+    );
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .test_set_final_layout_anchor_metrics(
+            Size::new(300.0, 180.0),
+            Size::new(300.0, 180.0),
+            Size::new(300.0, 600.0),
+        );
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .jump_to_y(120.0);
+
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(300.0, 180.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(first.scene_built);
+    assert!(!first.needs_next_frame);
+    assert!(!tree.node(root).unwrap().dirty_layout);
+    assert!((seen_scroll_y.get() - 120.0).abs() < 0.001);
+
+    seen_scroll_y.set(-1.0);
+    skip_next_sync.set(true);
+
+    let deferred = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(!deferred.scene_built);
+    assert!(!deferred.visual_changed);
+    assert!(deferred.needs_next_frame);
+    assert!(tree.node(root).unwrap().dirty_layout);
+    assert!((seen_scroll_y.get() - 120.0).abs() < 0.001);
+
+    let settled = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(settled.scene_built);
+    assert!(settled.visual_changed);
+    assert!(!settled.needs_next_frame);
+    assert!(!tree.node(root).unwrap().dirty_layout);
 }
 
 #[test]

@@ -94,6 +94,7 @@ mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
 mod readout_layout;
 mod renderer_staging;
+mod renderer_text_index_width;
 mod renderer_text_metrics;
 mod retained_value_updates;
 mod route_geometry;

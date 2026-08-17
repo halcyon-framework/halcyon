@@ -2765,7 +2765,7 @@ impl WgpuRenderer {
         scale_factor: f32,
         physical_width: u32,
         physical_height: u32,
-    ) -> (Vec<TextVertex>, Vec<u16>) {
+    ) -> (Vec<TextVertex>, Vec<u32>) {
         let mut vertices = Vec::with_capacity(text_quads.len() * 4);
         let mut indices = Vec::with_capacity(text_quads.len() * 6);
 
@@ -2781,7 +2781,7 @@ impl WgpuRenderer {
                 physical_width,
                 physical_height,
             );
-            let base = vertices.len() as u16;
+            let base = vertices.len() as u32;
             let color_array = [quad.color.r, quad.color.g, quad.color.b, quad.color.a];
 
             // UV coordinates (atlas space)
@@ -2840,8 +2840,20 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
+    #[cfg(test)]
+    pub(crate) fn build_text_index_values_for_test(
+        text_quads: &[TextQuad],
+        scale_factor: f32,
+        physical_width: u32,
+        physical_height: u32,
+    ) -> (usize, Vec<u32>) {
+        let (vertices, indices) =
+            Self::build_text_buffers(text_quads, scale_factor, physical_width, physical_height);
+        (vertices.len(), indices.into_iter().map(u32::from).collect())
+    }
+
     /// SPEC-HAL-029: Update text GPU buffers.
-    fn update_text_gpu_buffers(&mut self, vertices: &[TextVertex], indices: &[u16]) {
+    fn update_text_gpu_buffers(&mut self, vertices: &[TextVertex], indices: &[u32]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
 
@@ -2869,7 +2881,7 @@ impl WgpuRenderer {
 
             self.text_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Text Index Buffer"),
-                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                size: (new_index_capacity as usize * std::mem::size_of::<u32>()) as u64,
                 usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
@@ -5594,7 +5606,7 @@ impl WgpuRenderer {
                 target.physical_size.1,
             );
             text_vertices.extend(surface_text_vertices);
-            Self::extend_rebased_u16_indices(&mut text_indices, surface_text_indices, vertex_base);
+            Self::extend_rebased_u32_indices(&mut text_indices, surface_text_indices, vertex_base);
         }
 
         // Build and upload text vertex/index buffers
