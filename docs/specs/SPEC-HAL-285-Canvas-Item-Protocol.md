@@ -203,6 +203,15 @@ translation. The bridge MUST NOT rename, delete, flatten, or reinterpret
 existing `Canvas*` identities and MUST NOT introduce canvas-owned selection,
 movement, deletion, duplication, wire creation, or domain mutation.
 
+Viewport-state losslessness means the bridge obeys the rect-aware conversion in
+SPEC-HAL-284 INV-284-A2B. It retains the origin-anchored
+`CanvasViewportState` until the caller-owned viewport rectangle is available,
+or receives that rectangle when it materializes the center-anchored
+`SpatialViewportState` and ephemeral `SpatialTransform`. Losslessness does not
+require identical Canvas and Spatial representations, but it forbids deriving
+canonical spatial camera state before the rectangle needed for the conversion
+is known.
+
 ---
 
 # 7. Intent Boundary
@@ -241,7 +250,8 @@ projection items.
 - No API exists for canvas-owned selection, movement, deletion, duplication, or
   domain mutation.
 - SPEC-HAL-343 spatial bridging preserves existing `Canvas*` projection, hit
-  testing, bounds, draw-order, and intent behavior.
+  testing, bounds, draw-order, viewport, and intent behavior through the
+  rect-aware compatibility rule in SPEC-HAL-284.
 
 ---
 

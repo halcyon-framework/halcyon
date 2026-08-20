@@ -1,5 +1,5 @@
 use halcyon::core::event::{KeyCode, Modifiers, PointerButton};
-use halcyon::core::math::Point;
+use halcyon::core::math::{Point, RectF};
 use halcyon::core::paint::Color;
 use halcyon::model::canvas::{
     CanvasEntityId, CanvasHit, CanvasIntent, CanvasViewportState, HitPriority, WorldPoint,
@@ -8,11 +8,15 @@ use halcyon::model::canvas::{
 use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::*;
 use halcyon::model::spatial::{
-    SpatialAdapter, SpatialCoordinateMode, SpatialHitPriority, SpatialIntent, SpatialPointerFacts,
-    SpatialRoutePlan, SpatialTransform, SpatialViewportState, SpatialVisualPolicy,
-    realize_spatial_route_plan,
+    CanvasSpatialBridge, SpatialAdapter, SpatialCoordinateMode, SpatialHitPriority, SpatialIntent,
+    SpatialPointerFacts, SpatialProjectionError, SpatialRoutePlan, SpatialViewportState,
+    SpatialVisualPolicy, realize_spatial_route_plan,
 };
 use halcyon::renderer::path::PathCommand;
+
+fn viewport_rect() -> RectF {
+    RectF::new(0.0, 0.0, 800.0, 600.0)
+}
 
 fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
     let number = PortTypeId(1);
@@ -141,10 +145,13 @@ fn spatial_bridge_preserves_node_graph_canvas_projection_parity() {
     let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
 
     let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
-    let bridge = projection.spatial_bridge(
-        Some(CanvasViewportState::default()),
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = projection
+        .spatial_bridge(
+            CanvasViewportState::default(),
+            viewport_rect(),
+            SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let spatial = bridge.projection();
 
     assert_eq!(spatial.revision().0, projection.revision().0);
@@ -154,6 +161,7 @@ fn spatial_bridge_preserves_node_graph_canvas_projection_parity() {
     );
     assert_eq!(spatial.items().len(), projection.canvas().iter().count());
     assert!(spatial.viewport().is_some());
+    assert!(spatial.axis_orientation().is_some());
 
     let canvas_hit = projection
         .canvas()
@@ -179,15 +187,17 @@ fn node_graph_spatial_adapter_matches_bridge_projection() {
     add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
 
     let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
-    let viewport = SpatialViewportState {
-        transform: SpatialTransform::identity(),
-    };
-    let spatial = NodeGraphSpatialAdapter.build_projection(
-        &projection,
-        &NodeGraphProjectionSession,
-        Some(&viewport),
-        &SpatialVisualPolicy::default(),
-    );
+    let viewport = SpatialViewportState::default();
+    let axis_orientation = CanvasSpatialBridge::axis_orientation();
+    let spatial = NodeGraphSpatialAdapter
+        .build_projection(
+            &projection,
+            &NodeGraphProjectionSession,
+            Some(&viewport),
+            Some(&axis_orientation),
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
 
     assert_eq!(spatial.revision().0, projection.revision().0);
     assert_eq!(
@@ -196,6 +206,40 @@ fn node_graph_spatial_adapter_matches_bridge_projection() {
     );
     assert_eq!(spatial.items().len(), projection.canvas().iter().count());
     assert_eq!(spatial.viewport(), Some(viewport));
+    assert_eq!(spatial.axis_orientation(), Some(axis_orientation));
+
+    assert_eq!(
+        NodeGraphSpatialAdapter
+            .build_projection(
+                &projection,
+                &NodeGraphProjectionSession,
+                Some(&viewport),
+                None,
+                &SpatialVisualPolicy::default(),
+            )
+            .unwrap_err(),
+        SpatialProjectionError::InvalidCoordinateModeAdmission {
+            coordinate_mode: SpatialCoordinateMode::AffineSurface,
+            viewport_present: true,
+            axis_orientation_present: false,
+        }
+    );
+    assert_eq!(
+        NodeGraphSpatialAdapter
+            .build_projection(
+                &projection,
+                &NodeGraphProjectionSession,
+                None,
+                Some(&axis_orientation),
+                &SpatialVisualPolicy::default(),
+            )
+            .unwrap_err(),
+        SpatialProjectionError::InvalidCoordinateModeAdmission {
+            coordinate_mode: SpatialCoordinateMode::AffineSurface,
+            viewport_present: false,
+            axis_orientation_present: true,
+        }
+    );
 }
 
 #[test]
@@ -205,10 +249,13 @@ fn node_graph_spatial_adapter_translates_press_to_canvas_intent() {
     let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
 
     let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
-    let bridge = projection.spatial_bridge(
-        Some(CanvasViewportState::default()),
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = projection
+        .spatial_bridge(
+            CanvasViewportState::default(),
+            viewport_rect(),
+            SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let surface_pos = WorldPoint::new(190.0, 64.0);
     let spatial_hit = bridge.projection().hit_test(surface_pos).unwrap();
     let intent = SpatialIntent::Press(SpatialPointerFacts {
@@ -249,10 +296,13 @@ fn node_graph_spatial_adapter_keeps_mutation_authority_outside_spatial() {
     add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
 
     let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
-    let bridge = projection.spatial_bridge(
-        Some(CanvasViewportState::default()),
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = projection
+        .spatial_bridge(
+            CanvasViewportState::default(),
+            viewport_rect(),
+            SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let facts = SpatialPointerFacts {
         modifiers: Modifiers::default(),
         button: PointerButton::Primary,
@@ -365,20 +415,26 @@ fn node_graph_spatial_projection_carries_right_angle_route_plan() {
     )
     .unwrap();
     let wire = &projection.wires()[0];
-    let bridge = projection.spatial_bridge(
-        Some(CanvasViewportState::default()),
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = projection
+        .spatial_bridge(
+            CanvasViewportState::default(),
+            viewport_rect(),
+            SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let spatial_id = bridge
         .spatial_id_for_canvas(CanvasEntityId::Wire(wire.id))
         .unwrap();
 
     assert!(bridge.projection().routes().is_empty());
 
-    let spatial = projection.spatial_projection(
-        Some(CanvasViewportState::default()),
-        SpatialVisualPolicy::default(),
-    );
+    let spatial = projection
+        .spatial_projection(
+            Some(SpatialViewportState::default()),
+            Some(CanvasSpatialBridge::axis_orientation()),
+            SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let plan = spatial.routes().get(&spatial_id).unwrap();
     let SpatialRoutePlan::RightAngle(route) = *plan else {
         panic!("expected right-angle route plan");

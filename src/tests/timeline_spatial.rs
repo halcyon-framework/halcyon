@@ -159,12 +159,15 @@ fn timeline_spatial_adapter_preserves_spec338_arrow_route_geometry() {
 
     assert_eq!(timeline_arrow_route_plan(&snapshot, &arrow), Some(expected));
 
-    let projection = TimelineSpatialAdapter.build_projection(
-        &snapshot,
-        &TimelineProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = TimelineSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &TimelineProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let context = snapshot.context();
     let (route_id, route) = projection.routes().iter().next().unwrap();
     assert_eq!(projection.routes().len(), 1);

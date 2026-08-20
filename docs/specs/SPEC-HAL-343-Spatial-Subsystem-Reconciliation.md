@@ -3,7 +3,7 @@
 ### Plot, Timeline, Infinite Canvas, and Node Graph Authority Boundaries
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Adopted
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution and Architectural Invariants)
@@ -307,8 +307,9 @@ The public API must use these names:
 
 | API | Role |
 |---|---|
-| `SpatialViewportState` | Current viewport transform state for affine spatial surfaces. |
-| `SpatialTransform` | Neutral surface-space to screen-space conversion. |
+| `SpatialViewportState` | Durable domain-free camera state for affine spatial surfaces. |
+| `SpatialAxisOrientation` | Explicit signed axis orientation for an affine spatial surface. |
+| `SpatialTransform` | Ephemeral checked surface-space to pixel-space conversion. |
 | `SpatialProjection` | Disposable frame-local projected geometry. |
 | `SpatialProjectionRevision` | Revision value for projection invalidation and parity checks. |
 | `SpatialItem` | One projected primitive or compound primitive. |
@@ -335,7 +336,132 @@ API. A migration may wrap or translate `CanvasEntityId`; it must not delete,
 rename, or flatten existing `CanvasEntityId` variants until parity tests pass
 and SPEC-HAL-284 / SPEC-HAL-285 are explicitly amended.
 
-### 5.2.2 Identity
+### 5.2.2 Affine Viewport Contract
+
+This section governs `AffineSurface` only. Plot axes, Plot series transforms,
+and Timeline time-to-x mapping remain domain-owned `DomainMappedSurface`
+behavior and are not changed by this contract.
+
+`SpatialViewportState` is the durable camera authority supplied by the owning
+session or application. Its semantic state is exactly:
+
+| Field | Contract |
+|---|---|
+| `world_center` | Finite world-space point at the center of the viewport. |
+| `pixels_per_world_unit` | Finite, strictly positive scalar applied with equal magnitude on both axes. |
+
+It contains no `SpatialTransform`, pixel rectangle, axis orientation, visible
+bounds, global world bounds, minimum or maximum span, or zoom-clamp policy.
+Consumer-specific limits, including the existing InfiniteCanvas zoom range,
+remain consumer policy outside the neutral camera state.
+
+**INV-343-AV1: Camera State Is Durable and Domain-Free**
+Pan, zoom, and fit operations produce a new `SpatialViewportState`; they never
+make an ephemeral transform authoritative. The state MUST NOT contain domain
+coordinates, layout geometry, render-target geometry, or consumer policy.
+
+`SpatialAxisOrientation` is an explicit closed axis-aligned signed basis. For
+each world axis it states whether increasing world values map toward increasing
+or decreasing pixel coordinates:
+
+| Direction | Sign in the affine mapping |
+|---|---|
+| `IncreasingPixels` | `+1` |
+| `DecreasingPixels` | `-1` |
+
+Every affine surface supplies both X and Y directions explicitly through its
+surface or adapter configuration. Orientation is not mutable camera state.
+Existing InfiniteCanvas and NodeGraph compatibility consumers use
+`IncreasingPixels` for both axes. A Cartesian surface uses
+`IncreasingPixels` for X and `DecreasingPixels` for Y.
+
+**INV-343-AV2: Orientation Is Explicit and Axis-Aligned**
+The neutral substrate has no implicit y-up or y-down convention. Axis
+orientation permits sign inversion only. It MUST NOT permit axis swapping,
+rotation, shear, perspective, or arbitrary matrix coefficients.
+
+`SpatialTransform` is an immutable frame-local mapping materialized from one
+validated `SpatialViewportState`, one explicit `SpatialAxisOrientation`, and
+one caller-owned `RectF`. The rectangle is expressed in the same pixel-space
+coordinate system used for paint and pointer input. The transform captures the
+validated rectangle snapshot so forward mapping, inverse mapping, visible
+bounds, culling, and grid realization use the same target geometry.
+Here, pixel-space means the logical screen/layout coordinates carried by
+`RectF` and described by SPEC-HAL-284 INV-284-C3. Physical-pixel and device-scale
+conversion remain outside the spatial substrate.
+
+For scale `s = pixels_per_world_unit`, orientation signs `sx` and `sy`, world
+center `(cx, cy)`, and rectangle center `(pxc, pyc)`, the mapping is:
+
+```text
+pixel_x = pxc + sx * (world_x - cx) * s
+pixel_y = pyc + sy * (world_y - cy) * s
+
+world_x = cx + (pixel_x - pxc) / (sx * s)
+world_y = cy + (pixel_y - pyc) / (sy * s)
+```
+
+**INV-343-AV3: Transform Is Ephemeral and Target-Complete**
+`SpatialTransform` is created for the current target rectangle and is never
+stored inside `SpatialViewportState` or mutated as interaction state. Mapping
+methods use the captured rectangle; they MUST NOT accept a second rectangle
+that could disagree with the validated target.
+
+The visible world bounds are derived from the state and captured rectangle:
+
+```text
+half_world_width  = rect.width  / (2 * pixels_per_world_unit)
+half_world_height = rect.height / (2 * pixels_per_world_unit)
+```
+
+The effective X and Y spans may therefore differ with rectangle aspect ratio,
+but the per-unit scale magnitude remains equal. Fit-to-content may derive one
+new center and one new scalar scale from finite content bounds, target
+rectangle, and explicit padding; it MUST NOT introduce anisotropic camera
+scale.
+
+**INV-343-AV4: Pan and Anchored Zoom Change Camera State**
+Pan translates `world_center` by an explicit world-space delta. Anchored zoom
+holds the target rectangle and axis orientation fixed. For finite positive zoom
+factor `f`, old scale `s`, anchor world point `(ax, ay)`, its old pixel position
+`(apx, apy)`, rectangle center `(pxc, pyc)`, and orientation signs `sx` and
+`sy`, the new state is uniquely determined by:
+
+```text
+new_scale    = s * f
+new_center.x = ax - (apx - pxc) / (sx * new_scale)
+new_center.y = ay - (apy - pyc) / (sy * new_scale)
+```
+
+For cursor-anchored zoom, the old transform maps the cursor pixel to the anchor
+world point and `(apx, apy)` is the cursor pixel. For an explicit world anchor,
+the old transform supplies `(apx, apy)`. The old transform establishes this
+mapping only; it is not mutated.
+
+**INV-343-AV5: Invalid Affine State Fails Explicitly**
+Construction and affine operations reject a non-finite center, scale,
+rectangle, zoom factor, input, or result; a non-positive scale or factor; and a
+rectangle with non-positive width or height. Arithmetic overflow is failure.
+The spatial substrate MUST NOT repair invalid state through silent clamping,
+invent global world bounds, or introduce speculative minimum or maximum span
+policy.
+
+World coordinates and scale arithmetic remain `f64` through normalization and
+mapping, with conversion to `f32` only at the pixel boundary. This numerical
+representation contract does not transfer evaluator tolerance, path
+subdivision, tessellation, or domain precision policy into the spatial
+substrate.
+
+**INV-343-AV6: Canvas Compatibility Is Rect-Aware**
+The compatibility bridge for existing Canvas and NodeGraph consumers preserves
+their y-down, uniform-scale behavior through the explicit
+`IncreasingPixels`/`IncreasingPixels` orientation. Conversion between legacy
+origin-anchored `CanvasViewportState` and center-anchored
+`SpatialViewportState` is valid only with the caller-owned pixel rectangle and
+the checked rules in SPEC-HAL-284. Draft representation-level `From`
+conversions are not compatibility authority.
+
+### 5.2.3 Identity
 
 `SpatialItemId` is opaque. It may carry stable equality and hashing, but it
 must not expose domain nouns or domain storage keys in the spatial API.
@@ -352,7 +478,7 @@ Required identity properties:
 **FORBID-343-5:** Spatial identity MUST NOT expose variants named after domain
 objects such as node, port, frame, interval, candle, order, task, or lane.
 
-### 5.2.3 Roles
+### 5.2.4 Roles
 
 `SpatialItemRole` defines neutral roles only:
 
@@ -372,7 +498,7 @@ objects such as node, port, frame, interval, candle, order, task, or lane.
 Domain-specific display names may be stored only in adapter-owned metadata or
 paint text, not in role names.
 
-### 5.2.4 Primitives
+### 5.2.5 Primitives
 
 `SpatialPrimitive` contains projected geometry only:
 
@@ -394,7 +520,7 @@ The primitive set is geometric. It does not contain document objects.
 spatial API may carry and realize route plans, but it is not the authority for
 route math.
 
-### 5.2.5 Projection
+### 5.2.6 Projection
 
 `SpatialProjection` is the only object handed from a domain adapter to the
 substrate for paint and hit testing of domain-neutral spatial primitives.
@@ -406,7 +532,8 @@ Required fields:
 | Field | Meaning |
 |---|---|
 | `revision` | Projection revision. |
-| `viewport` | Optional `SpatialViewportState` when the substrate owns affine viewport mechanics. |
+| `viewport` | Optional `SpatialViewportState`; required for an affine surface and absent for a domain-mapped surface. |
+| `axis_orientation` | Optional `SpatialAxisOrientation`; required with an affine viewport and absent for a domain-mapped surface. |
 | `coordinate_mode` | `AffineSurface` or `DomainMappedSurface`. |
 | `items` | Ordered projected items. |
 | `hit_regions` | Hit-test geometry keyed by `SpatialItemId`. |
@@ -415,15 +542,28 @@ Required fields:
 | `overlays` | HUD/status/tooltip placement plans. |
 | `visual_policy` | Resolved spatial visual policy. |
 
-`AffineSurface` means the substrate owns neutral pan/zoom/fit mechanics.
-`DomainMappedSurface` means a domain engine owns the semantic coordinate map
-and the substrate receives already projected geometry.
+`AffineSurface` means the substrate owns neutral pan/zoom/fit mechanics and the
+projection supplies both `viewport` and `axis_orientation`. `DomainMappedSurface`
+means a domain engine owns the semantic coordinate map and the substrate
+receives already projected geometry; it does not reinterpret that geometry
+through the affine viewport contract and supplies neither field.
 
 **INV-343-P0: Projection Has No Mutation Channel**
 `SpatialProjection` is read-only. It cannot contain closures, callbacks, mutable
 authority references, or transaction handles.
 
-### 5.2.6 Adapter Boundary
+**INV-343-P0A: Coordinate Mode Admission Is Closed**
+`SpatialProjection` construction or admission at the spatial-substrate boundary
+MUST accept exactly two viewport combinations:
+
+* `AffineSurface`: `viewport` and `axis_orientation` are both present.
+* `DomainMappedSurface`: `viewport` and `axis_orientation` are both absent.
+
+Every other combination is invalid and must fail explicitly. An adapter MUST
+emit one admitted combination; neither the projection nor the substrate may
+silently ignore a surplus field.
+
+### 5.2.7 Adapter Boundary
 
 `SpatialAdapter` is a pure boundary. It does two jobs:
 
@@ -436,11 +576,15 @@ Required adapter shape:
 
 | Function | Contract |
 |---|---|
-| `build_projection` | Pure projection from domain snapshot, session snapshot, viewport snapshot, and policy input. |
+| `build_projection` | Pure projection from domain snapshot, session snapshot, optional affine viewport snapshot, optional affine axis-orientation configuration, and policy input. |
 | `translate_intent` | Pure translation from spatial intent plus adapter context into domain intent values. |
 
 The adapter receives immutable inputs. Domain widgets, sessions, documents, or
 application controllers apply the translated domain intents.
+An affine adapter receives both its viewport and axis orientation explicitly at
+projection construction. A domain-mapped adapter receives neither. Adapters
+MUST pass those inputs through closed coordinate-mode admission and MUST NOT
+infer orientation or silently discard surplus affine input.
 
 **INV-343-A1: Adapter Is Not Authority**
 `SpatialAdapter` MUST NOT mutate a document, session, engine, or application
@@ -450,13 +594,13 @@ state.
 The spatial substrate may transport adapter-produced domain intents, but it MUST
 NOT inspect or execute their semantic contents.
 
-### 5.2.7 Interaction Intent
+### 5.2.8 Interaction Intent
 
 `SpatialIntent` contains only domain-neutral interaction facts:
 
 | Intent | Meaning |
 |---|---|
-| `ViewportChanged` | Pan, zoom, or fit changed a viewport owned by the substrate. |
+| `ViewportChanged` | Pan, zoom, or fit produced replacement viewport state for the external owner. |
 | `HoverChanged` | Pointer hover target changed. |
 | `Press` | Pointer press on item, hit region, or empty surface. |
 | `DragStarted` | Drag gesture crossed activation threshold. |
@@ -471,7 +615,7 @@ NOT inspect or execute their semantic contents.
 surface position, screen position, and drag delta. It MUST NOT include domain
 commands such as delete-node, move-interval, edit-price-level, or remove-wire.
 
-### 5.2.8 Visual Policy
+### 5.2.9 Visual Policy
 
 `SpatialVisualPolicy` resolves common spatial roles:
 
@@ -488,7 +632,7 @@ commands such as delete-node, move-interval, edit-price-level, or remove-wire.
 Domains may provide role accents. They must not define independent canvas
 palettes for shared roles.
 
-### 5.2.9 Interaction Policy
+### 5.2.10 Interaction Policy
 
 `SpatialInteractionPolicy` resolves:
 
@@ -667,7 +811,7 @@ Each spatial subsystem must be audited against this matrix.
 
 | Concern | Current owner/file | Current authority | Violation to remove | Target owner/API | Required proof |
 |---|---|---|---|---|---|
-| Affine viewport mechanics | `src/model/canvas.rs`, demos, domain widgets | Mixed | Duplicate pan/zoom/fit behavior | `SpatialViewportState`, `SpatialTransform` | Same screen/world conversion and fit bounds before/after extraction |
+| Affine viewport mechanics | `src/model/canvas.rs`, demos, domain widgets | Mixed | Duplicate pan/zoom/fit behavior or implicit axis convention | `SpatialViewportState`, `SpatialAxisOrientation`, `SpatialTransform` | Checked forward/inverse parity for y-down Canvas compatibility and y-up Cartesian mapping; equal-scale visible bounds from the same rectangle |
 | Domain coordinate mapping | Plot, TemporalSubstrate, domain engines | Domain | Spatial substrate owning semantic axes/time | Domain adapter before `SpatialProjection` | No axis or time mapping code in `src/model/spatial/` |
 | Grid realization | Plot, timeline, node graph demos | Mixed | Independent color, spacing, clipping, and resize behavior | `SpatialVisualPolicy` + grid realization helper | Grid fills resized viewport and resolves theme roles centrally |
 | Hit testing | Plot, timeline canvas, `CanvasProjection`, demo helpers | Mixed | Paint geometry and hit geometry drift | `SpatialHitRegion` keyed by `SpatialItemId` | Hit-test parity fixtures for each migrated primitive |
@@ -690,6 +834,14 @@ No subsystem may be marked complete until every row has an explicit owner.
   compatibility boundary.
 * Existing `Canvas*` behavior remains available until parity tests pass and
   SPEC-HAL-284 / SPEC-HAL-285 are amended.
+* `SpatialViewportState` contains only a finite world center and finite positive
+  equal-axis scale; target geometry, orientation, bounds, and clamp policy stay
+  outside durable camera state.
+* Every `AffineSurface` supplies an explicit axis orientation and materializes
+  an immutable checked `SpatialTransform` from one validated target rectangle.
+* Forward and inverse mapping, visible bounds, grid realization, pan, and
+  anchored zoom obey §5.2.2 for both y-down Canvas compatibility and y-up
+  Cartesian surfaces.
 * No public `Spatial*` type or enum variant contains domain nouns.
 * `SpatialProjection` contains no mutation channel.
 * `SpatialProjection` is required only for domain-neutral spatial primitives;
@@ -728,6 +880,10 @@ No subsystem may be marked complete until every row has an explicit owner.
 * Solving force-directed graph layout.
 * Solving timeline leveling or critical path computation.
 * Solving plot axis/series rendering.
+* A generic matrix, coordinate portability, axis-swap, rotation, shear,
+  perspective, or 3D transform framework.
+* Global world bounds, global zoom/span clamps, or evaluator/path precision
+  policy.
 
 ---
 
@@ -746,3 +902,15 @@ The correct architectural direction is:
 The disaster condition is not "three domain widgets exist." The disaster
 condition is "three domain widgets independently reimplement the same spatial
 interaction laws." This SPEC forbids that drift.
+
+---
+
+# 11. Authority Status
+
+The declared status of this SPEC is `Adopted`. Under SPEC-HAL-309, it carries
+exactly that declared status.
+
+The existence of `src/model/spatial/`, tests, changelog entries, or binding
+cross-references in SPEC-HAL-284, SPEC-HAL-285, and SPEC-HAL-294 may establish
+implementation evidence or the narrow obligations stated by those SPECs. None
+changes this SPEC's declared status. This SPEC defines no adoption procedure.

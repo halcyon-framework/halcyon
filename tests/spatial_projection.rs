@@ -50,23 +50,323 @@ fn item(
     }
 }
 
+fn increasing_pixel_orientation() -> SpatialAxisOrientation {
+    SpatialAxisOrientation::new(
+        SpatialDirection::IncreasingPixels,
+        SpatialDirection::IncreasingPixels,
+    )
+}
+
+fn canvas_viewport_rect() -> RectF {
+    RectF::new(10.0, 20.0, 640.0, 480.0)
+}
+
+fn canvas_bridge(projection: &CanvasProjection) -> CanvasSpatialBridge {
+    CanvasSpatialBridge::from_canvas_projection(
+        projection,
+        CanvasViewportState::default(),
+        canvas_viewport_rect(),
+        SpatialVisualPolicy::default(),
+    )
+    .unwrap()
+}
+
 #[test]
-fn spatial_transform_preserves_canvas_transform_formula() {
+fn spatial_transform_preserves_canvas_formula_for_non_origin_rect() {
     let canvas = CanvasTransform {
         offset_x: 100.0,
         offset_y: -50.0,
         zoom: 2.5,
     };
-    let spatial = SpatialTransform::from(canvas);
+    let rect = canvas_viewport_rect();
+    let spatial =
+        CanvasSpatialBridge::spatial_transform(CanvasViewportState { transform: canvas }, rect)
+            .unwrap();
     let point = WorldPoint::new(140.0, -10.0);
+    let (canvas_x, canvas_y) = canvas.world_to_screen(point);
 
     assert_eq!(
-        spatial.world_to_screen(point),
-        canvas.world_to_screen(point)
+        spatial.world_to_screen(point).unwrap(),
+        (rect.x + canvas_x, rect.y + canvas_y)
     );
     assert_eq!(
-        spatial.screen_to_world(100.0, 100.0),
+        spatial
+            .screen_to_world(rect.x + 100.0, rect.y + 100.0)
+            .unwrap(),
         canvas.screen_to_world(100.0, 100.0)
+    );
+    assert_eq!(
+        CanvasSpatialBridge::canvas_viewport_state_for_rect(spatial.viewport(), rect)
+            .unwrap()
+            .transform,
+        canvas
+    );
+}
+
+#[test]
+fn spatial_transform_round_trips_all_axis_orientations_with_equal_scale() {
+    let viewport = SpatialViewportState::new(WorldPoint::new(12.0, -8.0), 2.5).unwrap();
+    let rect = RectF::new(13.0, 29.0, 320.0, 180.0);
+    let point = WorldPoint::new(20.0, 4.0);
+
+    for x in [
+        SpatialDirection::IncreasingPixels,
+        SpatialDirection::DecreasingPixels,
+    ] {
+        for y in [
+            SpatialDirection::IncreasingPixels,
+            SpatialDirection::DecreasingPixels,
+        ] {
+            let orientation = SpatialAxisOrientation::new(x, y);
+            let transform = SpatialTransform::new(viewport, orientation, rect).unwrap();
+            let (pixel_x, pixel_y) = transform.world_to_screen(point).unwrap();
+            let round_trip = transform.screen_to_world(pixel_x, pixel_y).unwrap();
+            let bounds = transform.visible_world_bounds().unwrap();
+
+            assert!((round_trip.x - point.x).abs() < 0.000_01);
+            assert!((round_trip.y - point.y).abs() < 0.000_01);
+            assert_eq!(bounds, WorldRect::new(-52.0, -44.0, 128.0, 72.0));
+            assert_eq!(transform.axis_orientation(), orientation);
+            assert_eq!(transform.viewport_rect(), rect);
+        }
+    }
+}
+
+#[test]
+fn spatial_pan_and_anchored_zoom_replace_durable_camera_state() {
+    let viewport = SpatialViewportState::new(WorldPoint::new(10.0, -20.0), 1.5).unwrap();
+    let panned = viewport.pan(WorldPoint::new(3.0, 7.0)).unwrap();
+    assert_eq!(panned.world_center(), WorldPoint::new(13.0, -13.0));
+    assert_eq!(panned.pixels_per_world_unit(), 1.5);
+
+    let rect = RectF::new(25.0, 40.0, 500.0, 300.0);
+    let anchor_pixel = Point::new(171.25, 109.5);
+    for orientation in [
+        increasing_pixel_orientation(),
+        SpatialAxisOrientation::new(
+            SpatialDirection::IncreasingPixels,
+            SpatialDirection::DecreasingPixels,
+        ),
+    ] {
+        let old_transform = SpatialTransform::new(viewport, orientation, rect).unwrap();
+        let anchor_world = old_transform
+            .screen_to_world(anchor_pixel.x, anchor_pixel.y)
+            .unwrap();
+        let zoomed = old_transform
+            .anchored_zoom_at_pixel(1.75, anchor_pixel)
+            .unwrap();
+        let new_transform = SpatialTransform::new(zoomed, orientation, rect).unwrap();
+        let (new_pixel_x, new_pixel_y) = new_transform.world_to_screen(anchor_world).unwrap();
+
+        assert!((new_pixel_x - anchor_pixel.x).abs() < 0.000_1);
+        assert!((new_pixel_y - anchor_pixel.y).abs() < 0.000_1);
+        assert_eq!(zoomed.pixels_per_world_unit(), 2.625);
+
+        let world_anchored = old_transform
+            .anchored_zoom_at_world(1.75, anchor_world)
+            .unwrap();
+        assert!((world_anchored.world_center().x - zoomed.world_center().x).abs() < 0.000_000_001);
+        assert!((world_anchored.world_center().y - zoomed.world_center().y).abs() < 0.000_000_001);
+        assert_eq!(
+            world_anchored.pixels_per_world_unit(),
+            zoomed.pixels_per_world_unit()
+        );
+    }
+}
+
+#[test]
+fn spatial_viewport_rejects_invalid_and_overflowing_inputs() {
+    assert_eq!(
+        SpatialViewportState::new(WorldPoint::new(f64::NAN, 0.0), 1.0),
+        Err(SpatialViewportError::NonFiniteWorldCenter)
+    );
+    assert_eq!(
+        SpatialViewportState::new(WorldPoint::new(0.0, 0.0), f64::INFINITY),
+        Err(SpatialViewportError::NonFinitePixelsPerWorldUnit)
+    );
+    assert_eq!(
+        SpatialViewportState::new(WorldPoint::new(0.0, 0.0), 0.0),
+        Err(SpatialViewportError::NonPositivePixelsPerWorldUnit)
+    );
+
+    let viewport = SpatialViewportState::default();
+    assert_eq!(
+        SpatialTransform::new(
+            viewport,
+            increasing_pixel_orientation(),
+            RectF::new(0.0, 0.0, 0.0, 10.0),
+        ),
+        Err(SpatialViewportError::NonPositiveViewportRect)
+    );
+    let transform = SpatialTransform::new(
+        viewport,
+        increasing_pixel_orientation(),
+        RectF::new(0.0, 0.0, 100.0, 100.0),
+    )
+    .unwrap();
+    assert_eq!(
+        transform.world_to_screen(WorldPoint::new(f64::INFINITY, 0.0)),
+        Err(SpatialViewportError::NonFiniteWorldPoint)
+    );
+    assert_eq!(
+        transform.screen_to_world(f32::NAN, 0.0),
+        Err(SpatialViewportError::NonFinitePixelPoint)
+    );
+    assert_eq!(
+        transform.anchored_zoom_at_pixel(0.0, Point::zero()),
+        Err(SpatialViewportError::NonPositiveZoomFactor)
+    );
+    assert_eq!(
+        SpatialViewportState::new(WorldPoint::new(f64::MAX, 0.0), 1.0)
+            .unwrap()
+            .pan(WorldPoint::new(f64::MAX, 0.0)),
+        Err(SpatialViewportError::ArithmeticOverflow)
+    );
+    let overflowing = SpatialTransform::new(
+        SpatialViewportState::new(WorldPoint::new(0.0, 0.0), f64::MAX).unwrap(),
+        increasing_pixel_orientation(),
+        RectF::new(0.0, 0.0, 100.0, 100.0),
+    )
+    .unwrap();
+    assert_eq!(
+        overflowing.world_to_screen(WorldPoint::new(2.0, 0.0)),
+        Err(SpatialViewportError::ArithmeticOverflow)
+    );
+    assert_eq!(
+        overflowing.anchored_zoom_at_pixel(2.0, Point::zero()),
+        Err(SpatialViewportError::ArithmeticOverflow)
+    );
+}
+
+#[test]
+fn spatial_projection_coordinate_mode_admission_is_closed() {
+    let viewport = SpatialViewportState::default();
+    let orientation = increasing_pixel_orientation();
+    let affine = SpatialProjection::new(
+        SpatialProjectionRevision(1),
+        Some(viewport),
+        Some(orientation),
+        SpatialCoordinateMode::AffineSurface,
+        SpatialVisualPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(affine.viewport(), Some(viewport));
+    assert_eq!(affine.axis_orientation(), Some(orientation));
+
+    let domain_mapped = SpatialProjection::new(
+        SpatialProjectionRevision(2),
+        None,
+        None,
+        SpatialCoordinateMode::DomainMappedSurface,
+        SpatialVisualPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(domain_mapped.viewport(), None);
+    assert_eq!(domain_mapped.axis_orientation(), None);
+
+    for (coordinate_mode, viewport, axis_orientation) in [
+        (SpatialCoordinateMode::AffineSurface, None, None),
+        (SpatialCoordinateMode::AffineSurface, Some(viewport), None),
+        (
+            SpatialCoordinateMode::AffineSurface,
+            None,
+            Some(orientation),
+        ),
+        (
+            SpatialCoordinateMode::DomainMappedSurface,
+            Some(viewport),
+            Some(orientation),
+        ),
+        (
+            SpatialCoordinateMode::DomainMappedSurface,
+            Some(viewport),
+            None,
+        ),
+        (
+            SpatialCoordinateMode::DomainMappedSurface,
+            None,
+            Some(orientation),
+        ),
+    ] {
+        let error = SpatialProjection::new(
+            SpatialProjectionRevision(3),
+            viewport,
+            axis_orientation,
+            coordinate_mode,
+            SpatialVisualPolicy::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            SpatialProjectionError::InvalidCoordinateModeAdmission {
+                coordinate_mode,
+                viewport_present: viewport.is_some(),
+                axis_orientation_present: axis_orientation.is_some(),
+            }
+        );
+    }
+}
+
+#[test]
+fn spatial_domain_mapped_adapters_reject_surplus_affine_inputs() {
+    let viewport = SpatialViewportState::default();
+    let orientation = increasing_pixel_orientation();
+    let plot_error = PlotSpatialAdapter
+        .build_projection(
+            &empty_plot_snapshot(),
+            &PlotProjectionSession,
+            Some(&viewport),
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        plot_error,
+        SpatialProjectionError::InvalidCoordinateModeAdmission {
+            coordinate_mode: SpatialCoordinateMode::DomainMappedSurface,
+            viewport_present: true,
+            axis_orientation_present: false,
+        }
+    );
+
+    let timeline_error = TimelineSpatialAdapter
+        .build_projection(
+            &timeline_spatial_snapshot(),
+            &TimelineProjectionSession,
+            None,
+            Some(&orientation),
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        timeline_error,
+        SpatialProjectionError::InvalidCoordinateModeAdmission {
+            coordinate_mode: SpatialCoordinateMode::DomainMappedSurface,
+            viewport_present: false,
+            axis_orientation_present: true,
+        }
+    );
+}
+
+#[test]
+fn canvas_bridge_viewport_intent_round_trips_with_rect() {
+    let projection = CanvasProjection::new(ProjectionRevision(1), Vec::new());
+    let bridge = canvas_bridge(&projection);
+    let canvas_transform = CanvasTransform {
+        offset_x: -123.0,
+        offset_y: 456.0,
+        zoom: 3.25,
+    };
+    let spatial_intent = bridge
+        .spatial_intent_from_canvas(CanvasIntent::ViewportChanged(canvas_transform))
+        .unwrap();
+    let SpatialIntent::ViewportChanged(viewport) = spatial_intent else {
+        panic!("expected viewport intent");
+    };
+
+    assert_eq!(
+        bridge.canvas_viewport_state(viewport).unwrap().transform,
+        canvas_transform
     );
 }
 
@@ -94,11 +394,7 @@ fn canvas_bridge_keeps_projection_revision_bounds_and_hit_parity() {
         ],
     );
 
-    let bridge = CanvasSpatialBridge::from_canvas_projection(
-        &projection,
-        Some(CanvasViewportState::default()),
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = canvas_bridge(&projection);
     let spatial = bridge.projection();
 
     assert_eq!(spatial.revision(), SpatialProjectionRevision(9));
@@ -135,11 +431,7 @@ fn canvas_bridge_keeps_hit_parity_when_priority_differs_from_item_role() {
         }],
     );
 
-    let bridge = CanvasSpatialBridge::from_canvas_projection(
-        &projection,
-        None,
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = canvas_bridge(&projection);
     let canvas_hit = projection.hit_test(WorldPoint::new(10.0, 10.0)).unwrap();
     let spatial_hit = bridge
         .projection()
@@ -183,11 +475,7 @@ fn canvas_bridge_keeps_port_direction_identity_distinct() {
         ],
     );
 
-    let bridge = CanvasSpatialBridge::from_canvas_projection(
-        &projection,
-        None,
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = canvas_bridge(&projection);
     let input_id = bridge.spatial_id_for_canvas(input).unwrap();
     let output_id = bridge.spatial_id_for_canvas(output).unwrap();
 
@@ -230,11 +518,7 @@ fn canvas_bridge_maps_canvas_roles_to_neutral_spatial_roles() {
         ],
     );
 
-    let bridge = CanvasSpatialBridge::from_canvas_projection(
-        &projection,
-        None,
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = canvas_bridge(&projection);
     let roles: Vec<SpatialItemRole> = bridge
         .projection()
         .in_draw_order()
@@ -284,11 +568,7 @@ fn canvas_bridge_projects_text_bounds_for_text_bearing_items() {
             },
         ],
     );
-    let bridge = CanvasSpatialBridge::from_canvas_projection(
-        &projection,
-        None,
-        SpatialVisualPolicy::default(),
-    );
+    let bridge = canvas_bridge(&projection);
 
     let node = bridge
         .projection()
@@ -324,7 +604,8 @@ fn spatial_projection_world_bounds_include_label_bounds() {
     let projection = SpatialProjection::from_parts(
         SpatialProjectionRevision(3),
         None,
-        SpatialCoordinateMode::AffineSurface,
+        None,
+        SpatialCoordinateMode::DomainMappedSurface,
         vec![SpatialItem {
             id: SpatialItemId::from_opaque(42),
             role: SpatialItemRole::Item,
@@ -340,7 +621,8 @@ fn spatial_projection_world_bounds_include_label_bounds() {
         Vec::new(),
         Vec::new(),
         SpatialVisualPolicy::default(),
-    );
+    )
+    .unwrap();
 
     assert_eq!(projection.label_bounds(), vec![label_bounds]);
     assert_eq!(
@@ -357,7 +639,8 @@ fn spatial_projection_region_query_includes_label_bounds() {
     let projection = SpatialProjection::from_parts(
         SpatialProjectionRevision(3),
         None,
-        SpatialCoordinateMode::AffineSurface,
+        None,
+        SpatialCoordinateMode::DomainMappedSurface,
         vec![SpatialItem {
             id: item_id,
             role: SpatialItemRole::Item,
@@ -373,7 +656,8 @@ fn spatial_projection_region_query_includes_label_bounds() {
         Vec::new(),
         Vec::new(),
         SpatialVisualPolicy::default(),
-    );
+    )
+    .unwrap();
 
     let label_only_region = WorldRect::new(45.0, 2.0, 2.0, 2.0);
     let items = projection.in_region(&label_only_region);
@@ -763,18 +1047,22 @@ fn plot_spatial_adapter_projects_only_domain_neutral_markers() {
         ..PlotPath::default()
     });
 
-    let projection = PlotSpatialAdapter.build_projection(
-        &snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = PlotSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
 
     assert_eq!(
         projection.coordinate_mode(),
         SpatialCoordinateMode::DomainMappedSurface
     );
     assert_eq!(projection.viewport(), None);
+    assert_eq!(projection.axis_orientation(), None);
     assert_eq!(projection.items().len(), 8);
     assert_eq!(projection.hit_regions().len(), 6);
     assert_eq!(projection.routes().len(), 0);
@@ -814,12 +1102,15 @@ fn plot_spatial_adapter_preserves_non_hit_overlay_geometry() {
         anchor: TagAnchor::Above,
     });
 
-    let projection = PlotSpatialAdapter.build_projection(
-        &snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = PlotSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let context = PlotProjectionContext::from_snapshot(&snapshot);
     let region = projection
         .items()
@@ -861,12 +1152,15 @@ fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
         radius: 4.0,
         ..PlotCircle::default()
     });
-    let circle_projection = PlotSpatialAdapter.build_projection(
-        &circle_snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let circle_projection = PlotSpatialAdapter
+        .build_projection(
+            &circle_snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     assert_eq!(
         circle_projection
             .hit_test(WorldPoint::new(106.9, 50.0))
@@ -890,12 +1184,15 @@ fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
         width: 2.0,
         ..PlotLine::default()
     });
-    let line_projection = PlotSpatialAdapter.build_projection(
-        &line_snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let line_projection = PlotSpatialAdapter
+        .build_projection(
+            &line_snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     assert_eq!(
         line_projection
             .hit_test(WorldPoint::new(100.0, 55.9))
@@ -917,12 +1214,15 @@ fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
         color: Color::WHITE,
         ..PriceLevel::default()
     });
-    let level_projection = PlotSpatialAdapter.build_projection(
-        &level_snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let level_projection = PlotSpatialAdapter
+        .build_projection(
+            &level_snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     assert!(
         level_projection
             .hit_test(WorldPoint::new(100.0, 54.9))
@@ -951,12 +1251,15 @@ fn plot_spatial_adapter_preserves_path_marker_hit_tolerances() {
         width: 4.0,
         ..PlotBezier::default()
     });
-    let bezier_projection = PlotSpatialAdapter.build_projection(
-        &bezier_snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let bezier_projection = PlotSpatialAdapter
+        .build_projection(
+            &bezier_snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     assert_eq!(
         bezier_projection
             .hit_test(WorldPoint::new(100.0, 56.9))
@@ -991,12 +1294,15 @@ fn plot_spatial_adapter_preserves_path_marker_hit_tolerances() {
         ],
         group: None,
     });
-    let styled_path_projection = PlotSpatialAdapter.build_projection(
-        &styled_path_snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let styled_path_projection = PlotSpatialAdapter
+        .build_projection(
+            &styled_path_snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     assert_eq!(
         styled_path_projection
             .hit_test(WorldPoint::new(100.0, 56.9))
@@ -1017,12 +1323,15 @@ fn plot_spatial_adapter_preserves_path_marker_hit_tolerances() {
         width: 4.0,
         ..PlotPath::default()
     });
-    let path_projection = PlotSpatialAdapter.build_projection(
-        &path_snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let path_projection = PlotSpatialAdapter
+        .build_projection(
+            &path_snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     assert_eq!(
         path_projection
             .hit_test(WorldPoint::new(100.0, 56.9))
@@ -1075,12 +1384,15 @@ fn plot_spatial_adapter_rejects_partial_invalid_path_geometry() {
         group: None,
     });
 
-    let projection = PlotSpatialAdapter.build_projection(
-        &snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = PlotSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
 
     assert!(projection.items().is_empty());
     assert!(projection.hit_regions().is_empty());
@@ -1096,12 +1408,15 @@ fn plot_spatial_adapter_translates_intents_without_mutation_authority() {
         radius: 4.0,
         ..PlotCircle::default()
     });
-    let projection = PlotSpatialAdapter.build_projection(
-        &snapshot,
-        &PlotProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = PlotSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &PlotProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let hit = projection.hit_test(WorldPoint::new(100.0, 50.0)).unwrap();
     let context = PlotProjectionContext::from_snapshot(&snapshot);
 
@@ -1151,7 +1466,7 @@ fn plot_spatial_adapter_rejects_mutation_authority_intents() {
         SpatialIntent::DragCanceled,
         SpatialIntent::RubberBandChanged(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
         SpatialIntent::RubberBandCommitted(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
-        SpatialIntent::ViewportChanged(SpatialTransform::identity()),
+        SpatialIntent::ViewportChanged(SpatialViewportState::default()),
         SpatialIntent::KeyCommand(KeyCode::Delete),
         SpatialIntent::KeyCommand(KeyCode::Backspace),
     ] {
@@ -1162,12 +1477,15 @@ fn plot_spatial_adapter_rejects_mutation_authority_intents() {
 #[test]
 fn timeline_spatial_adapter_projects_temporal_snapshot_without_taking_authority() {
     let snapshot = timeline_spatial_snapshot();
-    let projection = TimelineSpatialAdapter.build_projection(
-        &snapshot,
-        &TimelineProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = TimelineSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &TimelineProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let context = snapshot.context();
 
     assert_eq!(
@@ -1175,6 +1493,7 @@ fn timeline_spatial_adapter_projects_temporal_snapshot_without_taking_authority(
         SpatialCoordinateMode::DomainMappedSurface
     );
     assert_eq!(projection.viewport(), None);
+    assert_eq!(projection.axis_orientation(), None);
     assert_eq!(projection.revision(), SpatialProjectionRevision(88));
     assert_eq!(projection.routes().len(), 1);
     assert_eq!(projection.guides().len(), 0);
@@ -1200,12 +1519,15 @@ fn timeline_spatial_adapter_projects_temporal_snapshot_without_taking_authority(
 #[test]
 fn timeline_spatial_adapter_uses_time_geometry_for_x_mapping() {
     let snapshot = timeline_spatial_snapshot();
-    let projection = TimelineSpatialAdapter.build_projection(
-        &snapshot,
-        &TimelineProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = TimelineSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &TimelineProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let context = snapshot.context();
     let interval = snapshot
         .frame
@@ -1237,12 +1559,15 @@ fn timeline_spatial_adapter_uses_time_geometry_for_x_mapping() {
     scaled.geometry =
         TimeGeometryEngine::new(Timestamp::from_secs(0), TimeScale::Seconds, 24.0, 220.0);
     scaled.resolution = scaled.geometry.resolve();
-    let scaled_projection = TimelineSpatialAdapter.build_projection(
-        &scaled,
-        &TimelineProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let scaled_projection = TimelineSpatialAdapter
+        .build_projection(
+            &scaled,
+            &TimelineProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let scaled_context = scaled.context();
     let scaled_item = scaled_projection
         .items()
@@ -1271,12 +1596,15 @@ fn timeline_spatial_adapter_uses_time_geometry_for_x_mapping() {
 #[test]
 fn timeline_spatial_adapter_preserves_primary_interval_hit_geometry() {
     let snapshot = timeline_spatial_snapshot();
-    let projection = TimelineSpatialAdapter.build_projection(
-        &snapshot,
-        &TimelineProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = TimelineSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &TimelineProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let context = snapshot.context();
 
     let hit = projection.hit_test(WorldPoint::new(50.0, 15.0)).unwrap();
@@ -1294,12 +1622,15 @@ fn timeline_spatial_adapter_preserves_primary_interval_hit_geometry() {
 #[test]
 fn timeline_spatial_adapter_translates_press_without_mutation_authority() {
     let snapshot = timeline_spatial_snapshot();
-    let projection = TimelineSpatialAdapter.build_projection(
-        &snapshot,
-        &TimelineProjectionSession,
-        None,
-        &SpatialVisualPolicy::default(),
-    );
+    let projection = TimelineSpatialAdapter
+        .build_projection(
+            &snapshot,
+            &TimelineProjectionSession,
+            None,
+            None,
+            &SpatialVisualPolicy::default(),
+        )
+        .unwrap();
     let hit = projection.hit_test(WorldPoint::new(50.0, 15.0)).unwrap();
     let context = TimelineProjectionContext::from_snapshot(&snapshot);
 
@@ -1354,7 +1685,7 @@ fn timeline_spatial_adapter_rejects_mutation_authority_intents() {
         SpatialIntent::DragCanceled,
         SpatialIntent::RubberBandChanged(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
         SpatialIntent::RubberBandCommitted(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
-        SpatialIntent::ViewportChanged(SpatialTransform::identity()),
+        SpatialIntent::ViewportChanged(SpatialViewportState::default()),
         SpatialIntent::KeyCommand(KeyCode::Delete),
         SpatialIntent::KeyCommand(KeyCode::Backspace),
     ] {
@@ -1367,11 +1698,10 @@ fn timeline_spatial_adapter_rejects_mutation_authority_intents() {
 
 #[test]
 fn spatial_grid_realization_matches_affine_viewport() {
-    let lines = realize_spatial_grid(
-        RectF::new(10.0, 20.0, 128.0, 96.0),
-        SpatialTransform::identity(),
-        SpatialGridPolicy::default(),
-    );
+    let rect = RectF::new(10.0, 20.0, 128.0, 96.0);
+    let transform =
+        CanvasSpatialBridge::spatial_transform(CanvasViewportState::default(), rect).unwrap();
+    let lines = realize_spatial_grid(transform, SpatialGridPolicy::default()).unwrap();
     let vertical: Vec<_> = lines
         .iter()
         .filter(|line| line.axis == SpatialGuideAxis::Vertical)
@@ -1387,6 +1717,31 @@ fn spatial_grid_realization_matches_affine_viewport() {
     assert_eq!(vertical[0].role, SpatialGridLineRole::Major);
     assert_eq!(vertical[4].rect, RectF::new(138.0, 20.0, 1.0, 96.0));
     assert_eq!(vertical[4].role, SpatialGridLineRole::Major);
+}
+
+#[test]
+fn spatial_grid_realization_respects_cartesian_y_orientation() {
+    let transform = SpatialTransform::new(
+        SpatialViewportState::default(),
+        SpatialAxisOrientation::new(
+            SpatialDirection::IncreasingPixels,
+            SpatialDirection::DecreasingPixels,
+        ),
+        RectF::new(0.0, 0.0, 100.0, 100.0),
+    )
+    .unwrap();
+    let lines = realize_spatial_grid(transform, SpatialGridPolicy::default()).unwrap();
+    let positive_y = lines
+        .iter()
+        .find(|line| line.axis == SpatialGuideAxis::Horizontal && line.world_position == 32.0)
+        .unwrap();
+    let negative_y = lines
+        .iter()
+        .find(|line| line.axis == SpatialGuideAxis::Horizontal && line.world_position == -32.0)
+        .unwrap();
+
+    assert_eq!(positive_y.rect.y, 18.0);
+    assert_eq!(negative_y.rect.y, 82.0);
 }
 
 #[test]

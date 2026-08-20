@@ -19,7 +19,8 @@ use crate::core::widget::{
 };
 use crate::core::widget_tree::NodeId;
 use crate::model::canvas::{
-    CanvasBackground, CanvasEntityId, CanvasTransform, ProjectionRevision, WorldPoint, WorldRect,
+    CanvasBackground, CanvasEntityId, CanvasTransform, CanvasViewportState, ProjectionRevision,
+    WorldPoint, WorldRect,
 };
 use crate::model::node_editor::{
     DanglingWireContext, NodeEditorIntent, NodeEditorSession, NodeFlowBuildError, NodeFlowConfig,
@@ -32,9 +33,9 @@ use crate::model::node_graph_projection::{
     PortProjection, WireProjection, WireStyle, WireVisualState, wire_path,
 };
 use crate::model::spatial::{
-    SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts, SpatialGridLineRole,
-    SpatialGridPolicy, SpatialInteractionPolicy, SpatialOverlayAnchor, SpatialOverlayPlan,
-    SpatialRoleVisual, SpatialTransform, SpatialVisualPolicy, realize_spatial_grid,
+    CanvasSpatialBridge, SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts,
+    SpatialGridLineRole, SpatialGridPolicy, SpatialInteractionPolicy, SpatialOverlayAnchor,
+    SpatialOverlayPlan, SpatialRoleVisual, SpatialVisualPolicy, realize_spatial_grid,
     resolve_spatial_overlay_rect,
 };
 use crate::utils::id::WidgetInternalId;
@@ -872,7 +873,14 @@ fn paint_grid(
     grid_policy.enabled = canvas_grid.enabled;
     grid_policy.base_spacing = canvas_grid.base_spacing;
     grid_policy.major_every = canvas_grid.subdivisions.max(1);
-    let lines = realize_spatial_grid(rect, SpatialTransform::from(transform), grid_policy);
+    let Ok(transform) =
+        CanvasSpatialBridge::spatial_transform(CanvasViewportState { transform }, rect)
+    else {
+        return;
+    };
+    let Ok(lines) = realize_spatial_grid(transform, grid_policy) else {
+        return;
+    };
 
     if background == CanvasBackground::Lines {
         for line in lines {

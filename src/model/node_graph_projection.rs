@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::core::math::Point;
+use crate::core::math::{Point, RectF};
 use crate::core::paint::Color;
 use crate::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
@@ -15,8 +15,9 @@ use crate::model::node_graph::{
     PortDirection, PortTypeRegistry,
 };
 use crate::model::spatial::{
-    CanvasSpatialBridge, SpatialAdapter, SpatialHitPriority, SpatialIntent, SpatialItemId,
-    SpatialProjection, SpatialRoutePlan, SpatialViewportState, SpatialVisualPolicy,
+    CanvasSpatialBridge, SpatialAdapter, SpatialAxisOrientation, SpatialHitPriority, SpatialIntent,
+    SpatialItemId, SpatialProjection, SpatialProjectionError, SpatialRoutePlan,
+    SpatialViewportState, SpatialVisualPolicy,
 };
 use crate::renderer::path::Path;
 
@@ -314,26 +315,38 @@ impl NodeGraphProjection {
 
     pub fn spatial_bridge(
         &self,
-        viewport: Option<CanvasViewportState>,
+        viewport: CanvasViewportState,
+        viewport_rect: RectF,
         visual_policy: SpatialVisualPolicy,
-    ) -> CanvasSpatialBridge {
-        CanvasSpatialBridge::from_canvas_projection(&self.canvas, viewport, visual_policy)
+    ) -> Result<CanvasSpatialBridge, SpatialProjectionError> {
+        CanvasSpatialBridge::from_canvas_projection(
+            &self.canvas,
+            viewport,
+            viewport_rect,
+            visual_policy,
+        )
     }
 
     pub fn spatial_projection(
         &self,
-        viewport: Option<CanvasViewportState>,
+        viewport: Option<SpatialViewportState>,
+        axis_orientation: Option<SpatialAxisOrientation>,
         visual_policy: SpatialVisualPolicy,
-    ) -> SpatialProjection {
-        let bridge = self.spatial_bridge(viewport, visual_policy);
-        let projection = bridge.projection();
+    ) -> Result<SpatialProjection, SpatialProjectionError> {
+        let (projection, canvas_entities) = CanvasSpatialBridge::project_canvas(
+            &self.canvas,
+            viewport,
+            axis_orientation,
+            visual_policy,
+        )?;
         SpatialProjection::from_parts(
             projection.revision(),
             projection.viewport(),
+            projection.axis_orientation(),
             projection.coordinate_mode(),
             projection.items().to_vec(),
             projection.hit_regions().to_vec(),
-            node_graph_spatial_routes(&self.wires, &bridge),
+            node_graph_spatial_routes(&self.wires, &canvas_entities),
             projection.guides().to_vec(),
             projection.overlays().to_vec(),
             projection.visual_policy().clone(),
@@ -343,14 +356,18 @@ impl NodeGraphProjection {
 
 fn node_graph_spatial_routes(
     wires: &[WireProjection],
-    bridge: &CanvasSpatialBridge,
+    canvas_entities: &HashMap<SpatialItemId, CanvasEntityId>,
 ) -> HashMap<SpatialItemId, SpatialRoutePlan> {
     let mut routes = HashMap::new();
     for wire in wires {
         let Some(route) = node_graph_wire_route_plan(wire) else {
             continue;
         };
-        let Some(spatial_id) = bridge.spatial_id_for_canvas(CanvasEntityId::Wire(wire.id)) else {
+        let entity = CanvasEntityId::Wire(wire.id);
+        let Some(spatial_id) = canvas_entities
+            .iter()
+            .find_map(|(spatial_id, canvas_id)| (*canvas_id == entity).then_some(*spatial_id))
+        else {
             continue;
         };
         routes.insert(spatial_id, route);
@@ -398,12 +415,10 @@ impl SpatialAdapter for NodeGraphSpatialAdapter {
         domain: &Self::DomainSnapshot,
         _session: &Self::SessionSnapshot,
         viewport: Option<&SpatialViewportState>,
+        orientation: Option<&SpatialAxisOrientation>,
         policy: &Self::PolicyInput,
-    ) -> SpatialProjection {
-        domain.spatial_projection(
-            viewport.copied().map(CanvasViewportState::from),
-            policy.clone(),
-        )
+    ) -> Result<SpatialProjection, SpatialProjectionError> {
+        domain.spatial_projection(viewport.copied(), orientation.copied(), policy.clone())
     }
 
     fn translate_intent(
@@ -428,8 +443,9 @@ impl SpatialAdapter for NodeGraphSpatialAdapter {
             SpatialIntent::RubberBandCommitted(rect) => {
                 Some(CanvasIntent::RubberBandCommitted(*rect))
             }
-            SpatialIntent::ViewportChanged(transform) => {
-                Some(CanvasIntent::ViewportChanged((*transform).into()))
+            SpatialIntent::ViewportChanged(viewport) => {
+                let canvas_viewport = context.canvas_viewport_state(*viewport).ok()?;
+                Some(CanvasIntent::ViewportChanged(canvas_viewport.transform))
             }
             SpatialIntent::HoverChanged { .. }
             | SpatialIntent::DragStarted(_)

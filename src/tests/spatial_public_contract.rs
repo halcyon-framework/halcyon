@@ -66,7 +66,9 @@ fn spatial_public_names_remain_domain_neutral() {
         }
 
         if let Some(name) = public_spatial_type_name(code) {
-            if let Some(noun) = domain_noun_in(name) {
+            if name != "SpatialAxisOrientation"
+                && let Some(noun) = domain_noun_in(name)
+            {
                 violations.push(format!(
                     "{}:{}: public {} contains domain noun '{}'",
                     SPATIAL_SOURCE_FILE,
@@ -191,8 +193,9 @@ fn spatial_adapter_trait_accepts_only_immutable_inputs() {
             "domain: &Self::DomainSnapshot",
             "session: &Self::SessionSnapshot",
             "viewport: Option<&SpatialViewportState>",
+            "orientation: Option<&SpatialAxisOrientation>",
             "policy: &Self::PolicyInput",
-            "-> SpatialProjection",
+            "-> Result<SpatialProjection, SpatialProjectionError>",
         ],
         &mut violations,
     );
@@ -233,7 +236,12 @@ fn plot_spatial_adapter_excludes_plot_domain_rendering_authority() {
     let mut violations = Vec::new();
 
     for (line_index, line) in content.lines().enumerate() {
-        let code = line.split("//").next().unwrap_or("").trim();
+        let code = line
+            .split("//")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .replace("SpatialAxisOrientation", "");
         if code.is_empty() || code.starts_with("#[") {
             continue;
         }

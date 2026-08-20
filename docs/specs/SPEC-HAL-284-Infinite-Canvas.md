@@ -107,6 +107,37 @@ Every paint, hit-test, culling, minimap, and zoom-to-fit operation that refers t
 **INV-284-A2A: Spatial Bridge Is Compatibility Only**
 When a `CanvasProjection` is bridged into a `SpatialProjection`, the bridge is read-only and lossless over canvas identity, paint descriptors, hit regions, draw order, viewport state, and intent translation. The bridge may expose domain-neutral spatial records for shared paint, hit-test, route, guide, overlay, and policy helpers. It MUST NOT replace `CanvasProjection` as the canvas compatibility API, delete `Canvas*` concepts, or acquire domain mutation authority.
 
+**INV-284-A2B: Spatial Viewport Conversion Is Rect-Aware**
+`CanvasTransform` remains an origin-anchored, y-down, uniform-scale
+compatibility transform. Its spatial orientation is explicitly
+`IncreasingPixels` for both X and Y. Given a finite positive `zoom` and the
+current finite nondegenerate canvas viewport rectangle, the equivalent
+center-anchored spatial camera is:
+
+```text
+world_center.x        = offset_x + viewport.width  / (2 * zoom)
+world_center.y        = offset_y + viewport.height / (2 * zoom)
+pixels_per_world_unit = zoom
+```
+
+The materialized spatial transform includes the viewport rectangle origin, so
+its global pixel result is the rectangle origin plus the existing local Canvas
+formula in INV-284-C1. For the same rectangle and the
+`IncreasingPixels`/`IncreasingPixels` orientation, the inverse is:
+
+```text
+offset_x = world_center.x - viewport.width  / (2 * pixels_per_world_unit)
+offset_y = world_center.y - viewport.height / (2 * pixels_per_world_unit)
+zoom     = pixels_per_world_unit
+```
+
+A compatibility bridge MUST either retain `CanvasViewportState` unchanged
+until the caller-owned rectangle is available or receive that rectangle when
+it materializes the spatial camera and transform. It MUST NOT claim a lossless
+unconditional representation conversion before layout geometry is known.
+Canvas zoom clamping remains the configurable InfiniteCanvas policy in
+INV-284-C4; it does not become a global `SpatialViewportState` limit.
+
 **INV-284-A3: Viewport State Is Explicit**
 `CanvasViewportState` is passed in by the owner. In node-editor usage, it belongs to `NodeEditorSession`. A standalone canvas adapter may store it, but the substrate protocol still treats it as explicit owner state.
 

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use crate::core::math::Point;
 use crate::model::canvas::{WorldPoint, WorldRect};
 use crate::model::spatial::{
-    SpatialAdapter, SpatialCoordinateMode, SpatialHitPriority, SpatialHitRegion, SpatialIntent,
-    SpatialItem, SpatialItemId, SpatialItemRole, SpatialPointerFacts, SpatialPrimitive,
-    SpatialProjection, SpatialProjectionRevision, SpatialStrokeRole, SpatialViewportState,
-    SpatialVisualPolicy,
+    SpatialAdapter, SpatialAxisOrientation, SpatialCoordinateMode, SpatialHitPriority,
+    SpatialHitRegion, SpatialIntent, SpatialItem, SpatialItemId, SpatialItemRole,
+    SpatialPointerFacts, SpatialPrimitive, SpatialProjection, SpatialProjectionError,
+    SpatialProjectionRevision, SpatialStrokeRole, SpatialViewportState, SpatialVisualPolicy,
 };
 use crate::plot::{
     Plot, PlotBezier, PlotCircle, PlotLine, PlotPath, PlotRegion, PlotStyledPath, PlotTag,
@@ -137,7 +137,7 @@ impl Plot {
     }
 
     /// Builds a read-only spatial projection over current Plot marker geometry.
-    pub fn spatial_projection(&self) -> Option<SpatialProjection> {
+    pub fn spatial_projection(&self) -> Result<Option<SpatialProjection>, SpatialProjectionError> {
         self.spatial_projection_with_policy(SpatialVisualPolicy::default())
     }
 
@@ -145,14 +145,19 @@ impl Plot {
     pub fn spatial_projection_with_policy(
         &self,
         visual_policy: SpatialVisualPolicy,
-    ) -> Option<SpatialProjection> {
-        let snapshot = self.spatial_snapshot()?;
-        Some(PlotSpatialAdapter.build_projection(
-            &snapshot,
-            &PlotProjectionSession,
-            None,
-            &visual_policy,
-        ))
+    ) -> Result<Option<SpatialProjection>, SpatialProjectionError> {
+        let Some(snapshot) = self.spatial_snapshot() else {
+            return Ok(None);
+        };
+        PlotSpatialAdapter
+            .build_projection(
+                &snapshot,
+                &PlotProjectionSession,
+                None,
+                None,
+                &visual_policy,
+            )
+            .map(Some)
     }
 }
 
@@ -167,9 +172,10 @@ impl SpatialAdapter for PlotSpatialAdapter {
         &self,
         domain: &Self::DomainSnapshot,
         _session: &Self::SessionSnapshot,
-        _viewport: Option<&SpatialViewportState>,
+        viewport: Option<&SpatialViewportState>,
+        orientation: Option<&SpatialAxisOrientation>,
         policy: &Self::PolicyInput,
-    ) -> SpatialProjection {
+    ) -> Result<SpatialProjection, SpatialProjectionError> {
         let mut items = Vec::new();
         let mut hit_regions = Vec::new();
 
@@ -184,7 +190,8 @@ impl SpatialAdapter for PlotSpatialAdapter {
 
         SpatialProjection::from_parts(
             domain.revision,
-            None,
+            viewport.copied(),
+            orientation.copied(),
             SpatialCoordinateMode::DomainMappedSurface,
             items,
             hit_regions,

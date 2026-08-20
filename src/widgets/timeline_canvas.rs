@@ -34,8 +34,8 @@ use crate::engines::temporal::{
 };
 use crate::model::spatial::{
     SpatialAdapter, SpatialGestureClass, SpatialGestureFacts, SpatialInteractionPolicy,
-    SpatialProjection, SpatialRouteSegment, SpatialRouteSegmentAxis, SpatialVisualPolicy,
-    realize_spatial_route_plan,
+    SpatialProjection, SpatialProjectionError, SpatialRouteSegment, SpatialRouteSegmentAxis,
+    SpatialVisualPolicy, realize_spatial_route_plan,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
@@ -264,7 +264,10 @@ impl TimelineCanvas {
     }
 
     /// Builds a read-only spatial projection over current Timeline geometry.
-    pub fn spatial_projection(&self, rect: RectF) -> SpatialProjection {
+    pub fn spatial_projection(
+        &self,
+        rect: RectF,
+    ) -> Result<SpatialProjection, SpatialProjectionError> {
         self.spatial_projection_with_policy(rect, SpatialVisualPolicy::default())
     }
 
@@ -273,11 +276,12 @@ impl TimelineCanvas {
         &self,
         rect: RectF,
         visual_policy: SpatialVisualPolicy,
-    ) -> SpatialProjection {
+    ) -> Result<SpatialProjection, SpatialProjectionError> {
         let snapshot = self.spatial_snapshot(rect);
         TimelineSpatialAdapter.build_projection(
             &snapshot,
             &TimelineProjectionSession,
+            None,
             None,
             &visual_policy,
         )

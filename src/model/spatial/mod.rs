@@ -22,22 +22,89 @@ impl SpatialItemId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SpatialProjectionRevision(pub u64);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SpatialTransform {
-    pub offset_x: f64,
-    pub offset_y: f64,
-    pub zoom: f64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpatialDirection {
+    IncreasingPixels,
+    DecreasingPixels,
+}
+
+impl SpatialDirection {
+    const fn sign(self) -> f64 {
+        match self {
+            Self::IncreasingPixels => 1.0,
+            Self::DecreasingPixels => -1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpatialAxisOrientation {
+    x: SpatialDirection,
+    y: SpatialDirection,
+}
+
+impl SpatialAxisOrientation {
+    pub const fn new(x: SpatialDirection, y: SpatialDirection) -> Self {
+        Self { x, y }
+    }
+
+    pub const fn x(self) -> SpatialDirection {
+        self.x
+    }
+
+    pub const fn y(self) -> SpatialDirection {
+        self.y
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpatialViewportError {
+    NonFiniteWorldCenter,
+    NonFinitePixelsPerWorldUnit,
+    NonPositivePixelsPerWorldUnit,
+    NonFiniteViewportRect,
+    NonPositiveViewportRect,
+    NonFiniteWorldPoint,
+    NonFinitePixelPoint,
+    NonFinitePanDelta,
+    NonFiniteZoomFactor,
+    NonPositiveZoomFactor,
+    ArithmeticOverflow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialViewportState {
-    pub transform: SpatialTransform,
+    world_center: WorldPoint,
+    pixels_per_world_unit: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpatialTransform {
+    viewport: SpatialViewportState,
+    axis_orientation: SpatialAxisOrientation,
+    viewport_rect: RectF,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpatialCoordinateMode {
     AffineSurface,
     DomainMappedSurface,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpatialProjectionError {
+    InvalidViewport(SpatialViewportError),
+    InvalidCoordinateModeAdmission {
+        coordinate_mode: SpatialCoordinateMode,
+        viewport_present: bool,
+        axis_orientation_present: bool,
+    },
+}
+
+impl From<SpatialViewportError> for SpatialProjectionError {
+    fn from(value: SpatialViewportError) -> Self {
+        Self::InvalidViewport(value)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -420,7 +487,7 @@ pub struct SpatialPointerFacts {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpatialIntent {
-    ViewportChanged(SpatialTransform),
+    ViewportChanged(SpatialViewportState),
     HoverChanged {
         previous: Option<SpatialItemId>,
         current: Option<SpatialItemId>,
@@ -442,6 +509,7 @@ pub enum SpatialIntent {
 pub struct SpatialProjection {
     revision: SpatialProjectionRevision,
     viewport: Option<SpatialViewportState>,
+    axis_orientation: Option<SpatialAxisOrientation>,
     coordinate_mode: SpatialCoordinateMode,
     items: Vec<SpatialItem>,
     hit_regions: Vec<SpatialHitRegion>,
@@ -463,8 +531,9 @@ pub trait SpatialAdapter {
         domain: &Self::DomainSnapshot,
         session: &Self::SessionSnapshot,
         viewport: Option<&SpatialViewportState>,
+        orientation: Option<&SpatialAxisOrientation>,
         policy: &Self::PolicyInput,
-    ) -> SpatialProjection;
+    ) -> Result<SpatialProjection, SpatialProjectionError>;
 
     fn translate_intent(
         &self,
@@ -477,44 +546,251 @@ pub trait SpatialAdapter {
 pub struct CanvasSpatialBridge {
     projection: SpatialProjection,
     canvas_entities: HashMap<SpatialItemId, CanvasEntityId>,
+    viewport_rect: RectF,
 }
 
-impl SpatialTransform {
-    pub const fn identity() -> Self {
-        Self {
-            offset_x: 0.0,
-            offset_y: 0.0,
-            zoom: 1.0,
+impl SpatialViewportState {
+    pub fn new(
+        world_center: WorldPoint,
+        pixels_per_world_unit: f64,
+    ) -> Result<Self, SpatialViewportError> {
+        if !world_center.x.is_finite() || !world_center.y.is_finite() {
+            return Err(SpatialViewportError::NonFiniteWorldCenter);
         }
+        if !pixels_per_world_unit.is_finite() {
+            return Err(SpatialViewportError::NonFinitePixelsPerWorldUnit);
+        }
+        if pixels_per_world_unit <= 0.0 {
+            return Err(SpatialViewportError::NonPositivePixelsPerWorldUnit);
+        }
+        Ok(Self {
+            world_center,
+            pixels_per_world_unit,
+        })
     }
 
-    pub fn world_to_screen(&self, point: WorldPoint) -> (f32, f32) {
-        (
-            ((point.x - self.offset_x) * self.zoom) as f32,
-            ((point.y - self.offset_y) * self.zoom) as f32,
-        )
+    pub const fn world_center(self) -> WorldPoint {
+        self.world_center
     }
 
-    pub fn screen_to_world(&self, screen_x: f32, screen_y: f32) -> WorldPoint {
-        WorldPoint::new(
-            screen_x as f64 / self.zoom + self.offset_x,
-            screen_y as f64 / self.zoom + self.offset_y,
-        )
+    pub const fn pixels_per_world_unit(self) -> f64 {
+        self.pixels_per_world_unit
     }
-}
 
-impl Default for SpatialTransform {
-    fn default() -> Self {
-        Self::identity()
+    pub fn pan(self, delta: WorldPoint) -> Result<Self, SpatialViewportError> {
+        if !delta.x.is_finite() || !delta.y.is_finite() {
+            return Err(SpatialViewportError::NonFinitePanDelta);
+        }
+        let world_center =
+            WorldPoint::new(self.world_center.x + delta.x, self.world_center.y + delta.y);
+        if !world_center.x.is_finite() || !world_center.y.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        Self::new(world_center, self.pixels_per_world_unit)
     }
 }
 
 impl Default for SpatialViewportState {
     fn default() -> Self {
         Self {
-            transform: SpatialTransform::identity(),
+            world_center: WorldPoint::new(0.0, 0.0),
+            pixels_per_world_unit: 1.0,
         }
     }
+}
+
+impl SpatialTransform {
+    pub fn new(
+        viewport: SpatialViewportState,
+        axis_orientation: SpatialAxisOrientation,
+        viewport_rect: RectF,
+    ) -> Result<Self, SpatialViewportError> {
+        validate_spatial_viewport_rect(viewport_rect)?;
+        Ok(Self {
+            viewport,
+            axis_orientation,
+            viewport_rect,
+        })
+    }
+
+    pub const fn viewport(self) -> SpatialViewportState {
+        self.viewport
+    }
+
+    pub const fn axis_orientation(self) -> SpatialAxisOrientation {
+        self.axis_orientation
+    }
+
+    pub const fn viewport_rect(self) -> RectF {
+        self.viewport_rect
+    }
+
+    pub fn world_to_screen(&self, point: WorldPoint) -> Result<(f32, f32), SpatialViewportError> {
+        let (pixel_x, pixel_y) = self.world_to_screen_f64(point)?;
+        Ok((checked_pixel_f32(pixel_x)?, checked_pixel_f32(pixel_y)?))
+    }
+
+    pub fn screen_to_world(
+        &self,
+        screen_x: f32,
+        screen_y: f32,
+    ) -> Result<WorldPoint, SpatialViewportError> {
+        if !screen_x.is_finite() || !screen_y.is_finite() {
+            return Err(SpatialViewportError::NonFinitePixelPoint);
+        }
+        self.screen_to_world_f64(f64::from(screen_x), f64::from(screen_y))
+    }
+
+    pub fn visible_world_bounds(&self) -> Result<WorldRect, SpatialViewportError> {
+        let scale = self.viewport.pixels_per_world_unit;
+        let half_width = f64::from(self.viewport_rect.width) / (2.0 * scale);
+        let half_height = f64::from(self.viewport_rect.height) / (2.0 * scale);
+        let center = self.viewport.world_center;
+        let x = center.x - half_width;
+        let y = center.y - half_height;
+        let width = half_width * 2.0;
+        let height = half_height * 2.0;
+        let right = x + width;
+        let bottom = y + height;
+        if !half_width.is_finite()
+            || !half_height.is_finite()
+            || !x.is_finite()
+            || !y.is_finite()
+            || !width.is_finite()
+            || !height.is_finite()
+            || !right.is_finite()
+            || !bottom.is_finite()
+        {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        Ok(WorldRect::new(x, y, width, height))
+    }
+
+    pub fn anchored_zoom_at_pixel(
+        &self,
+        factor: f64,
+        anchor_pixel: Point,
+    ) -> Result<SpatialViewportState, SpatialViewportError> {
+        if !anchor_pixel.x.is_finite() || !anchor_pixel.y.is_finite() {
+            return Err(SpatialViewportError::NonFinitePixelPoint);
+        }
+        let anchor_world = self.screen_to_world(anchor_pixel.x, anchor_pixel.y)?;
+        self.anchored_zoom_from_pair(
+            factor,
+            anchor_world,
+            f64::from(anchor_pixel.x),
+            f64::from(anchor_pixel.y),
+        )
+    }
+
+    pub fn anchored_zoom_at_world(
+        &self,
+        factor: f64,
+        anchor_world: WorldPoint,
+    ) -> Result<SpatialViewportState, SpatialViewportError> {
+        let (anchor_pixel_x, anchor_pixel_y) = self.world_to_screen_f64(anchor_world)?;
+        self.anchored_zoom_from_pair(factor, anchor_world, anchor_pixel_x, anchor_pixel_y)
+    }
+
+    fn world_to_screen_f64(&self, point: WorldPoint) -> Result<(f64, f64), SpatialViewportError> {
+        if !point.x.is_finite() || !point.y.is_finite() {
+            return Err(SpatialViewportError::NonFiniteWorldPoint);
+        }
+        let (pixel_center_x, pixel_center_y) = self.pixel_center()?;
+        let scale = self.viewport.pixels_per_world_unit;
+        let pixel_x = pixel_center_x
+            + self.axis_orientation.x.sign() * (point.x - self.viewport.world_center.x) * scale;
+        let pixel_y = pixel_center_y
+            + self.axis_orientation.y.sign() * (point.y - self.viewport.world_center.y) * scale;
+        if !pixel_x.is_finite() || !pixel_y.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        Ok((pixel_x, pixel_y))
+    }
+
+    fn screen_to_world_f64(
+        &self,
+        screen_x: f64,
+        screen_y: f64,
+    ) -> Result<WorldPoint, SpatialViewportError> {
+        if !screen_x.is_finite() || !screen_y.is_finite() {
+            return Err(SpatialViewportError::NonFinitePixelPoint);
+        }
+        let (pixel_center_x, pixel_center_y) = self.pixel_center()?;
+        let scale = self.viewport.pixels_per_world_unit;
+        let world_x = self.viewport.world_center.x
+            + (screen_x - pixel_center_x) / (self.axis_orientation.x.sign() * scale);
+        let world_y = self.viewport.world_center.y
+            + (screen_y - pixel_center_y) / (self.axis_orientation.y.sign() * scale);
+        if !world_x.is_finite() || !world_y.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        Ok(WorldPoint::new(world_x, world_y))
+    }
+
+    fn anchored_zoom_from_pair(
+        &self,
+        factor: f64,
+        anchor_world: WorldPoint,
+        anchor_pixel_x: f64,
+        anchor_pixel_y: f64,
+    ) -> Result<SpatialViewportState, SpatialViewportError> {
+        if !factor.is_finite() {
+            return Err(SpatialViewportError::NonFiniteZoomFactor);
+        }
+        if factor <= 0.0 {
+            return Err(SpatialViewportError::NonPositiveZoomFactor);
+        }
+        if !anchor_world.x.is_finite() || !anchor_world.y.is_finite() {
+            return Err(SpatialViewportError::NonFiniteWorldPoint);
+        }
+        let new_scale = self.viewport.pixels_per_world_unit * factor;
+        if !new_scale.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        let (pixel_center_x, pixel_center_y) = self.pixel_center()?;
+        let world_center = WorldPoint::new(
+            anchor_world.x
+                - (anchor_pixel_x - pixel_center_x) / (self.axis_orientation.x.sign() * new_scale),
+            anchor_world.y
+                - (anchor_pixel_y - pixel_center_y) / (self.axis_orientation.y.sign() * new_scale),
+        );
+        if !world_center.x.is_finite() || !world_center.y.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        SpatialViewportState::new(world_center, new_scale)
+    }
+
+    fn pixel_center(&self) -> Result<(f64, f64), SpatialViewportError> {
+        let center_x = f64::from(self.viewport_rect.x) + f64::from(self.viewport_rect.width) * 0.5;
+        let center_y = f64::from(self.viewport_rect.y) + f64::from(self.viewport_rect.height) * 0.5;
+        if !center_x.is_finite() || !center_y.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        Ok((center_x, center_y))
+    }
+}
+
+fn validate_spatial_viewport_rect(rect: RectF) -> Result<(), SpatialViewportError> {
+    if !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+    {
+        return Err(SpatialViewportError::NonFiniteViewportRect);
+    }
+    if rect.width <= 0.0 || rect.height <= 0.0 {
+        return Err(SpatialViewportError::NonPositiveViewportRect);
+    }
+    Ok(())
+}
+
+fn checked_pixel_f32(value: f64) -> Result<f32, SpatialViewportError> {
+    let value = value as f32;
+    value
+        .is_finite()
+        .then_some(value)
+        .ok_or(SpatialViewportError::ArithmeticOverflow)
 }
 
 impl Default for SpatialVisualPolicy {
@@ -740,25 +1016,28 @@ impl SpatialProjection {
     pub fn new(
         revision: SpatialProjectionRevision,
         viewport: Option<SpatialViewportState>,
+        axis_orientation: Option<SpatialAxisOrientation>,
         coordinate_mode: SpatialCoordinateMode,
         visual_policy: SpatialVisualPolicy,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, SpatialProjectionError> {
+        Self::from_parts(
             revision,
             viewport,
+            axis_orientation,
             coordinate_mode,
-            items: Vec::new(),
-            hit_regions: Vec::new(),
-            routes: HashMap::new(),
-            guides: Vec::new(),
-            overlays: Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            HashMap::new(),
+            Vec::new(),
+            Vec::new(),
             visual_policy,
-        }
+        )
     }
 
     pub fn from_parts(
         revision: SpatialProjectionRevision,
         viewport: Option<SpatialViewportState>,
+        axis_orientation: Option<SpatialAxisOrientation>,
         coordinate_mode: SpatialCoordinateMode,
         items: Vec<SpatialItem>,
         hit_regions: Vec<SpatialHitRegion>,
@@ -766,10 +1045,23 @@ impl SpatialProjection {
         guides: Vec<SpatialGuidePlan>,
         overlays: Vec<SpatialOverlayPlan>,
         visual_policy: SpatialVisualPolicy,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, SpatialProjectionError> {
+        let admitted = matches!(
+            (coordinate_mode, viewport, axis_orientation),
+            (SpatialCoordinateMode::AffineSurface, Some(_), Some(_))
+                | (SpatialCoordinateMode::DomainMappedSurface, None, None)
+        );
+        if !admitted {
+            return Err(SpatialProjectionError::InvalidCoordinateModeAdmission {
+                coordinate_mode,
+                viewport_present: viewport.is_some(),
+                axis_orientation_present: axis_orientation.is_some(),
+            });
+        }
+        Ok(Self {
             revision,
             viewport,
+            axis_orientation,
             coordinate_mode,
             items,
             hit_regions,
@@ -777,7 +1069,7 @@ impl SpatialProjection {
             guides,
             overlays,
             visual_policy,
-        }
+        })
     }
 
     pub fn revision(&self) -> SpatialProjectionRevision {
@@ -786,6 +1078,10 @@ impl SpatialProjection {
 
     pub fn viewport(&self) -> Option<SpatialViewportState> {
         self.viewport
+    }
+
+    pub fn axis_orientation(&self) -> Option<SpatialAxisOrientation> {
+        self.axis_orientation
     }
 
     pub fn coordinate_mode(&self) -> SpatialCoordinateMode {
@@ -892,32 +1188,43 @@ fn spatial_item_intersects_region(item: &SpatialItem, region: &WorldRect) -> boo
 }
 
 pub fn realize_spatial_grid(
-    viewport: RectF,
     transform: SpatialTransform,
     policy: SpatialGridPolicy,
-) -> Vec<SpatialGridLine> {
-    if !policy.enabled || transform.zoom <= 0.0 {
-        return Vec::new();
+) -> Result<Vec<SpatialGridLine>, SpatialViewportError> {
+    if !policy.enabled {
+        return Ok(Vec::new());
     }
 
     let world_step = policy.base_spacing.max(1.0);
-    let spacing = (world_step * transform.zoom) as f32;
+    let spacing = checked_pixel_f32(world_step * transform.viewport.pixels_per_world_unit)?;
     if spacing < policy.min_screen_spacing.max(1.0) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
+    let viewport = transform.viewport_rect;
+    let visible_bounds = transform.visible_world_bounds()?;
     let mut lines = Vec::new();
     let major_every = policy.major_every.max(1) as i64;
 
-    let world_left = transform.offset_x;
-    let world_right = transform.offset_x + viewport.width as f64 / transform.zoom;
-    let first_x = (world_left / world_step).floor() as i64 - 1;
-    let last_x = (world_right / world_step).ceil() as i64 + 1;
+    let world_left = visible_bounds.x;
+    let world_right = visible_bounds.x + visible_bounds.width;
+    if !world_right.is_finite() {
+        return Err(SpatialViewportError::ArithmeticOverflow);
+    }
+    let first_x = spatial_grid_floor_index(world_left / world_step)?
+        .checked_sub(1)
+        .ok_or(SpatialViewportError::ArithmeticOverflow)?;
+    let last_x = spatial_grid_ceil_index(world_right / world_step)?
+        .checked_add(1)
+        .ok_or(SpatialViewportError::ArithmeticOverflow)?;
     for grid_x in first_x..=last_x {
         let world_x = grid_x as f64 * world_step;
-        let x = stable_spatial_grid_line(
-            viewport.x + ((world_x - transform.offset_x) * transform.zoom) as f32,
-        );
+        if !world_x.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        let (x, _) = transform
+            .world_to_screen(WorldPoint::new(world_x, transform.viewport.world_center.y))?;
+        let x = stable_spatial_grid_line(x);
         if x < viewport.x - 1.0 || x > viewport.x + viewport.width + 1.0 {
             continue;
         }
@@ -933,15 +1240,25 @@ pub fn realize_spatial_grid(
         });
     }
 
-    let world_top = transform.offset_y;
-    let world_bottom = transform.offset_y + viewport.height as f64 / transform.zoom;
-    let first_y = (world_top / world_step).floor() as i64 - 1;
-    let last_y = (world_bottom / world_step).ceil() as i64 + 1;
+    let world_top = visible_bounds.y;
+    let world_bottom = visible_bounds.y + visible_bounds.height;
+    if !world_bottom.is_finite() {
+        return Err(SpatialViewportError::ArithmeticOverflow);
+    }
+    let first_y = spatial_grid_floor_index(world_top / world_step)?
+        .checked_sub(1)
+        .ok_or(SpatialViewportError::ArithmeticOverflow)?;
+    let last_y = spatial_grid_ceil_index(world_bottom / world_step)?
+        .checked_add(1)
+        .ok_or(SpatialViewportError::ArithmeticOverflow)?;
     for grid_y in first_y..=last_y {
         let world_y = grid_y as f64 * world_step;
-        let y = stable_spatial_grid_line(
-            viewport.y + ((world_y - transform.offset_y) * transform.zoom) as f32,
-        );
+        if !world_y.is_finite() {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        let (_, y) = transform
+            .world_to_screen(WorldPoint::new(transform.viewport.world_center.x, world_y))?;
+        let y = stable_spatial_grid_line(y);
         if y < viewport.y - 1.0 || y > viewport.y + viewport.height + 1.0 {
             continue;
         }
@@ -957,7 +1274,22 @@ pub fn realize_spatial_grid(
         });
     }
 
-    lines
+    Ok(lines)
+}
+
+fn spatial_grid_floor_index(value: f64) -> Result<i64, SpatialViewportError> {
+    spatial_grid_index(value.floor())
+}
+
+fn spatial_grid_ceil_index(value: f64) -> Result<i64, SpatialViewportError> {
+    spatial_grid_index(value.ceil())
+}
+
+fn spatial_grid_index(value: f64) -> Result<i64, SpatialViewportError> {
+    if !value.is_finite() || value < i64::MIN as f64 || value >= i64::MAX as f64 {
+        return Err(SpatialViewportError::ArithmeticOverflow);
+    }
+    Ok(value as i64)
 }
 
 pub fn resolve_spatial_overlay_rect(viewport: RectF, plan: SpatialOverlayPlan) -> RectF {
@@ -1029,11 +1361,40 @@ impl SpatialHitRegion {
 }
 
 impl CanvasSpatialBridge {
+    pub const fn axis_orientation() -> SpatialAxisOrientation {
+        SpatialAxisOrientation::new(
+            SpatialDirection::IncreasingPixels,
+            SpatialDirection::IncreasingPixels,
+        )
+    }
+
     pub fn from_canvas_projection(
         projection: &CanvasProjection,
-        viewport: Option<CanvasViewportState>,
+        viewport: CanvasViewportState,
+        viewport_rect: RectF,
         visual_policy: SpatialVisualPolicy,
-    ) -> Self {
+    ) -> Result<Self, SpatialProjectionError> {
+        let viewport = Self::spatial_viewport_state(viewport, viewport_rect)?;
+        let (projection, canvas_entities) = Self::project_canvas(
+            projection,
+            Some(viewport),
+            Some(Self::axis_orientation()),
+            visual_policy,
+        )?;
+        Ok(Self {
+            projection,
+            canvas_entities,
+            viewport_rect,
+        })
+    }
+
+    pub(crate) fn project_canvas(
+        projection: &CanvasProjection,
+        viewport: Option<SpatialViewportState>,
+        axis_orientation: Option<SpatialAxisOrientation>,
+        visual_policy: SpatialVisualPolicy,
+    ) -> Result<(SpatialProjection, HashMap<SpatialItemId, CanvasEntityId>), SpatialProjectionError>
+    {
         let mut canvas_entities = HashMap::new();
         let mut hit_regions = Vec::new();
         let mut items = Vec::new();
@@ -1053,20 +1414,121 @@ impl CanvasSpatialBridge {
             });
         }
 
-        Self {
-            projection: SpatialProjection::from_parts(
-                SpatialProjectionRevision(projection.revision().0),
-                viewport.map(SpatialViewportState::from),
-                SpatialCoordinateMode::AffineSurface,
-                items,
-                hit_regions,
-                HashMap::new(),
-                Vec::new(),
-                Vec::new(),
-                visual_policy,
-            ),
-            canvas_entities,
+        let projection = SpatialProjection::from_parts(
+            SpatialProjectionRevision(projection.revision().0),
+            viewport,
+            axis_orientation,
+            SpatialCoordinateMode::AffineSurface,
+            items,
+            hit_regions,
+            HashMap::new(),
+            Vec::new(),
+            Vec::new(),
+            visual_policy,
+        )?;
+        Ok((projection, canvas_entities))
+    }
+
+    pub fn spatial_viewport_state(
+        viewport: CanvasViewportState,
+        viewport_rect: RectF,
+    ) -> Result<SpatialViewportState, SpatialViewportError> {
+        validate_spatial_viewport_rect(viewport_rect)?;
+        let canvas = viewport.transform;
+        if !canvas.offset_x.is_finite() || !canvas.offset_y.is_finite() {
+            return Err(SpatialViewportError::NonFiniteWorldCenter);
         }
+        if !canvas.zoom.is_finite() {
+            return Err(SpatialViewportError::NonFinitePixelsPerWorldUnit);
+        }
+        if canvas.zoom <= 0.0 {
+            return Err(SpatialViewportError::NonPositivePixelsPerWorldUnit);
+        }
+        let half_width = f64::from(viewport_rect.width) / (2.0 * canvas.zoom);
+        let half_height = f64::from(viewport_rect.height) / (2.0 * canvas.zoom);
+        let world_center =
+            WorldPoint::new(canvas.offset_x + half_width, canvas.offset_y + half_height);
+        if !half_width.is_finite()
+            || !half_height.is_finite()
+            || !world_center.x.is_finite()
+            || !world_center.y.is_finite()
+        {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        SpatialViewportState::new(world_center, canvas.zoom)
+    }
+
+    pub fn spatial_transform(
+        viewport: CanvasViewportState,
+        viewport_rect: RectF,
+    ) -> Result<SpatialTransform, SpatialViewportError> {
+        SpatialTransform::new(
+            Self::spatial_viewport_state(viewport, viewport_rect)?,
+            Self::axis_orientation(),
+            viewport_rect,
+        )
+    }
+
+    pub fn canvas_viewport_state(
+        &self,
+        viewport: SpatialViewportState,
+    ) -> Result<CanvasViewportState, SpatialViewportError> {
+        Self::canvas_viewport_state_for_rect(viewport, self.viewport_rect)
+    }
+
+    pub fn canvas_viewport_state_for_rect(
+        viewport: SpatialViewportState,
+        viewport_rect: RectF,
+    ) -> Result<CanvasViewportState, SpatialViewportError> {
+        validate_spatial_viewport_rect(viewport_rect)?;
+        let scale = viewport.pixels_per_world_unit;
+        let half_width = f64::from(viewport_rect.width) / (2.0 * scale);
+        let half_height = f64::from(viewport_rect.height) / (2.0 * scale);
+        let transform = CanvasTransform {
+            offset_x: viewport.world_center.x - half_width,
+            offset_y: viewport.world_center.y - half_height,
+            zoom: scale,
+        };
+        if !half_width.is_finite()
+            || !half_height.is_finite()
+            || !transform.offset_x.is_finite()
+            || !transform.offset_y.is_finite()
+        {
+            return Err(SpatialViewportError::ArithmeticOverflow);
+        }
+        Ok(CanvasViewportState { transform })
+    }
+
+    pub fn spatial_intent_from_canvas(
+        &self,
+        value: CanvasIntent,
+    ) -> Result<SpatialIntent, SpatialViewportError> {
+        Ok(match value {
+            CanvasIntent::Hit(hit) => SpatialIntent::Press(SpatialPointerFacts {
+                modifiers: Modifiers::default(),
+                button: PointerButton::Primary,
+                item: Some(spatial_item_id_for_canvas_hit(hit)),
+                surface_pos: WorldPoint::new(0.0, 0.0),
+                screen_pos: Point::zero(),
+            }),
+            CanvasIntent::EmptyClick(point) | CanvasIntent::EmptyContextMenu(point) => {
+                SpatialIntent::Press(SpatialPointerFacts {
+                    modifiers: Modifiers::default(),
+                    button: PointerButton::Primary,
+                    item: None,
+                    surface_pos: point,
+                    screen_pos: Point::zero(),
+                })
+            }
+            CanvasIntent::RubberBandChanged(rect) => SpatialIntent::RubberBandChanged(rect),
+            CanvasIntent::RubberBandCommitted(rect) => SpatialIntent::RubberBandCommitted(rect),
+            CanvasIntent::ViewportChanged(transform) => {
+                SpatialIntent::ViewportChanged(Self::spatial_viewport_state(
+                    CanvasViewportState { transform },
+                    self.viewport_rect,
+                )?)
+            }
+        })
     }
 
     pub fn projection(&self) -> &SpatialProjection {
@@ -1088,42 +1550,6 @@ impl CanvasSpatialBridge {
     }
 }
 
-impl From<CanvasTransform> for SpatialTransform {
-    fn from(value: CanvasTransform) -> Self {
-        Self {
-            offset_x: value.offset_x,
-            offset_y: value.offset_y,
-            zoom: value.zoom,
-        }
-    }
-}
-
-impl From<SpatialTransform> for CanvasTransform {
-    fn from(value: SpatialTransform) -> Self {
-        Self {
-            offset_x: value.offset_x,
-            offset_y: value.offset_y,
-            zoom: value.zoom,
-        }
-    }
-}
-
-impl From<CanvasViewportState> for SpatialViewportState {
-    fn from(value: CanvasViewportState) -> Self {
-        Self {
-            transform: value.transform.into(),
-        }
-    }
-}
-
-impl From<SpatialViewportState> for CanvasViewportState {
-    fn from(value: SpatialViewportState) -> Self {
-        Self {
-            transform: value.transform.into(),
-        }
-    }
-}
-
 impl From<HitPriority> for SpatialHitPriority {
     fn from(value: HitPriority) -> Self {
         match value {
@@ -1133,34 +1559,6 @@ impl From<HitPriority> for SpatialHitPriority {
             HitPriority::Node => SpatialHitPriority::Item,
             HitPriority::Port => SpatialHitPriority::Anchor,
             HitPriority::Overlay => SpatialHitPriority::Overlay,
-        }
-    }
-}
-
-impl From<CanvasIntent> for SpatialIntent {
-    fn from(value: CanvasIntent) -> Self {
-        match value {
-            CanvasIntent::Hit(hit) => SpatialIntent::Press(SpatialPointerFacts {
-                modifiers: Modifiers::default(),
-                button: PointerButton::Primary,
-                item: Some(spatial_item_id_for_canvas_hit(hit)),
-                surface_pos: WorldPoint::new(0.0, 0.0),
-                screen_pos: Point::zero(),
-            }),
-            CanvasIntent::EmptyClick(point) | CanvasIntent::EmptyContextMenu(point) => {
-                SpatialIntent::Press(SpatialPointerFacts {
-                    modifiers: Modifiers::default(),
-                    button: PointerButton::Primary,
-                    item: None,
-                    surface_pos: point,
-                    screen_pos: Point::zero(),
-                })
-            }
-            CanvasIntent::RubberBandChanged(rect) => SpatialIntent::RubberBandChanged(rect),
-            CanvasIntent::RubberBandCommitted(rect) => SpatialIntent::RubberBandCommitted(rect),
-            CanvasIntent::ViewportChanged(transform) => {
-                SpatialIntent::ViewportChanged(transform.into())
-            }
         }
     }
 }

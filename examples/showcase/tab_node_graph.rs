@@ -29,9 +29,9 @@ use halcyon::model::node_graph_projection::{
     PortProjection, WireProjection, WireStyle, WireVisualState, wire_path,
 };
 use halcyon::model::spatial::{
-    SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts, SpatialGridLineRole,
-    SpatialGridPolicy, SpatialGuideRole, SpatialIntent, SpatialInteractionPolicy,
-    SpatialOverlayAnchor, SpatialOverlayPlan, SpatialRoleVisual, SpatialTransform,
+    CanvasSpatialBridge, SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts,
+    SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole, SpatialIntent,
+    SpatialInteractionPolicy, SpatialOverlayAnchor, SpatialOverlayPlan, SpatialRoleVisual,
     SpatialVisualPolicy, realize_spatial_grid, resolve_spatial_overlay_rect,
 };
 use halcyon::utils::id::WidgetInternalId;
@@ -2185,11 +2185,18 @@ fn fit_text(text: &str, width: f32, font_size: f32) -> String {
 
 fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
     let policy = spatial_visual_policy(cx.theme);
-    for line in realize_spatial_grid(
+    let Ok(transform) = CanvasSpatialBridge::spatial_transform(
+        CanvasViewportState {
+            transform: *transform,
+        },
         rect,
-        SpatialTransform::from(*transform),
-        SpatialGridPolicy::default(),
-    ) {
+    ) else {
+        return;
+    };
+    let Ok(lines) = realize_spatial_grid(transform, SpatialGridPolicy::default()) else {
+        return;
+    };
+    for line in lines {
         let visual = match line.role {
             SpatialGridLineRole::Minor => policy.grid_minor,
             SpatialGridLineRole::Major => policy.grid_major,

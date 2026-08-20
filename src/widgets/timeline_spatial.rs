@@ -10,10 +10,11 @@ use crate::engines::temporal::{
 };
 use crate::model::canvas::{WorldPoint, WorldRect};
 use crate::model::spatial::{
-    SpatialAdapter, SpatialCoordinateMode, SpatialHitPriority, SpatialHitRegion, SpatialIntent,
-    SpatialItem, SpatialItemId, SpatialItemRole, SpatialPointerFacts, SpatialPrimitive,
-    SpatialProjection, SpatialProjectionRevision, SpatialRoutePlan, SpatialStrokeRole,
-    SpatialViewportState, SpatialVisualPolicy,
+    SpatialAdapter, SpatialAxisOrientation, SpatialCoordinateMode, SpatialHitPriority,
+    SpatialHitRegion, SpatialIntent, SpatialItem, SpatialItemId, SpatialItemRole,
+    SpatialPointerFacts, SpatialPrimitive, SpatialProjection, SpatialProjectionError,
+    SpatialProjectionRevision, SpatialRoutePlan, SpatialStrokeRole, SpatialViewportState,
+    SpatialVisualPolicy,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
@@ -197,9 +198,10 @@ impl SpatialAdapter for TimelineSpatialAdapter {
         &self,
         domain: &Self::DomainSnapshot,
         _session: &Self::SessionSnapshot,
-        _viewport: Option<&SpatialViewportState>,
+        viewport: Option<&SpatialViewportState>,
+        orientation: Option<&SpatialAxisOrientation>,
         policy: &Self::PolicyInput,
-    ) -> SpatialProjection {
+    ) -> Result<SpatialProjection, SpatialProjectionError> {
         let mut items = Vec::new();
         let mut hit_regions = Vec::new();
         let mut routes = HashMap::new();
@@ -215,7 +217,8 @@ impl SpatialAdapter for TimelineSpatialAdapter {
 
         SpatialProjection::from_parts(
             domain.revision,
-            None,
+            viewport.copied(),
+            orientation.copied(),
             SpatialCoordinateMode::DomainMappedSurface,
             items,
             hit_regions,
