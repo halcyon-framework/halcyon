@@ -2,13 +2,14 @@
 //!
 //! Controls:
 //! - Hold Space and primary-drag, or middle-drag, to pan.
-//! - Hold Control/Command and scroll to zoom around the cursor.
+//! - Scroll to zoom around the cursor.
 //! - Resize the window to verify equal X/Y scale remains intact.
 //! - Escape exits.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use halcyon::core::animation::{Animation, Easing, TransitionHandle};
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{
     CursorIcon, Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEvent,
@@ -31,6 +32,9 @@ use halcyon::utils::id::WidgetInternalId;
 const WINDOW_WIDTH: f32 = 960.0;
 const WINDOW_HEIGHT: f32 = 720.0;
 const WORLD_CIRCLE_RADIUS: f64 = 96.0;
+const ZOOM_ANIMATION_DURATION: f32 = 0.025;
+const ZOOM_IN_FACTOR: f64 = 1.15;
+const ZOOM_OUT_FACTOR: f64 = 0.87;
 const CARTESIAN_ORIENTATION: SpatialAxisOrientation = SpatialAxisOrientation::new(
     SpatialDirection::IncreasingPixels,
     SpatialDirection::DecreasingPixels,
@@ -44,7 +48,7 @@ fn main() {
     println!("=== Spatial Viewport ===");
     println!("Cartesian affine surface: +X right, +Y up");
     println!("Pan: Space + primary drag, or middle drag");
-    println!("Zoom: Control/Command + wheel at cursor");
+    println!("Zoom: wheel at cursor");
     println!("Resize the window; the circle must remain circular");
     println!("Escape exits");
     println!("========================");
@@ -114,6 +118,14 @@ struct PanState {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct ZoomAnimationState {
+    handle: TransitionHandle,
+    base_viewport: SpatialViewportState,
+    target_viewport: SpatialViewportState,
+    anchor_pixel: Point,
+}
+
+#[derive(Debug, Clone, Copy)]
 struct SpatialViewportDemoState {
     viewport: SpatialViewportState,
     pan: Option<PanState>,
@@ -136,6 +148,7 @@ struct SpatialViewportSurface {
     id: WidgetInternalId,
     state: Rc<Cell<SpatialViewportDemoState>>,
     space_pressed: Rc<Cell<bool>>,
+    zoom_animation: Cell<Option<ZoomAnimationState>>,
 }
 
 impl SpatialViewportSurface {
@@ -144,6 +157,7 @@ impl SpatialViewportSurface {
             id: WidgetInternalId::new(),
             state,
             space_pressed,
+            zoom_animation: Cell::new(None),
         }
     }
 
@@ -169,6 +183,29 @@ impl SpatialViewportSurface {
         self.state.set(state);
     }
 
+    fn cancel_zoom_animation(&self, cx: &mut EventContext) {
+        if let Some(animation) = self.zoom_animation.replace(None) {
+            cx.cancel_animation(animation.handle);
+        }
+    }
+
+    fn advance_zoom_animation(&self, cx: &PaintContext, rect: RectF) {
+        let Some(animation) = self.zoom_animation.get() else {
+            return;
+        };
+
+        if let Some(factor) = cx.get_animation::<f64>(animation.handle) {
+            let next = SpatialTransform::new(animation.base_viewport, CARTESIAN_ORIENTATION, rect)
+                .and_then(|transform| {
+                    transform.anchored_zoom_at_pixel(factor, animation.anchor_pixel)
+                });
+            self.replace_viewport(next);
+        } else {
+            self.zoom_animation.set(None);
+            self.replace_viewport(Ok(animation.target_viewport));
+        }
+    }
+
     fn begin_pan(&mut self, cx: &mut EventContext, pointer: &PointerEvent, pixel: Point) -> bool {
         let Some(button) = pointer.button else {
             return false;
@@ -183,6 +220,7 @@ impl SpatialViewportSurface {
             return false;
         }
 
+        self.cancel_zoom_animation(cx);
         let mut state = self.state.get();
         state.pan = Some(PanState {
             button,
@@ -240,24 +278,51 @@ impl SpatialViewportSurface {
     fn zoom_at_cursor(
         &mut self,
         cx: &mut EventContext,
-        pointer: &PointerEvent,
         rect: RectF,
         pixel: Point,
         delta_y: f32,
     ) -> bool {
-        let policy = SpatialInteractionPolicy::default();
-        if delta_y == 0.0
-            || (policy.zoom_scroll_requires_control
-                && !(pointer.modifiers.ctrl || pointer.modifiers.meta))
-        {
+        if delta_y == 0.0 {
             return false;
         }
 
-        let factor = if delta_y > 0.0 { 1.15 } else { 0.87 };
-        let next = self
+        let step_factor = if delta_y > 0.0 {
+            ZOOM_IN_FACTOR
+        } else {
+            ZOOM_OUT_FACTOR
+        };
+        let current_viewport = self.state.get().viewport;
+        let pending_scale = self
+            .zoom_animation
+            .get()
+            .map_or(current_viewport.pixels_per_world_unit(), |animation| {
+                animation.target_viewport.pixels_per_world_unit()
+            });
+        let factor = pending_scale * step_factor / current_viewport.pixels_per_world_unit();
+        let target_viewport = match self
             .transform(rect)
-            .and_then(|transform| transform.anchored_zoom_at_pixel(factor, pixel));
-        self.replace_viewport(next);
+            .and_then(|transform| transform.anchored_zoom_at_pixel(factor, pixel))
+        {
+            Ok(viewport) => viewport,
+            Err(error) => {
+                self.record_error(error);
+                cx.invalidate_paint();
+                return true;
+            }
+        };
+
+        self.cancel_zoom_animation(cx);
+        let animation = Animation::new(1.0_f64, factor, ZOOM_ANIMATION_DURATION, Easing::EaseOut);
+        if let Some(handle) = cx.start_animation(animation) {
+            self.zoom_animation.set(Some(ZoomAnimationState {
+                handle,
+                base_viewport: current_viewport,
+                target_viewport,
+                anchor_pixel: pixel,
+            }));
+        } else {
+            self.replace_viewport(Ok(target_viewport));
+        }
         cx.invalidate_paint();
         true
     }
@@ -298,7 +363,7 @@ impl SpatialViewportSurface {
                 true
             }
             PointerEventKind::Scroll { delta_y, .. } => {
-                self.zoom_at_cursor(cx, pointer, rect, pixel, delta_y)
+                self.zoom_at_cursor(cx, rect, pixel, delta_y)
             }
             PointerEventKind::DragStart => self.state.get().pan.is_some(),
             PointerEventKind::DoubleClick | PointerEventKind::TripleClick => false,
@@ -328,8 +393,7 @@ impl SpatialViewportSurface {
             viewport.world_center().y,
             viewport.pixels_per_world_unit(),
         );
-        let controls_text =
-            "Pan: Space + primary drag or middle drag    Zoom: Ctrl/Cmd + wheel    Esc: exit";
+        let controls_text = "Pan: Space + primary drag or middle drag    Zoom: wheel    Esc: exit";
         let error = frame_error.or(state.last_error);
         let error_text = error.map(|error| format!("Viewport update rejected: {error:?}"));
 
@@ -406,6 +470,11 @@ impl Widget for SpatialViewportSurface {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        {
+            let _allow = halcyon::core::rect_authority::AllowPaintMutationGuard::enter();
+            self.advance_zoom_animation(cx, rect);
+        }
+
         let policy = SpatialVisualPolicy::for_theme(cx.theme.is_dark());
         cx.scene
             .push_rect(rect, policy.canvas_background, 0, cx.scene_key);
@@ -509,6 +578,10 @@ impl Widget for SpatialViewportSurface {
 
     fn wants_scroll(&self) -> bool {
         true
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.zoom_animation.get().is_some()
     }
 
     fn debug_type_name(&self) -> &'static str {

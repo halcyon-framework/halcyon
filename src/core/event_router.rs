@@ -796,7 +796,7 @@ impl EventRouter {
                             EventPhase::Target,
                             text_engine_ptr,
                             domain_state,
-                            None,
+                            animation.take(),
                         );
                         return;
                     }
@@ -1016,7 +1016,7 @@ impl EventRouter {
                             EventPhase::Target,
                             text_engine_ptr,
                             domain_state,
-                            None,
+                            animation.take(),
                         );
                         return;
                     }
@@ -3684,7 +3684,7 @@ impl EventRouter {
     /// Route a fused input event through the widget tree
     /// SPEC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
     /// SPEC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
-    /// SPEC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
+    /// SPEC-HAL-021 Stage 5: Animation capability injection for target widget input.
     #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
     /// SPEC-HAL-021 Stage 3: Route input event with optional animation capability.
     ///
@@ -3698,7 +3698,7 @@ impl EventRouter {
     ///
     /// SPEC-HAL-151: All interaction state is passed explicitly via domain_state.
     /// INV-TL-2: Router accepts animation capability but does not own or create it.
-    /// Animation capability is injected ONLY for on_hover_enter/on_hover_leave.
+    /// Animation capability is forwarded to target widget interactions and hover lifecycle.
     pub fn route_input_event(
         &mut self,
         tree: &mut WidgetTree,
@@ -4561,7 +4561,7 @@ impl EventRouter {
                             pointer_event,
                             text_engine_ptr,
                             domain_state,
-                            None,
+                            animation.take(),
                         );
                     } else {
                         // No scrollable widget found — clear stale capture

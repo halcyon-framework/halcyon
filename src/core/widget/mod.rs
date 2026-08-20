@@ -1691,10 +1691,9 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// SPEC-HAL-021 Stage 4: Check if animation capability is available.
+    /// SPEC-HAL-021 Stage 5: Check if animation capability is available.
     ///
     /// Returns true if this EventContext has animation capability injected.
-    /// Hover enter/leave events receive capability; other events do not.
     pub fn has_animation(&self) -> bool {
         self.animation.is_some()
     }
