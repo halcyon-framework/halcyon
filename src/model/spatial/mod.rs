@@ -461,11 +461,18 @@ pub enum SpatialCursorPolicy {
     CrosshairActive,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpatialWheelZoomPolicy {
+    Disabled,
+    Unmodified,
+    ControlOrMeta,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpatialInteractionPolicy {
     pub pan_gesture: SpatialGestureClass,
     pub alternate_pan_gesture: SpatialGestureClass,
-    pub zoom_scroll_requires_control: bool,
+    pub wheel_zoom: SpatialWheelZoomPolicy,
     pub rubber_band_gesture: SpatialGestureClass,
     pub selection_toggle_requires_command: bool,
     pub drag_cursor: SpatialCursorPolicy,
@@ -933,7 +940,7 @@ impl Default for SpatialInteractionPolicy {
         Self {
             pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
             alternate_pan_gesture: SpatialGestureClass::MiddleDrag,
-            zoom_scroll_requires_control: true,
+            wheel_zoom: SpatialWheelZoomPolicy::ControlOrMeta,
             rubber_band_gesture: SpatialGestureClass::ShiftPrimaryDrag,
             selection_toggle_requires_command: true,
             drag_cursor: SpatialCursorPolicy::DragActive,
@@ -947,6 +954,14 @@ impl Default for SpatialInteractionPolicy {
 }
 
 impl SpatialInteractionPolicy {
+    pub fn wheel_zoom_requested(&self, modifiers: Modifiers) -> bool {
+        match self.wheel_zoom {
+            SpatialWheelZoomPolicy::Disabled => false,
+            SpatialWheelZoomPolicy::Unmodified => true,
+            SpatialWheelZoomPolicy::ControlOrMeta => modifiers.ctrl || modifiers.meta,
+        }
+    }
+
     pub fn gesture_class(&self, facts: SpatialGestureFacts) -> SpatialGestureClass {
         resolve_spatial_gesture_class(facts)
     }

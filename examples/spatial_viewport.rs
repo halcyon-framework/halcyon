@@ -24,7 +24,7 @@ use halcyon::model::canvas::WorldPoint;
 use halcyon::model::spatial::{
     SpatialAxisOrientation, SpatialDirection, SpatialGestureFacts, SpatialGridLineRole,
     SpatialGridPolicy, SpatialInteractionPolicy, SpatialTransform, SpatialViewportError,
-    SpatialViewportState, SpatialVisualPolicy, realize_spatial_grid,
+    SpatialViewportState, SpatialVisualPolicy, SpatialWheelZoomPolicy, realize_spatial_grid,
 };
 use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
@@ -39,6 +39,13 @@ const CARTESIAN_ORIENTATION: SpatialAxisOrientation = SpatialAxisOrientation::ne
     SpatialDirection::IncreasingPixels,
     SpatialDirection::DecreasingPixels,
 );
+
+fn spatial_interaction_policy() -> SpatialInteractionPolicy {
+    SpatialInteractionPolicy {
+        wheel_zoom: SpatialWheelZoomPolicy::Unmodified,
+        ..SpatialInteractionPolicy::default()
+    }
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -210,7 +217,7 @@ impl SpatialViewportSurface {
         let Some(button) = pointer.button else {
             return false;
         };
-        let policy = SpatialInteractionPolicy::default();
+        let policy = spatial_interaction_policy();
         let gesture = policy.gesture_class(SpatialGestureFacts {
             modifiers: pointer.modifiers,
             button,
@@ -363,6 +370,9 @@ impl SpatialViewportSurface {
                 true
             }
             PointerEventKind::Scroll { delta_y, .. } => {
+                if !spatial_interaction_policy().wheel_zoom_requested(pointer.modifiers) {
+                    return false;
+                }
                 self.zoom_at_cursor(cx, rect, pixel, delta_y)
             }
             PointerEventKind::DragStart => self.state.get().pan.is_some(),

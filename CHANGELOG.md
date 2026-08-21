@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.191.0-beta] — 2026-08-21
+
+### Added
+- **Explicit spatial wheel-zoom policy** (`SPEC-HAL-343A`, `SpatialWheelZoomPolicy`) — replaced the public modifier boolean with the closed `Disabled`, `Unmodified`, and `ControlOrMeta` policy plus one shared resolver. Node flow and Showcase retain Ctrl/Cmd+wheel zoom, standalone node graph, spatial viewport, and Timeline retain unmodified-wheel zoom, and routing, viewport math, Plot interaction, and spatial viewport animation remain unchanged.
+
 ## [0.190.0-beta] — 2026-08-15
 
 ### Added

@@ -35,7 +35,7 @@ use crate::engines::temporal::{
 use crate::model::spatial::{
     SpatialAdapter, SpatialGestureClass, SpatialGestureFacts, SpatialInteractionPolicy,
     SpatialProjection, SpatialProjectionError, SpatialRouteSegment, SpatialRouteSegmentAxis,
-    SpatialVisualPolicy, realize_spatial_route_plan,
+    SpatialVisualPolicy, SpatialWheelZoomPolicy, realize_spatial_route_plan,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
@@ -292,6 +292,7 @@ impl TimelineCanvas {
         SpatialInteractionPolicy {
             pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
             alternate_pan_gesture: SpatialGestureClass::Disabled,
+            wheel_zoom: SpatialWheelZoomPolicy::Unmodified,
             rubber_band_gesture: SpatialGestureClass::Disabled,
             fit_key: None,
             reset_key: None,
@@ -798,7 +799,11 @@ impl Widget for TimelineCanvas {
                             return false;
                         }
                         substrate.geometry_mut().scroll_by_px(pan);
-                    } else if delta_y != 0.0 {
+                    } else if delta_y != 0.0
+                        && self
+                            .spatial_interaction_policy()
+                            .wheel_zoom_requested(pe.modifiers)
+                    {
                         // §7: plain wheel zooms about the cursor — scroll up
                         // zooms in, scroll down zooms out (INV-335-G3 anchor
                         // law). Wheel-up reports a positive delta_y here.

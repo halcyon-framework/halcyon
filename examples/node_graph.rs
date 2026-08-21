@@ -29,11 +29,19 @@ use halcyon::model::node_graph_projection::{
     FrameProjection, FrameVisualState, NodeGraphProjection, NodeProjection, NodeVisualState,
     PortProjection, WireProjection, WireVisualState,
 };
+use halcyon::model::spatial::{SpatialInteractionPolicy, SpatialWheelZoomPolicy};
 use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
 
 const WIDTH: f32 = 1180.0;
 const HEIGHT: f32 = 760.0;
+
+fn spatial_interaction_policy() -> SpatialInteractionPolicy {
+    SpatialInteractionPolicy {
+        wheel_zoom: SpatialWheelZoomPolicy::Unmodified,
+        ..SpatialInteractionPolicy::default()
+    }
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -700,6 +708,9 @@ impl NodeGraphDemoWidget {
         match pe.kind {
             PointerEventKind::Scroll { delta_y, .. } => {
                 if delta_y == 0.0 {
+                    return false;
+                }
+                if !spatial_interaction_policy().wheel_zoom_requested(pe.modifiers) {
                     return false;
                 }
                 self.zoom_at(pe.local_pos, delta_y);

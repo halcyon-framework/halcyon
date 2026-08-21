@@ -1887,7 +1887,7 @@ fn spatial_visual_policy_resolves_light_dark_shared_roles() {
 #[test]
 fn spatial_interaction_policy_resolves_shared_gestures() {
     let policy = SpatialInteractionPolicy::default();
-    assert!(policy.zoom_scroll_requires_control);
+    assert_eq!(policy.wheel_zoom, SpatialWheelZoomPolicy::ControlOrMeta);
     let primary = SpatialGestureFacts {
         modifiers: Modifiers::default(),
         button: PointerButton::Primary,
@@ -1944,6 +1944,33 @@ fn spatial_interaction_policy_resolves_shared_gestures() {
 }
 
 #[test]
+fn spatial_wheel_zoom_policy_resolves_every_modifier_combination() {
+    for bits in 0_u8..16 {
+        let modifiers = Modifiers {
+            ctrl: bits & 0b0001 != 0,
+            alt: bits & 0b0010 != 0,
+            shift: bits & 0b0100 != 0,
+            meta: bits & 0b1000 != 0,
+        };
+
+        for (wheel_zoom, expected) in [
+            (SpatialWheelZoomPolicy::Disabled, false),
+            (SpatialWheelZoomPolicy::Unmodified, true),
+            (
+                SpatialWheelZoomPolicy::ControlOrMeta,
+                modifiers.ctrl || modifiers.meta,
+            ),
+        ] {
+            let policy = SpatialInteractionPolicy {
+                wheel_zoom,
+                ..SpatialInteractionPolicy::default()
+            };
+            assert_eq!(policy.wheel_zoom_requested(modifiers), expected);
+        }
+    }
+}
+
+#[test]
 fn timeline_canvas_consumes_shared_policy_for_pan_gesture() {
     let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
         TimeGeometryEngine::new(Timestamp(0), TimeScale::Days, 32.0, 200.0),
@@ -1952,6 +1979,8 @@ fn timeline_canvas_consumes_shared_policy_for_pan_gesture() {
     )));
     let canvas = TimelineCanvas::new(substrate);
     let policy = canvas.spatial_interaction_policy();
+
+    assert_eq!(policy.wheel_zoom, SpatialWheelZoomPolicy::Unmodified);
 
     assert!(
         policy.is_pan_gesture(policy.gesture_class(SpatialGestureFacts {

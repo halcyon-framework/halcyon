@@ -403,8 +403,9 @@ impl NodeFlowSurface {
         match pointer.kind {
             PointerEventKind::Scroll { delta_y, .. } => {
                 if delta_y == 0.0
-                    || (self.interaction_policy.zoom_scroll_requires_control
-                        && !(pointer.modifiers.ctrl || pointer.modifiers.meta))
+                    || !self
+                        .interaction_policy
+                        .wheel_zoom_requested(pointer.modifiers)
                 {
                     return false;
                 }

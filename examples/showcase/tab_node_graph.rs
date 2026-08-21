@@ -1190,9 +1190,7 @@ impl NodeGraphDemoWidget {
                     return false;
                 }
                 let interaction_policy = self.spatial_interaction_policy();
-                if interaction_policy.zoom_scroll_requires_control
-                    && !(pe.modifiers.ctrl || pe.modifiers.meta)
-                {
+                if !interaction_policy.wheel_zoom_requested(pe.modifiers) {
                     return false;
                 }
                 self.zoom_at(pe.local_pos, delta_y);

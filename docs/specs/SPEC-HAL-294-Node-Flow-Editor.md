@@ -266,7 +266,7 @@ gesture classification. The binding table is:
 |---|---|---|
 | `pan_gesture` | `SpacePrimaryDrag` | Viewport mutation remains `NodeEditorSession.viewport` / `InfiniteCanvas` compatibility authority. |
 | `alternate_pan_gesture` | `MiddleDrag` | Same pan authority; no document mutation. |
-| `zoom_scroll_requires_control` | `true` | Wheel zoom requires Ctrl/Cmd and resolves through viewport/session intent. |
+| `wheel_zoom` | `ControlOrMeta` | Wheel zoom requires Ctrl/Cmd and resolves through viewport/session intent. |
 | `rubber_band_gesture` | `ShiftPrimaryDrag` | Selection state remains `NodeEditorSession`. |
 | `selection_toggle_requires_command` | `true` | Cmd/Ctrl click toggles through session selection intents. |
 | `route_creation_gesture` | `PrimaryDrag` on an anchor | Wire creation remains `NodeEditorSession` until a graph transaction is emitted by the owner. |
