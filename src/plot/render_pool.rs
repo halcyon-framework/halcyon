@@ -58,6 +58,9 @@ impl PlotRenderPool {
             );
         }
 
+        #[cfg(test)]
+        crate::renderer::custom_render_pass::audit::record_worker_pool(size);
+
         Self {
             job_tx: tx,
             _workers: workers,

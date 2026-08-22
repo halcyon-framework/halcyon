@@ -4,16 +4,19 @@ use crate::core::math::Point;
 use crate::core::math::RectF;
 use crate::core::scene::{Color, SceneBuilder};
 use crate::renderer::batcher::PipelineId;
-use crate::renderer::custom_render_pass::{CustomRenderPass, PhysicalRect};
+use crate::renderer::custom_render_pass::{
+    CustomRenderFrame, CustomRenderPass, PhysicalRect, audit,
+};
 use crate::renderer::draw_plan::DrawPlan;
 use crate::renderer::draw_plan_builder::DrawPlanBuilder;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::wgpu_renderer::{GpuResources, WgpuRenderer};
 use std::collections::HashMap;
 use std::sync::{
-    Arc,
+    Arc, Barrier, Condvar, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 const W: u32 = 128;
 const H: u32 = 96;
@@ -124,6 +127,488 @@ fn read_front_pixel(pass: &CustomRenderPass, gpu: &GpuResources) -> [u8; 4] {
     drop(data);
     output.unmap();
     pixel
+}
+
+fn clear_back_texture(pass: &CustomRenderPass, color: wgpu::Color) -> CustomRenderFrame {
+    let mut frame = pass
+        .begin_frame(Some("custom render ordering test encoder"))
+        .expect("begin_frame failed");
+    {
+        let (encoder, view) = frame.encoder_and_view();
+        let _render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("custom render ordering test clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(color),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+    }
+    frame
+}
+
+fn sample_front_pixel_on_same_queue(pass: &CustomRenderPass, gpu: &GpuResources) -> [u8; 4] {
+    let shader = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("custom render same-queue sampling shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    var out: VsOut;
+    out.position = vec4<f32>(positions[index], 0.0, 1.0);
+    return out;
+}
+
+@group(0) @binding(0)
+var source_texture: texture_2d<f32>;
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return textureLoad(source_texture, vec2<i32>(0, 0), 0);
+}
+"#
+                .into(),
+            ),
+        });
+    let bind_group_layout = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("custom render same-queue sampling BGL"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+    let pipeline_layout = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("custom render same-queue sampling pipeline layout"),
+            bind_group_layouts: &[&bind_group_layout],
+            push_constant_ranges: &[],
+        });
+    let pipeline = gpu
+        .device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("custom render same-queue sampling pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: gpu.format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+    let front_view = pass
+        .front_texture_for_test()
+        .expect("front texture missing")
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("custom render same-queue sampling bind group"),
+        layout: &bind_group_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&front_view),
+        }],
+    });
+    let sampled_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("custom render same-queue sampled output"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: gpu.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let sampled_view = sampled_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let output = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("custom render same-queue sampled readback"),
+        size: wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("custom render same-queue sampling encoder"),
+        });
+    {
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("custom render same-queue sampling pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &sampled_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+        render_pass.set_pipeline(&pipeline);
+        render_pass.set_bind_group(0, &bind_group, &[]);
+        render_pass.draw(0..3, 0..1);
+    }
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &sampled_texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &output,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+                rows_per_image: Some(1),
+            },
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+
+    gpu.queue.submit(std::iter::once(encoder.finish()));
+
+    let done = Arc::new(AtomicBool::new(false));
+    let succeeded = Arc::new(AtomicBool::new(false));
+    let done_for_callback = done.clone();
+    let succeeded_for_callback = succeeded.clone();
+    let slice = output.slice(..);
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        succeeded_for_callback.store(result.is_ok(), Ordering::Release);
+        done_for_callback.store(true, Ordering::Release);
+    });
+    while !done.load(Ordering::Acquire) {
+        let _ = gpu.device.poll(wgpu::PollType::Wait);
+    }
+    assert!(succeeded.load(Ordering::Acquire));
+
+    let data = slice.get_mapped_range();
+    let pixel = [data[0], data[1], data[2], data[3]];
+    drop(data);
+    output.unmap();
+    pixel
+}
+
+fn assert_logical_pixel(format: wgpu::TextureFormat, pixel: [u8; 4], expected_pixel: [u8; 4]) {
+    let logical = match format {
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
+            [pixel[2], pixel[1], pixel[0], pixel[3]]
+        }
+        wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => pixel,
+        other => panic!("unsupported custom-render test format: {other:?}"),
+    };
+    for (actual, expected_component) in logical.into_iter().zip(expected_pixel) {
+        assert!(
+            actual.abs_diff(expected_component) <= 1,
+            "expected logical pixel {expected_pixel:?}, got {logical:?}"
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RegistrationBoundary {
+    Direct,
+    Deferred,
+}
+
+fn run_worker_publication_case(
+    texture_id: u64,
+    color: wgpu::Color,
+    expected_pixel: [u8; 4],
+    boundary: RegistrationBoundary,
+) {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    let gpu = renderer.gpu_resources();
+    let pass = CustomRenderPass::new(texture_id, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+    renderer.drain_pending_image_registrations();
+
+    let pass = Arc::new(Mutex::new(pass));
+    let completion = Arc::new((Mutex::new(false), Condvar::new()));
+    let worker_pass = pass.clone();
+    let worker_completion = completion.clone();
+    let worker = std::thread::spawn(move || {
+        {
+            let mut pass = worker_pass.lock().unwrap_or_else(|e| e.into_inner());
+            let frame = clear_back_texture(&pass, color);
+            pass.submit_and_swap_deferred_registration(frame)
+                .expect("worker submit-and-swap failed");
+        }
+        let (completed, wake) = &*worker_completion;
+        let mut completed = completed.lock().unwrap_or_else(|e| e.into_inner());
+        *completed = true;
+        wake.notify_one();
+    });
+
+    let (completed, wake) = &*completion;
+    let completed = completed.lock().unwrap_or_else(|e| e.into_inner());
+    let (completed, timeout) = wake
+        .wait_timeout_while(completed, Duration::from_secs(10), |completed| !*completed)
+        .unwrap_or_else(|e| e.into_inner());
+    assert!(*completed, "worker completion was not published");
+    assert!(!timeout.timed_out(), "worker completion timed out");
+    drop(completed);
+    worker.join().expect("custom render worker panicked");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(
+            registrations.is_empty(),
+            "worker must not expose the front before the UI registration boundary"
+        );
+    }
+
+    match boundary {
+        RegistrationBoundary::Direct => {
+            let pass = pass.lock().unwrap_or_else(|e| e.into_inner());
+            pass.register_front_now(&mut renderer)
+                .expect("direct front registration failed");
+        }
+        RegistrationBoundary::Deferred => {
+            {
+                let pass = pass.lock().unwrap_or_else(|e| e.into_inner());
+                pass.queue_front_registration()
+                    .expect("deferred front registration failed");
+            }
+            {
+                let registrations = gpu
+                    .pending_registrations
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                assert_eq!(registrations.len(), 1);
+                assert_eq!(registrations[0].texture_id, texture_id);
+            }
+            renderer.drain_pending_image_registrations();
+        }
+    }
+
+    let (_, draw_plan) = build_draw_plan(&mut renderer, build_image_scene(texture_id));
+    let compiled = renderer
+        .compile_multi(&draw_plan)
+        .expect("compile_multi failed");
+    assert!(compiled.is_some());
+
+    let pixel = {
+        let pass = pass.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(pass.swap_count(), 1);
+        sample_front_pixel_on_same_queue(&pass, &gpu)
+    };
+    assert_logical_pixel(gpu.format, pixel, expected_pixel);
+
+    let pass = match Arc::try_unwrap(pass) {
+        Ok(pass) => pass.into_inner().unwrap_or_else(|e| e.into_inner()),
+        Err(_) => panic!("custom render pass still shared after worker completion"),
+    };
+    pass.destroy(&mut renderer);
+}
+
+#[test]
+fn worker_publication_orders_deferred_registration_before_same_queue_sampling() {
+    run_worker_publication_case(
+        TEX_ID + 20,
+        wgpu::Color::GREEN,
+        [0, 255, 0, 255],
+        RegistrationBoundary::Deferred,
+    );
+}
+
+#[test]
+fn worker_publication_orders_direct_registration_before_same_queue_sampling() {
+    run_worker_publication_case(
+        TEX_ID + 21,
+        wgpu::Color::BLUE,
+        [0, 0, 255, 255],
+        RegistrationBoundary::Direct,
+    );
+}
+
+#[test]
+fn resource_disjoint_producers_submit_concurrently_on_the_shared_queue() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    let gpu = renderer.gpu_resources();
+    let first = CustomRenderPass::new(TEX_ID + 22, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("first custom render pass init failed");
+    let second = CustomRenderPass::new(TEX_ID + 23, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("second custom render pass init failed");
+    renderer.drain_pending_image_registrations();
+
+    let barrier = Arc::new(Barrier::new(3));
+    let first_barrier = barrier.clone();
+    let first_worker = std::thread::spawn(move || {
+        let mut pass = first;
+        let frame = clear_back_texture(&pass, wgpu::Color::RED);
+        first_barrier.wait();
+        pass.submit_and_swap_deferred_registration(frame)
+            .expect("first concurrent submit failed");
+        pass
+    });
+    let second_barrier = barrier.clone();
+    let second_worker = std::thread::spawn(move || {
+        let mut pass = second;
+        let frame = clear_back_texture(&pass, wgpu::Color::GREEN);
+        second_barrier.wait();
+        pass.submit_and_swap_deferred_registration(frame)
+            .expect("second concurrent submit failed");
+        pass
+    });
+    barrier.wait();
+
+    let first = first_worker.join().expect("first producer panicked");
+    let second = second_worker.join().expect("second producer panicked");
+    first
+        .queue_front_registration()
+        .expect("first publication failed");
+    second
+        .queue_front_registration()
+        .expect("second publication failed");
+    renderer.drain_pending_image_registrations();
+
+    let mut builder = SceneBuilder::new();
+    builder.push_image(
+        RectF::new(0.0, 0.0, 32.0, 32.0),
+        first.texture_id(),
+        RectF::new(0.0, 0.0, 1.0, 1.0),
+        Color::WHITE,
+        1,
+        None,
+    );
+    builder.push_image(
+        RectF::new(40.0, 0.0, 32.0, 32.0),
+        second.texture_id(),
+        RectF::new(0.0, 0.0, 1.0, 1.0),
+        Color::WHITE,
+        1,
+        None,
+    );
+    let (_, draw_plan) = build_draw_plan(&mut renderer, builder.build());
+    let compiled = renderer
+        .compile_multi(&draw_plan)
+        .expect("compile_multi failed");
+    assert!(compiled.is_some());
+
+    assert_logical_pixel(
+        gpu.format,
+        sample_front_pixel_on_same_queue(&first, &gpu),
+        [255, 0, 0, 255],
+    );
+    assert_logical_pixel(
+        gpu.format,
+        sample_front_pixel_on_same_queue(&second, &gpu),
+        [0, 255, 0, 255],
+    );
+
+    first.destroy(&mut renderer);
+    second.destroy(&mut renderer);
+}
+
+#[test]
+fn showcase_style_2d_scene_has_no_custom_render_activity() {
+    let before = audit::snapshot();
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    let gpu = renderer.gpu_resources();
+
+    let mut builder = SceneBuilder::new();
+    builder.push_rect(
+        RectF::new(0.0, 0.0, W as f32, H as f32),
+        Color::BLACK,
+        0,
+        None,
+    );
+    builder.push_rect(RectF::new(12.0, 10.0, 36.0, 28.0), Color::WHITE, 1, None);
+    builder.push_rect(
+        RectF::new(56.0, 10.0, 60.0, 28.0),
+        Color::from_hex(0x2ECC71),
+        1,
+        None,
+    );
+
+    let (_, draw_plan) = build_draw_plan(&mut renderer, builder.build());
+    let compiled = renderer
+        .compile_multi(&draw_plan)
+        .expect("compile_multi failed")
+        .expect("2D draw plan must compile");
+    let pass_names: Vec<_> = compiled
+        .render_graph_topology
+        .passes_in_order()
+        .map(|pass| pass.name)
+        .collect();
+    assert_eq!(
+        pass_names,
+        ["background_prepass", "main_pass", "overlay_pass"]
+    );
+    assert_eq!(compiled.render_graph_topology.pass_count(), 3);
+    assert!(
+        gpu.pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    );
+    assert!(
+        gpu.pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    );
+    assert_eq!(audit::snapshot(), before);
 }
 
 #[test]

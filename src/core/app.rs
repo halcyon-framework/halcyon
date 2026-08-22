@@ -48,6 +48,9 @@ use crate::model::notification::{
 use crate::model::signal_store::SignalStore;
 use crate::model::toast::{ToastAction, ToastHandle, ToastManager};
 use crate::prelude::ScrollArea;
+use crate::renderer::custom_render_prepare::{
+    CustomRenderPresentationBindings, CustomRenderTargetSnapshot,
+};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
@@ -1630,6 +1633,7 @@ pub fn build_scene(
 ) -> SceneGraph {
     let mut retained_cache = RetainedSceneCache::default();
     let mut recycled_scene = None;
+    let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
     build_scene_reusing(
         widget_tree,
         root,
@@ -1643,6 +1647,8 @@ pub fn build_scene(
         active_layout_transitions,
         pending_focus_reveal,
         scale_factor,
+        None,
+        &mut custom_render_presentation_bindings,
         signals,
         active_drag,
         any_pointer_captured,
@@ -1678,6 +1684,8 @@ fn build_scene_reusing(
     active_layout_transitions: &mut ActiveLayoutTransitions,
     pending_focus_reveal: Option<TreeWidgetId>,
     scale_factor: f32,
+    custom_render_target: Option<CustomRenderTargetSnapshot>,
+    custom_render_presentation_bindings: &mut CustomRenderPresentationBindings,
     signals: Option<&mut SignalStore>,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     any_pointer_captured: bool,
@@ -1689,6 +1697,7 @@ fn build_scene_reusing(
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
 ) -> SceneBuildOutcome {
+    custom_render_presentation_bindings.begin_frame();
     // =========================================================================
     // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
@@ -1884,6 +1893,15 @@ fn build_scene_reusing(
         compute_interpolated_visual_rects(active_layout_transitions, transition_layer.timeline())
         // TransitionAuthorityGuard drops here - before paint begins
     };
+    let custom_render_outcome = custom_render_target
+        .map_or_else(
+            || Ok(Default::default()),
+            |target| {
+                widget_tree
+                    .prepare_custom_render_participants(target, custom_render_presentation_bindings)
+            },
+        )
+        .unwrap_or_else(|error| panic!("SPEC-HAL-266A: custom render preparation failed: {error}"));
     // 6. Build scene
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
@@ -1905,7 +1923,7 @@ fn build_scene_reusing(
             tooltip_render,
             focused_widget,
             keyboard_mode,
-            force_scene,
+            force_scene || custom_render_outcome.front_publication_changed,
             recycled_scene,
             retained_cache,
         )
@@ -1920,7 +1938,8 @@ fn build_scene_reusing(
 
     SceneBuildOutcome {
         scene: paint_outcome.scene,
-        visual_changed: paint_outcome.visual_changed,
+        visual_changed: paint_outcome.visual_changed
+            || custom_render_outcome.front_publication_changed,
         needs_next_frame: false,
     }
 }
@@ -1931,6 +1950,7 @@ pub(crate) struct RetainedSceneTestHarness {
     recycled_scene: Option<RecycledSceneStorage>,
     transition_layer: TransitionLayer,
     active_layout_transitions: ActiveLayoutTransitions,
+    custom_render_presentation_bindings: CustomRenderPresentationBindings,
 }
 
 #[cfg(test)]
@@ -1941,7 +1961,15 @@ impl RetainedSceneTestHarness {
             recycled_scene: None,
             transition_layer: TransitionLayer::default(),
             active_layout_transitions: ActiveLayoutTransitions::default(),
+            custom_render_presentation_bindings: CustomRenderPresentationBindings::default(),
         }
+    }
+
+    pub(crate) fn custom_render_presentation_binding_stats(&self) -> (usize, usize) {
+        (
+            self.custom_render_presentation_bindings.len(),
+            self.custom_render_presentation_bindings.capacity(),
+        )
     }
 
     pub(crate) fn frame(
@@ -1953,8 +1981,53 @@ impl RetainedSceneTestHarness {
         text_engine: &mut dyn TextEngine,
         icon_registry: &crate::core::icon::IconRegistry,
     ) -> RetainedSceneTestFrame {
+        self.frame_with_optional_custom_render_target(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            None,
+        )
+    }
+
+    pub(crate) fn frame_with_custom_render_target(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        custom_render_target: CustomRenderTargetSnapshot,
+    ) -> RetainedSceneTestFrame {
+        self.frame_with_optional_custom_render_target(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            Some(custom_render_target),
+        )
+    }
+
+    fn frame_with_optional_custom_render_target(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        custom_render_target: Option<CustomRenderTargetSnapshot>,
+    ) -> RetainedSceneTestFrame {
         test_begin_frame_layout_tracking();
         let mut tooltip_triggers = Vec::new();
+        let scale_factor = custom_render_target
+            .map(CustomRenderTargetSnapshot::scale_factor)
+            .unwrap_or(1.0);
         let outcome = build_scene_reusing(
             widget_tree,
             root,
@@ -1967,7 +2040,9 @@ impl RetainedSceneTestHarness {
             &mut self.transition_layer,
             &mut self.active_layout_transitions,
             None,
-            1.0,
+            scale_factor,
+            custom_render_target,
+            &mut self.custom_render_presentation_bindings,
             None,
             None,
             false,
@@ -4206,6 +4281,7 @@ pub fn run_ui_loop<F>(
         let mut tooltip_triggers = Vec::new();
         let mut frame_retained_cache = RetainedSceneCache::default();
         let mut frame_recycled_scene = None;
+        let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
         let scene_outcome = build_scene_reusing(
             &mut widget_tree,
             active_root,
@@ -4219,6 +4295,8 @@ pub fn run_ui_loop<F>(
             &mut active_layout_transitions,
             pending_focus_reveal,
             scale_factor,
+            None,
+            &mut custom_render_presentation_bindings,
             Some(&mut app_root.context.signals),
             active_drag,
             any_pointer_captured,
@@ -9187,6 +9265,7 @@ impl App {
             DrawPlanBuilder::new();
         let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
         let mut retained_scene_cache = RetainedSceneCache::default();
+        let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
 
         let mut theme = self.config.theme.clone();
 
@@ -11160,6 +11239,23 @@ impl App {
                                 // same no-signal-delivery critical section as run_single_frame().
                                 let _frame_critical_section = FrameCriticalSectionGuard::enter();
                                 let mut tooltip_triggers = Vec::new();
+                                let custom_render_target = if widget_tree
+                                    .has_custom_render_participants()
+                                {
+                                    Some(
+                                        renderer
+                                            .custom_render_target_snapshot(base_surface_id)
+                                            .unwrap_or_else(|error| {
+                                                panic!(
+                                                    "SPEC-HAL-266A: base target snapshot failed: {error}"
+                                                )
+                                            }),
+                                    )
+                                } else {
+                                    None
+                                };
+                                let scene_scale_factor = custom_render_target
+                                    .map_or(scale, CustomRenderTargetSnapshot::scale_factor);
                                 let scene_outcome = build_scene_reusing(
                                     &mut widget_tree,
                                     active_root,
@@ -11172,7 +11268,9 @@ impl App {
                                     &mut transition_layer,
                                     &mut active_layout_transitions,
                                     pending_focus_reveal,
-                                    scale_factor,
+                                    scene_scale_factor,
+                                    custom_render_target,
+                                    &mut custom_render_presentation_bindings,
                                     Some(&mut app_root.context.signals),
                                     active_drag,
                                     any_pointer_captured,
@@ -11389,8 +11487,8 @@ impl App {
                                 }
 
                                 // SPEC-HAL-295: Process deferred texture registrations.
-                                // Widgets (e.g., Plot) push registrations during layout.
-                                // Drain before compile so the renderer knows about new textures.
+                                // Admitted producers queue them through their declared publication
+                                // lifecycle. Drain before compile so the renderer knows about new textures.
                                 renderer.drain_pending_image_registrations();
 
                                 let draw_plan_start = Instant::now();
@@ -11400,10 +11498,12 @@ impl App {
                                         .iter()
                                         .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
                                         .collect();
-                                let draw_plan = draw_plan_builder.build_multi(
+                                let draw_plan = draw_plan_builder
+                                    .build_multi_with_presentation_bindings(
                                     &surface_scenes,
                                     surface_stack,
                                     renderer.mesh_cache(),
+                                    &custom_render_presentation_bindings,
                                     |surface_id| {
                                         surface_scale_factors
                                             .get(&surface_id)

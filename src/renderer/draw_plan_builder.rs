@@ -30,6 +30,7 @@ use crate::compositor::{
 };
 use crate::core::scene::{SceneGraph, SceneNode};
 use crate::renderer::batcher::Batcher;
+use crate::renderer::custom_render_prepare::CustomRenderPresentationBindings;
 use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
 use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
@@ -114,6 +115,50 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
     where
         F: Fn(SurfaceId) -> f32,
     {
+        self.build_multi_impl(
+            surface_scenes,
+            surface_stack,
+            mesh_cache,
+            None,
+            scale_factor_for_surface,
+            current_frame,
+        )
+    }
+
+    pub(crate) fn build_multi_with_presentation_bindings<F>(
+        &mut self,
+        surface_scenes: &HashMap<SurfaceId, SceneGraph>,
+        surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
+        mesh_cache: &mut MeshCache,
+        presentation_bindings: &CustomRenderPresentationBindings,
+        scale_factor_for_surface: F,
+        current_frame: u64,
+    ) -> DrawPlan<MultiSurfaceContract>
+    where
+        F: Fn(SurfaceId) -> f32,
+    {
+        self.build_multi_impl(
+            surface_scenes,
+            surface_stack,
+            mesh_cache,
+            Some(presentation_bindings),
+            scale_factor_for_surface,
+            current_frame,
+        )
+    }
+
+    fn build_multi_impl<F>(
+        &mut self,
+        surface_scenes: &HashMap<SurfaceId, SceneGraph>,
+        surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
+        mesh_cache: &mut MeshCache,
+        presentation_bindings: Option<&CustomRenderPresentationBindings>,
+        scale_factor_for_surface: F,
+        current_frame: u64,
+    ) -> DrawPlan<MultiSurfaceContract>
+    where
+        F: Fn(SurfaceId) -> f32,
+    {
         let mut surface_data = HashMap::new();
 
         // SPEC-HAL-163: Process each surface's scene independently
@@ -147,8 +192,23 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                 let scale_factor = scale_factor_for_surface(surface_id);
                 // Process this surface's scene
                 self.batcher.begin_frame(scene_key);
-                self.batcher
-                    .flatten_scene(&scene.root, mesh_cache, scale_factor, current_frame);
+                if let Some(bindings) = presentation_bindings {
+                    self.batcher.flatten_scene_for_surface(
+                        &scene.root,
+                        mesh_cache,
+                        scale_factor,
+                        current_frame,
+                        surface_id,
+                        bindings,
+                    );
+                } else {
+                    self.batcher.flatten_scene(
+                        &scene.root,
+                        mesh_cache,
+                        scale_factor,
+                        current_frame,
+                    );
+                }
                 let frame_batches = self.batcher.build_batches();
 
                 // Count BG-affecting nodes for this surface (recursively —
@@ -268,7 +328,41 @@ mod tests {
     use super::*;
     use crate::compositor::{Compositor, SceneKey};
     use crate::core::math::RectF;
+    use crate::core::scene::{Color, SceneBuilder};
+    use crate::renderer::batcher::PrimitiveData;
+    use crate::renderer::custom_render_pass::CustomRenderAdmission;
+    use crate::renderer::custom_render_prepare::{
+        CustomRenderPresentationBindings, audit as preparation_audit,
+    };
     use std::cell::RefCell;
+
+    fn target_bound_scene(
+        presentation_id: crate::renderer::CustomRenderPresentationId,
+    ) -> SceneGraph {
+        let mut scene = SceneBuilder::new();
+        scene.push_target_bound_image(
+            RectF::new(2.0, 3.0, 20.0, 12.0),
+            presentation_id,
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            Color::WHITE,
+            4,
+            None,
+        );
+        scene.build()
+    }
+
+    fn image_texture_id(
+        plan: &DrawPlan<MultiSurfaceContract>,
+        surface_id: SurfaceId,
+    ) -> Option<u64> {
+        plan.surface_scene(surface_id)?
+            .primitives
+            .iter()
+            .find_map(|primitive| match &primitive.data {
+                PrimitiveData::Image { texture_id, .. } => Some(*texture_id),
+                _ => None,
+            })
+    }
 
     #[test]
     fn build_multi_requests_scale_per_surface() {
@@ -299,5 +393,148 @@ mod tests {
         let seen = seen.into_inner();
         assert!(seen.contains(&base_id));
         assert!(seen.contains(&child_id));
+    }
+
+    #[test]
+    fn target_bound_images_resolve_only_for_the_exact_surface_in_both_publication_orders() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface_a =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let surface_b =
+            compositor.create_surface(1, RectF::new(0.0, 0.0, 320.0, 200.0), SceneKey::new(42));
+        let admission = CustomRenderAdmission::for_test();
+        let presentation_id = admission.presentation_id();
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface_a, target_bound_scene(presentation_id));
+        surface_scenes.insert(surface_b, target_bound_scene(presentation_id));
+        let mut bindings = CustomRenderPresentationBindings::default();
+        let mut builder = DrawPlanBuilder::new();
+
+        for publications in [
+            [(surface_a, 10_001), (surface_b, 20_002)],
+            [(surface_b, 20_002), (surface_a, 10_001)],
+        ] {
+            bindings.begin_frame();
+            for (surface_id, texture_id) in publications {
+                bindings
+                    .publish_for_target(
+                        surface_id,
+                        presentation_id,
+                        admission.presentation_binding(texture_id),
+                    )
+                    .unwrap();
+            }
+            let plan = builder.build_multi_with_presentation_bindings(
+                &surface_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                &bindings,
+                |_| 1.0,
+                0,
+            );
+            assert_eq!(image_texture_id(&plan, surface_a), Some(10_001));
+            assert_eq!(image_texture_id(&plan, surface_b), Some(20_002));
+        }
+
+        bindings.begin_frame();
+        bindings
+            .publish_for_target(
+                surface_a,
+                presentation_id,
+                admission.presentation_binding(30_003),
+            )
+            .unwrap();
+        let plan = builder.build_multi_with_presentation_bindings(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &bindings,
+            |_| 1.0,
+            1,
+        );
+        assert_eq!(image_texture_id(&plan, surface_a), Some(30_003));
+        assert_eq!(image_texture_id(&plan, surface_b), None);
+
+        bindings.begin_frame();
+        let plan = builder.build_multi_with_presentation_bindings(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &bindings,
+            |_| 1.0,
+            2,
+        );
+        assert_eq!(image_texture_id(&plan, surface_a), None);
+        assert_eq!(image_texture_id(&plan, surface_b), None);
+    }
+
+    #[test]
+    fn registered_images_keep_the_same_flattened_and_batched_path_without_binding_lookup() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let surface =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let mut scene = SceneBuilder::new();
+        scene.push_image(
+            RectF::new(2.0, 3.0, 20.0, 12.0),
+            77_007,
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            Color::WHITE,
+            4,
+            None,
+        );
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(surface, scene.build());
+
+        let mut direct_builder = DrawPlanBuilder::new();
+        let direct = direct_builder.build_multi(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        );
+        let bindings = CustomRenderPresentationBindings::default();
+        preparation_audit::reset();
+        let mut bound_builder = DrawPlanBuilder::new();
+        let bound = bound_builder.build_multi_with_presentation_bindings(
+            &surface_scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            &bindings,
+            |_| 1.0,
+            0,
+        );
+        assert_eq!(preparation_audit::presentation_lookups(), 0);
+        assert_eq!(image_texture_id(&direct, surface), Some(77_007));
+        assert_eq!(image_texture_id(&bound, surface), Some(77_007));
+
+        let direct = direct.surface_scene(surface).unwrap();
+        let bound = bound.surface_scene(surface).unwrap();
+        assert_eq!(direct.primitives.len(), bound.primitives.len());
+        assert_eq!(direct.batches.len(), bound.batches.len());
+        assert_eq!(direct.total_image_vertices, bound.total_image_vertices);
+        assert_eq!(direct.total_image_indices, bound.total_image_indices);
+        assert_eq!(direct.primitives[0].key, bound.primitives[0].key);
+        assert_eq!(
+            direct.primitives[0].order_key,
+            bound.primitives[0].order_key
+        );
+        assert_eq!(direct.batches[0].key, bound.batches[0].key);
+        assert_eq!(
+            direct.batches[0].vertex_range.start,
+            bound.batches[0].vertex_range.start
+        );
+        assert_eq!(
+            direct.batches[0].vertex_range.count,
+            bound.batches[0].vertex_range.count
+        );
+        assert_eq!(
+            direct.batches[0].index_range.start,
+            bound.batches[0].index_range.start
+        );
+        assert_eq!(
+            direct.batches[0].index_range.count,
+            bound.batches[0].index_range.count
+        );
     }
 }

@@ -5,6 +5,7 @@
 **Status:** Implemented
 **Scope:** Renderer, GPU memory, WGPU internals
 **Purpose:** Define *strict, predictable, crash-proof* lifetimes for all GPU resources: textures, buffers, pipelines, atlases, bind groups, and shader modules. Prevent leaks, stalls, and device-lost spirals during long-running trading sessions.
+**Amended by:** SPEC-HAL-295A (Adopted / Binding; bounded custom-render exception to Invariant 1)
 
 ---
 
@@ -286,7 +287,15 @@ encoder
 
 ### Invariant 1
 
-No GPU resource is ever stored inside a Widget or Scene Node.
+> **Adopted amendment:** SPEC-HAL-295A supplies the binding replacement text for
+> Invariant 1 defining the sole bounded exception for an explicitly admitted
+> custom-render participant.
+
+No GPU resource is ever stored in a `SceneNode` or ordinary Widget state. The
+sole bounded exception is a SPEC-HAL-295 custom-render participant, which may be
+widget-associated and may retain participant-owned offscreen resources and
+rebuildable GPU caches under SPEC-HAL-295A. That exception never grants
+semantic authority or renderer-private resource access.
 
 ### Invariant 2
 

@@ -408,6 +408,10 @@ impl ShowcaseScreen {
             .gpu_resources()
             .expect("GpuResources not available")
             .clone();
+        let render_pool = self
+            .plot_render_pool
+            .get_or_insert_with(|| Arc::new(halcyon::plot::PlotRenderPool::new()))
+            .clone();
 
         let live = LiveState::new();
         let view_state = live.view_state_for_latest();
@@ -482,7 +486,7 @@ impl ShowcaseScreen {
                 y_min: None,
                 y_max: None,
             })
-            .with_render_pool(self.plot_render_pool.clone())
+            .with_render_pool(render_pool)
             .add_series(Box::new(vol_bars))
             .add_series(Box::new(candle_series))
             .add_series(Box::new(ema_line))

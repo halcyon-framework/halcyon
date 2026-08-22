@@ -2,6 +2,7 @@ mod authority_firewall_guard;
 pub mod batcher;
 pub mod compiled_draw_plan;
 pub mod custom_render_pass;
+pub mod custom_render_prepare;
 pub mod draw_plan;
 pub mod draw_plan_builder;
 mod draw_plan_guard;
@@ -11,6 +12,7 @@ pub mod mesh_cache;
 pub mod path;
 pub mod path_renderer;
 pub mod pipelines;
+pub(crate) mod pixel_coverage;
 pub mod render_graph;
 pub mod render_target;
 pub mod staging_pool;
@@ -20,11 +22,17 @@ pub mod wgpu_renderer;
 
 pub use compiled_draw_plan::{CompiledDrawPlan, MultiTargetDrawPlan, MultiTargetRenderOutput};
 pub use custom_render_pass::{
-    CustomRenderFrame, CustomRenderLifecycle, CustomRenderPass, CustomRenderPassError,
-    CustomRenderPassResult, PhysicalRect,
+    CustomRenderAdmission, CustomRenderFrame, CustomRenderLifecycle, CustomRenderPass,
+    CustomRenderPassError, CustomRenderPassResult, CustomRenderPresentationBinding,
+    CustomRenderPresentationId, PhysicalRect,
+};
+pub use custom_render_prepare::{
+    CustomRenderActivity, CustomRenderParticipant, CustomRenderPreparationOutcome,
+    CustomRenderTargetMetrics,
 };
 pub use draw_plan::{DrawPlan, RectVertex};
 pub use draw_plan_builder::DrawPlanBuilder;
+pub use pixel_coverage::PhysicalExtent;
 pub use render_target::{
     AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry, SurfaceBundle,
     TargetDescriptor,

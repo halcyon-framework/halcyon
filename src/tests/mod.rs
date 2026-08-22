@@ -38,6 +38,11 @@
 //! - `tree_substrate`: SPEC-HAL-251/254 TreeSubstrate projection/expansion invariants
 //! - `tree`: Tree model (substrate + focus + navigation) tests
 //! - `tree_row_provider`: Tree ↔ ListView projection contract + substrate integration
+//! - `three_d_context`: SPEC-HAL-355 finite CPU context, descriptors, generations, and leases
+//! - `three_d_appearance`: SPEC-HAL-355 bounded Naga admission and fixed shader ABI
+//! - `three_d_geometry`: SPEC-HAL-355 canonical vertex/index byte packing and GPU cache
+//! - `three_d_math`: SPEC-HAL-355 checked precision, projection, ray, and intersection kernel
+//! - `three_d_snapshot`: SPEC-HAL-355 immutable render snapshots and CPU resource leases
 
 #![cfg(test)]
 #![allow(deprecated, unused_imports, unused_mut, unused_variables)]
@@ -51,6 +56,7 @@ mod binding_registry;
 mod checkbox;
 mod console_retained_scroll;
 mod custom_render_pass;
+mod custom_render_preparation;
 mod exclusion_flow;
 mod focus_authority;
 mod focus_scroll_neutrality;
@@ -64,6 +70,7 @@ mod icon_palette;
 mod icon_scene_integration;
 mod icon_types;
 mod icon_validate;
+mod image_alpha;
 mod interaction_domain_isolation;
 mod interaction_fuzz;
 mod linked_scroll_engine;
@@ -111,6 +118,13 @@ mod temporal_hts_rows;
 mod temporal_lanes;
 mod temporal_projection;
 mod temporal_substrate;
+mod three_d_appearance;
+mod three_d_context;
+mod three_d_geometry;
+mod three_d_math;
+mod three_d_raster;
+mod three_d_snapshot;
+mod three_d_viewport;
 mod time_model;
 mod timeline_canvas_geometry;
 mod timeline_canvas_hit;

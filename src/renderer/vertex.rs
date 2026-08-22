@@ -205,7 +205,7 @@ pub type RectVertex = crate::renderer::draw_plan::RectVertex;
 /// Matches image.wgsl VertexInput:
 /// - location(0): position vec2<f32>  (Absolute Logical coords)
 /// - location(1): uv vec2<f32>        (texture coordinates)
-/// - location(2): color vec4<f32>     (tint, premultiplied RGBA)
+/// - location(2): color vec4<f32>     (straight-linear tint RGBA)
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ImageVertex {

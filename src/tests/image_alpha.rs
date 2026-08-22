@@ -1,0 +1,278 @@
+use crate::renderer::custom_render_pass::{CustomRenderPass, PhysicalRect};
+use crate::renderer::wgpu_renderer::{GpuResources, PendingImageRegistration, WgpuRenderer};
+
+const BLUE: wgpu::Color = wgpu::Color {
+    r: 0.0,
+    g: 0.0,
+    b: 1.0,
+    a: 1.0,
+};
+const BLACK: wgpu::Color = wgpu::Color {
+    r: 0.0,
+    g: 0.0,
+    b: 0.0,
+    a: 1.0,
+};
+const WHITE_TINT: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+fn setup_renderer() -> Option<WgpuRenderer> {
+    pollster::block_on(WgpuRenderer::new_headless())
+}
+
+fn create_sampled_texture(
+    gpu: &GpuResources,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    bytes: &[u8],
+    bytes_per_pixel: u32,
+) -> wgpu::Texture {
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("SPEC-HAL-263A sampled texture"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * bytes_per_pixel),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    texture
+}
+
+fn render(
+    renderer: &WgpuRenderer,
+    texture_id: u64,
+    uv: [f32; 2],
+    tint: [f32; 4],
+    background: wgpu::Color,
+) -> [u8; 4] {
+    renderer.render_registered_image_pixel_for_test(texture_id, uv, tint, background)
+}
+
+#[test]
+fn production_image_pipeline_applies_texture_alpha_once() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    let gpu = renderer.gpu_resources();
+    let half_red_half_alpha = [0x3800u16, 0, 0, 0x3800];
+    let texture = create_sampled_texture(
+        &gpu,
+        1,
+        1,
+        wgpu::TextureFormat::Rgba16Float,
+        bytemuck::cast_slice(&half_red_half_alpha),
+        8,
+    );
+    renderer.register_image_from_view(
+        263_001,
+        texture.create_view(&wgpu::TextureViewDescriptor::default()),
+    );
+
+    let pixel = render(&renderer, 263_001, [0.5, 0.5], WHITE_TINT, BLUE);
+    assert_eq!(pixel, [188, 0, 188, 255]);
+    assert_ne!(pixel, [137, 0, 225, 255]);
+    drop(texture);
+}
+
+#[test]
+fn production_image_pipeline_applies_tint_alpha_once() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    renderer.register_image_rgba8_srgb(263_002, 1, 1, &[255, 0, 0, 255]);
+
+    assert_eq!(
+        render(&renderer, 263_002, [0.5, 0.5], [1.0, 1.0, 1.0, 0.5], BLUE,),
+        [188, 0, 188, 255]
+    );
+}
+
+#[test]
+fn production_image_pipeline_multiplies_texture_and_tint_alpha_once_each() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    let gpu = renderer.gpu_resources();
+    let half_red_half_alpha = [0x3800u16, 0, 0, 0x3800];
+    let texture = create_sampled_texture(
+        &gpu,
+        1,
+        1,
+        wgpu::TextureFormat::Rgba16Float,
+        bytemuck::cast_slice(&half_red_half_alpha),
+        8,
+    );
+    renderer.register_image_from_view(
+        263_003,
+        texture.create_view(&wgpu::TextureViewDescriptor::default()),
+    );
+
+    assert_eq!(
+        render(&renderer, 263_003, [0.5, 0.5], [1.0, 1.0, 1.0, 0.5], BLUE,),
+        [137, 0, 225, 255]
+    );
+    drop(texture);
+}
+
+#[test]
+fn high_level_direct_deferred_and_custom_fronts_share_one_alpha_contract() {
+    const HIGH_LEVEL: u64 = 263_010;
+    const DIRECT: u64 = 263_011;
+    const DEFERRED: u64 = 263_012;
+    const NEAREST: u64 = 263_013;
+    const CUSTOM: u64 = 263_014;
+    const PREMULTIPLIED: [u8; 4] = [188, 0, 0, 128];
+    const EXPECTED: [u8; 4] = [188, 0, 187, 255];
+
+    assert_eq!(
+        WgpuRenderer::normalize_image_rgba8_srgb_for_test(&[255, 0, 0, 128]),
+        PREMULTIPLIED
+    );
+    assert_eq!(
+        WgpuRenderer::normalize_image_rgba8_srgb_for_test(&[255, 128, 64, 0]),
+        [0, 0, 0, 0]
+    );
+
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    let gpu = renderer.gpu_resources();
+    renderer.register_image_rgba8_srgb(HIGH_LEVEL, 1, 1, &[255, 0, 0, 128]);
+
+    let direct = create_sampled_texture(
+        &gpu,
+        1,
+        1,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        &PREMULTIPLIED,
+        4,
+    );
+    renderer.register_image_texture(DIRECT, direct);
+
+    let deferred = create_sampled_texture(
+        &gpu,
+        1,
+        1,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        &PREMULTIPLIED,
+        4,
+    );
+    gpu.pending_registrations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(PendingImageRegistration {
+            texture_id: DEFERRED,
+            view: deferred.create_view(&wgpu::TextureViewDescriptor::default()),
+            nearest: false,
+        });
+
+    let nearest = create_sampled_texture(
+        &gpu,
+        1,
+        1,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        &PREMULTIPLIED,
+        4,
+    );
+    renderer.register_image_from_view_nearest(
+        NEAREST,
+        nearest.create_view(&wgpu::TextureViewDescriptor::default()),
+    );
+
+    let mut custom =
+        CustomRenderPass::new_with_filter(CUSTOM, gpu, PhysicalRect::new(0, 0, 1, 1), false)
+            .expect("custom front creation failed");
+    let mut frame = custom
+        .begin_frame(Some("SPEC-HAL-263A custom front"))
+        .expect("custom front frame failed");
+    {
+        let (encoder, view) = frame.encoder_and_view();
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("SPEC-HAL-263A custom front clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.502_886_458_032_568_7,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.501_960_784_313_725_5,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+    }
+    custom
+        .submit_and_swap(frame)
+        .expect("custom front publication failed");
+    renderer.drain_pending_image_registrations();
+
+    for texture_id in [HIGH_LEVEL, DIRECT, DEFERRED, NEAREST, CUSTOM] {
+        assert_eq!(
+            render(&renderer, texture_id, [0.5, 0.5], WHITE_TINT, BLUE),
+            EXPECTED,
+            "texture_id={texture_id}"
+        );
+    }
+
+    custom.destroy(&mut renderer);
+    drop(deferred);
+    drop(nearest);
+}
+
+#[test]
+fn production_image_pipeline_preserves_opaque_content_and_premultiplied_filtering() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+    renderer.register_image_rgba8_srgb(263_020, 1, 1, &[64, 128, 255, 255]);
+    assert_eq!(
+        render(&renderer, 263_020, [0.5, 0.5], WHITE_TINT, BLACK),
+        [64, 128, 255, 255]
+    );
+
+    let gpu = renderer.gpu_resources();
+    let edge = create_sampled_texture(
+        &gpu,
+        2,
+        1,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        &[255, 0, 0, 255, 0, 0, 0, 0],
+        4,
+    );
+    renderer.register_image_texture(263_021, edge);
+    assert_eq!(
+        render(&renderer, 263_021, [0.5, 0.5], WHITE_TINT, BLUE),
+        [188, 0, 188, 255]
+    );
+}

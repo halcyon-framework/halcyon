@@ -5,6 +5,7 @@
 **Author:** Halcyon Architect
 **Status:** Binding — Phase Boundary Enforcement: COMPLETE
 **Version:** 2.0
+**Amended by:** SPEC-HAL-295A (Adopted / Binding; narrow custom offscreen authority correction to INV-RG-011, §K, and AUTH-084-3)
 
 **Depends On:**
 
@@ -214,16 +215,20 @@ Violation equals compositor authority breach.
 
 ### INV-RG-011 — No Hidden Passes
 
-Every GPU pass MUST correspond to a RenderGraph node.
+> **Adopted amendment:** SPEC-HAL-295A supplies the binding replacement text for
+> INV-RG-011, the §K “All GPU work flows through the graph” criterion, and
+> AUTH-084-3.
 
-**Forbidden:**
+Every renderer-owned GPU pass and every GPU submission that consumes or
+mutates renderer/compositor resources MUST correspond to a RenderGraph node.
+Ad-hoc encoders, helper passes, direct encoder access, and hidden submissions
+in that domain remain forbidden.
 
-* Ad-hoc command encoder usage outside the graph
-* GPU submissions not represented in graph topology
-* "Helper" passes that bypass graph scheduling
-* Direct encoder access from outside pass executors
-
-All GPU work flows through RenderGraph. No exceptions.
+A producer explicitly admitted by SPEC-HAL-295 is outside the RenderGraph
+domain only while it operates exclusively on participant-owned offscreen
+resources and obeys SPEC-HAL-295A. Its display result is represented in graph
+topology by the ordinary `ImageNode` composition pass. This exception grants
+no access to renderer-owned resources and cannot be extended by analogy.
 
 ---
 
@@ -631,7 +636,7 @@ SPEC-HAL-084 is satisfied when:
 * [ ] Resource lifetimes follow SPEC-HAL-040 tiers
 * [ ] Failures are loud and explicit
 * [ ] Graph topology is deterministic
-* [ ] All GPU work flows through the graph
+* [ ] All renderer-owned GPU work flows through the graph; admitted SPEC-HAL-295 offscreen production satisfies the isolated producer contract in SPEC-HAL-295A and enters renderer execution only through Image composition.
 
 ---
 
@@ -641,7 +646,7 @@ SPEC-HAL-084 is satisfied when:
 
 **AUTH-084-2:** "Phases are walls, not guidelines."
 
-**AUTH-084-3:** "Every GPU command has a graph node."
+**AUTH-084-3:** "Every renderer-owned GPU command has a graph node. An admitted offscreen producer has no renderer-owned command and is represented at composition by its `ImageNode`."
 
 **AUTH-084-4:** "Identical inputs, identical outputs, always."
 

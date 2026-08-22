@@ -108,14 +108,36 @@ impl PlotRenderer {
         gpu: GpuResources,
         width: u32,
         height: u32,
-        mut series: Vec<Box<dyn Series>>,
+        series: Vec<Box<dyn Series>>,
         texture_id: u64,
     ) -> CustomRenderPassResult<Self> {
-        let render_pass = CustomRenderPass::new(
-            texture_id,
-            gpu.clone(),
-            RenderPhysicalRect::new(0, 0, width, height),
-        )?;
+        Self::new_with_publication(gpu, width, height, series, texture_id, true)
+    }
+
+    pub(crate) fn new_unpublished(
+        gpu: GpuResources,
+        width: u32,
+        height: u32,
+        series: Vec<Box<dyn Series>>,
+        texture_id: u64,
+    ) -> CustomRenderPassResult<Self> {
+        Self::new_with_publication(gpu, width, height, series, texture_id, false)
+    }
+
+    fn new_with_publication(
+        gpu: GpuResources,
+        width: u32,
+        height: u32,
+        mut series: Vec<Box<dyn Series>>,
+        texture_id: u64,
+        publish_initial_front: bool,
+    ) -> CustomRenderPassResult<Self> {
+        let rect = RenderPhysicalRect::new(0, 0, width, height);
+        let render_pass = if publish_initial_front {
+            CustomRenderPass::new(texture_id, gpu.clone(), rect)?
+        } else {
+            CustomRenderPass::new_unpublished(texture_id, gpu.clone(), rect)?
+        };
         for s in series.iter_mut() {
             s.init(&gpu.device, &gpu.queue, gpu.format);
         }
@@ -288,7 +310,7 @@ impl PlotRenderer {
                 cache: None,
             });
 
-        Ok(Self {
+        let renderer = Self {
             gpu,
             render_pass: Some(render_pass),
             texture_width: width,
@@ -304,7 +326,10 @@ impl PlotRenderer {
             series_generation: 0,
             presentation_pending: false,
             last_rendered_gen: 0,
-        })
+        };
+        #[cfg(test)]
+        crate::renderer::custom_render_pass::audit::record_plot_renderer();
+        Ok(renderer)
     }
 
     /// Resize the offscreen texture.
@@ -312,6 +337,56 @@ impl PlotRenderer {
         if let Some(render_pass) = self.render_pass.as_mut() {
             render_pass.resize(RenderPhysicalRect::new(0, 0, width, height))?;
         }
+        self.presentation_pending = false;
+        self.series_generation = self.series_generation.wrapping_add(1);
+        self.update_target_extent(width, height);
+        Ok(())
+    }
+
+    pub(crate) fn resize_unpublished(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> CustomRenderPassResult<()> {
+        if let Some(render_pass) = self.render_pass.as_mut() {
+            render_pass.resize_unpublished(RenderPhysicalRect::new(0, 0, width, height))?;
+        }
+        self.presentation_pending = false;
+        self.series_generation = self.series_generation.wrapping_add(1);
+        self.update_target_extent(width, height);
+        Ok(())
+    }
+
+    pub(crate) fn retarget_unpublished(
+        &mut self,
+        texture_id: u64,
+        width: u32,
+        height: u32,
+    ) -> CustomRenderPassResult<()> {
+        let replacement = CustomRenderPass::new_unpublished(
+            texture_id,
+            self.gpu.clone(),
+            RenderPhysicalRect::new(0, 0, width, height),
+        )?;
+        if let Some(previous) = self.render_pass.replace(replacement) {
+            previous.destroy_deferred()?;
+        }
+        self.presentation_pending = false;
+        self.series_generation = self.series_generation.wrapping_add(1);
+        self.update_target_extent(width, height);
+        Ok(())
+    }
+
+    pub(crate) fn unpublish_front(&mut self) -> CustomRenderPassResult<()> {
+        if let Some(render_pass) = self.render_pass.as_ref() {
+            render_pass.queue_front_unregistration()?;
+        }
+        self.presentation_pending = false;
+        self.series_generation = self.series_generation.wrapping_add(1);
+        Ok(())
+    }
+
+    fn update_target_extent(&mut self, width: u32, height: u32) {
         self.texture_width = width;
         self.texture_height = height;
 
@@ -322,7 +397,6 @@ impl PlotRenderer {
             0,
             bytemuck::cast_slice(&uniform_data),
         );
-        Ok(())
     }
 
     /// Render one frame to the offscreen texture.

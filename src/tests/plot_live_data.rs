@@ -109,8 +109,6 @@ fn live_channel_defaults_to_follow_latest_and_tracks_the_latest_candle() {
         .with_view_state(view)
         .with_candles(candles(100))
         .with_data_channel();
-    plot.initialize_hit_entries_for_test();
-
     assert!(
         plot.view_state().follow_latest,
         "attaching a live channel must arm follow mode by default"
@@ -160,7 +158,6 @@ fn manual_time_pan_suspends_follow_and_live_edge_or_reset_rearms_it() {
         .with_view_state(view)
         .with_candles(candles(100))
         .with_data_channel();
-    plot.initialize_hit_entries_for_test();
     layout_plot(&mut plot);
 
     plot.pan_drag_for_test(80.0, 0.0, 800.0, 500.0, false);
@@ -261,7 +258,6 @@ fn discrete_space_scroll_pan_suspends_follow_without_same_tick_rearm() {
         .with_view_state(ViewState::new(0.0, 100.0, 90.0, 110.0))
         .with_candles(candles(100))
         .with_data_channel();
-    plot.initialize_hit_entries_for_test();
     layout_plot(&mut plot);
 
     assert!(!handle_key(&mut plot, KeyCode::Space, true));

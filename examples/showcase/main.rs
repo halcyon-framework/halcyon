@@ -710,7 +710,7 @@ struct ShowcaseScreen {
     overlay_status: String,
     overlay_child_window_id: Option<WindowId>,
     overlay_child_value: String,
-    plot_render_pool: Arc<halcyon::plot::PlotRenderPool>,
+    plot_render_pool: Option<Arc<halcyon::plot::PlotRenderPool>>,
     _plot_data_tx: Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
     _plot_ticker_handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -769,7 +769,7 @@ impl ShowcaseScreen {
             overlay_status: "No overlay action yet".to_string(),
             overlay_child_window_id: None,
             overlay_child_value: "Initial Value".to_string(),
-            plot_render_pool: Arc::new(halcyon::plot::PlotRenderPool::new()),
+            plot_render_pool: None,
             _plot_data_tx: None,
             _plot_ticker_handle: None,
         }
@@ -966,6 +966,10 @@ impl ShowcaseScreen {
 
 impl Screen for ShowcaseScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        if self.current_section != Section::Plot {
+            self.plot_render_pool = None;
+        }
+
         // Clear retained IDs — tree is being rebuilt
         self.gauge_ids.clear();
         self.core_ids.clear();
@@ -1421,6 +1425,12 @@ impl Screen for ShowcaseScreen {
     fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
         menu::ensure_main_menu(cx);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn default_2d_section_defers_custom_render_for_test() -> bool {
+    let screen = ShowcaseScreen::new();
+    screen.current_section == Section::Display && screen.plot_render_pool.is_none()
 }
 
 fn main() {

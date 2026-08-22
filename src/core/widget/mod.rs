@@ -2695,6 +2695,24 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
+    // SPEC-HAL-266A: Custom Render Preparation Admission
+    // ========================================================================
+
+    /// Return the explicit SPEC-HAL-295A opt-in marker used for participant-index
+    /// maintenance. Implementing `CustomRenderParticipant` without this opaque
+    /// admission marker does not register the widget.
+    fn custom_render_admission(&self) -> Option<&crate::renderer::CustomRenderAdmission> {
+        None
+    }
+
+    /// Return the participant-local GPU cache/lifecycle hook.
+    fn custom_render_participant_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::renderer::CustomRenderParticipant> {
+        None
+    }
+
+    // ========================================================================
     // SPEC-HAL-190: Authority Projection
     // ========================================================================
     //

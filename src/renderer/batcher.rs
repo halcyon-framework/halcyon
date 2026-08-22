@@ -42,9 +42,10 @@
 //! - Independent of HashMap iteration order
 //! - Stable across multiple runs with identical input
 
-use crate::compositor::SceneKey;
+use crate::compositor::{SceneKey, SurfaceId};
 use crate::core::math::{Point, RectF};
-use crate::core::scene::{Color, SceneNode, TextBackgroundSpan, ZIndex};
+use crate::core::scene::{Color, ImageTextureSource, SceneNode, TextBackgroundSpan, ZIndex};
+use crate::renderer::custom_render_prepare::CustomRenderPresentationBindings;
 use crate::renderer::mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode};
 use crate::renderer::path::{
     Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
@@ -1846,7 +1847,22 @@ impl Batcher {
         current_frame: u64,
     ) {
         for node in nodes {
-            self.flatten_node(node, mesh_cache, scale_factor, current_frame);
+            self.flatten_node(node, mesh_cache, scale_factor, current_frame, None);
+        }
+    }
+
+    pub(super) fn flatten_scene_for_surface(
+        &mut self,
+        nodes: &[SceneNode],
+        mesh_cache: &mut MeshCache,
+        scale_factor: f32,
+        current_frame: u64,
+        surface_id: SurfaceId,
+        presentation_bindings: &CustomRenderPresentationBindings,
+    ) {
+        let target = Some((surface_id, presentation_bindings));
+        for node in nodes {
+            self.flatten_node(node, mesh_cache, scale_factor, current_frame, target);
         }
     }
 
@@ -1856,11 +1872,12 @@ impl Batcher {
         mesh_cache: &mut MeshCache,
         scale_factor: f32,
         current_frame: u64,
+        target: Option<(SurfaceId, &CustomRenderPresentationBindings)>,
     ) {
         match node {
             SceneNode::RetainedFragment(fragment) => {
                 for child in fragment.children.iter() {
-                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
             }
             SceneNode::Rect(rect_node) => {
@@ -1917,19 +1934,29 @@ impl Batcher {
                 );
             }
             SceneNode::Image(image_node) => {
-                self.add_image(
-                    image_node.rect,
-                    image_node.texture_id,
-                    image_node.uv_rect,
-                    image_node.tint,
-                    image_node.z_index,
-                );
+                let texture_id = match image_node.texture_source {
+                    ImageTextureSource::Registered(texture_id) => Some(texture_id),
+                    ImageTextureSource::TargetBound(presentation_id) => {
+                        target.and_then(|(surface_id, bindings)| {
+                            bindings.resolve(presentation_id, surface_id)
+                        })
+                    }
+                };
+                if let Some(texture_id) = texture_id {
+                    self.add_image(
+                        image_node.rect,
+                        texture_id,
+                        image_node.uv_rect,
+                        image_node.tint,
+                        image_node.z_index,
+                    );
+                }
             }
             SceneNode::Clip(clip_node) => {
                 // SPEC-R-020 Stage 3: Pass rounded corners to push_clip
                 self.push_clip(clip_node.rect, clip_node.rounded);
                 for child in &clip_node.children {
-                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
                 self.pop_clip();
             }
@@ -1937,7 +1964,7 @@ impl Batcher {
                 // Layers are processed like normal groups for now
                 // Future: offscreen rendering support
                 for child in &layer_node.children {
-                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
             }
             // SPEC-HAL-086 Stage 7: Scroll transform node
@@ -1945,7 +1972,7 @@ impl Batcher {
                 // Push scroll offset, flatten children, pop offset
                 self.push_scroll(scroll_node.offset);
                 for child in &scroll_node.children {
-                    self.flatten_node(child, mesh_cache, scale_factor, current_frame);
+                    self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
                 self.pop_scroll();
             }

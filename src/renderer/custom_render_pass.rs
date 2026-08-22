@@ -1,32 +1,116 @@
 use crate::renderer::wgpu_renderer::{
     GpuResources, PendingImageRegistration, PendingImageUnregistration, WgpuRenderer,
 };
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Rectangle in physical pixels for custom offscreen rendering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PhysicalRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
+pub use crate::renderer::pixel_coverage::PhysicalRect;
 
-impl PhysicalRect {
-    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+#[cfg(test)]
+pub(crate) mod audit {
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum CustomRenderAuditEvent {
+        Submission,
+        Registration,
+        Unregistration,
     }
 
-    pub const fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct CustomRenderAuditSnapshot {
+        pub custom_render_passes: u64,
+        pub custom_textures: u64,
+        pub custom_command_encoders: u64,
+        pub custom_submissions: u64,
+        pub custom_registrations: u64,
+        pub custom_unregistrations: u64,
+        pub plot_renderers: u64,
+        pub worker_pools: u64,
+        pub workers: u64,
     }
 
-    pub const fn is_empty(&self) -> bool {
-        self.width == 0 || self.height == 0
+    impl CustomRenderAuditSnapshot {
+        const ZERO: Self = Self {
+            custom_render_passes: 0,
+            custom_textures: 0,
+            custom_command_encoders: 0,
+            custom_submissions: 0,
+            custom_registrations: 0,
+            custom_unregistrations: 0,
+            plot_renderers: 0,
+            worker_pools: 0,
+            workers: 0,
+        };
+    }
+
+    thread_local! {
+        static SNAPSHOT: Cell<CustomRenderAuditSnapshot> = const {
+            Cell::new(CustomRenderAuditSnapshot::ZERO)
+        };
+        static EVENTS: RefCell<Vec<CustomRenderAuditEvent>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn update(f: impl FnOnce(&mut CustomRenderAuditSnapshot)) {
+        SNAPSHOT.with(|snapshot| {
+            let mut next = snapshot.get();
+            f(&mut next);
+            snapshot.set(next);
+        });
+    }
+
+    pub(crate) fn snapshot() -> CustomRenderAuditSnapshot {
+        SNAPSHOT.get()
+    }
+
+    pub(crate) fn events() -> Vec<CustomRenderAuditEvent> {
+        EVENTS.with(|events| events.borrow().clone())
+    }
+
+    pub(crate) fn record_custom_render_pass() {
+        update(|snapshot| snapshot.custom_render_passes += 1);
+    }
+
+    pub(crate) fn record_custom_texture() {
+        update(|snapshot| snapshot.custom_textures += 1);
+    }
+
+    pub(crate) fn record_command_encoder() {
+        update(|snapshot| snapshot.custom_command_encoders += 1);
+    }
+
+    pub(crate) fn record_submission() {
+        update(|snapshot| snapshot.custom_submissions += 1);
+        EVENTS.with(|events| events.borrow_mut().push(CustomRenderAuditEvent::Submission));
+    }
+
+    pub(crate) fn record_registration() {
+        update(|snapshot| snapshot.custom_registrations += 1);
+        EVENTS.with(|events| {
+            events
+                .borrow_mut()
+                .push(CustomRenderAuditEvent::Registration)
+        });
+    }
+
+    pub(crate) fn record_unregistration() {
+        update(|snapshot| snapshot.custom_unregistrations += 1);
+        EVENTS.with(|events| {
+            events
+                .borrow_mut()
+                .push(CustomRenderAuditEvent::Unregistration)
+        });
+    }
+
+    pub(crate) fn record_plot_renderer() {
+        update(|snapshot| snapshot.plot_renderers += 1);
+    }
+
+    pub(crate) fn record_worker_pool(workers: usize) {
+        update(|snapshot| {
+            snapshot.worker_pools += 1;
+            snapshot.workers += workers as u64;
+        });
     }
 }
 
@@ -53,6 +137,91 @@ impl std::error::Error for CustomRenderPassError {}
 
 pub type CustomRenderPassResult<T> = Result<T, CustomRenderPassError>;
 
+static NEXT_CUSTOM_RENDER_PRESENTATION_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Opaque identity used to resolve one admitted producer's published front for
+/// the renderer-owned target currently being materialized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CustomRenderPresentationId(NonZeroU64);
+
+/// Participant-local publication returned from the authorized preparation
+/// callback. The engine supplies the target identity separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomRenderPresentationBinding {
+    presentation_id: CustomRenderPresentationId,
+    texture_id: u64,
+}
+
+impl CustomRenderPresentationBinding {
+    pub const fn presentation_id(self) -> CustomRenderPresentationId {
+        self.presentation_id
+    }
+
+    pub const fn texture_id(self) -> u64 {
+        self.texture_id
+    }
+}
+
+/// Opaque SPEC-HAL-295A marker for a WidgetTree participant's explicit public
+/// opt-in to the custom-render lifecycle. Implementing
+/// `CustomRenderParticipant` alone does not admit a node; the widget must store
+/// a marker created through this custom-render path.
+#[derive(Debug)]
+#[must_use = "store this marker on the admitted custom-render widget"]
+pub struct CustomRenderAdmission {
+    presentation_id: CustomRenderPresentationId,
+}
+
+impl CustomRenderAdmission {
+    /// Explicitly admit one widget to the SPEC-HAL-295 custom-render path.
+    ///
+    /// The `GpuResources` argument places the opt-in at Halcyon's public
+    /// custom-render resource boundary. This marker stores no resource reference
+    /// or identity, grants no GPU access, and does not authenticate a Device or
+    /// Queue. The widget's actual resources and publication lifecycle must
+    /// independently satisfy SPEC-HAL-295A. Target metrics remain renderer-owned
+    /// and are supplied later by SPEC-HAL-266A preparation.
+    pub fn from_gpu_resources(_gpu: &GpuResources) -> Self {
+        Self::new()
+    }
+
+    pub const fn presentation_id(&self) -> CustomRenderPresentationId {
+        self.presentation_id
+    }
+
+    pub const fn presentation_binding(&self, texture_id: u64) -> CustomRenderPresentationBinding {
+        CustomRenderPresentationBinding {
+            presentation_id: self.presentation_id,
+            texture_id,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Self {
+        Self::new()
+    }
+
+    fn new() -> Self {
+        let value = match NEXT_CUSTOM_RENDER_PRESENTATION_ID.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |current| current.checked_add(1),
+        ) {
+            Ok(value) => value,
+            Err(_) => panic!("custom-render presentation identity space exhausted"),
+        };
+        let Some(value) = NonZeroU64::new(value) else {
+            unreachable!("custom-render presentation identities start at one")
+        };
+        Self {
+            presentation_id: CustomRenderPresentationId(value),
+        }
+    }
+}
+
+/// Low-level custom Image lifecycle. Every front passed to registration or
+/// publication must yield premultiplied-linear RGBA when sampled; filtering,
+/// swapping, registration, and resize perform no alpha conversion.
 pub trait CustomRenderLifecycle {
     fn texture_id(&self) -> u64;
     fn physical_rect(&self) -> PhysicalRect;
@@ -87,6 +256,8 @@ pub struct CustomRenderPass {
 }
 
 impl CustomRenderPass {
+    /// Creates a nearest-filtered low-level Image producer. Every rendered front
+    /// must yield premultiplied-linear RGBA when sampled.
     pub fn new(
         texture_id: u64,
         gpu: GpuResources,
@@ -95,11 +266,40 @@ impl CustomRenderPass {
         Self::new_with_filter(texture_id, gpu, rect, true)
     }
 
+    pub(crate) fn new_unpublished(
+        texture_id: u64,
+        gpu: GpuResources,
+        rect: PhysicalRect,
+    ) -> CustomRenderPassResult<Self> {
+        Self::new_with_filter_and_publication(texture_id, gpu, rect, true, false)
+    }
+
+    pub(crate) fn new_unpublished_with_filter(
+        texture_id: u64,
+        gpu: GpuResources,
+        rect: PhysicalRect,
+        nearest: bool,
+    ) -> CustomRenderPassResult<Self> {
+        Self::new_with_filter_and_publication(texture_id, gpu, rect, nearest, false)
+    }
+
+    /// Creates a low-level Image producer. `nearest` changes filtering only;
+    /// every rendered front must yield premultiplied-linear RGBA when sampled.
     pub fn new_with_filter(
         texture_id: u64,
         gpu: GpuResources,
         rect: PhysicalRect,
         nearest: bool,
+    ) -> CustomRenderPassResult<Self> {
+        Self::new_with_filter_and_publication(texture_id, gpu, rect, nearest, true)
+    }
+
+    fn new_with_filter_and_publication(
+        texture_id: u64,
+        gpu: GpuResources,
+        rect: PhysicalRect,
+        nearest: bool,
+        publish_initial_front: bool,
     ) -> CustomRenderPassResult<Self> {
         Self::validate_rect(rect)?;
 
@@ -124,7 +324,11 @@ impl CustomRenderPass {
             swap_count: 0,
             destroyed: false,
         };
-        pass.queue_front_registration()?;
+        #[cfg(test)]
+        audit::record_custom_render_pass();
+        if publish_initial_front {
+            pass.queue_front_registration()?;
+        }
         Ok(pass)
     }
 
@@ -155,6 +359,7 @@ impl CustomRenderPass {
         self.swap_count
     }
 
+    /// Queues the current premultiplied-linear front without converting content.
     pub fn queue_front_registration(&self) -> CustomRenderPassResult<()> {
         let registration = self.front_registration()?;
         let mut pending = self
@@ -163,6 +368,8 @@ impl CustomRenderPass {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         pending.push(registration);
+        #[cfg(test)]
+        audit::record_registration();
         Ok(())
     }
 
@@ -185,9 +392,12 @@ impl CustomRenderPass {
             texture_id: self.texture_id,
             retained_textures,
         });
+        #[cfg(test)]
+        audit::record_unregistration();
         Ok(())
     }
 
+    /// Registers the current premultiplied-linear front without converting content.
     pub fn register_front_now(&self, renderer: &mut WgpuRenderer) -> CustomRenderPassResult<()> {
         self.discard_pending_registrations();
         let registration = self.front_registration()?;
@@ -196,6 +406,8 @@ impl CustomRenderPass {
         } else {
             renderer.register_image_from_view(registration.texture_id, registration.view);
         }
+        #[cfg(test)]
+        audit::record_registration();
         Ok(())
     }
 
@@ -209,6 +421,8 @@ impl CustomRenderPass {
             .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label });
+        #[cfg(test)]
+        audit::record_command_encoder();
 
         Ok(CustomRenderFrame {
             encoder: Some(encoder),
@@ -216,6 +430,7 @@ impl CustomRenderPass {
         })
     }
 
+    /// Publishes a frame whose rendered content is already premultiplied-linear.
     pub fn submit_and_swap(&mut self, frame: CustomRenderFrame) -> CustomRenderPassResult<()> {
         self.submit_and_swap_deferred_registration(frame)?;
         self.queue_front_registration()
@@ -227,6 +442,8 @@ impl CustomRenderPass {
     ) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         self.gpu.queue.submit(std::iter::once(frame.finish()));
+        #[cfg(test)]
+        audit::record_submission();
         std::mem::swap(&mut self.front_texture, &mut self.back_texture);
         self.swap_count += 1;
         Ok(())
@@ -239,6 +456,15 @@ impl CustomRenderPass {
         self.queue_unregistration(retained_textures)?;
         self.recreate_textures(rect);
         self.queue_front_registration()
+    }
+
+    pub(crate) fn resize_unpublished(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()> {
+        self.ensure_live()?;
+        Self::validate_rect(rect)?;
+        let retained_textures = self.take_textures();
+        self.queue_unregistration(retained_textures)?;
+        self.recreate_textures(rect);
+        Ok(())
     }
 
     pub fn resize_registered(
@@ -257,6 +483,8 @@ impl CustomRenderPass {
     pub fn destroy(mut self, renderer: &mut WgpuRenderer) {
         self.discard_pending_registrations();
         renderer.unregister_image(self.texture_id);
+        #[cfg(test)]
+        audit::record_unregistration();
         self.release_textures();
     }
 
@@ -292,6 +520,8 @@ impl CustomRenderPass {
         rect: PhysicalRect,
         label: &'static str,
     ) -> wgpu::Texture {
+        #[cfg(test)]
+        audit::record_custom_texture();
         gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {

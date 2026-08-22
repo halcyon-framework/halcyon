@@ -12,6 +12,7 @@ pub mod plot;
 pub mod renderer;
 pub mod runtime;
 pub mod semantics;
+pub mod three_d;
 pub mod utils;
 pub mod widgets;
 

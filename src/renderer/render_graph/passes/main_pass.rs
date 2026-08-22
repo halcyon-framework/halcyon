@@ -114,13 +114,14 @@ impl PassExecutor for MainPassExecutor {
                     let mut current_clip: Option<Option<RectF>> = None;
                     let text_index_start = draw_data.text_quad_offset * 6;
                     let mut batch_start: u32 = text_index_start;
+                    let mut batch_visible = true;
 
                     for (i, quad) in text_quads.iter().enumerate() {
                         let quad_clip = quad.clip_rect;
                         if current_clip.is_none() || current_clip != Some(quad_clip) {
                             if current_clip.is_some() {
                                 let batch_end = text_index_start + (i * 6) as u32;
-                                if batch_end > batch_start {
+                                if batch_visible && batch_end > batch_start {
                                     render_pass.draw_indexed(batch_start..batch_end, 0, 0..1);
                                 }
                             }
@@ -129,14 +130,17 @@ impl PassExecutor for MainPassExecutor {
                                 None => (0, 0, constants.physical_width, constants.physical_height),
                                 Some(clip) => constants.clip_rect_to_scissor(Some(&clip)),
                             };
-                            render_pass.set_scissor_rect(sx, sy, sw, sh);
+                            batch_visible = sw > 0 && sh > 0;
+                            if batch_visible {
+                                render_pass.set_scissor_rect(sx, sy, sw, sh);
+                            }
                             current_clip = Some(quad_clip);
                             batch_start = text_index_start + (i * 6) as u32;
                         }
                     }
 
                     let final_end = text_index_start + (text_quads.len() * 6) as u32;
-                    if final_end > batch_start {
+                    if batch_visible && final_end > batch_start {
                         render_pass.draw_indexed(batch_start..final_end, 0, 0..1);
                     }
                 }

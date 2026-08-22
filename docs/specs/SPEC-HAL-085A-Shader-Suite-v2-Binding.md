@@ -5,6 +5,8 @@
 **Scope:** Renderer / Shader Interface Contracts
 **Audience:** Renderer, GPU, Pipeline authors
 **Non-goals:** Geometry semantics, clipping policy, widget behavior
+**Amended by:** SPEC-HAL-263A (Adopted / Binding; Image-only input-association and modulation correction to §6.4; §7 remains unchanged)
+**Extended by:** SPEC-HAL-355 (Adopted / Binding; separate admitted 3D shader pipeline under §10 without changing the renderer-owned 2D shader suite)
 
 ---
 
@@ -197,11 +199,15 @@ Exact binding count and order are pipeline-defined.
 
 ### 6.4 Image Pipeline (`image.wgsl`)
 
+> **Adopted amendment:** SPEC-HAL-263A supplies the binding §6.4
+> input-association and modulation correction while retaining
+> premultiplied-linear sampled texture input and premultiplied fragment output.
+
 **Vertex attributes**
 
 * Position
 * UV
-* Color (premultiplied tint)
+* Color (straight linear tint)
 
 **Coordinate transform**
 
@@ -216,28 +222,21 @@ Exact binding count and order are pipeline-defined.
 
 * Output MUST be premultiplied
 
-**Premultiplied Modulation Formula (Binding)**
+**Image Modulation Formula (Binding)**
 
-The image pipeline performs multiplicative tinting of a texture by a vertex color.
-Both inputs are premultiplied RGBA. The correct output formula is:
+Let `T` be the premultiplied-linear sampled texel, `C` the straight-linear tint,
+and `K` the final coverage. The Image fragment source is:
 
 ```
-Given:
-  tint = vertex color (premultiplied)
-  tex  = sampled texture (premultiplied)
-
-Output:
-  output.rgb = tint.rgb * tex.rgb
-  output.a   = tint.a * tex.a
+source.rgb = T.rgb * C.rgb * C.a
+source.a   = T.a   * C.a
+output     = vec4(source.rgb, source.a) * K
 ```
 
-This produces a premultiplied result where:
-- Straight RGB = `straight_tint.rgb * straight_tex.rgb`
-- Alpha = `tint.a * tex.a`
-
-**Invariant (INV-IMG-ALPHA-1):** The image pipeline fragment output MUST satisfy the above formula. Any implementation that produces different alpha behavior (e.g., `tint.a * tex.a²`) is non-conformant.
-
-**Deferral:** Image pipeline is not currently wired/compiled in renderer; INV-IMG-ALPHA-1 is binding for future wiring and must be implemented at wiring time.
+Texture alpha contributes once because it is already present in `T.rgb` and is
+used once in `source.a`. Tint alpha contributes once to source RGB and source
+alpha. Coverage contributes once to all four output components. The result is
+premultiplied linear RGBA.
 
 ---
 

@@ -930,6 +930,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.30.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+
+[[package]]
 name = "glow"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1016,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "halcyon"
-version = "0.191.0-beta"
+version = "0.193.0-beta"
 dependencies = [
  "arboard",
  "bitflags 2.10.0",
@@ -1029,8 +1035,10 @@ dependencies = [
  "dwrote",
  "foreign-types",
  "freetype-rs",
+ "glam",
  "glyphon",
  "halcyon",
+ "naga 25.0.1",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",

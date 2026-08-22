@@ -4,6 +4,7 @@
 
 **Author:** JC
 **Status:** Active
+**Amended by:** SPEC-HAL-266A (Adopted / Binding)
 **Depends on:**
 
 * **SPEC-HAL-002** (Constitution & Architectural Invariants)
@@ -181,6 +182,13 @@ Widgets MUST NOT read DPR from the OS, Window, or renderer directly. The only le
 *Rationale:* SPEC-HAL-002 §3.10 (No Hidden Global State). Single source of truth within each phase.
 
 **FORBID-DPR-003: No DPR in Layout Phase**
+
+> **Normative parent clause:** SPEC-HAL-266 §§2, 4, 5, and 8 are read subject to
+> SPEC-HAL-266A for an admitted custom-render participant. SPEC-HAL-266A owns the
+> sole mutable post-layout consumer of full target metrics before paint.
+> FORBID-DPR-003 remains binding, and the existing PaintSink DPR projection
+> remains read-only paint-time snapping authority, not custom GPU
+> resource-sizing authority.
 
 This SPEC does NOT propagate DPR into the layout phase (Phase 4). Layout operates in logical coordinates. If DPR is ever needed in layout, that requires a separate SPEC with its own invariants.
 

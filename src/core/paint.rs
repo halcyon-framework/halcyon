@@ -651,6 +651,18 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
+    /// SPEC-HAL-266A: Push an admitted per-target Image identity. The actual
+    /// registered texture is resolved later for the renderer-owned SurfaceId.
+    fn push_target_bound_image(
+        &mut self,
+        rect: RectF,
+        presentation_id: crate::renderer::CustomRenderPresentationId,
+        uv_rect: RectF,
+        tint: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
     // ========================================================================
     // Line Drawing
     // ========================================================================

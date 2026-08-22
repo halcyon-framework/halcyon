@@ -5,6 +5,9 @@
 **Author:** JC
 **Status:** Implemented / Closed
 **Version:** 4 — finalized against implemented custom render pass lifecycle
+**Amended by:** SPEC-HAL-295A (Adopted / Binding); SPEC-HAL-266A (Adopted / Binding)
+**Normative parent clause:** SPEC-HAL-295 §§3–7 and §§11–13 are read subject to SPEC-HAL-295A. “External to the render graph” means only the admitted offscreen domain defined there. “Independent” means independently encoded and submitted; it does not mean independent authority over scene or presentation.
+**Normative parent clause (SPEC-HAL-266A):** SPEC-HAL-295 §§4.2–4.3, 4.8, 5, 7, and 13 are read subject to SPEC-HAL-266A for target-dependent custom-render preparation. Target sizing and resize follow SPEC-HAL-266A §4; `GpuResources::scale_factor` is not target authority; texture allocation consumes the engine-supplied physical render extent; target alignment and visibility consume the engine-supplied physical composition coverage; and resize acceptance requires the distinct-surface and scale-change proof in SPEC-HAL-266A §9.
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
@@ -331,6 +334,15 @@ fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
 
 ## 4.8 Texture Resize
 
+> **Normative parent clause:** SPEC-HAL-295 §§4.2–4.3, 4.8, 5, 7, and 13 are read
+> subject to SPEC-HAL-266A for target-dependent custom-render preparation.
+> Target sizing and resize follow SPEC-HAL-266A §4;
+> `GpuResources::scale_factor` is not target authority; texture allocation
+> consumes the engine-supplied physical render extent; target alignment and
+> visibility consume the engine-supplied physical composition coverage; and
+> resize acceptance requires the distinct-surface and scale-change proof in
+> SPEC-HAL-266A §9.
+
 When the widget's layout rect changes, the offscreen textures must be
 recreated at the new size:
 
@@ -354,9 +366,10 @@ fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, ...) -> L
 }
 ```
 
-**INV-295-RSZ1:** Texture resize happens during layout, not during
-paint or rendering. The new textures are immediately usable by the
-next render frame.
+**INV-295-RSZ1:** Custom target-dependent resources are created or resized only
+during the SPEC-HAL-266A post-layout preparation boundary from the
+engine-supplied physical render extent. Layout records logical geometry only;
+paint emits an Image only.
 
 ---
 

@@ -5,6 +5,7 @@ use crate::compositor::{MultiSurfaceContract, SurfaceStackSnapshot};
 use crate::core::math::{Point, RectF};
 use crate::core::paint::{self, PaintSink};
 use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
+use crate::renderer::CustomRenderPresentationId;
 use crate::utils::id::TreeWidgetId;
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -708,10 +709,16 @@ pub struct TextQuadBatch {
 /// Textured image quad.
 ///
 /// `key == None` ⇒ ephemeral node, recreated every frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageTextureSource {
+    Registered(u64),
+    TargetBound(CustomRenderPresentationId),
+}
+
 #[derive(Debug, Clone)]
 pub struct ImageNode {
     pub rect: RectF,
-    pub texture_id: u64,
+    pub texture_source: ImageTextureSource,
     pub uv_rect: RectF,
     pub tint: Color,
     pub z_index: ZIndex,
@@ -1846,7 +1853,29 @@ impl SceneBuilder {
 
         self.nodes.push(SceneNode::Image(ImageNode {
             rect,
-            texture_id,
+            texture_source: ImageTextureSource::Registered(texture_id),
+            uv_rect,
+            tint,
+            z_index,
+            key,
+        }));
+    }
+
+    pub fn push_target_bound_image(
+        &mut self,
+        rect: RectF,
+        presentation_id: CustomRenderPresentationId,
+        uv_rect: RectF,
+        tint: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
+        self.nodes.push(SceneNode::Image(ImageNode {
+            rect,
+            texture_source: ImageTextureSource::TargetBound(presentation_id),
             uv_rect,
             tint,
             z_index,
@@ -2772,6 +2801,18 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) {
         self.push_image(rect, texture_id, uv_rect, tint.into(), z_index, key);
+    }
+
+    fn push_target_bound_image(
+        &mut self,
+        rect: RectF,
+        presentation_id: CustomRenderPresentationId,
+        uv_rect: RectF,
+        tint: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_target_bound_image(rect, presentation_id, uv_rect, tint.into(), z_index, key);
     }
 
     fn push_line(

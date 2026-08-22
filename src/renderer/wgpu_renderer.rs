@@ -22,6 +22,7 @@ use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
 use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
+use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
 use crate::renderer::draw_plan::{GradientVertex, RectVertex, ShadowVertex};
 use crate::renderer::glyph_atlas::GlyphAtlas;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
@@ -30,6 +31,9 @@ use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
 use crate::renderer::pipelines::shape_pipeline::{ShapePipeline, ShapeType, ShapeVertex};
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
+#[cfg(test)]
+use crate::renderer::pixel_coverage::PhysicalRect;
+use crate::renderer::pixel_coverage::{PhysicalExtent, PixelCoverageError};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
 use crate::renderer::vertex::{ImageVertex, SdfRectVertex};
@@ -483,6 +487,8 @@ struct ImageTextureEntry {
 /// Widgets that create offscreen textures (e.g., Plot) push entries
 /// here during layout. The frame loop drains them before compile,
 /// calling register_image_from_view or register_image_from_view_nearest.
+/// The view must yield premultiplied-linear RGBA when sampled. `nearest`
+/// selects filtering only and does not change the color or alpha contract.
 pub struct PendingImageRegistration {
     pub texture_id: u64,
     pub view: wgpu::TextureView,
@@ -501,13 +507,16 @@ pub struct GpuResources {
     pub device: std::sync::Arc<wgpu::Device>,
     pub queue: std::sync::Arc<wgpu::Queue>,
     pub format: wgpu::TextureFormat,
-    /// Deferred texture registrations. Widgets push during layout,
-    /// frame loop drains before compile.
+    /// Deferred low-level texture registrations. Admitted producers queue these
+    /// through their declared lifecycle, and the frame loop drains before
+    /// compile without converting content. Every queued view must already yield
+    /// premultiplied-linear RGBA when sampled.
     pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Deferred texture unregistrations. Drained before registrations.
     pub pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
-    /// Display scale factor for offscreen texture sizing.
-    /// Set by App::run from the window's scale_factor.
+    /// Legacy primary-window scale metadata retained for source compatibility.
+    /// It is not target authority and must not size conforming custom resources;
+    /// SPEC-HAL-266A preparation supplies renderer-owned per-surface metrics.
     pub scale_factor: f32,
 }
 
@@ -4055,6 +4064,25 @@ impl WgpuRenderer {
         self.multi_targets.scale_factor(surface_id).unwrap_or(1.0)
     }
 
+    pub(crate) fn custom_render_target_snapshot(
+        &self,
+        surface_id: crate::compositor::SurfaceId,
+    ) -> Result<CustomRenderTargetSnapshot, PixelCoverageError> {
+        let (width, height) = self
+            .multi_targets
+            .configured_size_px(surface_id)
+            .ok_or(PixelCoverageError::TargetNotRegistered)?;
+        let scale_factor = self
+            .multi_targets
+            .scale_factor(surface_id)
+            .ok_or(PixelCoverageError::TargetNotRegistered)?;
+        CustomRenderTargetSnapshot::new(
+            surface_id,
+            PhysicalExtent::new(width, height),
+            scale_factor,
+        )
+    }
+
     // ========================================================================
     // SPEC-HAL-295: GPU Resource Accessors for Custom Rendering
     // ========================================================================
@@ -4175,6 +4203,8 @@ impl WgpuRenderer {
     /// Must be called before any scene references this texture_id.
     ///
     /// Creates a single ImageTextureEntry owning Texture + TextureView + BindGroup.
+    /// This low-level boundary performs no content conversion: the texture view
+    /// must already yield premultiplied-linear RGBA when sampled.
     ///
     /// # Arguments
     ///
@@ -4209,6 +4239,8 @@ impl WgpuRenderer {
     ///
     /// The caller must ensure the source texture outlives this registration.
     /// Call `unregister_image()` before dropping the source texture.
+    /// The view must already yield premultiplied-linear RGBA when sampled; this
+    /// low-level boundary performs no content conversion.
     pub fn register_image_from_view(&mut self, texture_id: u64, view: wgpu::TextureView) {
         let bind_group = Self::create_image_bind_group(
             &self.device,
@@ -4233,6 +4265,7 @@ impl WgpuRenderer {
     /// Same as register_image_from_view but uses Nearest sampler instead
     /// of Linear. Use for pixel-perfect content like charts where linear
     /// filtering would blur candle edges.
+    /// Nearest filtering does not change the premultiplied-linear precondition.
     pub fn register_image_from_view_nearest(&mut self, texture_id: u64, view: wgpu::TextureView) {
         let bind_group = Self::create_image_bind_group(
             &self.device,
@@ -4255,7 +4288,8 @@ impl WgpuRenderer {
     /// SPEC-HAL-295: Drain pending texture registrations.
     ///
     /// Called by the frame loop between build_scene and compile_multi.
-    /// Processes all registrations queued by widgets during layout.
+    /// Processes all registrations queued by widgets during layout without
+    /// converting their premultiplied-linear sampled content.
     pub fn drain_pending_image_registrations(&mut self) {
         let removals: Vec<PendingImageUnregistration> = {
             let mut queue = self
@@ -4304,16 +4338,17 @@ impl WgpuRenderer {
 
     /// SPEC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
     ///
-    /// Creates a GPU texture internally, uploads the pixel data, and registers it
-    /// for use by the Image pipeline. This is the preferred high-level API — callers
-    /// never touch wgpu handles directly.
+    /// Creates a GPU texture internally, converts straight-sRGB input to
+    /// premultiplied-linear content encoded as sRGB bytes, uploads it, and
+    /// registers it for use by the Image pipeline. This is the preferred
+    /// high-level API — callers never touch wgpu handles directly.
     ///
     /// # Arguments
     ///
     /// * `texture_id` - Application-chosen u64 identifier (INV-IMG-002)
     /// * `w` - Texture width in pixels
     /// * `h` - Texture height in pixels
-    /// * `rgba` - RGBA8 pixel data (must be exactly `w * h * 4` bytes, sRGB color space)
+    /// * `rgba` - Straight-sRGB RGBA8 data (must be exactly `w * h * 4` bytes)
     ///
     /// # Panics
     ///
@@ -4328,6 +4363,7 @@ impl WgpuRenderer {
             w * h * 4,
             rgba.len()
         );
+        let normalized = Self::normalize_straight_srgb_rgba8(rgba);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Image Texture"),
             size: wgpu::Extent3d {
@@ -4349,7 +4385,7 @@ impl WgpuRenderer {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            rgba,
+            &normalized,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(w * 4),
@@ -4362,6 +4398,444 @@ impl WgpuRenderer {
             },
         );
         self.register_image_texture(texture_id, texture);
+    }
+
+    fn normalize_straight_srgb_rgba8(rgba: &[u8]) -> Vec<u8> {
+        assert_eq!(
+            rgba.len() % 4,
+            0,
+            "SPEC-HAL-263A: RGBA8 input must contain complete texels"
+        );
+
+        let mut normalized = Vec::with_capacity(rgba.len());
+        for texel in rgba.chunks_exact(4) {
+            let alpha_byte = texel[3];
+            if alpha_byte == 0 {
+                normalized.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            if alpha_byte == u8::MAX {
+                normalized.extend_from_slice(texel);
+                continue;
+            }
+
+            let alpha = f64::from(alpha_byte) / 255.0;
+            for channel in &texel[..3] {
+                let srgb = f64::from(*channel) / 255.0;
+                let linear = if srgb <= 0.04045 {
+                    srgb / 12.92
+                } else {
+                    ((srgb + 0.055) / 1.055).powf(2.4)
+                };
+                let premultiplied = (linear * alpha).clamp(0.0, 1.0);
+                let encoded = if premultiplied <= 0.003_130_8 {
+                    12.92 * premultiplied
+                } else {
+                    1.055 * premultiplied.powf(1.0 / 2.4) - 0.055
+                };
+                normalized.push((encoded.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+            normalized.push(alpha_byte);
+        }
+        normalized
+    }
+
+    #[cfg(test)]
+    pub(crate) fn normalize_image_rgba8_srgb_for_test(rgba: &[u8]) -> Vec<u8> {
+        Self::normalize_straight_srgb_rgba8(rgba)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_registered_image_pixel_for_test(
+        &self,
+        texture_id: u64,
+        uv: [f32; 2],
+        tint: [f32; 4],
+        background: wgpu::Color,
+    ) -> [u8; 4] {
+        const SIZE: u32 = 4;
+        let entry = self
+            .image_textures
+            .get(&texture_id)
+            .expect("SPEC-HAL-263A: probe texture must be registered");
+        let globals = Globals::new(SIZE as f32, SIZE as f32, SIZE as f32, SIZE as f32, false);
+        let globals_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("SPEC-HAL-263A probe globals"),
+                contents: bytemuck::bytes_of(&globals),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("SPEC-HAL-263A probe globals bind group"),
+            layout: &self.rect_globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
+            }],
+        });
+        let vertices = [
+            ImageVertex {
+                position: [0.0, 0.0],
+                uv,
+                color: tint,
+            },
+            ImageVertex {
+                position: [SIZE as f32, 0.0],
+                uv,
+                color: tint,
+            },
+            ImageVertex {
+                position: [SIZE as f32, SIZE as f32],
+                uv,
+                color: tint,
+            },
+            ImageVertex {
+                position: [0.0, SIZE as f32],
+                uv,
+                color: tint,
+            },
+        ];
+        let indices = [0u16, 1, 2, 0, 2, 3];
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("SPEC-HAL-263A probe image vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("SPEC-HAL-263A probe image indices"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("SPEC-HAL-263A production image target"),
+            size: wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.surface_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let padded_bytes_per_row = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("SPEC-HAL-263A production image readback"),
+            size: u64::from(padded_bytes_per_row * SIZE),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("SPEC-HAL-263A production image encoder"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("SPEC-HAL-263A production image pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(background),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.image_pipeline);
+            pass.set_bind_group(0, &globals_bind_group, &[0]);
+            pass.set_bind_group(1, &entry.bind_group, &[0]);
+            pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+            pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..indices.len() as u32, 0, 0..1);
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(SIZE),
+                },
+            },
+            wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let done = Arc::new(AtomicBool::new(false));
+        let succeeded = Arc::new(AtomicBool::new(false));
+        let done_for_callback = done.clone();
+        let succeeded_for_callback = succeeded.clone();
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            succeeded_for_callback.store(result.is_ok(), Ordering::Release);
+            done_for_callback.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            let _ = self.device.poll(wgpu::PollType::Wait);
+        }
+        assert!(
+            succeeded.load(Ordering::Acquire),
+            "SPEC-HAL-263A: production image readback failed"
+        );
+
+        let data = slice.get_mapped_range();
+        let offset = (2 * padded_bytes_per_row + 2 * 4) as usize;
+        let stored = [
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ];
+        drop(data);
+        readback.unmap();
+
+        match self.surface_format {
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
+                [stored[2], stored[1], stored[0], stored[3]]
+            }
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => stored,
+            format => panic!("SPEC-HAL-263A: unsupported probe target format {format:?}"),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_registered_image_coverage_for_test(
+        &self,
+        texture_id: u64,
+        logical_rect: RectF,
+        logical_clip: Option<RectF>,
+        physical_extent: PhysicalExtent,
+        scale_factor: f32,
+    ) -> Option<PhysicalRect> {
+        let entry = self
+            .image_textures
+            .get(&texture_id)
+            .expect("SPEC-HAL-266A: coverage texture must be registered");
+        let logical_width = physical_extent.width as f32 / scale_factor;
+        let logical_height = physical_extent.height as f32 / scale_factor;
+        let globals = Globals::new(
+            logical_width,
+            logical_height,
+            physical_extent.width as f32,
+            physical_extent.height as f32,
+            false,
+        );
+        let globals_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("SPEC-HAL-266A coverage globals"),
+                contents: bytemuck::bytes_of(&globals),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("SPEC-HAL-266A coverage globals bind group"),
+            layout: &self.rect_globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &globals_buffer,
+                    offset: 0,
+                    size: Some(
+                        std::num::NonZeroU64::new(std::mem::size_of::<Globals>() as u64).unwrap(),
+                    ),
+                }),
+            }],
+        });
+        let vertices = [
+            ImageVertex {
+                position: [logical_rect.left(), logical_rect.top()],
+                uv: [0.0, 0.0],
+                color: [1.0; 4],
+            },
+            ImageVertex {
+                position: [logical_rect.right(), logical_rect.top()],
+                uv: [1.0, 0.0],
+                color: [1.0; 4],
+            },
+            ImageVertex {
+                position: [logical_rect.right(), logical_rect.bottom()],
+                uv: [1.0, 1.0],
+                color: [1.0; 4],
+            },
+            ImageVertex {
+                position: [logical_rect.left(), logical_rect.bottom()],
+                uv: [0.0, 1.0],
+                color: [1.0; 4],
+            },
+        ];
+        let indices = [0u16, 1, 2, 0, 2, 3];
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("SPEC-HAL-266A coverage image vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("SPEC-HAL-266A coverage image indices"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("SPEC-HAL-266A production image coverage target"),
+            size: wgpu::Extent3d {
+                width: physical_extent.width,
+                height: physical_extent.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.surface_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let padded_bytes_per_row = physical_extent
+            .width
+            .saturating_mul(4)
+            .div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            .saturating_mul(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("SPEC-HAL-266A production coverage readback"),
+            size: u64::from(padded_bytes_per_row) * u64::from(physical_extent.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let constants = crate::renderer::render_graph::FrameConstants {
+            viewport_size: [physical_extent.width as f32, physical_extent.height as f32],
+            physical_width: physical_extent.width,
+            physical_height: physical_extent.height,
+            logical_width,
+            logical_height,
+            scale_factor,
+            clear_color: Color::TRANSPARENT,
+            background_width: physical_extent.width,
+            background_height: physical_extent.height,
+        };
+        let (sx, sy, sw, sh) = constants.clip_rect_to_scissor(logical_clip.as_ref());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("SPEC-HAL-266A production coverage encoder"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("SPEC-HAL-266A production image coverage pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+            if sw > 0 && sh > 0 {
+                pass.set_pipeline(&self.image_pipeline);
+                pass.set_bind_group(0, &globals_bind_group, &[0]);
+                pass.set_bind_group(1, &entry.bind_group, &[0]);
+                pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                pass.set_scissor_rect(sx, sy, sw, sh);
+                pass.draw_indexed(0..indices.len() as u32, 0, 0..1);
+            }
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(physical_extent.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: physical_extent.width,
+                height: physical_extent.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let done = Arc::new(AtomicBool::new(false));
+        let succeeded = Arc::new(AtomicBool::new(false));
+        let done_for_callback = done.clone();
+        let succeeded_for_callback = succeeded.clone();
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            succeeded_for_callback.store(result.is_ok(), Ordering::Release);
+            done_for_callback.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            let _ = self.device.poll(wgpu::PollType::Wait);
+        }
+        assert!(
+            succeeded.load(Ordering::Acquire),
+            "SPEC-HAL-266A: production coverage readback failed"
+        );
+
+        let data = slice.get_mapped_range();
+        let mut min_x = physical_extent.width;
+        let mut min_y = physical_extent.height;
+        let mut max_x = 0;
+        let mut max_y = 0;
+        let mut covered = false;
+        for y in 0..physical_extent.height {
+            for x in 0..physical_extent.width {
+                let offset = (y * padded_bytes_per_row + x * 4) as usize;
+                if data[offset + 3] == 0 {
+                    continue;
+                }
+                covered = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x + 1);
+                max_y = max_y.max(y + 1);
+            }
+        }
+        drop(data);
+        readback.unmap();
+        covered.then(|| PhysicalRect::new(min_x, min_y, max_x - min_x, max_y - min_y))
     }
 
     /// Update the scale factor (DPI scaling) for a specific surface.
@@ -6147,31 +6621,28 @@ mod tests {
     // SPEC-HAL-024 Stage 7: Logical→Physical Conversion Contract Tests
     // ========================================================================
 
-    /// SPEC-HAL-024 Stage 7: Test helper to verify logical→physical conversion
-    /// without requiring GPU initialization.
-    ///
-    /// This mirrors the logic in `clip_rect_to_scissor` for testing purposes.
+    /// SPEC-HAL-024 Stage 7: Exercise the production scissor conversion without
+    /// requiring GPU initialization.
     fn logical_rect_to_physical(
         rect: &RectF,
         logical_width: f32,
         logical_height: f32,
         scale_factor: f32,
     ) -> (u32, u32, u32, u32) {
-        // Clamp in logical space first
-        let logical_x = rect.x.max(0.0);
-        let logical_y = rect.y.max(0.0);
-        let max_logical_w = (logical_width - logical_x).max(0.0);
-        let max_logical_h = (logical_height - logical_y).max(0.0);
-        let logical_w = rect.width.max(0.0).min(max_logical_w);
-        let logical_h = rect.height.max(0.0).min(max_logical_h);
-
-        // Convert to physical pixels for GPU
-        let sx = (logical_x * scale_factor).round().max(0.0) as u32;
-        let sy = (logical_y * scale_factor).round().max(0.0) as u32;
-        let sw = (logical_w * scale_factor).round().max(1.0) as u32;
-        let sh = (logical_h * scale_factor).round().max(1.0) as u32;
-
-        (sx, sy, sw, sh)
+        let physical_width = (logical_width * scale_factor).round() as u32;
+        let physical_height = (logical_height * scale_factor).round() as u32;
+        crate::renderer::render_graph::FrameConstants {
+            viewport_size: [physical_width as f32, physical_height as f32],
+            physical_width,
+            physical_height,
+            logical_width,
+            logical_height,
+            scale_factor,
+            clear_color: Color::TRANSPARENT,
+            background_width: physical_width,
+            background_height: physical_height,
+        }
+        .clip_rect_to_scissor(Some(rect))
     }
 
     /// SPEC-HAL-024 Stage 7: Given an absolute_paint_rect in logical coords,
@@ -6233,12 +6704,12 @@ mod tests {
         let (phys_x, phys_y, phys_w, phys_h) =
             logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);
 
-        // Logical x/y clamped to 0, then converted
+        // The negative portion lies outside the target; only the intersection
+        // x=[0,40), y=[0,25) reaches physical pixels.
         assert_eq!(phys_x, 0);
         assert_eq!(phys_y, 0);
-        // Width/height are still positive, converted at scale
-        assert_eq!(phys_w, 100); // 50 * 2
-        assert_eq!(phys_h, 60); // 30 * 2
+        assert_eq!(phys_w, 80);
+        assert_eq!(phys_h, 50);
     }
 
     // ========================================================================

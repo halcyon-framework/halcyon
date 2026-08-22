@@ -5,11 +5,14 @@
 
 use super::resources::{AttachmentHandle, BufferHandle};
 use super::topology::RenderGraphTopology;
-use crate::core::math::RectF;
+use crate::core::math::{RectF, Size};
 use crate::core::scene::{Color, TextQuad};
 use crate::renderer::batcher::{DrawBatch, FrameBatches};
 use crate::renderer::path::PathDraw;
 use crate::renderer::pipelines::text_pipeline::TextPipeline;
+use crate::renderer::pixel_coverage::{
+    PhysicalExtent, PhysicalTargetMetrics, physical_composition_coverage,
+};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -54,70 +57,29 @@ impl FrameConstants {
     ///
     /// # Returns
     /// (x, y, width, height) in physical pixels, clamped to render target bounds.
+    /// Empty coverage is returned as `(0, 0, 0, 0)` and must not be submitted to wgpu.
     pub fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
-        match clip {
-            Some(rect) => {
-                // SPEC-R-001 Stage 3: Debug - input must be finite
-                #[cfg(debug_assertions)]
-                {
-                    debug_assert!(
-                        rect.x.is_finite() && rect.y.is_finite(),
-                        "SPEC-R-001: scissor input position must be finite, got ({}, {})",
-                        rect.x,
-                        rect.y
-                    );
-                    debug_assert!(
-                        rect.width.is_finite() && rect.height.is_finite(),
-                        "SPEC-R-001: scissor input size must be finite, got ({}, {})",
-                        rect.width,
-                        rect.height
-                    );
-                }
-
-                // Clamp in logical space first
-                let logical_x = rect.x.max(0.0);
-                let logical_y = rect.y.max(0.0);
-                let max_logical_w = (self.logical_width - logical_x).max(0.0);
-                let max_logical_h = (self.logical_height - logical_y).max(0.0);
-                let logical_w = rect.width.max(0.0).min(max_logical_w);
-                let logical_h = rect.height.max(0.0).min(max_logical_h);
-
-                // Convert to physical pixels for GPU
-                let sx = (logical_x * self.scale_factor).round().max(0.0) as u32;
-                let sy = (logical_y * self.scale_factor).round().max(0.0) as u32;
-                let sw = (logical_w * self.scale_factor).round().max(1.0) as u32;
-                let sh = (logical_h * self.scale_factor).round().max(1.0) as u32;
-
-                // CRITICAL: Final GPU scissor bounds enforcement.
-                // wgpu REQUIRES scissor rect to be FULLY CONTAINED in render target.
-                let sx = sx.min(self.physical_width.saturating_sub(1));
-                let sy = sy.min(self.physical_height.saturating_sub(1));
-
-                // Clamp size to fit within render target from the clamped position
-                let max_sw = self.physical_width.saturating_sub(sx);
-                let max_sh = self.physical_height.saturating_sub(sy);
-                let sw = sw.min(max_sw).max(1);
-                let sh = sh.min(max_sh).max(1);
-
-                // Debug assertion: verify we did the math right
-                #[cfg(debug_assertions)]
-                {
-                    debug_assert!(
-                        sx + sw <= self.physical_width && sy + sh <= self.physical_height,
-                        "SPEC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        self.physical_width,
-                        self.physical_height
-                    );
-                }
-
-                (sx, sy, sw, sh)
-            }
-            None => (0, 0, self.physical_width, self.physical_height),
-        }
+        let logical_extent = Size::new(
+            self.physical_width as f32 / self.scale_factor,
+            self.physical_height as f32 / self.scale_factor,
+        );
+        let target = PhysicalTargetMetrics::new(
+            logical_extent,
+            PhysicalExtent::new(self.physical_width, self.physical_height),
+            self.scale_factor,
+        )
+        .unwrap_or_else(|error| panic!("SPEC-HAL-266A: invalid scissor target: {error}"));
+        let logical_rect = clip.copied().unwrap_or(RectF::new(
+            0.0,
+            0.0,
+            logical_extent.width,
+            logical_extent.height,
+        ));
+        physical_composition_coverage(logical_rect, target)
+            .unwrap_or_else(|error| panic!("SPEC-HAL-266A: invalid scissor rect: {error}"))
+            .map_or((0, 0, 0, 0), |rect| {
+                (rect.x, rect.y, rect.width, rect.height)
+            })
     }
 }
 

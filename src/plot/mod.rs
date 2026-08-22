@@ -79,6 +79,10 @@ use crate::model::spatial::{
     SpatialOverlayAnchor, SpatialOverlayPlan, resolve_spatial_overlay_rect,
 };
 use crate::renderer::wgpu_renderer::GpuResources;
+use crate::renderer::{
+    CustomRenderActivity, CustomRenderAdmission, CustomRenderParticipant,
+    CustomRenderPreparationOutcome, CustomRenderTargetMetrics, PhysicalExtent, PhysicalRect,
+};
 use crate::utils::id::WidgetInternalId;
 use market_detail::MarketDetailReferenceLine;
 use std::sync::{Arc, Mutex};
@@ -400,6 +404,22 @@ struct RenderSubmissionKey {
     selection_signature: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlotTargetResourceKey {
+    surface_id: crate::compositor::SurfaceId,
+    scale_factor_bits: u32,
+    target_physical_extent: PhysicalExtent,
+    physical_render_extent: PhysicalExtent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlotTargetState {
+    resource_key: PlotTargetResourceKey,
+    physical_composition_coverage: PhysicalRect,
+    texture_id: u64,
+    active: bool,
+}
+
 /// SPEC-HAL-296: Coordinate-authority rendering surface.
 ///
 /// A Plot owns a 2D coordinate system, renders data series to an offscreen
@@ -477,11 +497,19 @@ pub struct Plot {
 
     // GPU resources (set via with_gpu_resources)
     gpu: Option<GpuResources>,
+    /// Explicit SPEC-HAL-295A admission required for WidgetTree registration.
+    custom_render_admission: Option<CustomRenderAdmission>,
 
     /// Shared render pool.
     render_pool: Option<Arc<PlotRenderPool>>,
     /// Renderer wrapped in Arc<Mutex> for pool access.
     renderer: Option<Arc<Mutex<PlotRenderer>>>,
+    /// Target-dependent resource identity supplied by SPEC-HAL-266A preparation.
+    target_state: Option<PlotTargetState>,
+    /// Texture identity currently safe for Image emission.
+    presented_texture_id: Option<u64>,
+    /// Worker publication consumed by update and awaiting GPU front registration.
+    completed_publication_generation: Option<u64>,
     /// Generation counter — bumped on any state change.
     render_generation: u64,
     /// Monotonic worker-job generation, advanced only for distinct submissions.
@@ -635,8 +663,12 @@ impl Plot {
             crosshair_pos: None,
             box_selection: None,
             gpu: None,
+            custom_render_admission: None,
             render_pool: None,
             renderer: None,
+            target_state: None,
+            presented_texture_id: None,
+            completed_publication_generation: None,
             render_generation: 0,
             submission_generation: 0,
             last_submission: None,
@@ -819,6 +851,7 @@ impl Plot {
     }
 
     pub fn with_gpu_resources(mut self, gpu: GpuResources) -> Self {
+        self.custom_render_admission = Some(CustomRenderAdmission::from_gpu_resources(&gpu));
         self.gpu = Some(gpu);
         self
     }
@@ -831,7 +864,9 @@ impl Plot {
     /// Get the texture ID for this Plot. The consumer must register
     /// the offscreen texture with WgpuRenderer using this ID.
     pub fn texture_id(&self) -> u64 {
-        self.texture_id
+        self.target_state
+            .map(|target| target.texture_id)
+            .unwrap_or(self.texture_id)
     }
 
     /// Get a reference to the offscreen texture for registration.
@@ -845,8 +880,8 @@ impl Plot {
 
     /// Initialize GPU resources manually.
     ///
-    /// Called automatically by layout() in the Widget framework.
-    /// Call manually for low-level (non-Widget) usage.
+    /// Widget usage is initialized by the post-layout custom-render preparation
+    /// boundary. This method remains for explicit low-level, non-Widget usage.
     /// `width` and `height` are in physical pixels.
     pub fn init_rendering(&mut self, width: u32, height: u32) {
         self.init_gpu(width, height);
@@ -854,19 +889,21 @@ impl Plot {
 
     /// Render all series to the offscreen texture.
     ///
-    /// Called automatically by update() in the Widget framework.
-    /// Call manually for low-level (non-Widget) usage.
+    /// Widget usage submits through the post-layout custom-render preparation
+    /// boundary. This method remains for explicit low-level, non-Widget usage.
     pub fn render(&mut self) {
-        self.do_render();
+        self.consume_completed_render();
+        self.publish_completed_front();
+        self.submit_render(1.0);
     }
 
     /// Register this Plot's offscreen texture with a WgpuRenderer.
     ///
     /// NOTE: With Phase 2b threading, registration is handled via
-    /// PendingImageRegistration pushed during init_gpu/resize. This is
+    /// PendingImageRegistration pushed by the declared lifecycle. This is
     /// a no-op; kept for API compatibility.
     pub fn register_texture(&self, _renderer: &mut crate::renderer::wgpu_renderer::WgpuRenderer) {
-        // Registration is now handled via pending_registrations in init_gpu.
+        // Registration is handled through the declared deferred lifecycle.
     }
 
     /// Set crosshair position in screen-space pixels (within the
@@ -988,6 +1025,25 @@ impl Plot {
     }
 
     #[cfg(test)]
+    pub(crate) fn target_resource_for_test(
+        &self,
+    ) -> Option<(crate::compositor::SurfaceId, PhysicalExtent, u32, bool)> {
+        self.target_state.map(|target| {
+            (
+                target.resource_key.surface_id,
+                target.resource_key.physical_render_extent,
+                target.resource_key.scale_factor_bits,
+                target.active,
+            )
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn presented_texture_id_for_test(&self) -> Option<u64> {
+        self.presented_texture_id
+    }
+
+    #[cfg(test)]
     pub(crate) fn price_level_display_y_for_test(&self, id: u64) -> Option<f64> {
         self.price_levels
             .iter()
@@ -1073,6 +1129,16 @@ impl Plot {
 
     /// Add a data visualization series.
     pub fn add_series(mut self, series: Box<dyn Series>) -> Self {
+        // Main-thread hit metadata must exist before the first target-dependent
+        // GPU preparation, which may be delayed or remain inactive.
+        self.hit_entries.push(hit_proxy::HitTestEntry {
+            proxy: series.hit_proxy(),
+            meta: hit_proxy::SeriesMeta {
+                interaction: series.interaction(),
+                z_order: series.z_order(),
+                contributes_to_y_autoscale: series.contributes_to_y_autoscale(),
+            },
+        });
         self.pending_series.push(series);
         self
     }
@@ -2048,27 +2114,12 @@ impl Plot {
         };
 
         if let Some(ref renderer_arc) = self.renderer {
-            // Resize existing
             if render_pool::PlotRenderPool::resize(renderer_arc, width, height).is_err() {
                 return;
             }
             self.texture_width = width;
             self.texture_height = height;
         } else {
-            // First init
-            self.hit_entries = self
-                .pending_series
-                .iter()
-                .map(|s| hit_proxy::HitTestEntry {
-                    proxy: s.hit_proxy(),
-                    meta: hit_proxy::SeriesMeta {
-                        interaction: s.interaction(),
-                        z_order: s.z_order(),
-                        contributes_to_y_autoscale: s.contributes_to_y_autoscale(),
-                    },
-                })
-                .collect();
-
             let series = std::mem::take(&mut self.pending_series);
             let Ok(plot_renderer) = PlotRenderer::new(gpu, width, height, series, self.texture_id)
             else {
@@ -2084,64 +2135,82 @@ impl Plot {
             }
         }
 
+        self.target_state = None;
+        self.presented_texture_id = Some(self.texture_id);
+        self.completed_publication_generation = None;
         self.gpu_initialized = true;
-        self.do_render();
+        self.last_submission = None;
+        self.submit_render(1.0);
     }
 
-    fn present_completed_render(&mut self) -> bool {
-        let Some(renderer) = self.renderer.as_ref() else {
-            return false;
-        };
-        let completed = {
-            let Ok(mut renderer) = renderer.lock() else {
-                return false;
-            };
-            let Ok(mut completed) = self.completed_render.lock() else {
-                return false;
-            };
-            if completed.is_none() {
-                return false;
-            }
-            match renderer.present_pending_frame() {
-                Ok(true) => completed.take(),
-                Ok(false) | Err(_) => return false,
-            }
-        };
+    fn consume_completed_render(&mut self) -> bool {
+        let completed = self
+            .completed_render
+            .lock()
+            .ok()
+            .and_then(|mut completed| completed.take());
         let Some(completed) = completed else {
             return false;
         };
         let generation = completed.generation;
         completed.publish(&self.rendered_view_state);
+        self.completed_publication_generation = Some(generation);
         if generation < self.submission_generation {
             self.last_submission = None;
         }
         true
     }
 
-    /// Build RenderParams from current Plot state and submit to pool.
-    fn do_render(&mut self) -> bool {
-        let presented = self.present_completed_render();
+    fn publish_completed_front(&mut self) -> bool {
+        let Some(generation) = self.completed_publication_generation else {
+            return false;
+        };
+        let texture_id = match self.target_state {
+            Some(target) if target.active => target.texture_id,
+            Some(_) => return false,
+            None => self.texture_id,
+        };
+        let Some(renderer) = self.renderer.as_ref() else {
+            return false;
+        };
+        let Ok(mut renderer) = renderer.lock() else {
+            return false;
+        };
+        if renderer.last_rendered_generation() != generation {
+            return false;
+        }
+        match renderer.present_pending_frame() {
+            Ok(true) => {
+                self.completed_publication_generation = None;
+                self.presented_texture_id = Some(texture_id);
+                true
+            }
+            Ok(false) | Err(_) => false,
+        }
+    }
 
+    /// Build RenderParams from current Plot state and submit to pool.
+    fn submit_render(&mut self, scale_factor: f32) -> bool {
         let pool = match &self.render_pool {
             Some(p) => p,
-            None => return presented,
+            None => return false,
         };
         let renderer = match &self.renderer {
             Some(r) => r.clone(),
-            None => return presented,
+            None => return false,
         };
         let series_generation = match renderer.lock() {
             Ok(renderer) => renderer.series_generation(),
-            Err(_) => return presented,
+            Err(_) => return false,
         };
 
         let w = self.texture_width as f32;
         let h = self.texture_height as f32;
         if w == 0.0 || h == 0.0 {
-            return presented;
+            return false;
         }
 
-        let sf = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
+        let sf = scale_factor;
         let probe_generation = self
             .probe
             .as_ref()
@@ -2167,7 +2236,7 @@ impl Plot {
             selection_signature,
         };
         if self.last_submission.as_ref() == Some(&submission) {
-            return presented;
+            return false;
         }
         self.last_submission = Some(submission);
         self.submission_generation = self.submission_generation.wrapping_add(1);
@@ -2234,10 +2303,129 @@ impl Plot {
             self.completed_render.clone(),
             market_detail_publication,
         );
-        presented
+        true
+    }
+
+    fn clear_completed_render(&mut self) {
+        if let Ok(mut completed) = self.completed_render.lock() {
+            completed.take();
+        }
+        self.completed_publication_generation = None;
+    }
+
+    fn install_target_resources(&mut self, key: PlotTargetResourceKey, texture_id: u64) -> bool {
+        let width = key.physical_render_extent.width;
+        let height = key.physical_render_extent.height;
+        let installed = if let Some(renderer) = self.renderer.as_ref() {
+            let Ok(mut renderer) = renderer.lock() else {
+                return false;
+            };
+            let same_surface = self
+                .target_state
+                .is_some_and(|state| state.resource_key.surface_id == key.surface_id);
+            if same_surface {
+                renderer.resize_unpublished(width, height).is_ok()
+            } else {
+                renderer
+                    .retarget_unpublished(texture_id, width, height)
+                    .is_ok()
+            }
+        } else {
+            let Some(gpu) = self.gpu.clone() else {
+                return false;
+            };
+            let series = std::mem::take(&mut self.pending_series);
+            match PlotRenderer::new_unpublished(gpu, width, height, series, texture_id) {
+                Ok(renderer) => {
+                    self.renderer = Some(Arc::new(Mutex::new(renderer)));
+                    true
+                }
+                Err(_) => false,
+            }
+        };
+        if !installed {
+            return false;
+        }
+
+        if self.render_pool.is_none() {
+            self.render_pool = Some(Arc::new(PlotRenderPool::new()));
+        }
+        self.texture_width = width;
+        self.texture_height = height;
+        self.gpu_initialized = true;
+        self.presented_texture_id = None;
+        self.last_submission = None;
+        self.clear_completed_render();
+        true
+    }
+
+    fn prepare_active_target(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+        physical_render_extent: PhysicalExtent,
+        physical_composition_coverage: PhysicalRect,
+    ) -> CustomRenderPreparationOutcome {
+        let key = PlotTargetResourceKey {
+            surface_id: metrics.surface_id,
+            scale_factor_bits: metrics.scale_factor.to_bits(),
+            target_physical_extent: metrics.target_physical_extent,
+            physical_render_extent,
+        };
+        let previous = self.target_state;
+        let resource_changed = previous.map(|state| state.resource_key) != Some(key);
+        let texture_id = match previous {
+            Some(state) if state.resource_key.surface_id == key.surface_id => state.texture_id,
+            Some(_) => WidgetInternalId::new().raw(),
+            None if self.renderer.is_none() => self.texture_id,
+            None => WidgetInternalId::new().raw(),
+        };
+        let mut front_publication_changed = false;
+
+        if resource_changed {
+            front_publication_changed = self.presented_texture_id.is_some();
+            if !self.install_target_resources(key, texture_id) {
+                self.target_state = None;
+                self.presented_texture_id = None;
+                return CustomRenderPreparationOutcome::new(front_publication_changed);
+            }
+        }
+
+        self.target_state = Some(PlotTargetState {
+            resource_key: key,
+            physical_composition_coverage,
+            texture_id,
+            active: true,
+        });
+        front_publication_changed |= self.publish_completed_front();
+        self.submit_render(metrics.scale_factor);
+        CustomRenderPreparationOutcome::new(front_publication_changed)
+    }
+
+    fn prepare_inactive_target(&mut self) -> CustomRenderPreparationOutcome {
+        let was_active = self.target_state.is_some_and(|state| state.active)
+            || self.presented_texture_id.is_some();
+        if !was_active {
+            return CustomRenderPreparationOutcome::default();
+        }
+
+        if let Some(state) = self.target_state.as_mut() {
+            state.active = false;
+        }
+        let front_publication_changed = self.presented_texture_id.take().is_some();
+        if let Some(renderer) = self.renderer.as_ref()
+            && let Ok(mut renderer) = renderer.lock()
+        {
+            let _ = renderer.unpublish_front();
+        }
+        self.last_submission = None;
+        self.clear_completed_render();
+        CustomRenderPreparationOutcome::new(front_publication_changed)
     }
 
     fn render_work_outstanding(&self) -> bool {
+        if self.target_state.is_some_and(|state| !state.active) {
+            return false;
+        }
         self.renderer
             .as_ref()
             .is_some_and(|renderer| match renderer.try_lock() {
@@ -3224,19 +3412,8 @@ impl Plot {
     }
 
     #[cfg(test)]
-    pub(crate) fn initialize_hit_entries_for_test(&mut self) {
-        self.hit_entries = self
-            .pending_series
-            .iter()
-            .map(|series| hit_proxy::HitTestEntry {
-                proxy: series.hit_proxy(),
-                meta: hit_proxy::SeriesMeta {
-                    interaction: series.interaction(),
-                    z_order: series.z_order(),
-                    contributes_to_y_autoscale: series.contributes_to_y_autoscale(),
-                },
-            })
-            .collect();
+    pub(crate) fn hit_entry_count_for_test(&self) -> usize {
+        self.hit_entries.len()
     }
 
     #[cfg(test)]
@@ -4206,6 +4383,25 @@ impl Plot {
     }
 }
 
+impl CustomRenderParticipant for Plot {
+    fn prepare_custom_render(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+    ) -> CustomRenderPreparationOutcome {
+        match metrics.activity {
+            CustomRenderActivity::Active {
+                physical_render_extent,
+                physical_composition_coverage,
+            } => self.prepare_active_target(
+                metrics,
+                physical_render_extent,
+                physical_composition_coverage,
+            ),
+            CustomRenderActivity::Inactive => self.prepare_inactive_target(),
+        }
+    }
+}
+
 impl WidgetDowncast for Plot {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -4281,8 +4477,8 @@ impl Widget for Plot {
         }
         self.sync_market_detail_reference_line();
 
-        let presented_render = self.gpu_initialized && self.do_render();
-        if presented_render
+        let completed_render = self.gpu_initialized && self.consume_completed_render();
+        if completed_render
             || self.render_generation != previous_render_generation
             || self.view_state != previous_view_state
         {
@@ -4301,37 +4497,22 @@ impl Widget for Plot {
         let size = Size::new(constraints.max_width, constraints.max_height);
         self.layout_rect = RectF::new(0.0, 0.0, size.width, size.height);
 
-        let scale = self.gpu.as_ref().map(|g| g.scale_factor).unwrap_or(1.0);
-        let pw = (size.width * scale) as u32;
-        let ph = (size.height * scale) as u32;
-
-        // A Flex measures children with an unbounded main axis
-        // (INV-FLEX-MEASURE-UNBOUNDED); `f32::INFINITY as u32` saturates to
-        // u32::MAX, which would request an offscreen texture far beyond the
-        // device limit and panic in wgpu. Only (re)allocate when both
-        // dimensions are finite — the correct finite size arrives in the Flex
-        // re-layout pass.
-        let dims_finite = size.width.is_finite() && size.height.is_finite();
-
-        if dims_finite && !self.gpu_initialized && self.gpu.is_some() && pw > 0 && ph > 0 {
-            self.init_gpu(pw, ph);
-        } else if dims_finite
-            && self.gpu_initialized
-            && (pw != self.texture_width || ph != self.texture_height)
-            && pw > 0
-            && ph > 0
-        {
-            self.init_gpu(pw, ph);
-        }
-
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if self.renderer.is_some() {
+        let image_texture_id = match self.target_state {
+            Some(target) if target.active && !target.physical_composition_coverage.is_empty() => {
+                self.presented_texture_id
+                    .filter(|texture_id| *texture_id == target.texture_id)
+            }
+            Some(_) => None,
+            None => self.presented_texture_id,
+        };
+        if let Some(texture_id) = image_texture_id {
             cx.scene.push_image(
                 rect,
-                self.texture_id,
+                texture_id,
                 RectF::new(0.0, 0.0, 1.0, 1.0),
                 crate::core::paint::Color::WHITE,
                 crate::core::paint::LAYER_CONTENT,
@@ -5251,12 +5432,19 @@ impl Widget for Plot {
         true
     }
 
-    /// SPEC-PM-005 / INV-FLEX-MEASURE-UNBOUNDED: the Plot consumes
-    /// `constraints.max_height` to size its offscreen texture, so — like
-    /// List/ListView — it must be measured with a bounded main axis rather than
-    /// the unbounded measurement a Flex applies to fill widgets by default.
+    /// SPEC-PM-005 / INV-FLEX-MEASURE-UNBOUNDED: Plot records its final logical
+    /// viewport from `constraints.max_height`, so it requires the bounded main
+    /// axis that post-layout custom-render preparation later projects.
     fn needs_viewport_constraint(&self) -> bool {
         true
+    }
+
+    fn custom_render_admission(&self) -> Option<&CustomRenderAdmission> {
+        self.custom_render_admission.as_ref()
+    }
+
+    fn custom_render_participant_mut(&mut self) -> Option<&mut dyn CustomRenderParticipant> {
+        Some(self)
     }
 
     fn on_unmount(&mut self) {
@@ -5266,6 +5454,10 @@ impl Widget for Plot {
                 Err(poisoned) => poisoned.into_inner().destroy_deferred(),
             }
         }
+        self.target_state = None;
+        self.presented_texture_id = None;
+        self.completed_publication_generation = None;
+        self.clear_completed_render();
         self.gpu_initialized = false;
     }
 

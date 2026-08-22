@@ -34,6 +34,9 @@ pub(super) fn encode_batches_for_scope<'a>(
             Some(&batch.clip_state.rect)
         };
         let (sx, sy, sw, sh) = constants.clip_rect_to_scissor(clip_ref);
+        if sw == 0 || sh == 0 {
+            continue;
+        }
 
         match batch.key.pipeline {
             PipelineId::Rect => {

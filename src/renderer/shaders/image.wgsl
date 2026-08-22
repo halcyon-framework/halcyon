@@ -42,7 +42,7 @@ var<uniform> rounded_clip: RoundedClip;
 struct VertexInput {
     @location(0) position: vec2<f32>,  // Absolute Logical coords
     @location(1) uv: vec2<f32>,        // Texture coordinates
-    @location(2) color: vec4<f32>,     // Tint color (premultiplied RGBA)
+    @location(2) color: vec4<f32>,     // Tint color (straight linear RGBA)
 }
 
 struct VertexOutput {
@@ -179,17 +179,16 @@ fn compute_rounded_clip_coverage(frag_position: vec4<f32>) -> f32 {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let tex_color = textureSample(image_tex, image_sampler, input.uv);
 
-    // Apply tint color (both are premultiplied)
-    let tinted = vec4<f32>(
-        input.color.rgb * tex_color.a,
+    // Sampled texture is premultiplied-linear; tint is straight-linear.
+    let source = vec4<f32>(
+        tex_color.rgb * input.color.rgb * input.color.a,
         input.color.a * tex_color.a
-    ) * tex_color;
+    );
 
     // SPEC-HAL-263: Apply rounded clip coverage (identical model to rect pipeline)
     let coverage = compute_rounded_clip_coverage(input.position);
     if (coverage <= 0.0) { discard; }
 
     // Premultiplied alpha with coverage
-    let final_alpha = tinted.a * coverage;
-    return vec4<f32>(tinted.rgb * coverage, final_alpha);
+    return source * coverage;
 }

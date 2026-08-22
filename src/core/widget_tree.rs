@@ -11,6 +11,10 @@ use crate::core::layout_transition::{
 use crate::core::math::{Point, RectF, Size};
 use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
+use crate::renderer::custom_render_prepare::{
+    CustomRenderPreparationError, CustomRenderPreparationOutcome, CustomRenderPresentationBindings,
+    CustomRenderTargetSnapshot,
+};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::scroll_area::{
     LayoutScrollAnchorIntent, LayoutScrollAnchorTransaction, ScrollArea,
@@ -229,6 +233,9 @@ pub struct WidgetTree {
     /// Populated during node insertion by concrete type check (downcast to ScrollArea).
     /// Used by post_layout_resolve_scroll_anchors() to iterate only ScrollArea nodes.
     scroll_anchor_nodes: Vec<NodeId>,
+    /// SPEC-HAL-266A: Typed index of admitted custom-render participants.
+    /// Maintained only by tree topology mutations; never rediscovered per frame.
+    custom_render_participant_nodes: Vec<NodeId>,
     /// SPEC-HAL-131C: Input projection snapshots for virtualizing containers.
     /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
     /// Maps container NodeId -> InputProjection for all registered virtualizing containers.
@@ -267,6 +274,7 @@ impl WidgetTree {
             pending_widget_removals: Vec::new(),
             pending_node_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
+            custom_render_participant_nodes: Vec::new(),
             input_projections: HashMap::new(),
             layout_transition_store: LayoutTransitionStore::new(),
             authority_registry: AuthorityRegistry::new(),
@@ -333,6 +341,7 @@ impl WidgetTree {
 
         // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
+        let is_custom_render_participant = widget.custom_render_admission().is_some();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.widget.on_mount();
@@ -345,6 +354,9 @@ impl WidgetTree {
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
+        }
+        if is_custom_render_participant {
+            self.custom_render_participant_nodes.push(node_id);
         }
 
         // SPEC-HAL-190: Register authority if widget provides one
@@ -374,6 +386,7 @@ impl WidgetTree {
 
         // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
+        let is_custom_render_participant = widget.custom_render_admission().is_some();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.parent = Some(parent_id);
@@ -404,6 +417,9 @@ impl WidgetTree {
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
+        }
+        if is_custom_render_participant {
+            self.custom_render_participant_nodes.push(node_id);
         }
 
         // SPEC-HAL-190: Register authority if widget provides one
@@ -460,6 +476,8 @@ impl WidgetTree {
         while let Some(current_id) = to_remove.pop() {
             // SPEC-HAL-131A Stage 14: Unregister from typed index
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
+            self.custom_render_participant_nodes
+                .retain(|&id| id != current_id);
 
             // SPEC-HAL-190: Unregister authority from registry
             self.authority_registry.unregister(current_id);
@@ -495,6 +513,59 @@ impl WidgetTree {
     /// Monotonic topology generation used by retained presentation caches.
     pub(crate) fn structure_generation(&self) -> u64 {
         self.structure_generation
+    }
+
+    pub(crate) fn has_custom_render_participants(&self) -> bool {
+        !self.custom_render_participant_nodes.is_empty()
+    }
+
+    pub(crate) fn prepare_custom_render_participants(
+        &mut self,
+        target: CustomRenderTargetSnapshot,
+        presentation_bindings: &mut CustomRenderPresentationBindings,
+    ) -> Result<CustomRenderPreparationOutcome, CustomRenderPreparationError> {
+        let mut aggregate = CustomRenderPreparationOutcome::default();
+        for index in 0..self.custom_render_participant_nodes.len() {
+            let node_id = self.custom_render_participant_nodes[index];
+            let (final_logical_rect, final_logical_viewport, presentation_id) = {
+                let node = self
+                    .nodes
+                    .get(node_id.0)
+                    .and_then(|node| node.as_ref())
+                    .expect("SPEC-HAL-266A: participant index contains a missing node");
+                let presentation_id = node
+                    .widget
+                    .custom_render_admission()
+                    .expect("SPEC-HAL-266A: indexed widget lost its admission")
+                    .presentation_id();
+                (node.absolute_paint_rect, node.viewport, presentation_id)
+            };
+            let metrics = target.metrics_for(final_logical_rect, final_logical_viewport)?;
+            let node = self
+                .nodes
+                .get_mut(node_id.0)
+                .and_then(|node| node.as_mut())
+                .expect("SPEC-HAL-266A: participant disappeared during preparation");
+            let participant = node
+                .widget
+                .custom_render_participant_mut()
+                .expect("SPEC-HAL-266A: indexed widget lost its participant capability");
+            let outcome = participant.prepare_custom_render(&metrics);
+            if let Some(binding) = outcome.presentation_binding() {
+                presentation_bindings.publish_for_target(
+                    metrics.surface_id,
+                    presentation_id,
+                    binding,
+                )?;
+            }
+            aggregate.merge(outcome);
+        }
+        Ok(aggregate)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn custom_render_participant_count_for_test(&self) -> usize {
+        self.custom_render_participant_nodes.len()
     }
 
     /// Get node by NodeId
@@ -1771,8 +1842,14 @@ impl WidgetTree {
     /// Use this for placeholder replacement patterns where layout will set the
     /// rect later.
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
+        let is_custom_render_participant = widget.custom_render_admission().is_some();
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             node.widget = widget;
+        }
+        self.custom_render_participant_nodes
+            .retain(|&registered| registered != node_id);
+        if is_custom_render_participant {
+            self.custom_render_participant_nodes.push(node_id);
         }
     }
 

@@ -275,6 +275,17 @@ impl PaintSink for VoidPaintSink {
     ) {
     }
 
+    fn push_target_bound_image(
+        &mut self,
+        _rect: RectF,
+        _presentation_id: crate::renderer::CustomRenderPresentationId,
+        _uv_rect: RectF,
+        _tint: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn push_line(
         &mut self,
         _a: crate::core::math::Point,

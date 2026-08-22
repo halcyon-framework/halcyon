@@ -4,6 +4,7 @@
 **Status:** Implemented
 **Depends on:** SPEC-HAL-002, SPEC-HAL-027, SPEC-HAL-040, SPEC-HAL-045, SPEC-HAL-081A, SPEC-HAL-083, SPEC-HAL-084, SPEC-HAL-150, SPEC-HAL-158
 **Replaces:** Inert image scaffolding in SceneGraph / Batcher / Shader layer
+**Amended by:** SPEC-HAL-263A (Adopted / Binding; literal correction to §3.2, with §§4.2–4.3, 6.1, 7.1, 8, and 12 read subject to its Image alpha contract)
 
 ---
 
@@ -68,9 +69,18 @@ pub struct ImageNode {
 
 ## **3.2 Rules**
 
+> **Adopted amendment:** SPEC-HAL-263A supplies the binding Image alpha
+> correction. SPEC-HAL-263 §§4.2–4.3, 6.1, 7.1, 8, and 12 are read subject to
+> SPEC-HAL-263A. That amendment owns the distinction between the sole high-level
+> straight-sRGB normalizing boundary and every low-level premultiplied-linear
+> boundary, the Image shader equation, the fact that bind-group ownership does
+> not change association, straight-linear vertex tint, and the binding Image
+> alpha invariants.
+
 * `rect` is logical layout rectangle.
 * `uv_rect` is normalized [0..1] UV domain.
-* `tint` is premultiplied RGBA multiplier.
+* `tint` is a straight, linear RGBA multiplier; the Image shader applies tint
+  alpha exactly once.
 * No intrinsic size.
 * No DPI field.
 * No aspect logic.

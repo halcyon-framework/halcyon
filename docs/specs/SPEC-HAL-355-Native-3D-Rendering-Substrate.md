@@ -1,0 +1,1693 @@
+# SPEC-HAL-355: Native 3D Rendering Substrate
+
+## Pre-Flight
+
+- SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, and SPEC-HAL-354 read before writing this task: YES
+- Policy: N/A — rendering substrate, resource lifecycle, immutable render descriptions, and mechanical ray construction
+- Interaction added: NO — existing routing, focus, capture, gestures, and widget policy remain authoritative; this SPEC adds no event handler or semantic action
+- Forbidden behaviors checked: FORBID-355-2D-CONTAMINATION, FORBID-355-HIDDEN-CONTEXT, FORBID-355-ADMISSION-AUTH, FORBID-355-RAW-GPU-ESCAPE, FORBID-355-MIXED-PRECISION, FORBID-355-DEPTH-DRIFT, FORBID-355-UNBOUNDED-GEOMETRY, FORBID-355-ARBITRARY-SHADER, FORBID-355-FRACTIONAL-TRANSPARENCY, FORBID-355-FALSE-PUBLICATION, FORBID-355-TARGET-MISMATCH, FORBID-355-SEMANTIC-GPU-AUTHORITY, FORBID-355-PRIVATE-SCHEDULER, FORBID-355-UNLIMITED-BUDGET, FORBID-355-PORTABILITY-OVERCLAIM, FORBID-355-RECOVERY-OVERCLAIM
+- Existing infrastructure: retained WidgetTree layout/paint/input ownership; `CustomRenderAdmission`; `CustomRenderParticipant`; SPEC-HAL-266A post-layout preparation; `GpuResources`; `CustomRenderPass` front/back publication; Image registration and premultiplied-linear composition; shared `Arc<Device>` / `Arc<Queue>`; Plot/Showcase explicit shared-resource construction; Halcyon animation/update scheduling; WebGPU-core `Features::empty()` / `Limits::default()` device profile
+- Reinvention risk: Extends the admitted offscreen producer and ordinary Image composition path; it does not create another WidgetTree, compositor, surface manager, input router, frame clock, scheduler, generic N-dimensional renderer, global GPU service, or second device/queue infrastructure
+
+**Status:** Adopted / Binding
+**Date:** 2026-08-21
+**Layer:** Public custom-render substrate / retained viewport integration / device-bound GPU resources
+**Owner:** 3D Substrate Architecture
+**Runtime scope:** Canonical `App::run` ownership topology only
+**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, SPEC-HAL-354
+**Extends without amending:** SPEC-HAL-295A admitted offscreen production, SPEC-HAL-263A Image alpha, and SPEC-HAL-266A per-target preparation
+**Implementation status:** Not implemented by this document
+
+This document is adopted and binding. It establishes the baseline public 3D
+substrate contract while extending the named parent boundaries without amending
+their semantics. Adoption does not mark the substrate implemented, mark any
+backend conforming, or authorize an implementation to weaken existing binding
+authority.
+
+---
+
+## 1. Purpose and Authority Decision
+
+Halcyon requires first-class, reusable, domain-neutral 3D content embedded inside
+its mature retained 2D UI. The required architecture is not a generalized scene
+graph and not a second application renderer.
+
+The authority decision is:
+
+```text
+ordinary retained Widget
+    -> final logical viewport rect and ordinary Halcyon input routing
+    -> SPEC-HAL-266A per-target preparation
+    -> specialized participant-owned 3D offscreen render
+    -> SPEC-HAL-295A submit / swap / registered-front publication
+    -> ordinary ImageNode
+    -> existing 2D SceneGraph / Batcher / RenderGraph / compositor / presentation
+```
+
+The 3D path owns 3D-only math, resources, validation, depth, pipelines, draw
+packets, and per-view targets. It shares the baseline Device, Queue, format,
+publication mechanism, retained lifecycle, target metrics, and final Image
+composition because those owners are genuinely common.
+
+This is two specialized rendering paths over one application/GPU/presentation
+infrastructure. It is not duplicated renderer infrastructure.
+
+**INV-355-AUTH-001 — Specialized Offscreen Boundary:** All 3D geometry is
+rasterized into participant-owned offscreen targets. Halcyon's renderer-visible
+result is only the registered single-sample front texture referenced by an
+ordinary `ImageNode`.
+
+**INV-355-AUTH-002 — 2D Sovereignty:** No 3D type, branch, traversal, resource,
+depth state, pipeline state, or submission may enter the existing 2D
+`SceneGraph`, `SceneNode`, `Batcher`, `DrawPlan`, `SceneCache`, 2D spatial model,
+or RenderGraph hot path.
+
+**INV-355-AUTH-003 — Domain Neutrality:** The substrate owns mechanical 3D
+rendering only. It contains no consumer, chart, CAD, map, scientific,
+visualization, game, document, or asset-format semantics.
+
+---
+
+## 2. Scope and Authority Boundaries
+
+SPEC-HAL-355 owns:
+
+1. the public role-based 3D math and precision contract;
+2. explicit application ownership of `Context3D`;
+3. device/context-bound immutable resource handles and generations;
+4. immutable render snapshots and draw-packet validation;
+5. the canonical baseline vertex format and fixed vertex stage;
+6. the bounded fragment-appearance ABI and admission rules;
+7. reverse-Z depth, winding, culling, and sample-count policy;
+8. per-view depth/MSAA/color target ownership;
+9. requested-versus-committed publication truth;
+10. finite resource/work budgets;
+11. `Ray3` construction and pure mechanical intersection helpers;
+12. the native baseline and provisional browser portability claim; and
+13. the proof required before implementation can claim conformance.
+
+It imports, without reinterpretation:
+
+- SPEC-HAL-295A for custom-render admission, renderer privacy, offscreen-only
+  resource ownership, same-Queue publication ordering, and baseline device
+  lifetime;
+- SPEC-HAL-263A for premultiplied-linear sampled Image content and final
+  source-over composition;
+- SPEC-HAL-266A for post-layout/pre-paint timing, per-target physical render
+  extent, activity, invalidation, and paint-as-Image-only behavior;
+- SPEC-HAL-024 for retained UI, event, logical, physical, and NDC ownership at
+  the Widget/renderer boundary;
+- SPEC-HAL-150 for final placement, clip, z-order, overlays, and compositor
+  obedience; and
+- SPEC-HAL-354 for update cadence, retained invalidation, scene reuse, and
+  unchanged-frame suppression.
+
+This SPEC does not reopen or amend those boundaries. `CustomRenderAdmission`
+continues to be an opaque public opt-in marker only. It stores no Device, Queue,
+context, epoch, or resource authority and authenticates none of them.
+
+### 2.1 Runtime Scope
+
+The contract applies only to canonical `App::run`, the runtime scope already
+owned by SPEC-HAL-295A and SPEC-HAL-266A.
+
+The draft `SceneSwapchain` / split UI-render topology is not covered. Supporting
+that topology requires separate adopted authority for device access, request
+transport, publication transport, retirement, and failure propagation.
+
+### 2.2 Shader Authority Scope
+
+SPEC-HAL-085A remains the binding contract for renderer-owned 2D shader
+pipelines. SPEC-HAL-355 is the new-SPEC extension required by SPEC-HAL-085A §10
+for the admitted, participant-owned 3D pipeline. It neither changes the 2D
+`Globals` block nor reuses a renderer-private shader or bind group.
+
+---
+
+## 3. Normative Definitions
+
+### 3.1 `Context3D`
+
+`Context3D` is an explicit, public, application-owned, cloneable context for
+one isolated family of 3D resources. It captures the exact `Arc<Device>`,
+`Arc<Queue>`, surface-compatible format, and per-view `CustomRenderPass`
+construction authority supplied by one live `GpuResources` value.
+
+The context does not publish or unpublish Image resources. It may retain the
+captured `GpuResources` only so explicit view creation can clone it into that
+view's `CustomRenderPass`; the pass remains the sole owner of its texture ID,
+front/back swap, registration, unregistration, and publication retirement.
+
+It is not stored in `WgpuRenderer`, discovered from a global, installed in a
+renderer registry, or synthesized by an ordinary widget. An application creates
+one context and injects cloned `Arc<Context3D>` handles into the viewport
+widgets that should share resources.
+
+Multiple contexts over the same Device/Queue are legal but isolated. They do not
+share resource handles or caches. Sharing means passing the same context handle.
+
+### 3.2 3D Viewport Participant
+
+A 3D viewport participant is an ordinary retained Widget that is also explicitly
+admitted through SPEC-HAL-295A and registered for SPEC-HAL-266A preparation. It
+owns only viewport-local presentation state and rebuildable GPU state. Its
+application-visible geometry is the ordinary final logical rect owned by
+WidgetTree layout.
+
+### 3.3 World, Local, Render-Relative, View, Clip, and Framebuffer Spaces
+
+These terms exist only inside the specialized offscreen producer:
+
+- **world space:** f64 translation domain used by public view/model placement;
+- **local space:** f32 geometry domain stored by a mesh;
+- **render-relative space:** f32 values after subtracting an internal f64 render
+  origin;
+- **view space:** right-handed camera-relative space with forward along `-Z`;
+- **clip/NDC space:** WebGPU clip convention with NDC `x,y` in `[-1,1]` and `z`
+  in `[0,1]`; and
+- **framebuffer space:** the offscreen WebGPU render target whose origin is at
+  top-left and whose positive Y axis points down.
+
+They do not add Widget layout, event, SceneGraph, or compositor coordinate
+spaces. SPEC-HAL-024 remains the sole owner of those UI-boundary spaces.
+
+### 3.4 Immutable View Descriptor
+
+An immutable view descriptor contains a checked rigid pose and exactly one
+checked projection description. It is pure presentation input. It is not a
+mutable camera object, controller, input policy, animation owner, or durable
+application authority.
+
+The pose translation is the camera origin in world space. Its orientation maps
+camera-local axes into world axes; the derived view transform is that rigid
+pose's inverse. Callers do not supply the inverse or a raw view matrix.
+
+### 3.5 Immutable Render Snapshot
+
+An immutable render snapshot is a flat, versioned set of validated draw packets
+and resource leases for one model revision. It is pure render intent. It is not a
+retained 3D scene graph, ECS, document, asset database, or semantic model.
+
+### 3.6 Resource Handle and Lease
+
+A resource handle is a typed value containing at least:
+
+```text
+ContextId
+resource kind
+slot
+non-wrapping generation
+```
+
+A lease is shared ownership that prevents retirement while a live snapshot,
+pipeline, view, or committed publication still references that generation.
+
+### 3.7 Requested Tuple and Committed Tuple
+
+The requested tuple is the latest complete render request:
+
+```text
+request serial
+target compatibility key
+view revision
+model revision
+geometry/resource generations
+appearance generations
+sample count
+```
+
+The committed tuple is the exact tuple whose writes were submitted, whose back
+became front, and whose front is the truthful published image. Requested and
+committed tuples are independently observable.
+
+### 3.8 Target Compatibility Key
+
+The target compatibility key contains the participant identity, `SurfaceId`,
+physical render extent, color format, sample count, and baseline device/context
+identity required for a front to remain valid. A semantically old front may
+remain truthful; a front with an incompatible target key may not be sampled.
+
+### 3.9 Appearance Module
+
+An appearance module is bounded application-supplied WGSL source admitted under
+the fixed fragment ABI in §9. Its source form is a complete, standalone,
+entry-point-free WGSL library module. It contributes one exact ordinary
+appearance function plus bounded helper declarations, not a vertex, fragment,
+or compute entry point and not a raw pipeline.
+
+---
+
+## 4. Ownership Matrix
+
+| Concern | Sole owner | 3D substrate may | 3D substrate must not |
+|---|---|---|---|
+| Widget identity and lifetime | WidgetTree / SPEC-HAL-002 | retain context/resource IDs in admitted widget state | own another widget or bypass mount lifetime |
+| Layout rect | WidgetTree layout | consume final logical rect through SPEC-HAL-266A | compute absolute UI geometry or physical size in layout |
+| Target metrics and activity | Renderer / SPEC-HAL-266A | consume immutable supplied values | query Window/OS DPR or reinterpret conversion |
+| Input target, focus, capture | EventRouter and interaction domains | receive already-routed local input | GPU-hit-test the WidgetTree or create another focus/capture authority |
+| Camera/controller semantics | Application/widget policy | consume an immutable view descriptor | own orbit/fly/pan/zoom policy or durable camera state |
+| Domain/model semantics | Application/session | consume immutable render snapshots | infer selection, document meaning, or domain transactions |
+| 3D resource identity | `Context3D` | create typed immutable generations | accept raw cross-context GPU objects |
+| 3D rasterization | `Context3D` and per-view target | encode participant-owned offscreen work | access a surface, compositor, RenderGraph attachment, or 2D private pipeline |
+| Front publication | SPEC-HAL-295A lifecycle | submit, swap, register a truthful front | publish before writes are enqueued or reuse a front as back |
+| Image alpha | SPEC-HAL-263A | produce premultiplied-linear sampled content | ask Image composition to repair straight-alpha content |
+| Placement, clip, z-order, overlays | 2D SceneGraph / compositor | emit one ordinary full-UV Image and ordinary 2D chrome | create per-geometry cross-boundary depth ordering |
+| Frame/update cadence | Halcyon frame loop / SPEC-HAL-354 | render when revisions or target state require it | own a clock, frame loop, worker scheduler, or wakeup policy |
+| Device recovery | Future SPEC-HAL-040 amendment | fail within the baseline device lifetime | claim epoch/recreation support that does not exist |
+
+---
+
+## 5. Retained Integration and Structural Absence
+
+### 5.1 Ordinary Retained Participation
+
+A conforming viewport:
+
+1. is laid out as an ordinary Widget in logical coordinates;
+2. is clipped, hidden, removed, focused, captured, and routed by existing
+   retained machinery;
+3. receives current target metrics only at SPEC-HAL-266A preparation;
+4. emits its stable `texture_id` as a full-UV, opaque-WHITE-tinted `ImageNode`;
+5. may emit labels, controls, guides, or other UI chrome only through ordinary
+   2D PaintSink primitives; and
+6. gains no direct compositor or presentation authority.
+
+The image is one compositing plane. 2D primitives may be ordered before or after
+that plane. They do not depth-test against geometry inside it.
+
+### 5.2 Explicit Context Ownership and Injection
+
+The public construction pattern is:
+
+```text
+Screen/controller obtains AppContext::gpu_resources()
+    -> constructs Arc<Context3D> once with finite configuration
+    -> passes clones into independent viewport widgets
+```
+
+This is the same explicit application-ownership pattern demonstrated by
+Showcase's shared `PlotRenderPool` and cloned `GpuResources`. There is no hidden
+context discovery.
+
+The context mints a private `ContextId` only after capturing the exact Device and
+Queue Arcs. Context identity is the identity of that private allocation; it does
+not require a global allocator or registry and is not a caller-forgeable numeric
+claim. Device/Queue compatibility is checked independently by identity of both
+captured Arcs. `CustomRenderAdmission` is not consulted as device authentication.
+
+`Context3D` stores no `Widget`, `Screen`, `WidgetTree`, widget-owner,
+callback, or UI-tree borrow. Participant lifecycle drives view-local creation,
+preparation, inactivity, and retirement explicitly; the context never discovers
+or traverses retained UI state.
+
+### 5.3 Zero-View Structural Absence
+
+When 3D capability is compiled but the application creates no `Context3D`
+and admits no 3D viewport, there is:
+
+- no 3D service, registry, traversal, state processing, context allocation,
+  worker, job, timer, feature request, GPU resource, depth/MSAA attachment,
+  pipeline, shader module, pass, command buffer, registration, or submission;
+- no new 3D-specific branch in ordinary 2D scene traversal, batching, compile,
+  RenderGraph execution, or presentation beyond the already-adopted generic
+  SPEC-HAL-266A custom-participant seam; and
+- no change to existing 2D topology, pass count, submission count, or retained
+  invalidation semantics.
+
+If an application explicitly constructs a context but has no active nonzero
+viewport, the context may retain only its finite CPU configuration, captured
+Arc handles, IDs, and empty registries. It creates no target, pipeline, buffer,
+texture, command encoder, command buffer, or submission until an active view
+requires one.
+
+**INV-355-ABSENCE-001:** Capability availability is not runtime admission.
+Construction and work are demand-driven from explicit application ownership and
+active registered views only.
+
+The existing `has_custom_render_participants` O(1) branch belongs to
+SPEC-HAL-266A and remains present with or without this substrate. “No 3D branch”
+means SPEC-HAL-355 adds no `Context3D`/3D-specific condition or work to that
+generic seam or to any ordinary 2D owner; it does not rewrite history relative to
+pre-266A Halcyon.
+
+---
+
+## 6. Math, Precision, Projection, and Rays
+
+### 6.1 Role-Based Precision
+
+The public precision model is fixed by role:
+
+| Role | Scalar |
+|---|---|
+| World translation for camera/view and model placement | `f64` |
+| World-space `Ray3` origin, direction, and pure intersection arithmetic | `f64` |
+| Local mesh positions and vectors | `f32` |
+| Orientation quaternion | checked `f32` |
+| Model scale | checked `f32` |
+| Normals, UVs, vertex color conversion, GPU matrices, and shader data | `f32` |
+
+Halcyon owns the public types. No public type exposes glam, nalgebra, a generic
+`Real`, `Mat4<T>`, or parallel f32/f64 descriptor families.
+
+A rigid view pose combines f64 world translation with a finite normalized f32
+orientation. A model placement combines f64 world translation, finite normalized
+f32 orientation, and finite positive f32 scale. Scale may be non-uniform but no
+component may be zero or negative. Shear and reflection are outside baseline.
+Model orientation maps local axes into world axes. A valid `Ray3` has a finite
+f64 origin and a finite normalized f64 direction.
+
+For column-vector semantics, the model linear transform is exactly:
+
+```text
+L = R(orientation) * diag(scale.x, scale.y, scale.z)
+```
+
+All scale components are finite and strictly positive, and the checked
+quaternion produces a proper rotation. Therefore `det(L) = scale.x * scale.y *
+scale.z > 0`: the transform is invertible and cannot reverse the mesh's declared
+winding. Translation and render-origin subtraction do not affect winding.
+
+The normal transform is exactly the inverse transpose:
+
+```text
+normal_to_world = transpose(inverse(L))
+                = R(orientation) * diag(1/scale.x, 1/scale.y, 1/scale.z)
+```
+
+Admission rejects a placement unless the determinant, reciprocals, model matrix,
+and normal matrix are finite and representable as f32. Culling therefore keeps
+the canonical `FrontFace::Ccw` for every admitted model transform; reflection
+requires separate authority rather than a hidden cull flip.
+
+### 6.2 Render-Origin Conversion
+
+Each view owns an internal f64 render origin chosen near its camera. The origin
+may remain stable across camera revisions and may rebase only when required for
+representable f32 relative values.
+
+For every model translation:
+
+```text
+relative64 = model_world_translation - render_origin
+relative32 = checked_f32(relative64)
+```
+
+Every component must be finite and representable under the context's precision
+policy before GPU data is written. Silent truncation, saturation, or conversion
+to infinity is forbidden.
+
+Large geometry that cannot remain accurate as one local f32 mesh must be
+segmented by its producer. The substrate does not accept absolute f64 vertices
+or silently recenter an individual mesh contrary to its placement.
+
+### 6.3 Coordinate Convention
+
+The baseline convention is one non-configurable profile:
+
+- right-handed world and view spaces;
+- camera forward along view `-Z`;
+- `+Y` is up in world, local, view, and NDC space;
+- column-vector transform semantics and column-major GPU matrix storage;
+- WebGPU NDC depth range `[0,1]`;
+- reverse-Z depth;
+- outward-facing mesh triangles use counter-clockwise local winding; and
+- a standard projection with no extra Y reflection maps that winding to
+  `wgpu::FrontFace::Ccw`.
+
+Reverse-Z changes clip Z only. It does not change X, Y, W, or winding.
+
+### 6.4 Projection Descriptors
+
+The only baseline projection descriptors are:
+
+```text
+Perspective {
+    vertical_fov_radians: finite f32 in (0, PI),
+    near: finite f32 > 0,
+    far: finite f32 > near | Infinite,
+}
+
+Orthographic {
+    vertical_span: finite f32 > 0,
+    near: finite f32 >= 0,
+    far: finite f32 > near,
+}
+```
+
+Aspect ratio is derived every preparation from the final positive physical render
+extent supplied by SPEC-HAL-266A. It is not stored as durable view authority.
+
+Perspective finite and infinite far planes share reverse-Z. Orthographic far is
+always finite. Raw view matrices, raw projection matrices, caller-selected depth
+conventions, and caller-selected handedness are rejected because they cannot
+prove rigidity, target-aspect agreement, depth semantics, or matching ray
+construction.
+
+For a visible view-space point with positive forward distance `d = -z_view`, the
+normative depth mapping is:
+
+```text
+perspective finite:   z_ndc = near * (far - d) / (d * (far - near))
+perspective infinite: z_ndc = near / d
+orthographic finite:  z_ndc = (far - d) / (far - near)
+```
+
+Thus the near plane maps exactly to `1`, a finite far plane maps exactly to `0`,
+and infinite perspective approaches `0` as distance increases.
+
+### 6.5 Reverse-Z Raster Contract
+
+The baseline depth attachment and state are:
+
+```text
+format: Depth32Float
+clear: 0.0
+compare: Greater
+write_enabled: true
+depth_bias: zero
+```
+
+No stencil aspect or stencil operation is allocated or configured.
+
+The current WebGPU viewport transform maps NDC Y through
+`0.5 * (-y + 1) * height`, and its framebuffer-area definition classifies the
+standard projected outward-CCW order as `FrontFace::Ccw`. Single-sided packets
+use back-face culling with `FrontFace::Ccw`; double-sided packets use no culling.
+
+Conformance still requires the actual-target winding oracle in §16. The prose
+derivation cannot substitute for testing the complete matrix/shader/target path.
+
+### 6.6 `Ray3` and Pure Picking Helpers
+
+Ray construction uses the last committed view descriptor and its committed
+target extent, never an unrendered requested view.
+
+For a point normalized to viewport-local `u,v` in `[0,1]`:
+
+```text
+x_ndc = 2*u - 1
+y_ndc = 1 - 2*v
+```
+
+Perspective ray construction is analytic from vertical FOV and aspect. It must
+not unproject an infinite-far homogeneous point whose W is zero. Orthographic
+ray origin is the corresponding near-plane point and its direction is committed
+camera forward.
+
+The substrate may expose pure, allocation-free intersection helpers for plane,
+sphere, axis-aligned box, triangle, and checked ray-to-local transformation.
+They accept explicit immutable values and return only mechanical hit data.
+
+The substrate does not retain CPU mesh mirrors, traverse render snapshots for
+hits, build a BVH, associate semantic keys, own selection, or perform GPU ID
+picking.
+
+---
+
+## 7. Context, Resource, and Generation Model
+
+### 7.1 Device and Queue Binding
+
+One context uses only the Device and Queue captured at construction. It never
+accepts an external `wgpu::Buffer`, `Texture`, `TextureView`, `Sampler`,
+`ShaderModule`, `BindGroup`, `RenderPipeline`, `CommandEncoder`, or
+`CommandBuffer` as a public resource.
+
+Every buffer, texture, sampler, pipeline, target, and command buffer used by the
+context is created from its captured Device and submitted through its captured
+Queue. A second Device or Queue is non-conformant.
+
+Public resource registration may validate and retain immutable CPU descriptors,
+but GPU materialization, writes, encoding, and submission run only from
+SPEC-HAL-266A preparation on behalf of an active explicitly admitted viewport.
+Image publication/unpublication is then performed only by that viewport's
+`CustomRenderPass` under SPEC-HAL-295A; the context is not a second publisher.
+Merely constructing a context or registering CPU content grants no independent
+GPU phase and creates no background work.
+
+### 7.2 Typed Generational Handles
+
+All public owning handles are typed. Before any wgpu call, the context validates:
+
+1. exact `ContextId` match;
+2. exact resource kind;
+3. occupied slot;
+4. exact live generation; and
+5. required lease and usage compatibility.
+
+Slot reuse increments generation. Generation exhaustion fails explicitly and
+the slot is never reused. Context mismatch, wrong kind, stale generation, and
+freed slot are typed consumer-data errors.
+
+Updating immutable geometry, texture, sampler, or appearance content returns a
+new handle/generation. It never mutates a resource visible through an older
+snapshot or committed front.
+
+### 7.3 Leases and Retirement
+
+Snapshots clone leases for every referenced resource generation. A generation
+may be removed from lookup or cache only after no live handle, snapshot, pending
+request, pipeline, or committed tuple leases it.
+
+Published front textures follow SPEC-HAL-295A retirement: unregistration is
+queued before the final texture-owning lease is released, and the registered
+front is never selected as a writable back.
+
+Eviction is policy, not correctness. Eviction may remove only unleased cache
+entries and cannot invalidate a committed tuple.
+
+### 7.4 Baseline Device Lifetime
+
+The context is valid only for the captured baseline Device/Queue lifetime.
+Halcyon currently has no generic device recreation epoch for custom resources.
+
+Device loss, fatal validation failure, or unrecoverable allocation failure may
+make the context terminal for that device. This SPEC promises neither device
+recreation nor automatic replay. Any later nonfatal recovery requires one
+generic SPEC-HAL-040 amendment defining renderer recreation, device epoch,
+GpuResources replacement, stale-publication rejection, and participant rebuild
+ordering.
+
+---
+
+## 8. Geometry and Immutable Render Snapshots
+
+### 8.1 Canonical Vertex Stream
+
+The baseline has one immutable interleaved vertex layout:
+
+| Offset | Semantic | wgpu format | Public source role |
+|---:|---|---|---|
+| 0 | local position | `Float32x3` | mandatory finite local point |
+| 12 | local normal | `Float32x3` | optional finite nonzero vector |
+| 24 | UV | `Float32x2` | optional finite vector |
+| 32 | vertex color | `Unorm8x4` | optional linear-quantized RGBA bytes |
+| | stride | `36` bytes | one vertex buffer |
+
+Vertex-color bytes encode linear numeric channels, not sRGB channels. For every
+component byte `b`, vertex fetch exposes exactly the normalized value `b / 255.0`
+subject only to the format's normal representational precision. No sRGB transfer
+function is applied on upload, vertex fetch, interpolation, or appearance input.
+If a higher-level producer begins with linear floats, its public packing contract
+must clamp to `[0,1]` and quantize to these bytes explicitly; encoded sRGB bytes
+are invalid input. The alpha byte is appearance/mask data only—the controlled
+fragment wrapper still owns output alpha.
+
+Missing optional source semantics are materialized deterministically in the GPU
+stream:
+
+```text
+normal = (0, 0, 1)
+uv = (0, 0)
+color = (255, 255, 255, 255)
+```
+
+The mesh separately records a fixed semantic-presence bitset for `Normal`, `Uv`,
+and `Color`. Defaults satisfy the fixed GPU layout; they do not falsely claim
+that the producer supplied the semantic.
+
+An appearance may require only a subset of this fixed set. Missing required
+semantics fail before encoding. Semantic presence does not change the vertex
+layout, vertex stage, bind-group layout, or pipeline key.
+
+No arbitrary attribute mask, custom vertex layout, tangent, skin weight, joint,
+instance layout, or extra stream is baseline.
+
+### 8.2 Indices, Topology, and Validation
+
+The only primitive topology is `TriangleList`. Draws may be unindexed or use
+immutable `u16` or `u32` indices.
+
+Geometry admission validates with checked arithmetic:
+
+- finite positions, normals, and UVs;
+- nonzero supplied normals;
+- exact byte lengths and stride;
+- index range;
+- vertex/index counts under effective budgets and Device limits;
+- a nonempty full draw count divisible by three, using index count for indexed
+  geometry and vertex count otherwise.
+
+One packet draws its complete geometry exactly once. Base vertex, first index,
+and first instance are zero; instance count is one. Subrange draws and instancing
+are outside baseline rather than hidden fields on the supposedly flat packet.
+
+The producer guarantees that vertex order for its intended outward faces is CCW.
+The substrate cannot infer semantic outwardness from arbitrary triangles, so it
+does not pretend to validate that meaning; it applies the declared canonical
+winding through fixed culling state and the actual-target oracle.
+
+Canonical packing normalizes each supplied finite nonzero normal. The fallback is
+exactly `+Z`. The vertex stage applies `normal_to_world`; its perspective-
+interpolated fragment value is not guaranteed to remain unit length. An
+appearance that requires a unit normal normalizes that fixed input explicitly.
+
+### 8.3 Flat Immutable Snapshot
+
+A render snapshot contains a monotonic non-wrapping model revision and an
+immutable ordered array of draw packets. A packet contains only:
+
+```text
+geometry handle
+appearance handle
+TRS model placement
+single-sided | double-sided
+stable ordinal
+```
+
+Arrays may share `Arc`-backed immutable storage between revisions. Equal
+revision means the same immutable snapshot identity and content; reusing a model
+revision for changed packets is invalid. A lower semantic revision is stale and
+cannot move requested or committed model state backward.
+
+There is no incremental mutation protocol. Any semantic model change publishes
+a new immutable snapshot or new immutable resource generation.
+
+### 8.4 Draw Classification and Ordering
+
+Baseline draw packets are only:
+
+- opaque; or
+- alpha-mask, where rejected samples execute `discard` and every written sample
+  has alpha `1.0`.
+
+Fractional per-object or per-fragment transparency is rejected. Transparent
+viewport clear and MSAA edge coverage remain legal and produce the
+premultiplied whole-viewport alpha required by SPEC-HAL-263A.
+
+Opaque/masked packets may be sorted deterministically by complete pipeline key,
+appearance, geometry, and stable ordinal. Depth owns visibility. Coplanar depth
+ties are undefined content and are not repaired by hidden ordering heuristics.
+
+---
+
+## 9. Fixed GPU and Appearance ABI
+
+### 9.1 Bind Groups and Actual Uniform Sizes
+
+The baseline uses exactly three bind groups:
+
+```wgsl
+struct ViewBlock {
+    view_projection: mat4x4<f32>,       // 64 bytes
+    camera_relative: vec3<f32>,         // 12 bytes
+    _padding: f32,                      // 4 bytes
+}                                      // total 80 bytes
+
+struct ObjectBlock {
+    model_relative: mat4x4<f32>,        // 64 bytes
+    normal_to_world: mat3x3<f32>,       // 48 bytes
+}                                      // total 112 bytes
+
+struct AppearanceBlock {
+    color_factor: vec4<f32>,            // 16 bytes
+}                                      // total 16 bytes
+```
+
+| Group | Binding | Resource |
+|---:|---:|---|
+| 0 | 0 | `ViewBlock` uniform, minimum binding size 80 |
+| 1 | 0 | `ObjectBlock` uniform, minimum binding size 112 |
+| 2 | 0 | `AppearanceBlock` uniform, minimum binding size 16 |
+| 2 | 1 | filterable `texture_2d<f32>` |
+| 2 | 2 | filtering sampler |
+
+`min_uniform_buffer_offset_alignment` constrains a bound offset and a dynamic
+offset. It does not enlarge the WGSL struct or `min_binding_size`.
+
+When a block is suballocated with dynamic offsets:
+
+```text
+stride = round_up(actual_block_size, device.min_uniform_buffer_offset_alignment)
+```
+
+The actual sizes remain 80, 112, and 16 bytes.
+
+`ViewBlock.camera_relative` is exactly the checked f32 conversion of:
+
+```text
+camera_world_translation - render_origin
+```
+
+It exists so the controlled fragment wrapper can derive a stable normalized
+world-space direction from the fragment toward the camera without exposing f64,
+an inverse view matrix, or the private render origin to application WGSL.
+
+`ObjectBlock.model_relative` contains `L` from §6.1 plus the checked
+render-relative translation. `ObjectBlock.normal_to_world` is exactly the
+inverse-transpose matrix defined in §6.1; it is not an independently supplied
+matrix.
+
+No generic parameter vectors exist in the baseline Appearance block. Three
+arbitrary `vec4` values had no mechanically justified semantics. A source module
+may contain bounded compile-time constants, which participate in its content hash
+and generation; adding independently mutable material parameters requires a
+later ABI amendment rather than unnamed reserved storage.
+
+An appearance without a texture binds a context-owned 1×1 opaque white texture
+and the fixed default sampler. Optional bindings, binding arrays, and a second
+layout for untextured content are forbidden.
+
+Any non-fallback appearance texture is a typed handle owned by the same context
+and must provide a filterable 2D float-sample view under the baseline Device
+profile. Its declared view format owns storage decoding; the appearance function
+must return linear RGB regardless of that storage representation. The fallback
+must sample exactly as linear `(1, 1, 1, 1)`.
+
+### 9.2 Canonical Vertex Stage
+
+Halcyon owns the only vertex entry point. It consumes the canonical stream,
+`ViewBlock`, and `ObjectBlock`; writes clip position; and supplies the fixed
+location-based fragment input superset:
+
+```text
+@location(0) render-origin-relative position: vec3<f32>
+@location(1) world normal: vec3<f32>
+@location(2) UV: vec2<f32>
+@location(3) vertex color: vec4<f32>
+```
+
+Application source cannot replace or wrap the vertex entry point.
+All four user locations use WGSL's default perspective-center interpolation.
+`@builtin(front_facing)` is supplied by rasterization directly to the controlled
+fragment entry point; it is not a vertex output.
+
+### 9.3 Halcyon-Owned Fragment Wrapper
+
+Halcyon owns the only fragment entry point and all resource/interface
+declarations. An admitted appearance library contributes helper declarations and
+exactly one function with this complete standalone signature:
+
+```wgsl
+fn halcyon_appearance(
+    position_render_relative: vec3<f32>,
+    normal_world_interpolated: vec3<f32>,
+    view_direction_world: vec3<f32>,
+    uv: vec2<f32>,
+    vertex_color_linear: vec4<f32>,
+    front_facing: bool,
+    color_factor_linear: vec4<f32>,
+    appearance_texture: texture_2d<f32>,
+    appearance_sampler: sampler,
+) -> vec3<f32>
+```
+
+`view_direction_world` is the wrapper-normalized direction from
+`position_render_relative` to `ViewBlock.camera_relative`.
+`normal_world_interpolated` is intentionally not unit-guaranteed after
+interpolation. The return value is linear RGB.
+
+The wrapper maps any non-finite returned component to zero, clamps remaining RGB
+to `[0,1]`, and returns `vec4(safe_rgb, 1.0)`. The appearance function may execute
+`discard` for alpha-mask behavior. It cannot produce fractional alpha, fragment
+depth, sample mask, blend state, or an out-of-range/non-finite stored color.
+
+Built-in solid, vertex-color, textured-unlit, and textured-mask appearances use
+the same vertex stage, wrapper, binding layout, and validation path.
+
+### 9.4 Naga Admission and Controlled Composition
+
+This subsection governs the fragment shader module. The canonical Halcyon vertex
+stage is a separate renderer-owned module and is not merged with application
+source.
+
+WGSL has no textual module-import mechanism. Conformance therefore forbids raw
+string concatenation, brace/token splicing, macro substitution, or name-based
+capture between application source and the controlled wrapper.
+
+Admission has two structurally separate stages:
+
+1. **Source library:** parse the complete application string as its own Naga
+   module. It must have zero entry points, zero module-scope variables/resources,
+   zero overrides, exactly one `halcyon_appearance` function with the signature
+   in §9.3, and only bounded module constants, plain types, and helper functions.
+   Every source-defined identifier beginning with the reserved
+   `__halcyon355_` prefix is rejected.
+2. **Controlled IR composition:** after source inspection, append the fixed ABI
+   types, resource globals, and sole fragment entry point directly to the parsed
+   `naga::Module` through structured IR handles. The wrapper calls the already
+   resolved appearance-function handle; it does not resolve an application name
+   again. The composed IR is then fully Naga-validated and structurally inspected
+   before `Device::create_shader_module`. A backend may consume that Naga IR or
+   WGSL emitted from that validated IR; application text is never pasted into a
+   wrapper string.
+
+This is not a general shader linker and does not merge two independently parsed
+modules. The admitted source module remains the one module. A version-specific,
+Halcyon-private compiler adapter appends only the fixed wrapper nodes to that
+module and exposes no Naga type or handle through the public 3D API.
+
+The source-level feasibility basis at adoption is the repository's locked
+`wgpu` 25.0.2 and its re-exported Naga 25.0.1. That exact public API provides:
+
+- public `Module` fields exposing the type, constant, override, global,
+  global-expression, function, and diagnostic-filter arenas plus the entry-point
+  vector;
+- public `Type`, `GlobalVariable`, `Function`, `FunctionArgument`,
+  `FunctionResult`, `EntryPoint`, `Expression`, `Statement`, and `Block` IR
+  construction;
+- `UniqueArena::insert`, `Arena::append`, `Arena::get_span`, `Block::push`, and
+  typed expression `Range` construction without direct access to arena storage;
+- `Module::to_ctx` and `Layouter::update` for the completed type arena;
+- `Validator::validate` for complete post-composition validation;
+- `back::wgsl::write_string` for a validated synthesized module; and
+- `wgpu::ShaderSource::Naga` behind wgpu's `naga-ir` Cargo feature for direct
+  native consumption.
+
+An external probe against those exact versions parsed and independently
+validated the §9.3 function with `texture_2d<f32>` and `sampler` parameters,
+appended the fixed uniform/resource globals and a handle-calling fragment entry
+point using only those public APIs, checked the 80/16 uniform layouts, validated
+the completed module, constructed `ShaderSource::Naga`, emitted WGSL, and
+reparsed/revalidated the emitted WGSL. Thus texture and sampler values are legal
+ordinary-function parameters in the supported version, and controlled
+composition is implementable without private Naga internals or textual linking.
+
+Parser-assigned source spans remain attached to the unchanged source entries in
+those arenas and must be preserved exactly. Synthesized nodes use either dedicated
+renderer-template spans or `Span::UNDEFINED`; they must never reuse byte ranges
+from application source. Source validation reports against the application
+string before composition. A final validation failure located only in synthetic
+nodes is an internal compiler-adapter failure, not a fabricated application
+diagnostic.
+
+The `naga-ir` Cargo feature is compiler plumbing, not a requested WebGPU Device
+feature; `Features::empty()` remains unchanged. The implementation must isolate
+this version-coupled adapter and record its exact wgpu/Naga pair. Any compiler
+upgrade invalidates the adapter proof until the retained composition, layout,
+validation, direct-consumption, WGSL-roundtrip, span-integrity, and collision
+tests pass again.
+
+If the supported Naga version cannot implement that handle-based composition and
+final validation, the implementation is blocked and requires an authority
+amendment. A textual linker is not an allowed fallback.
+
+The final controlled module must satisfy all of the following:
+
+1. exactly one entry point: the IR-constructed Halcyon fragment entry point;
+2. exact fixed fragment inputs and exact location-0 `vec4<f32>` output;
+3. only group 0 binding 0 and group 2 bindings 0, 1, and 2, with the exact
+   resource types and layouts above;
+4. no other bound or unbound resource global;
+5. no storage, workgroup, push-constant, or writable module-scope address space;
+6. no `override`, binding array, storage texture, external texture, atomic,
+   barrier, subgroup operation, optional WGSL extension, `frag_depth`, or output
+   sample mask;
+7. the controlled entry point calls the exact admitted appearance-function
+   handle and owns the finite/clamp/alpha-one return path;
+8. source-IR dataflow over the admitted appearance/helper bodies identifies
+   whether each `Normal`, `Uv`, or `Color` function parameter is actually read;
+   the declared optional-semantic requirement set includes every such read
+   parameter, while the wrapper's mechanically fixed call arguments do not by
+   themselves make an unused semantic required;
+9. no source declaration or IR node replaces or aliases the controlled ABI types,
+   globals, wrapper, or entry-point handles; and
+10. finite effective budgets cover source bytes, Naga IR nodes, functions,
+    nesting, registered modules, and pipeline variants both before and after
+    controlled composition.
+
+Module constants, ordinary helper functions, function-local variables, ordinary
+control flow, derivatives, filtered sampling through the fixed texture/sampler
+parameters, and `discard` are permitted.
+
+Application WGSL is trusted developer content, not an untrusted shader sandbox.
+That trust does not bypass structural admission. Naga validation cannot prove
+artistic correctness or termination; the fixed wrapper nevertheless enforces
+finite bounded stored RGB, output alpha, and the resource/stage boundary.
+
+### 9.5 Pipeline Key
+
+A pipeline key contains every descriptor that changes pipeline correctness:
+
+```text
+ABI version
+appearance source/content hash
+culling mode
+color format
+Depth32Float depth format
+sample count 1 | 4
+```
+
+Semantic-presence requirements are validation metadata and do not enter the key
+because every mesh and appearance uses the same vertex input layout.
+
+---
+
+## 10. Per-View Targets and Render Execution
+
+### 10.1 Target Ownership
+
+Every active nonzero viewport owns:
+
+- a SPEC-HAL-295 front/back pair in the surface-compatible color format;
+- one private `Depth32Float` texture matching physical render extent and sample
+  count; and
+- when sample count is 4, one private multisampled color texture resolving
+  directly into the single-sample back texture.
+
+Sample count is exactly `1` or `4`. No other count is baseline.
+
+At sample count 1, the back texture is the color attachment. At sample count 4,
+the multisample color attachment resolves into the back texture in the same
+render pass. There is no full-size copy, intermediate HDR target, or mandatory
+tone-map pass.
+
+No stencil texture, stencil aspect, stencil clear, or stencil operation is
+created.
+
+The viewport's `CustomRenderPass` is the sole publication owner for that pair.
+`Context3D` neither registers a shared front nor mirrors the pass's
+registration/unregistration state.
+
+### 10.2 Target Sizing and Activity
+
+The physical render extent is consumed exactly from SPEC-HAL-266A. The viewport
+does not recalculate it from logical size or DPR.
+
+`Inactive`, an empty logical rect, or zero physical extent creates no view target
+and performs no 3D encode or submission. A change in target compatibility key
+invalidates incompatible targets and fronts before paint can sample them.
+
+### 10.3 Color and Alpha
+
+The color attachment is cleared to transparent zero. The appearance wrapper
+writes linear RGB with alpha one for surviving samples. Direct surface-format
+storage performs the format's normal encoding; Image sampling decodes to the
+premultiplied-linear values required by SPEC-HAL-263A.
+
+The color target uses replace writes with all color channels enabled. The
+multisample mask enables every sample and alpha-to-coverage is disabled. Alpha
+masking is performed only by `discard`; no blend state or coverage heuristic may
+turn appearance alpha into fractional object transparency.
+
+Transparent clear, alpha-mask discard, and multisample resolve therefore produce
+premultiplied-linear whole-viewport content. The `ImageNode` uses straight-linear
+opaque WHITE tint. Image composition performs no repair or second
+premultiplication.
+
+For sample count 4, let `N = 4` and let `k` samples survive coverage, depth, and
+mask discard. Every surviving sample stores `(C_i, 1)` with finite
+`C_i` in `[0,1]^3`; every untouched sample retains clear `(0,0,0,0)`. Normalized
+color resolve is component-wise in the format's linear numeric domain, with the
+format encoding applied to the resolved stored value. Therefore the sampled
+linear front is:
+
+```text
+RGB = (sum over surviving C_i) / N
+A   = k / N
+```
+
+This is the coverage-weighted premultiplied representation of the surviving
+colors. For constant `C`, `RGB = C * A`. Discard writes no replacement value, so
+masked samples remain transparent zero. This derivation is a binding dependency,
+not sufficient evidence by itself; §16 requires the actual publication/Image
+oracle for clear, full coverage, geometry-edge coverage, and mask discard on each
+claimed backend and surface-compatible format.
+
+### 10.4 Preparation and Submission Order
+
+For one requested tuple:
+
+```text
+consume final immutable target metrics
+    -> validate view, snapshot, handles, appearances, limits, and budgets
+    -> create/reuse compatible per-view resources
+    -> write only validated immutable GPU data
+    -> encode participant-owned offscreen pass to back/MSAA target
+    -> Queue::submit on captured baseline Queue
+    -> submit returns
+    -> swap back to front
+    -> queue registered-front publication
+    -> atomically commit the tuple
+    -> SPEC-HAL-266A forces scene materialization/presentation
+    -> Image registration drains before 2D compile/sampling submission
+```
+
+Every writer command buffer for a front must be enqueued before swap,
+publication, and later Image sampling, exactly as required by
+INV-295A-008. Publication does not wait for GPU completion.
+
+All fallible validation, allocation, lease capture, and local commit-state
+reservation complete before encoding. After the per-view `CustomRenderPass`
+successfully queues registration for the swapped front, tuple/front/lease/status
+commit is one non-allocating, infallible CPU state transition under exclusive
+participant ownership. No validation, channel operation, or allocation may occur
+between successful registration queueing and that assignment.
+
+If registration queueing can fail in an implementation, the candidate is not
+committed and the implementation must transactionally preserve or restore the
+previous compatible front and its leases. A submitted/swapped candidate with a
+failed publication queue may be retired, but it cannot be exposed as committed.
+An implementation may instead prove from `CustomRenderPass` live-state
+preconditions that its post-swap registration enqueue has no recoverable failure;
+process-fatal allocation remains under the inherited device/process boundary.
+
+This SPEC requires no generalized command-submission scheduler. A conforming
+implementation may preserve independent per-view submissions or batch already
+encoded command buffers if it preserves per-front ordering and adds no 2D hot
+path work. Submission batching, Plot migration, and worker scheduling are not
+baseline authority.
+
+### 10.5 Dirty and Unchanged Views
+
+A view renders only when at least one of the following changes:
+
+- requested view revision;
+- requested model revision;
+- referenced resource or appearance generation;
+- target compatibility key;
+- view activity; or
+- explicit loss of a compatible committed front.
+
+Unchanged requested inputs and stable target metrics reuse all compatible
+resources and the committed front. They perform no uniform write, encode,
+command-buffer creation, submission, swap, or registration.
+
+Camera or model animation occurs through ordinary Halcyon/widget update state
+that publishes a new immutable revision. The renderer owns no time source and
+never calls a private clock.
+
+---
+
+## 11. Lifecycle, Generation, and Publication State Machine
+
+### 11.1 States
+
+One viewport target is in exactly one state:
+
+```text
+Uninitialized
+Inactive
+ReadyWithoutCommit
+Committed
+FailedWithLastGood
+IncompatibleTarget
+Retired
+TerminalDeviceFailure
+```
+
+`Committed` and `FailedWithLastGood` include a committed tuple and valid front.
+`ReadyWithoutCommit`, `Inactive`, `IncompatibleTarget`, `Retired`, and
+`TerminalDeviceFailure` expose no sampleable front unless another explicitly
+compatible target instance owns it.
+
+### 11.2 Request Admission
+
+Every new request receives a non-wrapping request serial. View and model
+revisions are monotonic and non-wrapping. Request serial orders render attempts;
+view/model revisions identify semantic immutable values. Equal view revision
+requires the same immutable view descriptor, and equal model revision requires
+the same snapshot identity. A lower semantic revision cannot replace a higher
+requested or committed semantic value.
+
+A changed target compatibility key, activity transition, or loss of a compatible
+front creates a new request serial and may require a rerender while retaining the
+same view and model revisions. Target/DPR/extent/sample lifecycle is not a fake
+camera or model change. A successful resize commit may therefore have a newer
+request serial and target key with semantic revisions equal to the preceding
+commit.
+
+Request admission records requested state but does not alter committed state.
+Validation completes before encode. Failed validation creates no partial GPU
+mutation visible to publication. If device materialization fails after CPU
+validation, every partially created object remains unpublished and is rolled
+back or retired under the same context before another request can observe it.
+
+### 11.3 Successful Commit
+
+A commit occurs only after:
+
+1. the entire tuple is validated;
+2. every referenced lease is captured;
+3. all writes to the candidate front are successfully enqueued on the captured
+   Queue;
+4. front/back ownership is swapped without aliasing; and
+5. the new front publication is queued with CPU happens-before ordering.
+
+The tuple, front, leases, and externally visible status change atomically from
+the participant's perspective through the infallible non-allocating transition
+defined in §10.4. Successful publication queueing can never precede a later
+recoverable failure to install that local committed state.
+
+### 11.4 Last-Good Failure Semantics
+
+If a changed camera, model, resource, or appearance request fails while the
+committed front remains compatible with the current target and lifecycle:
+
+- the committed tuple and front remain published;
+- preparation reports no front-publication change;
+- requested and committed revisions remain distinct and queryable;
+- status becomes `FailedWithLastGood` with the failed request serial and typed
+  error; and
+- picking and any committed-view query continue to use committed state.
+
+The old image is truthful as the last committed revision. It must not be
+reported as the failed requested revision.
+
+### 11.5 When the Front Must Be Withdrawn
+
+The viewport omits/unpublishes its Image when:
+
+- no committed front exists;
+- physical render extent, format, sample count, context/device identity, or
+  target lifecycle is incompatible;
+- the view becomes inactive or is removed; or
+- the captured device lifetime is terminal.
+
+A semantic request failure alone is not grounds to blank a compatible last-good
+front.
+
+### 11.6 Removal and Retirement
+
+Widget removal prunes the SPEC-HAL-266A participant entry, stops further
+preparation, queues front unregistration, and retains published textures until
+the unregistration drain makes release safe. Resource generations retire only
+after all committed, requested, and snapshot leases are released.
+
+---
+
+## 12. Error Contract
+
+Consumer-controlled invalid input produces typed, non-panicking errors before
+the corresponding wgpu operation. At minimum, typed categories distinguish:
+
+- non-finite or invalid view/projection/model values;
+- unrepresentable render-relative conversion;
+- stale/lower/exhausted revision;
+- context, resource-kind, slot, or generation mismatch;
+- invalid geometry/index/semantic requirement;
+- rejected WGSL/ABI/module/pipeline descriptor;
+- target incompatibility or inactivity;
+- hard Device/format/sample-count limit; and
+- finite policy-budget exhaustion.
+
+Errors are stored in participant-local status keyed to request serial. The
+generic SPEC-HAL-266A callback does not become a semantic error bus.
+
+A consumer-data error must not panic the application, publish a partial front,
+or silently substitute another projection, mesh, appearance, sample count, or
+resource.
+
+Portable APIs cannot prove total VRAM availability or make device loss/OOM
+reliably recoverable per view. Fatal device or allocation failure inherits the
+baseline SPEC-HAL-295A device-lifetime boundary and must not be misreported as a
+successful local fallback.
+
+---
+
+## 13. Finite Budgets and Device Limits
+
+### 13.1 Normative Budget Law
+
+Every context has a finite, queryable effective configuration. There is no
+unlimited mode.
+
+The configuration explicitly bounds at least:
+
+1. live views within that context and their active target pixels;
+2. single target extent and total color/depth/MSAA attachment bytes;
+3. single mesh bytes, vertices, and indices;
+4. aggregate resident geometry bytes;
+5. single texture extent/bytes and aggregate texture bytes;
+6. draw packets per snapshot;
+7. upload bytes per preparation/frame;
+8. live resource slots and retained generations;
+9. appearance source bytes and Naga IR/functions/nesting;
+10. registered appearances, shader modules, and pipeline variants;
+11. pending requests/publications; and
+12. cache residency.
+
+All size/count products use checked arithmetic. Exceeding a limit is a typed
+error and performs no partial commit.
+
+A context cannot count or cap sibling `Context3D` instances without the
+forbidden global registry. The number of contexts is therefore explicit
+application policy, not a context-enforced substrate budget. Every individual
+context remains finite; aggregate pressure from several contexts is still subject
+to Device limits and fallible allocation, but this SPEC makes no false claim of a
+global memory governor.
+
+### 13.2 Hard Limits Versus Policy Budgets
+
+`Device::limits()` and guaranteed format features are hard safety ceilings for
+texture dimension, buffer size, uniform binding size/alignment, bind groups,
+vertex buffers/attributes/stride, interstage components, indices, and sample
+compatibility.
+
+They are not a total-memory or work budget. A buffer below `max_buffer_size` may
+still fail allocation, and WebGPU exposes no portable total VRAM, draw-count,
+pipeline-count, shader-complexity, or upload-throughput limit.
+
+### 13.3 Construction-Time Defaults
+
+The implementation supplies a finite conservative default profile. Structural
+defaults are clamped to live Device limits and format
+features. Aggregate memory/work defaults are finite implementation constants,
+not claims about available VRAM.
+
+Applications may supply another finite profile within hard device bounds. The
+context exposes the resulting effective profile. Profiling may tune default
+constants without changing this normative distinction, failure behavior, or the
+ban on unbounded configuration.
+
+Numeric default values are implementation policy and do not block this SPEC's
+authority. They must be documented and tested with the implementation that
+chooses them.
+
+---
+
+## 14. Portability Profile
+
+### 14.1 Native Baseline
+
+The baseline is legal under the current Halcyon device request:
+
+```text
+wgpu::Features::empty()
+wgpu::Limits::default()
+```
+
+It uses only WebGPU-core facilities:
+
+- triangle lists;
+- f32 WGSL;
+- ordinary vertex, index, and uniform buffers;
+- one sampled 2D appearance texture and filtering sampler;
+- one surface-compatible color target;
+- `Depth32Float`;
+- sample count 1 or 4 with direct resolve;
+- `u16` / `u32` indices; and
+- no threads, blocking GPU future, or optional feature in preparation.
+
+The native conformance target is the same contract across wgpu's primary Metal,
+Vulkan, and DirectX 12 backends. Backend-specific semantic variants are
+forbidden.
+
+Optional capabilities—including push constants, compression, bindless arrays,
+multi-draw indirect/count, shader f16, timestamp queries, polygon line/point
+mode, depth-clip control, `Depth32FloatStencil8`, float32 filtering, extra sample
+counts, and adapter-specific format features—are absent from baseline. Their
+absence cannot affect existing 2D or baseline 3D validity.
+
+### 14.2 Authority, Implementation, and Backend Status
+
+Architecture adoption and implementation conformance are separate status axes:
+
+- **authority status** belongs to this document and is Adopted / Binding;
+- **implementation status** records whether code implements the adopted contract;
+  and
+- **backend conformance status** is recorded independently for Metal, Vulkan,
+  DirectX 12, and the later browser vertical.
+
+Adopting the architecture claims no implementation and no backend support. An
+implementation may be conforming on Metal while Vulkan and DirectX 12 remain
+unimplemented or implemented-but-unverified. Such a build may claim only the
+proved backend row; it must describe overall native implementation as partial,
+not complete. Lack of an available CI host does not block architectural adoption,
+but it does block a conformance/support claim for that backend.
+
+Each backend row must identify the implementation revision, adapter/backend,
+proof artifact, and one of `Unimplemented`, `Implemented — Unverified`, or
+`Conforming`. Only `Conforming` is a support claim. The full native implementation
+may be called conforming only when every backend it claims has passed the same
+§16 contract without a semantic variant.
+
+### 14.3 Browser Status
+
+The API and shader profile are designed to be WebGPU-core and wasm legal.
+Browser execution is nevertheless **provisional and unverified**, not a
+supported runtime claim.
+
+Browser support may be claimed only after the browser vertical in §16 proves
+wasm build, adapter/device creation, target formats, 4× color/depth creation,
+WGSL admission/pipeline creation, DPR resize, ray alignment, Image
+alpha/publication, and nonblocking error behavior.
+
+The initial native substrate SPEC is not blocked on that later execution proof.
+
+---
+
+## 15. Forbidden Behaviors
+
+**FORBID-355-2D-CONTAMINATION:** Adding 3D variants, fields, branches,
+traversal, state, depth work, pipelines, or resources to the existing 2D
+SceneGraph, Batcher, DrawPlan, SceneCache, spatial substrate, RenderGraph, or
+ordinary 2D application path.
+
+**FORBID-355-HIDDEN-CONTEXT:** Storing or discovering `Context3D` through
+`WgpuRenderer`, a global/singleton, a hidden AppContext registry, thread-local
+state, or implicit Device lookup.
+
+**FORBID-355-ADMISSION-AUTH:** Treating `CustomRenderAdmission` as proof of
+Device, Queue, context, epoch, handle, or lifecycle identity.
+
+**FORBID-355-RAW-GPU-ESCAPE:** Publicly accepting or returning raw wgpu resource,
+pipeline, encoder, command-buffer, or bind-group ownership in place of typed
+context-bound handles.
+
+**FORBID-355-MIXED-PRECISION:** Exposing generic `Real`, a third-party math type,
+parallel f32/f64 APIs, absolute f64 mesh vertices, or silently narrowing world
+translations.
+
+**FORBID-355-DEPTH-DRIFT:** Caller-selectable handedness/depth convention,
+conventional-Z fallback, wrong clear/compare pair, hidden Y reflection,
+`FrontFace::Cw` under the canonical projection, or culling without the required
+oracle.
+
+**FORBID-355-UNBOUNDED-GEOMETRY:** Arbitrary vertex layouts, streams, semantics,
+topologies, unchecked indices, or geometry admitted without finite budgets.
+
+**FORBID-355-ARBITRARY-SHADER:** Custom vertex/compute entry points, raw render
+pipelines, uninspected WGSL, textual wrapper/source splicing, name-capture
+linking, undeclared bindings, storage/atomic/subgroup access, fragment depth,
+sample-mask output, or validation bypass because source is trusted.
+
+**FORBID-355-FRACTIONAL-TRANSPARENCY:** Claiming general transparent-object
+correctness, enabling fractional fragment alpha, or using draw sorting as a
+false solution for intersecting/self-transparent geometry.
+
+**FORBID-355-FALSE-PUBLICATION:** Reporting requested revisions as committed,
+publishing before all writes are enqueued, withdrawing a compatible last-good
+front merely because a newer semantic request failed, allowing registration
+queueing and tuple installation to split, or picking against uncommitted state.
+
+**FORBID-355-TARGET-MISMATCH:** Sampling or retaining as current a front whose
+extent, format, sample count, context/device, or lifecycle is incompatible with
+the current SPEC-HAL-266A target snapshot.
+
+**FORBID-355-SEMANTIC-GPU-AUTHORITY:** GPU state, readback, render snapshot,
+camera helper, or hit result becoming application/domain/selection authority.
+
+**FORBID-355-PRIVATE-SCHEDULER:** A renderer-owned clock, animation policy,
+worker pool, frame loop, time-window submission scheduler, or hidden wakeup
+mechanism for 3D.
+
+**FORBID-355-UNLIMITED-BUDGET:** Any unbounded context configuration, unchecked
+size product, or reliance on Device maxima as aggregate memory/work policy.
+
+**FORBID-355-PORTABILITY-OVERCLAIM:** Requiring an optional feature for baseline,
+creating backend-specific semantics, or calling browser execution supported
+before its vertical proof.
+
+**FORBID-355-RECOVERY-OVERCLAIM:** Claiming device epoch, device recreation,
+automatic replay, or nonfatal OOM/device-loss recovery under the current
+baseline lifetime.
+
+---
+
+## 16. Contract and Proof Obligations
+
+Adoption defines authority; implementation conformance requires retained proof
+for every item below.
+
+### 16.1 Structural and CPU Proof
+
+1. Public math types expose no third-party dependency and enforce the role-based
+   scalar model.
+2. Finite/invalid pose, projection, placement, render-origin conversion, and
+   revision cases have exact typed results; positive non-uniform TRS proves a
+   finite invertible `L`, positive determinant, exact inverse-transpose normal
+   matrix, and unchanged winding.
+3. Perspective finite/infinite and orthographic finite projections map near/far
+   under reverse-Z and agree with analytic `Ray3` construction.
+4. Pure ray-plane/sphere/AABB/triangle/local-transform helpers have deterministic
+   edge-case coverage without semantic selection state.
+5. Geometry accepts exactly the 36-byte layout, decodes vertex-color bytes as
+   linear `b/255`, records semantic presence, materializes exact defaults,
+   validates whole-buffer triangle draws, and rejects a missing required semantic
+   without creating a pipeline variant.
+6. Context/kind/slot/generation mismatch and generation exhaustion fail before
+   wgpu.
+7. Snapshot/resource leases prevent stale reuse and stabilize under repeated
+   replacement/retirement.
+8. Requested and committed tuples remain separately observable through success,
+   failure, resize, inactivity, removal, and terminal device state.
+
+### 16.2 Shader and ABI Proof
+
+9. Rust and WGSL layouts prove exact sizes 80, 112, and 16; camera-relative and
+   inverse-transpose fields equal their §6 definitions; dynamic-offset allocation
+   uses live device alignment independently.
+10. Untextured and textured appearances use the same bind-group layout, with the
+    exact 1×1 opaque-white fallback.
+11. Every rejected Naga shape in §9.4 has focused negative coverage. A retained
+    adapter probe records the exact wgpu/Naga pair and compiles using only the
+    public APIs named there. Tests prove source-library parsing has zero entry
+    points/globals, source spans survive composition unchanged, synthetic spans
+    cannot alias application text, reserved-name collision fails, controlled
+    composition uses function/IR handles rather than text, `Layouter` reports the
+    exact fragment-side 80/16 layouts, the final `Validator` result has the exact
+    sole entry point, `ShaderSource::Naga` construction succeeds, emitted WGSL
+    reparses/revalidates, texture/sampler function parameters remain legal, and
+    optional-input use cannot exceed the declared semantic requirement set. Any
+    wgpu/Naga upgrade must pass this probe before the implementation can claim
+    conformance.
+12. The Halcyon wrapper maps non-finite RGB to zero, clamps finite RGB, forces
+    alpha one for surviving fragments, preserves mask discard, and allows no
+    appearance depth or sample-mask output.
+13. Pipeline keys distinguish every correctness-changing descriptor and omit the
+    semantic-presence bitset.
+
+### 16.3 Actual GPU and Publication Proof
+
+14. A minimal actual-target raster oracle renders known outward-CCW and reversed
+    triangles with `FrontFace::Ccw`/`Cw` and back culling, then samples/publishes
+    the result. The canonical path must prove only outward-CCW survives under
+    `FrontFace::Ccw` on each claimed native backend.
+15. `Depth32Float`, clear 0, and `Greater` prove near-over-far occlusion for
+    finite and infinite perspective and finite orthographic views.
+16. Sample counts 1 and 4 produce compatible fronts; 4× renders with private
+    multisample color/depth and resolves directly to back without a full-size
+    copy.
+17. The actual surface-compatible format oracle renders known constant linear
+    colors through transparent clear at sample counts 1 and 4, including full
+    coverage, geometry edges with unknown implementation sample positions, and
+    alpha-mask discard. Sampling the published front and production Image path
+    must show clear `(0,0,0,0)`, full `(C,1)`, and at every partial pixel
+    `RGB = C * A` within declared format/resolve quantization tolerance, followed
+    by exact SPEC-HAL-263A composition. A varying-color case separately verifies
+    coverage-weighted premultiplied resolve.
+18. Every candidate front's writes are submitted before swap/publication and the
+    front is sampled later on the same Queue without a GPU completion wait.
+    Success and injected registration failure prove that publication and the
+    non-allocating tuple/front/lease commit cannot split.
+19. No registered or pending front becomes writable back; resize/removal retains
+    texture storage until unregistration drains.
+20. A failed newer camera, model, handle, budget, or shader request keeps a
+    compatible committed image and exposes requested/committed/error truth;
+    incompatible resize or lifecycle withdraws it. A changed target key also
+    rerenders under a new request serial with equal semantic revisions, while
+    changed content under an equal revision is rejected.
+21. Two viewports sharing one context share immutable device-bound resources but
+    retain private target/depth/MSAA state; cross-context handle use fails before
+    wgpu.
+22. DPR 1.0, 1.5, and 2.0 plus distinct `SurfaceId` snapshots use exactly the
+    SPEC-HAL-266A physical render extent and invalidate only affected target
+    state.
+
+### 16.4 Zero-View and 2D-Preservation Proof
+
+23. Test-only or explicit audit-feature instrumentation is compiled out of the
+    ordinary release path and is placed only inside 3D admission, construction,
+    resource, encode, submit, and publication owners—not inside normal 2D
+    traversal.
+24. With capability compiled and no 3D context/view, every specialized counter
+    is exactly zero: contexts, registered views, workers, jobs, resources,
+    depth/MSAA attachments, pipelines, shader modules, passes, command buffers,
+    registrations, and submissions.
+25. Relative to the adopted 295A/263A/266A foundation with no `Context3D` or
+    3D viewport, the existing generic custom-participant branch behavior, 2D
+    RenderGraph topology hash, pass count, queue-submit and command-buffer count,
+    retained-scene behavior, and present decisions remain equal for the same
+    static and animated Showcase workloads.
+26. Uninstrumented release A/B performance uses the same revision pair, adapter,
+    OS/backend, surface/display mode, workload, build profile, and measurement
+    tool. Runs alternate or randomize A/B order, use a declared warm-up stability
+    rule, predeclare a sample plan with power to detect the material threshold,
+    report raw samples and distribution/confidence analysis for total and stage
+    CPU time plus present cadence, and distinguish noise from regression.
+    Before a conformance claim, the benchmark tool/document publishes a versioned
+    measured noise floor and material-regression threshold; those values are
+    fixed before evaluating the candidate. Passing means no slowdown both
+    statistically attributable to compiled-but-unused 3D and larger than that
+    predeclared material threshold, with no present-cadence regression. Structural
+    zero is the primary normative law and timing can never excuse nonzero 3D
+    work.
+
+### 16.5 Portability Proof
+
+27. Each claimed Metal, Vulkan, and DirectX 12 backend row records and passes the
+    same semantics under `Features::empty()` / `Limits::default()`. Unavailable or
+    unrun rows remain `Unimplemented` or `Implemented — Unverified`; they neither
+    block authority adoption nor permit a support/full-native-conformance claim.
+28. No optional feature request or 3D capability absence changes 2D device
+    creation, 2D pipeline validity, or baseline rendering.
+29. Browser support remains unclaimed until wasm build, WebGPU device/format,
+    4× targets, WGSL, DPR, ray, publication/alpha, and nonblocking error behavior
+    all pass through the real browser vertical.
+
+No proof may replace the production Image shader, custom-render publication
+path, or actual target with a CPU-only or reimplemented oracle where this section
+requires the live path.
+
+---
+
+## 17. Explicit Non-Goals and Reduction Arguments
+
+| Excluded system | Why it is not substrate |
+|---|---|
+| Retained 3D scene graph or ECS | The renderer needs one immutable flat draw snapshot. A retained hierarchy would duplicate semantic ownership and mutation machinery without being required for rasterization. |
+| Durable camera/controller | Rendering needs a checked immutable view descriptor. Orbit, fly, pan, zoom, constraints, target following, easing, and persistence are interaction/application policy already served by Widget update and Halcyon animation. |
+| Renderer time, scheduler, or workers | A changed immutable revision is sufficient input. Existing frame/update admission owns cadence; a second clock or worker policy would add authority without changing render correctness. |
+| General fractional transparency | Opaque and alpha-mask content is depth-correct and compositable now. Draw sorting cannot generally solve intersecting or self-transparent geometry; correct OIT/translucency requires separate algorithms, budgets, and proof. |
+| Lighting engine, PBR, shadows, environment system | The fixed appearance function can express bounded unlit/procedural color. Light storage, shadow passes, multi-texture materials, and environment semantics are independent rendering systems, not prerequisites for geometry/depth/publication. |
+| Asset formats, loaders, streaming, compression, mip generation | The substrate consumes validated immutable resources. File/network decoding and asset policy are producer concerns and would import domain/lifecycle semantics. |
+| Skeletal animation, morphing, particles, physics | These systems generate changing geometry or placements. The immutable snapshot boundary already accepts their output without owning their simulation or authoring model. |
+| CPU mesh mirrors, BVH, scene picking, GPU ID picking | Mechanical `Ray3` plus pure primitives is sufficient substrate. Acceleration structures, hit keys, readback, and selection meaning depend on consumer data and update policy. |
+| Generic N-dimensional or unified 2D/3D renderer | Existing 2D SceneGraph/Batcher is mature and intrinsically 2D. Generalization would contaminate its hot path; 3D shares only real GPU/lifecycle/presentation owners. |
+| Per-geometry 2D/3D cross-depth | An embedded viewport is one retained image plane. No current Halcyon product authority requires arbitrary 2D primitives to depth-test with internal geometry; adding it would replace the proven offscreen seam. |
+| HDR, tone mapping, deferred rendering, post-processing | Baseline linear shader output can store directly in the surface-compatible target and compose without a copy. HDR/deferred/post introduces new formats, passes, color authority, and budgets. |
+| Stencil | Baseline visibility and masks require only `Depth32Float` plus fragment discard. Stencil allocation and operations add state without an intended capability. |
+| Extra sample counts and optional GPU features | Sample 1/4 and WebGPU-core limits cover the baseline. Optional capabilities would change device negotiation and portability without being required. |
+| Device-loss recovery | No renderer-owned Device/Queue recreation epoch exists. A 3D-private epoch would be decorative and inconsistent; recovery must be solved once for all custom GPU participants. |
+| Split-runtime support | The canonical runtime already owns the required preparation and publication seams. Draft `SceneSwapchain` lacks the GPU-service and lifecycle transport needed for an honest claim. |
+| Browser support claim | Core API legality does not prove execution. The later browser vertical can promote support without changing native authority. |
+| General custom-render submission scheduler | Correct publication requires per-front ordering, not a global batching service. Submit-cost evidence has not justified adding scheduler ownership or migrating Plot. |
+| Raw vertex/compute stages or raw render pipelines | The fixed vertex stage and bounded fragment function provide programmable appearance while preserving geometry, depth, resource, and alpha invariants. Raw pipelines would make those contracts unenforceable. |
+| Selection, gizmos, semantic hit keys, commands | The substrate may return mechanical rays/hits only. Meaning and irreversible actions belong to explicit application/widget policy. |
+
+Exclusion does not mean a system can never exist. It means that system must earn
+separate authority and cannot be smuggled into baseline implementation as a
+helper, convenience, or speculative generalization.
+
+---
+
+## 18. Consistency and Reduction Audit
+
+| Existing authority | Result |
+|---|---|
+| SPEC-HAL-001 extensibility | Preserved. 3D is an embedded extension with ID ownership, phase separation, snapshots, and no WidgetTree weakening. |
+| SPEC-HAL-002 Constitution | Preserved. WidgetTree remains sole widget owner; semantic state is upstream; GPU work consumes immutable inputs; no hidden global or cross-phase UI mutation is introduced. |
+| SPEC-HAL-024 coordinate model | Preserved. The viewport boundary remains ordinary logical/physical/NDC ownership. World/local/view names are private render-description spaces and never become Widget layout or event spaces. |
+| SPEC-HAL-040 GPU lifetime | Preserved as narrowed by SPEC-HAL-295A. Context resources are the admitted rebuildable exception; this SPEC explicitly rejects a false device-recovery claim. |
+| SPEC-HAL-084 RenderGraph | Preserved as amended by SPEC-HAL-295A. 3D commands operate only on participant-owned offscreen resources; renderer-visible work is the ordinary Image composition node. |
+| SPEC-HAL-085A shader suite | Preserved. Its renderer-owned 2D modules and `Globals` stay unchanged. This document is the new SPEC required for a separate admitted pipeline. |
+| SPEC-HAL-150 compositor | Preserved. The compositor receives one authorized Image plane and ordinary 2D overlays; it owns no camera, depth, picking, or semantic correction. |
+| SPEC-HAL-263 / 263A Image | Imported exactly. The 3D front is already-premultiplied linear when sampled, uses WHITE straight-linear tint, and receives no hidden conversion. |
+| SPEC-HAL-266 / 266A DPR/preparation | Imported exactly. Allocation follows supplied physical render extent after layout; paint only emits Image; no global scale metadata is authority. |
+| SPEC-HAL-295 / 295A custom render | Specialized by a new admitted producer without broadening renderer access, admission meaning, device lifetime, or publication ordering. |
+| SPEC-HAL-343 spatial reconciliation | Preserved. Its 2D spatial subsystem remains bounded and is not generalized into matrix/perspective/3D authority. |
+| SPEC-HAL-354 retained frames | Preserved. Revisions enter through update, unchanged views do no work, and changed fronts use the explicit SPEC-HAL-266A presentation result. |
+
+Audit findings:
+
+1. No existing binding SPEC required semantic amendment for adoption.
+2. SPEC-HAL-295A and SPEC-HAL-266A explicitly decline to define 3D; those
+   non-goals are ownership boundaries, not bans on a later dedicated SPEC.
+3. SPEC-HAL-085A §10 requires a new SPEC for a new shader pipeline; this document
+   supplies that separate authority without modifying the 2D shader contract.
+4. SPEC-HAL-024's absolute UI-space law is not widened. 3D world/view math stays
+   inside one admitted producer after the retained viewport boundary is fixed.
+5. SPEC-HAL-040's aspirational general recovery prose does not create a live
+   custom-resource epoch. The later, narrower SPEC-HAL-295A baseline lifetime is
+   controlling for this participant.
+6. Adoption adds reciprocal extension metadata to SPEC-HAL-295A,
+   SPEC-HAL-263A, and SPEC-HAL-266A plus the new-pipeline backlink required by
+   SPEC-HAL-085A §10. No parent normative body or semantic status changes.
+7. The O(1) `has_custom_render_participants` branch already belongs to adopted
+   SPEC-HAL-266A. This SPEC adds no 3D-specific condition to that generic seam
+   and does not compare against pre-266A architecture.
+8. `Context3D` may construct view-local resources from captured
+   `GpuResources`, but only each per-view `CustomRenderPass` owns Image
+   registration, unregistration, and retirement. No second publication owner was
+   introduced.
+9. WGSL library extensibility remains bounded without a textual module linker:
+   application source is parsed independently and the controlled wrapper is
+   added by Naga IR handle. Unjustified generic appearance parameters were
+   removed; the fixed block sizes are 80/112/16.
+10. Structural absence remains binding; timing thresholds become versioned
+    measured benchmark policy rather than invented SPEC constants. Likewise,
+    authority adoption is independent from per-backend implementation evidence,
+    while every support claim remains proof-gated.
+11. The SPEC-HAL-263A edge-alpha dependency is now explicit: component-wise
+    color resolve yields coverage-weighted premultiplied samples, and the real
+    target/publication/Image oracle must prove that claim on every supported
+    backend/format.
+12. Finite limits are context-local. A global context-count budget would require
+    the forbidden registry, so aggregate context count remains explicit
+    application policy rather than a false substrate governor.
+13. The locked wgpu 25.0.2 / Naga 25.0.1 source audit and external probe
+    establish a public-API-only controlled-composition path: parsed-source spans
+    are retained, fixed IR nodes can be appended and laid out, the full module
+    validates, direct Naga consumption type-checks, emitted WGSL round-trips, and
+    texture/sampler helper parameters are legal. This supports retaining the
+    bounded programmable appearance ABI. It does not authorize a general linker
+    or exempt future compiler upgrades from the retained adapter proof.
+
+---
+
+## 19. Non-Normative Implementation Decomposition
+
+This section is guidance only. It follows the contract and cannot redefine it.
+
+The recommended dependency order is:
+
+1. **Owned checked math values:** role-based points/vectors, quaternion, TRS,
+   projections, render-origin conversion, reverse-Z matrices, `Ray3`, and pure
+   intersections.
+2. **Context and finite policy:** explicit construction from `GpuResources`,
+   ContextId, effective budgets, typed errors, resource slots, generations, and
+   leases, with zero GPU allocation at context creation.
+3. **Immutable content:** canonical vertex packing/validation, index buffers,
+   semantic presence, appearances, flat render snapshots, monotonic revisions,
+   and deterministic packet ordering.
+4. **Appearance admission:** standalone WGSL library parsing, a version-locked
+   public-API Naga adapter with retained upgrade probe, handle-based IR
+   composition, exact allowlist, 80/112/16 host layouts, fallback
+   texture/sampler, pipeline keys, and negative tests.
+5. **Per-view GPU target:** sample-1/sample-4 color/depth creation, reverse-Z
+   pipeline, fixed vertex stage, direct resolve, and actual-target raster/depth
+   oracles.
+6. **Retained viewport:** explicit context injection, SPEC-HAL-295A admission,
+   SPEC-HAL-266A preparation, requested/committed state, last-good publication,
+   Image-only paint, and removal/retirement.
+7. **Proof closure:** multi-view/context isolation, alpha/Image proof, DPR and
+   resize, zero-view structural audit, native backend matrix, and release A/B
+   measurement.
+8. **Browser vertical:** only after native authority is implemented and verified.
+
+An internal math dependency may be considered separately during implementation,
+but it cannot appear in the public API and this SPEC does not authorize adding
+glam, nalgebra, or any other dependency.
+
+Implementation may organize these owners into modules that can later be split by
+amendment. It must not split authority prematurely, implement later steps around
+failed earlier invariants, or treat green code as permission to change this
+contract.
+
+---
+
+## 20. Adoption Record and Implementation Gate
+
+Adopted on 2026-08-21 after independent source, authority, reduction, and
+compiler-feasibility review ratified the fixed public precision, geometry,
+appearance, depth, lifecycle, budget, and portability profiles as one coherent
+baseline.
+
+Adoption performed exactly these authority changes:
+
+1. changed SPEC-HAL-355 from Draft to Adopted / Binding;
+2. added extension metadata only to SPEC-HAL-295A, SPEC-HAL-263A, and
+   SPEC-HAL-266A;
+3. added the separate-pipeline backlink required by SPEC-HAL-085A §10 without
+   changing the renderer-owned 2D shader suite;
+4. preserved every parent normative body and ownership boundary without literal
+   reinterpretation; and
+5. retained implementation status and every backend row separately, leaving
+   every unproved row non-conforming regardless of architectural adoption.
+
+No Rust implementation, dependency addition, or backend support claim is part of
+this adoption. Implementation must proceed as independently verified units under
+this document, which remains the single baseline substrate authority until an
+independently justified amendment splits a section.

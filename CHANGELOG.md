@@ -4,6 +4,39 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.193.0-beta] — 2026-08-21
+
+### Added
+- **Native 3D rendering substrate authority** (`SPEC-HAL-355`) — adopted the binding architecture for explicit context ownership, immutable render descriptions, bounded programmable appearances, per-view offscreen production, retained Image composition, lifecycle, budgets, and backend-gated conformance. Architectural adoption alone does not claim a rendering implementation or backend support.
+- **Checked 3D math and precision kernel** (`three_d`) — added Halcyon-owned f64 world and ray values, f32 local/orientation/positive-scale values, checked TRS and inverse-transpose normal transforms, render-origin conversion, finite/infinite perspective and orthographic reverse-Z projection, committed-extent analytic rays, checked world-to-local ray conversion, and pure plane/sphere/AABB/triangle intersections. `glam` 0.30.10 is a private computation backend only; no third-party math type crosses the public API.
+- **Finite 3D context and immutable CPU resources** (`three_d`) — added explicit `GpuResources`-bound context identity, queryable conservative/custom hard-device and policy limits, checked canonical geometry source descriptors with typed straight-linear UNORM8 vertex colors, retained unadmitted appearance-source metadata, typed context/kind/slot/non-wrapping-generation handles, immutable replacement, explicit lease-owner accounting, and lease-gated retirement/reuse. Context construction and CPU registration create and submit no 3D GPU resources.
+- **Lazy canonical 3D geometry cache** (`three_d`) — added exact 36-byte interleaved vertex packing with deterministic normal, UV, and straight-linear color defaults; exact unindexed, `u16`, and `u32` index materialization; context/device/generation-bound immutable GPU buffers; preparation-scoped upload and actual GPU-residency accounting; unleased eviction; and retry-safe typed pre-wgpu validation and budget rejection. Repeated demand reuses a generation's buffers, while replacement and retirement retain old buffers only through their leases; allocation and device failure remain at the fatal device-lifetime boundary.
+- **Bounded 3D appearance admission** (`three_d`) — added a version-locked Naga 25 compiler adapter with exact source/signature/semantic and budget checks, source-span-preserving direct IR composition, validated WGSL roundtrips, fixed 80/112/16-byte view/object/appearance ABI layouts with device-derived dynamic strides, opaque-white fallback binding metadata, opaque and alpha-mask modes, and generation-keyed immutable admitted-module caching with transactional shader-module accounting. Admission creates no pipelines, textures, samplers, command encoders, render passes, or submissions.
+- **Immutable 3D render snapshots** (`three_d`) — added context-bound versioned snapshot descriptors with ordered draw packets, checked monotonic model-revision identity, per-draw canonical single/double-sided policy, appearance-generation-owned opaque/alpha-mask classification, exact geometry/appearance generation leases, semantic validation, and a finite draw-packet budget. Pure snapshot admission retains CPU intent only and performs no shader admission, geometry materialization, pipeline creation, encoding, or submission.
+- **Canonical 3D GPU raster core** (`three_d`) — added context-lazy exact three-group bind layouts, device-aligned view/object/appearance uniform arenas, a context-owned opaque-white fallback texture and filtering sampler, direct Naga shader-module materialization, a finite correctness-keyed pipeline cache, and private direct encoding with `Depth32Float` reverse-Z plus direct 1x/4x MSAA resolve. Current actual-GPU proof covers the Metal headless backend only.
+- **Retained 3D viewport widget** (`Viewport3D`) — added an ordinary retained widget and admitted custom-render participant with explicit shared `Arc<Context3D>`, immutable view/snapshot revisions, sample-count 1/4, typed requested/committed/failure status, renderer-owned post-layout target metrics, private per-`SurfaceId` front/back/depth/MSAA resources, target-compatible last-good retention, incompatible/inactive withdrawal, submit-before-publication ordering, deferred removal lifetime, and full-UV opaque-WHITE production Image composition.
+
+### Fixed
+- **Per-surface 3D viewport publication** — replaced viewport-global front selection with renderer-owned target-bound Image bindings keyed by presentation identity and `SurfaceId`. Retained scenes now resolve only the exact target's committed front, omit missing or inactive bindings, and allocate request serials per actual target attempt.
+
+## [0.192.0-beta] — 2026-08-21
+
+### Added
+- **Per-target custom-render preparation** (`SPEC-HAL-266A`) — added an opaque SPEC-HAL-295A public opt-in marker, typed participant registry, and canonical post-layout/pre-paint callback with immutable renderer-owned target metrics, shared production pixel coverage, retained-scene front-publication handling, and zero-participant structural absence.
+
+### Changed
+- **Plot target-resource lifecycle** — moved Plot texture sizing and target invalidation out of layout and `GpuResources::scale_factor` into the per-target preparation boundary, captured main-thread hit metadata exactly once at series admission, and added idempotent stable-metrics reuse plus inactive, scale-change, and distinct-surface behavior.
+
+## [0.191.2-beta] — 2026-08-21
+
+### Fixed
+- **Image alpha association** (`SPEC-HAL-263A`) — normalized high-level straight-sRGB RGBA8 uploads to premultiplied-linear sampled content, corrected production Image modulation so texture alpha, tint alpha, and clip coverage each apply once, and documented the unchanged premultiplied-linear precondition for direct, deferred, nearest, and custom-front registration.
+
+## [0.191.1-beta] — 2026-08-21
+
+### Fixed
+- **Custom-render authority and zero-participant absence** (`SPEC-HAL-295A`) — reconciled custom offscreen ownership with RenderGraph and GPU-lifetime authority, added worker publication, same-Queue sampling, concurrent producer, retirement, and test-only structural-absence proof, and made the Showcase Plot worker pool lazy so its default 2D section admits no custom-render workers or resources.
+
 ## [0.191.0-beta] — 2026-08-21
 
 ### Added
