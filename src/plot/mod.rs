@@ -892,9 +892,10 @@ impl Plot {
     /// Widget usage submits through the post-layout custom-render preparation
     /// boundary. This method remains for explicit low-level, non-Widget usage.
     pub fn render(&mut self) {
+        let scale_factor = self.low_level_render_scale_factor();
         self.consume_completed_render();
         self.publish_completed_front();
-        self.submit_render(1.0);
+        self.submit_render(scale_factor);
     }
 
     /// Register this Plot's offscreen texture with a WgpuRenderer.
@@ -1022,6 +1023,13 @@ impl Plot {
     #[cfg(test)]
     pub(crate) fn render_generation_for_test(&self) -> u64 {
         self.render_generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn render_submission_for_test(&self) -> Option<(f32, u64)> {
+        self.last_submission
+            .as_ref()
+            .map(|submission| (submission.scale_factor, self.submission_generation))
     }
 
     #[cfg(test)]
@@ -2112,6 +2120,7 @@ impl Plot {
             Some(g) => g.clone(),
             None => return,
         };
+        let scale_factor = self.low_level_render_scale_factor();
 
         if let Some(ref renderer_arc) = self.renderer {
             if render_pool::PlotRenderPool::resize(renderer_arc, width, height).is_err() {
@@ -2140,7 +2149,11 @@ impl Plot {
         self.completed_publication_generation = None;
         self.gpu_initialized = true;
         self.last_submission = None;
-        self.submit_render(1.0);
+        self.submit_render(scale_factor);
+    }
+
+    fn low_level_render_scale_factor(&self) -> f32 {
+        self.gpu.as_ref().map(|gpu| gpu.scale_factor).unwrap_or(1.0)
     }
 
     fn consume_completed_render(&mut self) -> bool {

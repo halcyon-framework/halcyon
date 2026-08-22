@@ -278,17 +278,6 @@ impl PaintSink for IconTrackingSink {
     ) {
     }
 
-    fn push_target_bound_image(
-        &mut self,
-        _rect: RectF,
-        _presentation_id: crate::renderer::CustomRenderPresentationId,
-        _uv_rect: RectF,
-        _tint: Color,
-        _z_index: ZIndex,
-        _key: Option<SceneNodeKey>,
-    ) {
-    }
-
     fn push_line(
         &mut self,
         _a: crate::core::math::Point,
@@ -325,6 +314,22 @@ impl PaintSink for IconTrackingSink {
         _key: Option<SceneNodeKey>,
     ) {
     }
+}
+
+#[test]
+#[should_panic(expected = "this PaintSink does not support target-bound Image identities")]
+fn legacy_paint_sink_target_bound_default_is_fail_closed() {
+    let mut sink = IconTrackingSink::new();
+    let presentation_id = crate::renderer::CustomRenderAdmission::for_test().presentation_id();
+
+    sink.push_target_bound_image(
+        RectF::new(0.0, 0.0, 10.0, 10.0),
+        presentation_id,
+        RectF::new(0.0, 0.0, 1.0, 1.0),
+        Color::WHITE,
+        0,
+        None,
+    );
 }
 
 #[test]

@@ -655,13 +655,15 @@ pub trait PaintSink {
     /// registered texture is resolved later for the renderer-owned SurfaceId.
     fn push_target_bound_image(
         &mut self,
-        rect: RectF,
-        presentation_id: crate::renderer::CustomRenderPresentationId,
-        uv_rect: RectF,
-        tint: Color,
-        z_index: ZIndex,
-        key: Option<SceneNodeKey>,
-    );
+        _rect: RectF,
+        _presentation_id: crate::renderer::CustomRenderPresentationId,
+        _uv_rect: RectF,
+        _tint: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+        panic!("SPEC-HAL-266A: this PaintSink does not support target-bound Image identities")
+    }
 
     // ========================================================================
     // Line Drawing

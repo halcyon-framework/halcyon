@@ -57,9 +57,14 @@ Overlay pass follows identical relative ordering.
 ImageNode is expanded to:
 
 ```rust
+pub enum ImageTextureSource {
+    Registered(u64),
+    TargetBound(CustomRenderPresentationId),
+}
+
 pub struct ImageNode {
     pub rect: RectF,
-    pub texture_id: u64,
+    pub texture_source: ImageTextureSource,
     pub uv_rect: RectF,
     pub tint: Color,
     pub z_index: ZIndex,
@@ -77,7 +82,18 @@ pub struct ImageNode {
 > not change association, straight-linear vertex tint, and the binding Image
 > alpha invariants.
 
+> **Adopted extension:** SPEC-HAL-295A and SPEC-HAL-266A extend Image identity
+> without changing the ordinary registered-image path. `Registered(texture_id)`
+> is the exact legacy texture-ID form created by `SceneBuilder::push_image`; it
+> retains the same registration, batching, shader, and composition behavior.
+> `TargetBound(presentation_id)` is available only to an explicitly admitted
+> per-target custom-render participant. The engine resolves that opaque identity
+> for the current `SurfaceId` before ordinary Image batching, and omits the Image
+> when no binding exists. Resolution performs no GPU or lifecycle mutation.
+
 * `rect` is logical layout rectangle.
+* `texture_source` is either the exact legacy registered texture identity or the
+  admitted per-target extension defined above.
 * `uv_rect` is normalized [0..1] UV domain.
 * `tint` is a straight, linear RGBA multiplier; the Image shader applies tint
   alpha exactly once.

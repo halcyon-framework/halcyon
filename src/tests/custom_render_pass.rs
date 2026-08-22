@@ -22,6 +22,16 @@ const W: u32 = 128;
 const H: u32 = 96;
 const TEX_ID: u64 = 295_001;
 
+#[test]
+fn physical_rect_legacy_receiver_compatibility() {
+    let size: fn(&PhysicalRect) -> (u32, u32) = PhysicalRect::size;
+    let is_empty: fn(&PhysicalRect) -> bool = PhysicalRect::is_empty;
+    let rect = PhysicalRect::new(1, 2, 3, 4);
+
+    assert_eq!(size(&rect), (3, 4));
+    assert!(!is_empty(&rect));
+}
+
 fn setup_renderer() -> Option<WgpuRenderer> {
     pollster::block_on(WgpuRenderer::new_headless())
 }

@@ -736,6 +736,23 @@ fn plot_hit_metadata_is_created_once_before_low_level_gpu_initialization() {
 }
 
 #[test]
+fn low_level_plot_hidpi_scale_compatibility() {
+    let Some(renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    let mut gpu = renderer.gpu_resources();
+    gpu.scale_factor = 2.0;
+    let mut plot = Plot::new().with_gpu_resources(gpu);
+
+    plot.init_rendering(64, 48);
+    assert_eq!(plot.render_submission_for_test(), Some((2.0, 1)));
+
+    plot.set_crosshair(Some((8.0, 6.0)));
+    plot.render();
+    assert_eq!(plot.render_submission_for_test(), Some((2.0, 2)));
+}
+
+#[test]
 fn fractional_pixel_coverage_matches_production_image_raster_and_scissor() {
     let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
         return;

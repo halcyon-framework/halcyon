@@ -36,7 +36,7 @@ impl PhysicalRect {
         }
     }
 
-    pub const fn size(self) -> (u32, u32) {
+    pub const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
@@ -44,7 +44,7 @@ impl PhysicalRect {
         PhysicalExtent::new(self.width, self.height)
     }
 
-    pub const fn is_empty(self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0
     }
 }
