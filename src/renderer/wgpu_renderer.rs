@@ -520,6 +520,124 @@ pub struct GpuResources {
     pub scale_factor: f32,
 }
 
+impl GpuResources {
+    pub(crate) fn observe_device_lifetime(&self) -> DeviceLifetimeObservation {
+        DeviceLifetimeObservation::for_device(&self.device)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuDeviceFailureReason {
+    Unknown,
+    Destroyed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpuDeviceFailure {
+    reason: GpuDeviceFailureReason,
+    message: Arc<str>,
+}
+
+impl GpuDeviceFailure {
+    pub const fn reason(&self) -> GpuDeviceFailureReason {
+        self.reason
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for GpuDeviceFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "GPU device became terminal ({:?}): {}",
+            self.reason, self.message
+        )
+    }
+}
+
+impl std::error::Error for GpuDeviceFailure {}
+
+#[derive(Default)]
+struct DeviceLifetimeState {
+    failure: std::sync::Mutex<Option<GpuDeviceFailure>>,
+}
+
+impl DeviceLifetimeState {
+    fn failure(&self) -> Option<GpuDeviceFailure> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn record(&self, reason: wgpu::DeviceLostReason, message: String) {
+        let mut failure = self
+            .failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if failure.is_none() {
+            *failure = Some(GpuDeviceFailure {
+                reason: match reason {
+                    wgpu::DeviceLostReason::Unknown => GpuDeviceFailureReason::Unknown,
+                    wgpu::DeviceLostReason::Destroyed => GpuDeviceFailureReason::Destroyed,
+                },
+                message: Arc::from(message),
+            });
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct DeviceLifetimeObservation {
+    state: Arc<DeviceLifetimeState>,
+}
+
+impl DeviceLifetimeObservation {
+    fn for_device(device: &Arc<wgpu::Device>) -> Self {
+        static OBSERVATIONS: std::sync::OnceLock<
+            std::sync::Mutex<
+                std::collections::HashMap<usize, std::sync::Weak<DeviceLifetimeState>>,
+            >,
+        > = std::sync::OnceLock::new();
+
+        // GpuResources clones preserve the renderer-owned Arc identity. The
+        // weak registry entry neither retains the Device nor survives its
+        // callback-owned observation state.
+        let key = Arc::as_ptr(device) as usize;
+        let registry =
+            OBSERVATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let mut registry = registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.retain(|_, state| state.strong_count() > 0);
+        if let Some(state) = registry.get(&key).and_then(std::sync::Weak::upgrade) {
+            return Self { state };
+        }
+
+        let state = Arc::new(DeviceLifetimeState::default());
+        let callback_state = state.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            callback_state.record(reason, message);
+        });
+        registry.insert(key, Arc::downgrade(&state));
+
+        #[cfg(test)]
+        {
+            crate::renderer::custom_render_pass::audit::record_device_lifetime_observation();
+            crate::renderer::custom_render_pass::audit::record_device_lost_callback();
+        }
+
+        Self { state }
+    }
+
+    pub(crate) fn failure(&self) -> Option<GpuDeviceFailure> {
+        self.state.failure()
+    }
+}
+
 #[derive(Debug)]
 struct PendingStagingSubmission {
     done: Arc<AtomicBool>,
@@ -6342,6 +6460,156 @@ impl WgpuRenderer {
         text_quads
     }
 
+    fn encode_compiled_target(
+        &self,
+        compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+        descriptor: &crate::renderer::render_target::TargetDescriptor,
+        view: &wgpu::TextureView,
+        bg_view: &wgpu::TextureView,
+        bg_size: (u32, u32),
+        text_bind_group: &wgpu::BindGroup,
+    ) -> Option<wgpu::CommandBuffer> {
+        use crate::core::scene::Color;
+        use crate::renderer::render_graph::{
+            FrameConstants, FrameDrawData, PipelineBuffers, RenderGraph, RenderResources,
+            TargetDrawContext,
+        };
+        use std::collections::HashMap;
+
+        let surface_id = descriptor.surface_id;
+        let surface_compiled = compiled.surface_data.get(&surface_id)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(&format!("Render Encoder (Surface {:?})", surface_id)),
+            });
+        let target_scene_key = compiled
+            .surface_stack
+            .iter()
+            .find(|surface| surface.id == surface_id)
+            .map(|surface| surface.scene_key)
+            .unwrap_or(0);
+        let mut attachments = HashMap::new();
+        attachments.insert(compiled.render_graph_background, bg_view.clone());
+        attachments.insert(compiled.render_graph_output, view.clone());
+        let constants = FrameConstants {
+            viewport_size: [
+                descriptor.physical_size.0 as f32,
+                descriptor.physical_size.1 as f32,
+            ],
+            physical_width: descriptor.physical_size.0,
+            physical_height: descriptor.physical_size.1,
+            logical_width: descriptor.logical_size.0,
+            logical_height: descriptor.logical_size.1,
+            scale_factor: descriptor.scale_factor,
+            clear_color: Color {
+                r: surface_compiled.clear_color.r as f32,
+                g: surface_compiled.clear_color.g as f32,
+                b: surface_compiled.clear_color.b as f32,
+                a: surface_compiled.clear_color.a as f32,
+            },
+            background_width: bg_size.0,
+            background_height: bg_size.1,
+        };
+        let graph = RenderGraph::compile(&compiled.render_graph_topology, constants, attachments);
+        let image_bind_groups: HashMap<u64, &wgpu::BindGroup> = self
+            .image_textures
+            .iter()
+            .map(|(id, entry)| (*id, &entry.bind_group))
+            .collect();
+        let draw_data = FrameDrawData {
+            target: TargetDrawContext {
+                scene_key: target_scene_key,
+                globals_offset: descriptor.globals_offset,
+                path_clips_offset: descriptor.path_clips_offset,
+            },
+            frame_batches: &surface_compiled.frame_batches,
+            rounded_clip_offsets: &surface_compiled.rounded_clip_offsets,
+            shadow_params_offsets: &surface_compiled.shadow_params_offsets,
+            gradient_params_offsets: &surface_compiled.gradient_params_offsets,
+            color_picker_sv_params_offsets: &surface_compiled.color_picker_sv_params_offsets,
+            radial_gauge_params_offsets: &surface_compiled.radial_gauge_params_offsets,
+            text_quads: &surface_compiled.text_quads,
+            text_quad_offset: surface_compiled.text_quad_offset,
+            path_draw_offset: surface_compiled.path_draw_offset,
+        };
+        let render_resources = RenderResources {
+            rect_pipeline: &self.rect_pipeline,
+            rect_globals_bind_group: &self.rect_globals_bind_group,
+            rounded_clip_bind_group: &self.rounded_clip_bind_group,
+            shadow_pipeline: &self.shadow_pipeline,
+            shadow_params_bind_group: &self.shadow_params_bind_group,
+            gradient_pipeline: &self.gradient_pipeline,
+            gradient_params_bind_group: &self.gradient_params_bind_group,
+            color_picker_sv_pipeline: &self.color_picker_sv_pipeline,
+            color_picker_sv_params_bind_group: &self.color_picker_sv_params_bind_group,
+            radial_gauge_pipeline: &self.radial_gauge_pipeline,
+            radial_gauge_params_bind_group: &self.radial_gauge_params_bind_group,
+            sdf_rect_pipeline: self.sdf_rect_pipeline.as_ref(),
+            shape_pipeline: self.shape_pipeline.pipeline(),
+            image_pipeline: &self.image_pipeline,
+            image_bind_groups: &image_bind_groups,
+            image_index_capacity: self.image_index_capacity,
+            path_globals_bind_group: &self.path_globals_bind_group,
+            path_clips_bind_group: &self.path_clips_bind_group,
+            path_renderer: &self.path_renderer,
+            text_pipeline: &self.text_pipeline,
+            text_bind_group,
+        };
+        let buffers = PipelineBuffers {
+            rect_vertex_buffer: self.vertex_buffer.as_ref(),
+            rect_index_buffer: self.index_buffer.as_ref(),
+            shadow_vertex_buffer: self.shadow_vertex_buffer.as_ref(),
+            shadow_index_buffer: self.shadow_index_buffer.as_ref(),
+            gradient_vertex_buffer: self.gradient_vertex_buffer.as_ref(),
+            gradient_index_buffer: self.gradient_index_buffer.as_ref(),
+            color_picker_sv_vertex_buffer: self.color_picker_sv_vertex_buffer.as_ref(),
+            color_picker_sv_index_buffer: self.color_picker_sv_index_buffer.as_ref(),
+            radial_gauge_vertex_buffer: self.radial_gauge_vertex_buffer.as_ref(),
+            radial_gauge_index_buffer: self.radial_gauge_index_buffer.as_ref(),
+            sdf_rect_vertex_buffer: self.sdf_rect_vertex_buffer.as_ref(),
+            sdf_rect_index_buffer: self.sdf_rect_index_buffer.as_ref(),
+            shape_vertex_buffer: self.shape_vertex_buffer.as_ref(),
+            shape_index_buffer: self.shape_index_buffer.as_ref(),
+            image_vertex_buffer: self.image_vertex_buffer.as_ref(),
+            image_index_buffer: self.image_index_buffer.as_ref(),
+            text_vertex_buffer: self.text_vertex_buffer.as_ref(),
+            text_index_buffer: self.text_index_buffer.as_ref(),
+        };
+
+        RenderGraph::execute(&graph, &mut encoder, draw_data, render_resources, buffers)
+            .expect("SPEC-HAL-084: RenderGraph execution failed");
+        Some(encoder.finish())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn encode_compiled_target_for_test(
+        &self,
+        compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+        surface_id: SurfaceId,
+        view: &wgpu::TextureView,
+        background_view: &wgpu::TextureView,
+        background_size: (u32, u32),
+    ) -> Option<wgpu::CommandBuffer> {
+        let descriptor = compiled.get_target(surface_id)?;
+        let text_bind_group = Self::create_text_bind_group(
+            &self.device,
+            &self.text_pipeline.resources_bind_group_layout,
+            &self.glyph_atlas,
+            background_view,
+            &self.text_bg_sampler,
+            &self.text_globals_buffer,
+        );
+        self.encode_compiled_target(
+            compiled,
+            descriptor,
+            view,
+            background_view,
+            background_size,
+            &text_bind_group,
+        )
+    }
+
     /// SPEC-HAL-081B: Render multi-target draw plan.
     ///
     /// Produces one command buffer per render target. The caller must submit
@@ -6358,13 +6626,7 @@ impl WgpuRenderer {
         &mut self,
         compiled: crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
-        use crate::core::scene::Color;
         use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
-        use crate::renderer::render_graph::{
-            FrameConstants, FrameDrawData, PipelineBuffers, RenderGraph, RenderResources,
-            TargetDrawContext,
-        };
-        use std::collections::HashMap;
 
         // SPEC-HAL-264: Advance frame counter and evict stale mesh cache entries
         self.frame_counter += 1;
@@ -6432,42 +6694,9 @@ impl WgpuRenderer {
                 }
             };
 
-            let logical_size = descriptor.logical_size;
-            let physical_size = descriptor.physical_size;
-            let target_scale_factor = descriptor.scale_factor;
-            let globals_offset = descriptor.globals_offset;
-            let path_clips_offset = descriptor.path_clips_offset;
-
             let view = surface_output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-
-            // SPEC-HAL-081B: Globals were uploaded to distinct offsets during compile_multi().
-            // We just use the pre-computed offset for dynamic uniform binding.
-
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some(&format!("Render Encoder (Surface {:?})", surface_id)),
-                });
-
-            // Find the scene_key for this surface from the snapshot
-            let target_scene_key = compiled
-                .surface_stack
-                .iter()
-                .find(|s| s.id == surface_id)
-                .map(|s| s.scene_key)
-                .unwrap_or(0);
-
-            // SPEC-HAL-163: Get per-surface compiled data (INV-SCENE-004)
-            let surface_compiled = match compiled.surface_data.get(&surface_id) {
-                Some(data) => data,
-                None => {
-                    // INV-SCENE-005: Empty surface is valid, skip rendering
-                    continue;
-                }
-            };
-
             let bg_view = self
                 .multi_targets
                 .get_bg_view(surface_id)
@@ -6477,101 +6706,20 @@ impl WgpuRenderer {
                 .multi_targets
                 .get_text_bind_group(surface_id)
                 .expect("INV-RENDER-PER-SURFACE-BG: text_bind_group must exist for surface");
-
-            let mut attachments = HashMap::new();
-            attachments.insert(compiled.render_graph_background, bg_view.clone());
-            attachments.insert(compiled.render_graph_output, view.clone());
-
-            let constants = FrameConstants {
-                viewport_size: [physical_size.0 as f32, physical_size.1 as f32],
-                physical_width: physical_size.0,
-                physical_height: physical_size.1,
-                logical_width: logical_size.0,
-                logical_height: logical_size.1,
-                scale_factor: target_scale_factor,
-                clear_color: Color {
-                    r: surface_compiled.clear_color.r as f32,
-                    g: surface_compiled.clear_color.g as f32,
-                    b: surface_compiled.clear_color.b as f32,
-                    a: surface_compiled.clear_color.a as f32,
-                },
-                background_width: bg_size.0,
-                background_height: bg_size.1,
-            };
-
-            let graph =
-                RenderGraph::compile(&compiled.render_graph_topology, constants, attachments);
-            let image_bind_groups: HashMap<u64, &wgpu::BindGroup> = self
-                .image_textures
-                .iter()
-                .map(|(id, entry)| (*id, &entry.bind_group))
-                .collect();
-            let draw_data = FrameDrawData {
-                target: TargetDrawContext {
-                    scene_key: target_scene_key,
-                    globals_offset,
-                    path_clips_offset,
-                },
-                frame_batches: &surface_compiled.frame_batches,
-                rounded_clip_offsets: &surface_compiled.rounded_clip_offsets,
-                shadow_params_offsets: &surface_compiled.shadow_params_offsets,
-                gradient_params_offsets: &surface_compiled.gradient_params_offsets,
-                color_picker_sv_params_offsets: &surface_compiled.color_picker_sv_params_offsets,
-                radial_gauge_params_offsets: &surface_compiled.radial_gauge_params_offsets,
-                text_quads: &surface_compiled.text_quads,
-                text_quad_offset: surface_compiled.text_quad_offset,
-                path_draw_offset: surface_compiled.path_draw_offset,
-            };
-            let render_resources = RenderResources {
-                rect_pipeline: &self.rect_pipeline,
-                rect_globals_bind_group: &self.rect_globals_bind_group,
-                rounded_clip_bind_group: &self.rounded_clip_bind_group,
-                shadow_pipeline: &self.shadow_pipeline,
-                shadow_params_bind_group: &self.shadow_params_bind_group,
-                gradient_pipeline: &self.gradient_pipeline,
-                gradient_params_bind_group: &self.gradient_params_bind_group,
-                color_picker_sv_pipeline: &self.color_picker_sv_pipeline,
-                color_picker_sv_params_bind_group: &self.color_picker_sv_params_bind_group,
-                radial_gauge_pipeline: &self.radial_gauge_pipeline,
-                radial_gauge_params_bind_group: &self.radial_gauge_params_bind_group,
-                sdf_rect_pipeline: self.sdf_rect_pipeline.as_ref(),
-                shape_pipeline: self.shape_pipeline.pipeline(),
-                image_pipeline: &self.image_pipeline,
-                image_bind_groups: &image_bind_groups,
-                image_index_capacity: self.image_index_capacity,
-                path_globals_bind_group: &self.path_globals_bind_group,
-                path_clips_bind_group: &self.path_clips_bind_group,
-                path_renderer: &self.path_renderer,
-                text_pipeline: &self.text_pipeline,
+            let Some(command_buffer) = self.encode_compiled_target(
+                &compiled,
+                descriptor,
+                &view,
+                bg_view,
+                bg_size,
                 text_bind_group,
+            ) else {
+                continue;
             };
-            let buffers = PipelineBuffers {
-                rect_vertex_buffer: self.vertex_buffer.as_ref(),
-                rect_index_buffer: self.index_buffer.as_ref(),
-                shadow_vertex_buffer: self.shadow_vertex_buffer.as_ref(),
-                shadow_index_buffer: self.shadow_index_buffer.as_ref(),
-                gradient_vertex_buffer: self.gradient_vertex_buffer.as_ref(),
-                gradient_index_buffer: self.gradient_index_buffer.as_ref(),
-                color_picker_sv_vertex_buffer: self.color_picker_sv_vertex_buffer.as_ref(),
-                color_picker_sv_index_buffer: self.color_picker_sv_index_buffer.as_ref(),
-                radial_gauge_vertex_buffer: self.radial_gauge_vertex_buffer.as_ref(),
-                radial_gauge_index_buffer: self.radial_gauge_index_buffer.as_ref(),
-                sdf_rect_vertex_buffer: self.sdf_rect_vertex_buffer.as_ref(),
-                sdf_rect_index_buffer: self.sdf_rect_index_buffer.as_ref(),
-                shape_vertex_buffer: self.shape_vertex_buffer.as_ref(),
-                shape_index_buffer: self.shape_index_buffer.as_ref(),
-                image_vertex_buffer: self.image_vertex_buffer.as_ref(),
-                image_index_buffer: self.image_index_buffer.as_ref(),
-                text_vertex_buffer: self.text_vertex_buffer.as_ref(),
-                text_index_buffer: self.text_index_buffer.as_ref(),
-            };
-
-            RenderGraph::execute(&graph, &mut encoder, draw_data, render_resources, buffers)
-                .expect("SPEC-HAL-084: RenderGraph execution failed");
 
             outputs.push(MultiTargetRenderOutput {
                 surface_id,
-                command_buffer: encoder.finish(),
+                command_buffer,
                 surface_output,
             });
 

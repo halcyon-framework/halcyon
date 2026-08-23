@@ -230,11 +230,9 @@ impl Widget for Panel {
         // No focus, no hover for Panel (pure chrome)
         let state = DecorationState::default();
 
-        // base_z=0: container background sits below child content. Children
-        // paint at z=0+ after the parent in traversal order, so child
-        // backgrounds (z=0) appear on top of this background (z=0) due to
-        // later paint order — controls inside the Panel are no longer
-        // covered by the parent's gray fill.
+        // base_z=0 is the background/fill layer. Child content that must appear
+        // above it paints at LAYER_CONTENT or higher. SPEC-PM-007 forbids using
+        // traversal order as cross-batch layering authority at equal z.
         stack.paint(cx.scene, panel_rect, state, 0);
 
         // Title chrome: text top-left inside the panel content area, with a

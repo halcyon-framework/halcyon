@@ -11,7 +11,7 @@ use super::appearance::{
     APPEARANCE_BLOCK_SIZE, AppearanceBlockBytes, FRAGMENT_ENTRY_POINT_NAME, OBJECT_BLOCK_SIZE,
     ObjectBlockBytes, VERTEX_ENTRY_POINT_NAME, VIEW_BLOCK_SIZE, ViewBlockBytes,
 };
-use super::context::{AppearanceGpuLease, GeometryGpuLease};
+use super::context::{AppearanceGpuLease, AppearanceTextureGpuLease, GeometryGpuLease};
 use super::{
     AbiLayout3D, AppearanceMode, CANONICAL_COLOR_OFFSET, CANONICAL_NORMAL_OFFSET,
     CANONICAL_POSITION_OFFSET, CANONICAL_UV_OFFSET, CANONICAL_VERTEX_STRIDE, CanonicalIndexFormat,
@@ -21,7 +21,7 @@ use super::{
 
 const ABI_VERSION: u32 = 1;
 pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const FALLBACK_TEXTURE_BYTES: u64 = 4;
+pub(super) const FALLBACK_TEXTURE_BYTES: u64 = 4;
 const DEFAULT_COLOR_FACTOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
@@ -667,7 +667,7 @@ impl GpuState3D {
     ) -> Result<Arc<wgpu::RenderPipeline>, Context3DError> {
         let (vertex_module, fragment_module) =
             appearance.materialize_shader_modules(&self.device)?;
-        Ok(Arc::new(
+        let pipeline = Arc::new(
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("Halcyon 3D Canonical Render Pipeline"),
@@ -711,7 +711,10 @@ impl GpuState3D {
                     multiview: None,
                     cache: None,
                 }),
-        ))
+        );
+        #[cfg(test)]
+        super::audit::record_pipeline();
+        Ok(pipeline)
     }
 }
 
@@ -1127,14 +1130,18 @@ fn validate_target(
 struct UniformBindings {
     view: wgpu::BindGroup,
     object: wgpu::BindGroup,
-    appearance: wgpu::BindGroup,
+    appearances: Vec<wgpu::BindGroup>,
     _view_buffer: wgpu::Buffer,
     _object_buffer: wgpu::Buffer,
     _appearance_buffer: wgpu::Buffer,
 }
 
 impl UniformBindings {
-    fn new(gpu: &GpuState3D, packed: &PackedUniforms) -> Self {
+    fn new(
+        gpu: &GpuState3D,
+        packed: &PackedUniforms,
+        appearance_resources: &[Option<AppearanceTextureGpuLease>],
+    ) -> Result<Self, Context3DError> {
         let view_buffer = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1180,36 +1187,48 @@ impl UniformBindings {
                 }),
             }],
         });
-        let appearance = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Halcyon 3D Appearance Bind Group"),
-            layout: &gpu.layouts.appearance,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &appearance_buffer,
-                        offset: 0,
-                        size: NonZeroU64::new(APPEARANCE_BLOCK_SIZE),
-                    }),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&gpu.fallback_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&gpu.fallback_sampler),
-                },
-            ],
-        });
-        Self {
+        let mut appearances = Vec::new();
+        appearances
+            .try_reserve_exact(appearance_resources.len())
+            .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
+        for resource in appearance_resources {
+            let (texture_view, sampler) = match resource {
+                Some(resource) => (resource.texture_view(), resource.sampler()),
+                None => (&gpu.fallback_view, &gpu.fallback_sampler),
+            };
+            appearances.push(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Halcyon 3D Appearance Bind Group"),
+                layout: &gpu.layouts.appearance,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &appearance_buffer,
+                            offset: 0,
+                            size: NonZeroU64::new(APPEARANCE_BLOCK_SIZE),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(texture_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+            }));
+        }
+        #[cfg(test)]
+        super::audit::record_gpu_buffers(3);
+        Ok(Self {
             view,
             object,
-            appearance,
+            appearances,
             _view_buffer: view_buffer,
             _object_buffer: object_buffer,
             _appearance_buffer: appearance_buffer,
-        }
+        })
     }
 }
 
@@ -1218,6 +1237,7 @@ pub(super) struct PreparedRaster3D {
     target: ValidatedTarget,
     packed: PackedUniforms,
     uniform_bindings: UniformBindings,
+    _appearance_resources: Vec<Option<AppearanceTextureGpuLease>>,
     pipelines: Vec<Arc<wgpu::RenderPipeline>>,
     geometries: Vec<GeometryGpuLease>,
     draws: Vec<ValidatedDraw>,
@@ -1271,7 +1291,7 @@ impl PreparedRaster3D {
             );
             pass.set_bind_group(
                 2,
-                &self.uniform_bindings.appearance,
+                &self.uniform_bindings.appearances[index],
                 &[self.packed.appearance_offsets[index]],
             );
             pass.set_vertex_buffer(0, geometry.vertex_buffer().slice(..));
@@ -1352,6 +1372,14 @@ fn prepare_snapshot_raster(
     }
 
     let raster_gpu = context.raster_gpu()?;
+    let mut appearance_resources = Vec::new();
+    appearance_resources
+        .try_reserve_exact(appearances.len())
+        .map_err(|_| Context3DError::AppearanceCacheUnavailable)?;
+    for appearance in &appearances {
+        appearance_resources
+            .push(context.materialize_appearance_binding(appearance, &mut upload_budget)?);
+    }
     let pipelines = raster_gpu.prepare_pipelines(
         &pipeline_requests,
         context.limits().policy.max_pipeline_variants,
@@ -1383,12 +1411,13 @@ fn prepare_snapshot_raster(
         draws.push(draw);
     }
 
-    let uniform_bindings = UniformBindings::new(&raster_gpu, &packed);
+    let uniform_bindings = UniformBindings::new(&raster_gpu, &packed, &appearance_resources)?;
     Ok(PreparedRaster3D {
         _raster_gpu: raster_gpu,
         target,
         packed,
         uniform_bindings,
+        _appearance_resources: appearance_resources,
         pipelines,
         geometries,
         draws,

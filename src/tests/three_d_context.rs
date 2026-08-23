@@ -4,7 +4,8 @@ use crate::three_d::{
     Context3DError, DEFAULT_LINEAR_VERTEX_COLOR, DeviceLimits3D, Geometry3DError, GeometryIndices,
     GeometrySemantics, GeometrySourceDescriptor, HardLimit3D, LimitProfile3D,
     LinearVertexColorRgba8, LocalPoint3, LocalVector3, PolicyBudget3D, PolicyLimits3D,
-    ResourceKind3D, TextureCoordinate2,
+    ResourceKind3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, Texture3D, Texture3DError,
+    TextureCoordinate2, TextureFormat3D,
 };
 
 fn local_point(x: f32, y: f32, z: f32) -> LocalPoint3 {
@@ -256,6 +257,175 @@ fn typed_handles_reject_cross_context_wrong_kind_and_missing_slot() {
         first.lease_geometry(&missing).unwrap_err(),
         Context3DError::SlotOutOfRange { slot: u32::MAX }
     );
+}
+
+#[test]
+fn texture_and_sampler_descriptors_are_exact_immutable_cpu_values() {
+    assert_eq!(
+        Texture3D::try_new(0, 1, TextureFormat3D::Rgba8Unorm, Vec::new()),
+        Err(Texture3DError::EmptyExtent {
+            width: 0,
+            height: 1,
+        })
+    );
+    assert_eq!(
+        Texture3D::try_new(2, 1, TextureFormat3D::Rgba8UnormSrgb, vec![0; 7]),
+        Err(Texture3DError::TexelByteLengthMismatch {
+            expected: 8,
+            actual: 7,
+        })
+    );
+    let texture = Texture3D::try_new(2, 1, TextureFormat3D::Rgba8UnormSrgb, vec![1; 8]).unwrap();
+    assert_eq!((texture.width(), texture.height()), (2, 1));
+    assert_eq!(texture.format(), TextureFormat3D::Rgba8UnormSrgb);
+    assert_eq!(texture.texel_byte_len(), 8);
+    assert_eq!(texture.texels(), &[1; 8]);
+
+    let sampler = Sampler3D::new(
+        SamplerAddressMode::Repeat,
+        SamplerAddressMode::MirrorRepeat,
+        SamplerFilterMode::Nearest,
+        SamplerFilterMode::Linear,
+    );
+    assert_eq!(sampler.address_mode_u(), SamplerAddressMode::Repeat);
+    assert_eq!(sampler.address_mode_v(), SamplerAddressMode::MirrorRepeat);
+    assert_eq!(sampler.mag_filter(), SamplerFilterMode::Nearest);
+    assert_eq!(sampler.min_filter(), SamplerFilterMode::Linear);
+    assert_eq!(Sampler3D::default(), Sampler3D::LINEAR_CLAMP);
+}
+
+#[test]
+fn texture_sampler_handles_enforce_context_kind_generation_and_finite_source_budgets() {
+    let context = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let other = cpu_context(PolicyLimits3D::conservative(), u64::MAX);
+    let texture = context
+        .register_texture(
+            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 0, 0, 255]).unwrap(),
+        )
+        .unwrap();
+    let sampler = context.register_sampler(Sampler3D::LINEAR_CLAMP).unwrap();
+
+    assert_eq!(
+        other.lease_texture(texture.handle()).unwrap_err(),
+        Context3DError::ContextMismatch
+    );
+    assert_eq!(
+        context
+            .lease_texture(&Context3D::wrong_kind_texture_handle_for_test(
+                sampler.handle()
+            ))
+            .unwrap_err(),
+        Context3DError::WrongResourceKind {
+            expected: ResourceKind3D::Texture,
+            actual: ResourceKind3D::Sampler,
+        }
+    );
+    assert_eq!(
+        context
+            .lease_sampler(&Context3D::wrong_kind_sampler_handle_for_test(
+                texture.handle()
+            ))
+            .unwrap_err(),
+        Context3DError::WrongResourceKind {
+            expected: ResourceKind3D::Sampler,
+            actual: ResourceKind3D::Texture,
+        }
+    );
+
+    let texture_handle = texture.handle().clone();
+    let replacement = context
+        .replace_texture(
+            &texture_handle,
+            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0, 0, 255, 255]).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(replacement.handle().generation(), 2);
+    assert_eq!(
+        context.lease_texture(&texture_handle).unwrap_err(),
+        Context3DError::StaleGeneration {
+            slot: texture_handle.slot(),
+            requested: 1,
+            live: Some(2),
+        }
+    );
+
+    let mut dimension_policy = PolicyLimits3D::conservative();
+    dimension_policy.max_texture_dimension_2d = 1;
+    let dimension_context = cpu_context(dimension_policy, u64::MAX);
+    assert_eq!(
+        dimension_context
+            .register_texture(
+                Texture3D::try_new(2, 1, TextureFormat3D::Rgba8Unorm, vec![0; 8],).unwrap()
+            )
+            .unwrap_err(),
+        Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::TextureDimension2D,
+            requested: 2,
+            maximum: 1,
+        }
+    );
+
+    let mut byte_policy = PolicyLimits3D::conservative();
+    byte_policy.max_texture_bytes = 3;
+    let byte_context = cpu_context(byte_policy, u64::MAX);
+    assert_eq!(
+        byte_context
+            .register_texture(
+                Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0; 4],).unwrap()
+            )
+            .unwrap_err(),
+        Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::TextureBytes,
+            requested: 4,
+            maximum: 3,
+        }
+    );
+}
+
+#[test]
+fn pending_request_and_publication_budgets_reserve_and_release_transactionally() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_pending_requests = 1;
+    policy.max_pending_publications = 1;
+    let context = cpu_context(policy, u64::MAX);
+
+    let request = context.reserve_pending_request().unwrap();
+    assert_eq!(context.resource_usage().unwrap().pending_requests, 1);
+    let request_error = match context.reserve_pending_request() {
+        Ok(_) => panic!("second pending request reservation exceeded its finite budget"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        request_error,
+        Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::PendingRequests,
+            requested: 2,
+            maximum: 1,
+        }
+    );
+    assert_eq!(context.resource_usage().unwrap().pending_requests, 1);
+
+    let publication = context.reserve_pending_publication().unwrap();
+    assert_eq!(context.resource_usage().unwrap().pending_publications, 1);
+    let publication_error = match context.reserve_pending_publication() {
+        Ok(_) => panic!("second pending publication reservation exceeded its finite budget"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        publication_error,
+        Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::PendingPublications,
+            requested: 2,
+            maximum: 1,
+        }
+    );
+    assert_eq!(context.resource_usage().unwrap().pending_publications, 1);
+
+    drop(publication);
+    drop(request);
+    let usage = context.resource_usage().unwrap();
+    assert_eq!(usage.pending_requests, 0);
+    assert_eq!(usage.pending_publications, 0);
 }
 
 #[test]

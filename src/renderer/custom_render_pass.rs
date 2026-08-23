@@ -17,7 +17,7 @@ pub(crate) mod audit {
         Unregistration,
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub(crate) struct CustomRenderAuditSnapshot {
         pub custom_render_passes: u64,
         pub custom_textures: u64,
@@ -25,6 +25,8 @@ pub(crate) mod audit {
         pub custom_submissions: u64,
         pub custom_registrations: u64,
         pub custom_unregistrations: u64,
+        pub device_lifetime_observations: u64,
+        pub device_lost_callbacks: u64,
         pub plot_renderers: u64,
         pub worker_pools: u64,
         pub workers: u64,
@@ -38,6 +40,8 @@ pub(crate) mod audit {
             custom_submissions: 0,
             custom_registrations: 0,
             custom_unregistrations: 0,
+            device_lifetime_observations: 0,
+            device_lost_callbacks: 0,
             plot_renderers: 0,
             worker_pools: 0,
             workers: 0,
@@ -100,6 +104,14 @@ pub(crate) mod audit {
                 .borrow_mut()
                 .push(CustomRenderAuditEvent::Unregistration)
         });
+    }
+
+    pub(crate) fn record_device_lifetime_observation() {
+        update(|snapshot| snapshot.device_lifetime_observations += 1);
+    }
+
+    pub(crate) fn record_device_lost_callback() {
+        update(|snapshot| snapshot.device_lost_callbacks += 1);
     }
 
     pub(crate) fn record_plot_renderer() {

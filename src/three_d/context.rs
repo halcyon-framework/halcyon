@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use thiserror::Error;
 use wgpu::util::DeviceExt;
 
-use crate::renderer::wgpu_renderer::GpuResources;
+use crate::renderer::wgpu_renderer::{DeviceLifetimeObservation, GpuDeviceFailure, GpuResources};
 
 use super::appearance::{
     AppearanceCompilerLimits, compile_canonical_vertex, compile_fragment_appearance,
@@ -15,7 +15,7 @@ use super::raster::GpuState3D;
 use super::{
     AbiLayout3D, Appearance3DAdmissionError, AppearanceFallbackBindingContract, AppearanceMode,
     AppearanceSourceDescriptor, CanonicalGeometryBytes, CanonicalIndexFormat, Geometry3DError,
-    GeometrySemantics, GeometrySourceDescriptor,
+    GeometrySemantics, GeometrySourceDescriptor, Sampler3D, Texture3D,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +292,7 @@ pub enum PolicyBudget3D {
     PipelineVariants,
     PendingRequests,
     PendingPublications,
+    TextureDimension2D,
     TextureBytes,
     ResidentTextureBytes,
     CacheResidencyBytes,
@@ -301,6 +302,8 @@ pub enum PolicyBudget3D {
 pub enum ResourceKind3D {
     Geometry,
     Appearance,
+    Texture,
+    Sampler,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -359,12 +362,18 @@ pub enum Context3DError {
     GeometryCacheUnavailable,
     #[error("3D appearance cache is unavailable")]
     AppearanceCacheUnavailable,
+    #[error("3D texture cache is unavailable")]
+    TextureCacheUnavailable,
+    #[error("3D sampler cache is unavailable")]
+    SamplerCacheUnavailable,
     #[error("3D raster cache is unavailable")]
     RasterCacheUnavailable,
     #[error("3D pipeline cache is unavailable")]
     PipelineCacheUnavailable,
     #[error("3D viewport accounting is unavailable")]
     ViewportAccountingUnavailable,
+    #[error("3D pending-work accounting is unavailable")]
+    PendingWorkAccountingUnavailable,
 }
 
 #[derive(Clone)]
@@ -397,6 +406,45 @@ struct ViewportAccountingState {
 #[derive(Default)]
 struct ViewportAccounting {
     state: Mutex<ViewportAccountingState>,
+}
+
+#[derive(Default)]
+struct PendingWorkAccountingState {
+    requests: u32,
+    publications: u32,
+}
+
+#[derive(Default)]
+struct PendingWorkAccounting {
+    state: Mutex<PendingWorkAccountingState>,
+}
+
+pub(crate) struct PendingRequestLease3D {
+    accounting: Arc<PendingWorkAccounting>,
+}
+
+impl Drop for PendingRequestLease3D {
+    fn drop(&mut self) {
+        let mut state = match self.accounting.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.requests = state.requests.saturating_sub(1);
+    }
+}
+
+pub(crate) struct PendingPublicationLease3D {
+    accounting: Arc<PendingWorkAccounting>,
+}
+
+impl Drop for PendingPublicationLease3D {
+    fn drop(&mut self) {
+        let mut state = match self.accounting.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.publications = state.publications.saturating_sub(1);
+    }
 }
 
 pub(super) struct ViewLease3D {
@@ -520,6 +568,8 @@ macro_rules! typed_handle {
 
 typed_handle!(GeometryHandle, ResourceKind3D::Geometry);
 typed_handle!(AppearanceHandle, ResourceKind3D::Appearance);
+typed_handle!(TextureHandle, ResourceKind3D::Texture);
+typed_handle!(SamplerHandle, ResourceKind3D::Sampler);
 
 #[derive(Clone)]
 pub struct GeometryLease {
@@ -568,22 +618,22 @@ impl fmt::Debug for GeometryLease {
 }
 
 #[derive(Clone)]
-pub struct AppearanceLease {
-    handle: AppearanceHandle,
-    descriptor: AppearanceSourceDescriptor,
+pub struct TextureLease {
+    handle: TextureHandle,
+    descriptor: Texture3D,
     _ownership: Arc<ResourceLeaseOwnership>,
 }
 
-impl AppearanceLease {
+impl TextureLease {
     fn try_new(
-        handle: AppearanceHandle,
+        handle: TextureHandle,
         ownership: Arc<ResourceLeaseOwnership>,
     ) -> Result<Self, Context3DError> {
         let descriptor = match &ownership.record().payload {
-            ResourcePayload::Appearance(descriptor) => descriptor.clone(),
+            ResourcePayload::Texture(descriptor) => descriptor.clone(),
             payload => {
                 return Err(Context3DError::WrongResourceKind {
-                    expected: ResourceKind3D::Appearance,
+                    expected: ResourceKind3D::Texture,
                     actual: payload.kind(),
                 });
             }
@@ -595,12 +645,123 @@ impl AppearanceLease {
         })
     }
 
+    pub const fn handle(&self) -> &TextureHandle {
+        &self.handle
+    }
+
+    pub fn descriptor(&self) -> &Texture3D {
+        &self.descriptor
+    }
+}
+
+impl fmt::Debug for TextureLease {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TextureLease")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+pub struct SamplerLease {
+    handle: SamplerHandle,
+    descriptor: Sampler3D,
+    _ownership: Arc<ResourceLeaseOwnership>,
+}
+
+impl SamplerLease {
+    fn try_new(
+        handle: SamplerHandle,
+        ownership: Arc<ResourceLeaseOwnership>,
+    ) -> Result<Self, Context3DError> {
+        let descriptor = match &ownership.record().payload {
+            ResourcePayload::Sampler(descriptor) => *descriptor,
+            payload => {
+                return Err(Context3DError::WrongResourceKind {
+                    expected: ResourceKind3D::Sampler,
+                    actual: payload.kind(),
+                });
+            }
+        };
+        Ok(Self {
+            handle,
+            descriptor,
+            _ownership: ownership,
+        })
+    }
+
+    pub const fn handle(&self) -> &SamplerHandle {
+        &self.handle
+    }
+
+    pub const fn descriptor(&self) -> Sampler3D {
+        self.descriptor
+    }
+}
+
+impl fmt::Debug for SamplerLease {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SamplerLease")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+struct AppearanceResource {
+    descriptor: AppearanceSourceDescriptor,
+    texture: Option<TextureLease>,
+    sampler: Option<SamplerLease>,
+}
+
+#[derive(Clone)]
+pub struct AppearanceLease {
+    handle: AppearanceHandle,
+    descriptor: AppearanceSourceDescriptor,
+    texture: Option<TextureLease>,
+    sampler: Option<SamplerLease>,
+    _ownership: Arc<ResourceLeaseOwnership>,
+}
+
+impl AppearanceLease {
+    fn try_new(
+        handle: AppearanceHandle,
+        ownership: Arc<ResourceLeaseOwnership>,
+    ) -> Result<Self, Context3DError> {
+        let resource = match &ownership.record().payload {
+            ResourcePayload::Appearance(resource) => resource.clone(),
+            payload => {
+                return Err(Context3DError::WrongResourceKind {
+                    expected: ResourceKind3D::Appearance,
+                    actual: payload.kind(),
+                });
+            }
+        };
+        Ok(Self {
+            handle,
+            descriptor: resource.descriptor,
+            texture: resource.texture,
+            sampler: resource.sampler,
+            _ownership: ownership,
+        })
+    }
+
     pub const fn handle(&self) -> &AppearanceHandle {
         &self.handle
     }
 
     pub fn descriptor(&self) -> &AppearanceSourceDescriptor {
         &self.descriptor
+    }
+
+    pub const fn texture(&self) -> Option<&TextureLease> {
+        self.texture.as_ref()
+    }
+
+    pub const fn sampler(&self) -> Option<&SamplerLease> {
+        self.sampler.as_ref()
     }
 }
 
@@ -620,6 +781,8 @@ pub struct ResourceUsage3D {
     /// Actual vertex/index buffer allocation bytes currently owned by GPU cache entries.
     pub resident_geometry_bytes: u64,
     pub retained_appearance_source_bytes: u64,
+    pub retained_texture_source_bytes: u64,
+    pub retained_sampler_descriptor_bytes: u64,
     pub registered_appearances: u32,
     /// Canonical vertex plus admitted fragment modules retained by this context.
     pub admitted_shader_modules: u32,
@@ -627,13 +790,18 @@ pub struct ResourceUsage3D {
     pub resident_texture_bytes: u64,
     /// Render pipelines currently retained by the finite context cache.
     pub resident_pipeline_variants: u32,
+    pub pending_requests: u32,
+    pub pending_publications: u32,
     /// Retained CPU geometry and appearance source bytes across all live generations.
     pub retained_cpu_descriptor_bytes: u64,
 }
 
 #[derive(Clone)]
 enum ContextGpuBinding {
-    Live(GpuResources),
+    Live {
+        gpu: GpuResources,
+        device_lifetime: DeviceLifetimeObservation,
+    },
     #[cfg(test)]
     CpuOnly {
         format: wgpu::TextureFormat,
@@ -642,10 +810,41 @@ enum ContextGpuBinding {
     },
 }
 
+enum ContextGpuBindingRequest {
+    Live(GpuResources),
+    #[cfg(test)]
+    CpuOnly {
+        format: wgpu::TextureFormat,
+        device_identity: Arc<ContextIdentity>,
+        queue_identity: Arc<ContextIdentity>,
+    },
+}
+
+impl ContextGpuBindingRequest {
+    fn admit(self) -> ContextGpuBinding {
+        match self {
+            Self::Live(gpu) => ContextGpuBinding::Live {
+                device_lifetime: gpu.observe_device_lifetime(),
+                gpu,
+            },
+            #[cfg(test)]
+            Self::CpuOnly {
+                format,
+                device_identity,
+                queue_identity,
+            } => ContextGpuBinding::CpuOnly {
+                format,
+                _device_identity: device_identity,
+                _queue_identity: queue_identity,
+            },
+        }
+    }
+}
+
 impl ContextGpuBinding {
     fn format(&self) -> wgpu::TextureFormat {
         match self {
-            Self::Live(gpu) => gpu.format,
+            Self::Live { gpu, .. } => gpu.format,
             #[cfg(test)]
             Self::CpuOnly { format, .. } => *format,
         }
@@ -653,7 +852,7 @@ impl ContextGpuBinding {
 
     fn matches(&self, gpu: &GpuResources) -> bool {
         match self {
-            Self::Live(captured) => {
+            Self::Live { gpu: captured, .. } => {
                 Arc::ptr_eq(&captured.device, &gpu.device)
                     && Arc::ptr_eq(&captured.queue, &gpu.queue)
                     && captured.format == gpu.format
@@ -665,9 +864,19 @@ impl ContextGpuBinding {
 
     fn gpu(&self) -> Result<&GpuResources, Context3DError> {
         match self {
-            Self::Live(gpu) => Ok(gpu),
+            Self::Live { gpu, .. } => Ok(gpu),
             #[cfg(test)]
             Self::CpuOnly { .. } => Err(Context3DError::GpuMaterializationUnavailable),
+        }
+    }
+
+    fn device_failure(&self) -> Option<GpuDeviceFailure> {
+        match self {
+            Self::Live {
+                device_lifetime, ..
+            } => device_lifetime.failure(),
+            #[cfg(test)]
+            Self::CpuOnly { .. } => None,
         }
     }
 }
@@ -761,6 +970,108 @@ struct GeometryGpuResidency {
 }
 
 impl Drop for GeometryGpuResidency {
+    fn drop(&mut self) {
+        self.accounting.remove_resident_bytes(self.resident_bytes);
+    }
+}
+
+struct TextureGpuAccounting {
+    materialization_gate: Mutex<()>,
+    resident_bytes: AtomicU64,
+}
+
+impl TextureGpuAccounting {
+    fn new() -> Self {
+        Self {
+            materialization_gate: Mutex::new(()),
+            resident_bytes: AtomicU64::new(0),
+        }
+    }
+
+    fn resident_bytes(&self) -> u64 {
+        self.resident_bytes.load(Ordering::Acquire)
+    }
+
+    fn reserve_resident_bytes(
+        self: &Arc<Self>,
+        bytes: u64,
+        fallback_bytes: u64,
+        maximum: u64,
+    ) -> Result<TextureGpuReservation<'_>, Context3DError> {
+        let gate = self
+            .materialization_gate
+            .lock()
+            .map_err(|_| Context3DError::TextureCacheUnavailable)?;
+        let requested_resource_bytes = self.resident_bytes().checked_add(bytes).ok_or(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::ResidentTextureBytes,
+                requested: u64::MAX,
+                maximum,
+            },
+        )?;
+        let requested_total_bytes = fallback_bytes.checked_add(requested_resource_bytes).ok_or(
+            Context3DError::PolicyBudgetExceeded {
+                budget: PolicyBudget3D::ResidentTextureBytes,
+                requested: u64::MAX,
+                maximum,
+            },
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::ResidentTextureBytes,
+            requested_total_bytes,
+            maximum,
+        )?;
+        Ok(TextureGpuReservation {
+            accounting: self,
+            _gate: gate,
+            resident_bytes: bytes,
+            requested_resource_bytes,
+        })
+    }
+
+    fn remove_resident_bytes(&self, bytes: u64) {
+        let _gate = match self.materialization_gate.lock() {
+            Ok(gate) => gate,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let resident_bytes = self.resident_bytes();
+        debug_assert!(
+            resident_bytes >= bytes,
+            "GPU texture residency release exceeds committed residency"
+        );
+        if let Some(remaining_bytes) = resident_bytes.checked_sub(bytes) {
+            self.resident_bytes
+                .store(remaining_bytes, Ordering::Release);
+        }
+    }
+}
+
+struct TextureGpuReservation<'a> {
+    accounting: &'a Arc<TextureGpuAccounting>,
+    _gate: MutexGuard<'a, ()>,
+    resident_bytes: u64,
+    requested_resource_bytes: u64,
+}
+
+impl TextureGpuReservation<'_> {
+    fn commit(self) -> TextureGpuResidency {
+        let residency = TextureGpuResidency {
+            accounting: self.accounting.clone(),
+            resident_bytes: self.resident_bytes,
+        };
+        self.accounting
+            .resident_bytes
+            .store(self.requested_resource_bytes, Ordering::Release);
+        residency
+    }
+}
+
+struct TextureGpuResidency {
+    accounting: Arc<TextureGpuAccounting>,
+    resident_bytes: u64,
+}
+
+impl Drop for TextureGpuResidency {
     fn drop(&mut self) {
         self.accounting.remove_resident_bytes(self.resident_bytes);
     }
@@ -884,10 +1195,12 @@ struct Context3DCore {
     abi_layout: AbiLayout3D,
     resources: Mutex<ResourceRegistry>,
     geometry_gpu_accounting: Arc<GeometryGpuAccounting>,
+    texture_gpu_accounting: Arc<TextureGpuAccounting>,
     appearance_module_accounting: Arc<ShaderModuleAccounting>,
     canonical_vertex_module: Mutex<Option<Arc<CanonicalVertexModule>>>,
     raster_gpu: Mutex<Option<Arc<GpuState3D>>>,
     viewport_accounting: Arc<ViewportAccounting>,
+    pending_work_accounting: Arc<PendingWorkAccounting>,
     #[cfg(test)]
     geometry_materializations: AtomicU64,
 }
@@ -914,7 +1227,7 @@ impl Context3D {
         let policy = PolicyLimits3D::conservative().clamped_to(hard);
         policy.validate()?;
         Self::from_parts(
-            ContextGpuBinding::Live(gpu),
+            ContextGpuBindingRequest::Live(gpu),
             EffectiveLimits3D {
                 profile: LimitProfile3D::Conservative,
                 hard,
@@ -930,7 +1243,7 @@ impl Context3D {
         validate_baseline_device(hard)?;
         validate_custom_policy_against_device(policy, hard)?;
         Self::from_parts(
-            ContextGpuBinding::Live(gpu),
+            ContextGpuBindingRequest::Live(gpu),
             EffectiveLimits3D {
                 profile: LimitProfile3D::Custom,
                 hard,
@@ -941,7 +1254,7 @@ impl Context3D {
     }
 
     fn from_parts(
-        binding: ContextGpuBinding,
+        binding: ContextGpuBindingRequest,
         limits: EffectiveLimits3D,
         generation_ceiling: u64,
     ) -> Result<Self, Context3DError> {
@@ -952,8 +1265,9 @@ impl Context3D {
         }
         let id = ContextId::new();
         let abi_layout = AbiLayout3D::try_new(limits.hard.min_uniform_buffer_offset_alignment)?;
+        let binding = binding.admit();
         let resources = ResourceRegistry::new(id.clone(), limits, generation_ceiling);
-        Ok(Self {
+        let context = Self {
             core: Arc::new(Context3DCore {
                 id,
                 binding,
@@ -961,14 +1275,19 @@ impl Context3D {
                 abi_layout,
                 resources: Mutex::new(resources),
                 geometry_gpu_accounting: Arc::new(GeometryGpuAccounting::new()),
+                texture_gpu_accounting: Arc::new(TextureGpuAccounting::new()),
                 appearance_module_accounting: Arc::new(ShaderModuleAccounting::new()),
                 canonical_vertex_module: Mutex::new(None),
                 raster_gpu: Mutex::new(None),
                 viewport_accounting: Arc::new(ViewportAccounting::default()),
+                pending_work_accounting: Arc::new(PendingWorkAccounting::default()),
                 #[cfg(test)]
                 geometry_materializations: AtomicU64::new(0),
             }),
-        })
+        };
+        #[cfg(test)]
+        super::audit::record_context();
+        Ok(context)
     }
 
     pub fn limits(&self) -> &EffectiveLimits3D {
@@ -989,6 +1308,10 @@ impl Context3D {
 
     pub fn matches_gpu_resources(&self, gpu: &GpuResources) -> bool {
         self.core.binding.matches(gpu)
+    }
+
+    pub fn device_failure(&self) -> Option<GpuDeviceFailure> {
+        self.core.binding.device_failure()
     }
 
     pub(super) fn gpu_resources(&self) -> Result<GpuResources, Context3DError> {
@@ -1076,6 +1399,62 @@ impl Context3D {
         })
     }
 
+    pub(crate) fn reserve_pending_request(&self) -> Result<PendingRequestLease3D, Context3DError> {
+        let mut state = self
+            .core
+            .pending_work_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::PendingWorkAccountingUnavailable)?;
+        let requested =
+            state
+                .requests
+                .checked_add(1)
+                .ok_or(Context3DError::PolicyBudgetExceeded {
+                    budget: PolicyBudget3D::PendingRequests,
+                    requested: u64::MAX,
+                    maximum: u64::from(self.core.limits.policy.max_pending_requests),
+                })?;
+        validate_policy_budget(
+            PolicyBudget3D::PendingRequests,
+            u64::from(requested),
+            u64::from(self.core.limits.policy.max_pending_requests),
+        )?;
+        state.requests = requested;
+        Ok(PendingRequestLease3D {
+            accounting: self.core.pending_work_accounting.clone(),
+        })
+    }
+
+    pub(crate) fn reserve_pending_publication(
+        &self,
+    ) -> Result<PendingPublicationLease3D, Context3DError> {
+        let mut state = self
+            .core
+            .pending_work_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::PendingWorkAccountingUnavailable)?;
+        let requested =
+            state
+                .publications
+                .checked_add(1)
+                .ok_or(Context3DError::PolicyBudgetExceeded {
+                    budget: PolicyBudget3D::PendingPublications,
+                    requested: u64::MAX,
+                    maximum: u64::from(self.core.limits.policy.max_pending_publications),
+                })?;
+        validate_policy_budget(
+            PolicyBudget3D::PendingPublications,
+            u64::from(requested),
+            u64::from(self.core.limits.policy.max_pending_publications),
+        )?;
+        state.publications = requested;
+        Ok(PendingPublicationLease3D {
+            accounting: self.core.pending_work_accounting.clone(),
+        })
+    }
+
     pub fn register_geometry(
         &self,
         descriptor: GeometrySourceDescriptor,
@@ -1118,13 +1497,111 @@ impl Context3D {
             .retire(&handle.key, ResourceKind3D::Geometry)
     }
 
+    pub fn register_texture(&self, descriptor: Texture3D) -> Result<TextureLease, Context3DError> {
+        let (key, ownership) = {
+            let mut registry = self.registry()?;
+            let (key, record) = registry.insert(ResourcePayload::Texture(descriptor))?;
+            let ownership = ResourceLeaseOwnership::acquire(record)?;
+            (key, ownership)
+        };
+        TextureLease::try_new(TextureHandle { key }, ownership)
+    }
+
+    pub fn replace_texture(
+        &self,
+        current: &TextureHandle,
+        descriptor: Texture3D,
+    ) -> Result<TextureLease, Context3DError> {
+        let (key, ownership) = {
+            let mut registry = self.registry()?;
+            let (key, record) =
+                registry.replace(&current.key, ResourcePayload::Texture(descriptor))?;
+            let ownership = ResourceLeaseOwnership::acquire(record)?;
+            (key, ownership)
+        };
+        TextureLease::try_new(TextureHandle { key }, ownership)
+    }
+
+    pub fn lease_texture(&self, handle: &TextureHandle) -> Result<TextureLease, Context3DError> {
+        let ownership = {
+            let mut registry = self.registry()?;
+            let record = registry.lease(&handle.key, ResourceKind3D::Texture)?;
+            ResourceLeaseOwnership::acquire(record)?
+        };
+        TextureLease::try_new(handle.clone(), ownership)
+    }
+
+    pub fn retire_texture(&self, handle: &TextureHandle) -> Result<(), Context3DError> {
+        self.registry()?
+            .retire(&handle.key, ResourceKind3D::Texture)
+    }
+
+    pub fn register_sampler(&self, descriptor: Sampler3D) -> Result<SamplerLease, Context3DError> {
+        let (key, ownership) = {
+            let mut registry = self.registry()?;
+            let (key, record) = registry.insert(ResourcePayload::Sampler(descriptor))?;
+            let ownership = ResourceLeaseOwnership::acquire(record)?;
+            (key, ownership)
+        };
+        SamplerLease::try_new(SamplerHandle { key }, ownership)
+    }
+
+    pub fn replace_sampler(
+        &self,
+        current: &SamplerHandle,
+        descriptor: Sampler3D,
+    ) -> Result<SamplerLease, Context3DError> {
+        let (key, ownership) = {
+            let mut registry = self.registry()?;
+            let (key, record) =
+                registry.replace(&current.key, ResourcePayload::Sampler(descriptor))?;
+            let ownership = ResourceLeaseOwnership::acquire(record)?;
+            (key, ownership)
+        };
+        SamplerLease::try_new(SamplerHandle { key }, ownership)
+    }
+
+    pub fn lease_sampler(&self, handle: &SamplerHandle) -> Result<SamplerLease, Context3DError> {
+        let ownership = {
+            let mut registry = self.registry()?;
+            let record = registry.lease(&handle.key, ResourceKind3D::Sampler)?;
+            ResourceLeaseOwnership::acquire(record)?
+        };
+        SamplerLease::try_new(handle.clone(), ownership)
+    }
+
+    pub fn retire_sampler(&self, handle: &SamplerHandle) -> Result<(), Context3DError> {
+        self.registry()?
+            .retire(&handle.key, ResourceKind3D::Sampler)
+    }
+
+    fn resolve_appearance_resource(
+        &self,
+        descriptor: AppearanceSourceDescriptor,
+    ) -> Result<AppearanceResource, Context3DError> {
+        let (texture, sampler) = if let Some(binding) = descriptor.texture_binding() {
+            (
+                Some(self.lease_texture(binding.texture())?),
+                Some(self.lease_sampler(binding.sampler())?),
+            )
+        } else {
+            (None, None)
+        };
+        Ok(AppearanceResource {
+            descriptor,
+            texture,
+            sampler,
+        })
+    }
+
     pub fn register_appearance(
         &self,
         descriptor: AppearanceSourceDescriptor,
     ) -> Result<AppearanceLease, Context3DError> {
+        let resource = self.resolve_appearance_resource(descriptor)?;
         let (key, ownership) = {
             let mut registry = self.registry()?;
-            let (key, record) = registry.insert(ResourcePayload::Appearance(descriptor))?;
+            let (key, record) = registry.insert(ResourcePayload::Appearance(resource))?;
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
@@ -1136,10 +1613,11 @@ impl Context3D {
         current: &AppearanceHandle,
         descriptor: AppearanceSourceDescriptor,
     ) -> Result<AppearanceLease, Context3DError> {
+        let resource = self.resolve_appearance_resource(descriptor)?;
         let (key, ownership) = {
             let mut registry = self.registry()?;
             let (key, record) =
-                registry.replace(&current.key, ResourcePayload::Appearance(descriptor))?;
+                registry.replace(&current.key, ResourcePayload::Appearance(resource))?;
             let ownership = ResourceLeaseOwnership::acquire(record)?;
             (key, ownership)
         };
@@ -1167,6 +1645,7 @@ impl Context3D {
         let mut usage = self.registry()?.usage()?;
         usage.resident_geometry_bytes = self.core.geometry_gpu_accounting.resident_bytes();
         usage.admitted_shader_modules = self.core.appearance_module_accounting.resident_modules();
+        usage.resident_texture_bytes = self.core.texture_gpu_accounting.resident_bytes();
         if let Some(raster_gpu) = self
             .core
             .raster_gpu
@@ -1174,9 +1653,22 @@ impl Context3D {
             .map_err(|_| Context3DError::RasterCacheUnavailable)?
             .as_ref()
         {
-            usage.resident_texture_bytes = raster_gpu.resident_texture_bytes();
+            usage.resident_texture_bytes = usage
+                .resident_texture_bytes
+                .checked_add(raster_gpu.resident_texture_bytes())
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "summing resident 3D texture bytes",
+                })?;
             usage.resident_pipeline_variants = raster_gpu.pipeline_count()?;
         }
+        let pending = self
+            .core
+            .pending_work_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::PendingWorkAccountingUnavailable)?;
+        usage.pending_requests = pending.requests;
+        usage.pending_publications = pending.publications;
         Ok(usage)
     }
 
@@ -1197,6 +1689,12 @@ impl Context3D {
             self.core.limits.policy,
         )?);
         *cached = Some(raster_gpu.clone());
+        #[cfg(test)]
+        {
+            super::audit::record_raster_state();
+            super::audit::record_gpu_texture();
+            super::audit::record_gpu_sampler();
+        }
         Ok(raster_gpu)
     }
 
@@ -1247,6 +1745,8 @@ impl Context3D {
                 handle: handle.clone(),
                 appearance: appearance.clone(),
                 canonical_vertex,
+                texture: lease.texture.clone(),
+                sampler: lease.sampler.clone(),
                 _ownership: ownership,
             });
         }
@@ -1307,6 +1807,8 @@ impl Context3D {
             handle: handle.clone(),
             appearance,
             canonical_vertex,
+            texture: lease.texture.clone(),
+            sampler: lease.sampler.clone(),
             _ownership: ownership,
         })
     }
@@ -1419,6 +1921,7 @@ impl Context3D {
         *cached = Some(geometry.clone());
         #[cfg(test)]
         {
+            super::audit::record_gpu_buffers(1 + u64::from(geometry.index_buffer.is_some()));
             let _ = self.core.geometry_materializations.fetch_update(
                 Ordering::AcqRel,
                 Ordering::Acquire,
@@ -1430,6 +1933,178 @@ impl Context3D {
             geometry,
             _ownership: ownership,
         })
+    }
+
+    pub(crate) fn materialize_texture_lease(
+        &self,
+        lease: &TextureLease,
+        upload_budget: &mut PreparationUploadBudget3D,
+    ) -> Result<TextureGpuLease, Context3DError> {
+        if !self.core.id.same_as(&upload_budget.context)
+            || !self.core.id.same_as(&lease.handle.key.context)
+        {
+            return Err(Context3DError::ContextMismatch);
+        }
+        let ownership = lease._ownership.clone();
+        let record = ownership.record.clone();
+        let descriptor = &lease.descriptor;
+        let mut cached = record
+            .materialized_texture
+            .lock()
+            .map_err(|_| Context3DError::TextureCacheUnavailable)?;
+        if let Some(texture) = cached.as_ref() {
+            return Ok(TextureGpuLease {
+                handle: lease.handle.clone(),
+                texture: texture.clone(),
+                _ownership: ownership,
+            });
+        }
+
+        let upload_bytes = descriptor.texel_byte_len();
+        let remaining_after_upload = upload_budget.remaining_after(upload_bytes)?;
+        validate_hard_limit(
+            HardLimit3D::TextureDimension2D,
+            u64::from(descriptor.width().max(descriptor.height())),
+            u64::from(self.core.limits.hard.max_texture_dimension_2d),
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::TextureBytes,
+            upload_bytes,
+            self.core.limits.policy.max_texture_bytes,
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::UploadBytesPerFrame,
+            upload_bytes,
+            self.core.limits.policy.max_upload_bytes_per_frame,
+        )?;
+        let bytes_per_row =
+            descriptor
+                .width()
+                .checked_mul(4)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "sizing a 3D texture upload row",
+                })?;
+
+        let gpu = self.core.binding.gpu()?;
+        let raster_gpu = self.raster_gpu()?;
+        let residency_reservation = self.core.texture_gpu_accounting.reserve_resident_bytes(
+            upload_bytes,
+            raster_gpu.resident_texture_bytes(),
+            self.core.limits.policy.max_resident_texture_bytes,
+        )?;
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Halcyon 3D Appearance Texture"),
+            size: wgpu::Extent3d {
+                width: descriptor.width(),
+                height: descriptor.height(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: descriptor.format().as_wgpu(),
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            descriptor.texels(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(descriptor.height()),
+            },
+            wgpu::Extent3d {
+                width: descriptor.width(),
+                height: descriptor.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let residency = residency_reservation.commit();
+        let texture = Arc::new(MaterializedTexture {
+            device: gpu.device.clone(),
+            texture,
+            view,
+            upload_bytes,
+            residency,
+        });
+        upload_budget.remaining_bytes = remaining_after_upload;
+        *cached = Some(texture.clone());
+        #[cfg(test)]
+        super::audit::record_gpu_texture();
+        Ok(TextureGpuLease {
+            handle: lease.handle.clone(),
+            texture,
+            _ownership: ownership,
+        })
+    }
+
+    pub(crate) fn materialize_sampler_lease(
+        &self,
+        lease: &SamplerLease,
+    ) -> Result<SamplerGpuLease, Context3DError> {
+        if !self.core.id.same_as(&lease.handle.key.context) {
+            return Err(Context3DError::ContextMismatch);
+        }
+        let ownership = lease._ownership.clone();
+        let record = ownership.record.clone();
+        let mut cached = record
+            .materialized_sampler
+            .lock()
+            .map_err(|_| Context3DError::SamplerCacheUnavailable)?;
+        if let Some(sampler) = cached.as_ref() {
+            return Ok(SamplerGpuLease {
+                handle: lease.handle.clone(),
+                sampler: sampler.clone(),
+                _ownership: ownership,
+            });
+        }
+
+        let gpu = self.core.binding.gpu()?;
+        let descriptor = lease.descriptor;
+        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Halcyon 3D Appearance Sampler"),
+            address_mode_u: descriptor.address_mode_u().as_wgpu(),
+            address_mode_v: descriptor.address_mode_v().as_wgpu(),
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: descriptor.mag_filter().as_wgpu(),
+            min_filter: descriptor.min_filter().as_wgpu(),
+            mipmap_filter: descriptor.min_filter().as_wgpu(),
+            ..Default::default()
+        });
+        let sampler = Arc::new(MaterializedSampler {
+            device: gpu.device.clone(),
+            sampler,
+        });
+        *cached = Some(sampler.clone());
+        #[cfg(test)]
+        super::audit::record_gpu_sampler();
+        Ok(SamplerGpuLease {
+            handle: lease.handle.clone(),
+            sampler,
+            _ownership: ownership,
+        })
+    }
+
+    pub(crate) fn materialize_appearance_binding(
+        &self,
+        appearance: &AppearanceGpuLease,
+        upload_budget: &mut PreparationUploadBudget3D,
+    ) -> Result<Option<AppearanceTextureGpuLease>, Context3DError> {
+        match (appearance.texture.as_ref(), appearance.sampler.as_ref()) {
+            (Some(texture), Some(sampler)) => Ok(Some(AppearanceTextureGpuLease {
+                texture: self.materialize_texture_lease(texture, upload_budget)?,
+                sampler: self.materialize_sampler_lease(sampler)?,
+            })),
+            (None, None) => Ok(None),
+            _ => Err(Context3DError::AppearanceCacheUnavailable),
+        }
     }
 
     #[allow(dead_code)]
@@ -1488,10 +2163,10 @@ impl Context3D {
         validate_baseline_device(hard)?;
         validate_custom_policy_against_device(policy, hard)?;
         Self::from_parts(
-            ContextGpuBinding::CpuOnly {
+            ContextGpuBindingRequest::CpuOnly {
                 format: wgpu::TextureFormat::Bgra8Unorm,
-                _device_identity: Arc::new(ContextIdentity),
-                _queue_identity: Arc::new(ContextIdentity),
+                device_identity: Arc::new(ContextIdentity),
+                queue_identity: Arc::new(ContextIdentity),
             },
             EffectiveLimits3D {
                 profile: LimitProfile3D::Custom,
@@ -1538,6 +2213,20 @@ impl Context3D {
         let mut key = handle.key.clone();
         key.slot = slot;
         AppearanceHandle { key }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wrong_kind_texture_handle_for_test(sampler: &SamplerHandle) -> TextureHandle {
+        TextureHandle {
+            key: sampler.key.clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wrong_kind_sampler_handle_for_test(texture: &TextureHandle) -> SamplerHandle {
+        SamplerHandle {
+            key: texture.key.clone(),
+        }
     }
 
     #[cfg(test)]
@@ -1718,7 +2407,9 @@ fn validate_hard_limit(
 #[derive(Clone)]
 enum ResourcePayload {
     Geometry(GeometrySourceDescriptor),
-    Appearance(AppearanceSourceDescriptor),
+    Appearance(AppearanceResource),
+    Texture(Texture3D),
+    Sampler(Sampler3D),
 }
 
 impl ResourcePayload {
@@ -1726,13 +2417,17 @@ impl ResourcePayload {
         match self {
             Self::Geometry(_) => ResourceKind3D::Geometry,
             Self::Appearance(_) => ResourceKind3D::Appearance,
+            Self::Texture(_) => ResourceKind3D::Texture,
+            Self::Sampler(_) => ResourceKind3D::Sampler,
         }
     }
 
     fn resident_bytes(&self) -> u64 {
         match self {
             Self::Geometry(descriptor) => descriptor.canonical_total_bytes(),
-            Self::Appearance(descriptor) => descriptor.source_byte_len(),
+            Self::Appearance(resource) => resource.descriptor.source_byte_len(),
+            Self::Texture(descriptor) => descriptor.texel_byte_len(),
+            Self::Sampler(_) => std::mem::size_of::<Sampler3D>() as u64,
         }
     }
 }
@@ -1741,6 +2436,8 @@ struct ResourceGeneration {
     payload: ResourcePayload,
     lease_owners: AtomicU32,
     materialized_geometry: Mutex<Option<Arc<MaterializedGeometry>>>,
+    materialized_texture: Mutex<Option<Arc<MaterializedTexture>>>,
+    materialized_sampler: Mutex<Option<Arc<MaterializedSampler>>>,
     admitted_appearance: Mutex<Option<Arc<AdmittedAppearance>>>,
 }
 
@@ -1750,6 +2447,8 @@ impl ResourceGeneration {
             payload,
             lease_owners: AtomicU32::new(0),
             materialized_geometry: Mutex::new(None),
+            materialized_texture: Mutex::new(None),
+            materialized_sampler: Mutex::new(None),
             admitted_appearance: Mutex::new(None),
         }
     }
@@ -1802,6 +2501,65 @@ struct MaterializedGeometry {
     index_format: CanonicalIndexFormat,
     upload_bytes: u64,
     residency: GeometryGpuResidency,
+}
+
+#[allow(dead_code)]
+struct MaterializedTexture {
+    device: Arc<wgpu::Device>,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    upload_bytes: u64,
+    residency: TextureGpuResidency,
+}
+
+#[derive(Clone)]
+#[allow(dead_code)]
+pub(crate) struct TextureGpuLease {
+    handle: TextureHandle,
+    texture: Arc<MaterializedTexture>,
+    _ownership: Arc<ResourceLeaseOwnership>,
+}
+
+impl TextureGpuLease {
+    pub(crate) fn view(&self) -> &wgpu::TextureView {
+        &self.texture.view
+    }
+}
+
+#[allow(dead_code)]
+struct MaterializedSampler {
+    device: Arc<wgpu::Device>,
+    sampler: wgpu::Sampler,
+}
+
+#[derive(Clone)]
+#[allow(dead_code)]
+pub(crate) struct SamplerGpuLease {
+    handle: SamplerHandle,
+    sampler: Arc<MaterializedSampler>,
+    _ownership: Arc<ResourceLeaseOwnership>,
+}
+
+impl SamplerGpuLease {
+    pub(crate) fn sampler(&self) -> &wgpu::Sampler {
+        &self.sampler.sampler
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct AppearanceTextureGpuLease {
+    texture: TextureGpuLease,
+    sampler: SamplerGpuLease,
+}
+
+impl AppearanceTextureGpuLease {
+    pub(crate) fn texture_view(&self) -> &wgpu::TextureView {
+        self.texture.view()
+    }
+
+    pub(crate) fn sampler(&self) -> &wgpu::Sampler {
+        self.sampler.sampler()
+    }
 }
 
 #[derive(Clone)]
@@ -1916,6 +2674,8 @@ pub(crate) struct AppearanceGpuLease {
     handle: AppearanceHandle,
     appearance: Arc<AdmittedAppearance>,
     canonical_vertex: Arc<CanonicalVertexModule>,
+    texture: Option<TextureLease>,
+    sampler: Option<SamplerLease>,
     _ownership: Arc<ResourceLeaseOwnership>,
 }
 
@@ -1959,6 +2719,8 @@ impl AppearanceGpuLease {
                     )),
                 }));
                 *cached = Some(module.clone());
+                #[cfg(test)]
+                super::audit::record_shader_module();
                 module
             }
         };
@@ -1976,6 +2738,8 @@ impl AppearanceGpuLease {
                     source: wgpu::ShaderSource::Naga(Cow::Owned(self.appearance.module.clone())),
                 }));
                 *cached = Some(module.clone());
+                #[cfg(test)]
+                super::audit::record_shader_module();
                 module
             }
         };
@@ -2168,6 +2932,8 @@ impl ResourceRegistry {
             requested: requested_slot,
             maximum: u64::from(self.limits.policy.max_resource_slots),
         })?;
+        #[cfg(test)]
+        super::audit::record_resource_generation();
         Ok((
             ResourceKey {
                 context: self.context.clone(),
@@ -2205,6 +2971,8 @@ impl ResourceRegistry {
             no_further_generations: next_generation >= self.generation_ceiling,
             record: record.clone(),
         };
+        #[cfg(test)]
+        super::audit::record_resource_generation();
         Ok((
             ResourceKey {
                 context: self.context.clone(),
@@ -2365,11 +3133,30 @@ impl ResourceRegistry {
                     u64::from(self.limits.policy.max_indices_per_mesh),
                 )?;
             }
-            ResourcePayload::Appearance(descriptor) => validate_policy_budget(
+            ResourcePayload::Appearance(resource) => validate_policy_budget(
                 PolicyBudget3D::AppearanceSourceBytes,
-                descriptor.source_byte_len(),
+                resource.descriptor.source_byte_len(),
                 self.limits.policy.max_appearance_source_bytes,
             )?,
+            ResourcePayload::Texture(descriptor) => {
+                let maximum_dimension = u64::from(descriptor.width().max(descriptor.height()));
+                validate_hard_limit(
+                    HardLimit3D::TextureDimension2D,
+                    maximum_dimension,
+                    u64::from(self.limits.hard.max_texture_dimension_2d),
+                )?;
+                validate_policy_budget(
+                    PolicyBudget3D::TextureDimension2D,
+                    maximum_dimension,
+                    u64::from(self.limits.policy.max_texture_dimension_2d),
+                )?;
+                validate_policy_budget(
+                    PolicyBudget3D::TextureBytes,
+                    descriptor.texel_byte_len(),
+                    self.limits.policy.max_texture_bytes,
+                )?;
+            }
+            ResourcePayload::Sampler(_) => {}
         }
 
         let usage = self.usage_without_collect()?;
@@ -2533,13 +3320,32 @@ fn add_record_usage(
         .ok_or(Context3DError::ArithmeticOverflow {
             operation: "summing retained CPU descriptor bytes",
         })?;
-    if matches!(&record.payload, ResourcePayload::Appearance(_)) {
-        usage.retained_appearance_source_bytes = usage
-            .retained_appearance_source_bytes
-            .checked_add(bytes)
-            .ok_or(Context3DError::ArithmeticOverflow {
-                operation: "summing retained appearance source bytes",
-            })?;
+    match &record.payload {
+        ResourcePayload::Appearance(_) => {
+            usage.retained_appearance_source_bytes = usage
+                .retained_appearance_source_bytes
+                .checked_add(bytes)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "summing retained appearance source bytes",
+                })?;
+        }
+        ResourcePayload::Texture(_) => {
+            usage.retained_texture_source_bytes = usage
+                .retained_texture_source_bytes
+                .checked_add(bytes)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "summing retained texture source bytes",
+                })?;
+        }
+        ResourcePayload::Sampler(_) => {
+            usage.retained_sampler_descriptor_bytes = usage
+                .retained_sampler_descriptor_bytes
+                .checked_add(bytes)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "summing retained sampler descriptor bytes",
+                })?;
+        }
+        ResourcePayload::Geometry(_) => {}
     }
     Ok(())
 }

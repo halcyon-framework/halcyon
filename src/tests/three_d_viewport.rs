@@ -1,17 +1,21 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey, SurfaceId};
 use crate::core::app::RetainedSceneTestHarness;
 use crate::core::icon::IconRegistry;
 use crate::core::layout::Constraints;
 use crate::core::math::{RectF, Size};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::scene::{ImageTextureSource, SceneBuilder, SceneGraph, SceneNode};
 use crate::core::theme::Theme;
 use crate::core::widget::Widget;
 use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::renderer::CustomRenderParticipant;
-use crate::renderer::batcher::PrimitiveData;
+use crate::renderer::batcher::{PipelineId, PrimitiveData};
 use crate::renderer::custom_render_pass::audit::{
     self as custom_render_audit, CustomRenderAuditEvent,
 };
@@ -20,21 +24,145 @@ use crate::renderer::custom_render_prepare::{
     CustomRenderTargetSnapshot,
 };
 use crate::renderer::mesh_cache::MeshCache;
-use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::renderer::wgpu_renderer::{GpuDeviceFailureReason, WgpuRenderer};
 use crate::renderer::{DrawPlan, DrawPlanBuilder, PhysicalExtent, PhysicalRect};
 use crate::three_d::{
-    AppearanceMode, AppearanceSourceDescriptor, Context3D, DrawPacketDescriptor, GeometryIndices,
-    GeometrySemantics, GeometrySourceDescriptor, LocalPoint3, ModelPlacement3, ModelRevision,
-    Orientation3, PerspectiveProjection, PolicyLimits3D, PositiveScale3, RasterMode,
-    RenderSnapshot, RenderSnapshotDescriptor, RigidPose3, SampleCount3D, ViewDescriptor3,
-    Viewport3D, Viewport3DError, Viewport3DLifecycleState, Viewport3DViewRevision, WorldPoint3,
-    viewport_audit,
+    AppearanceMode, AppearanceSourceDescriptor, Context3D, Context3DError, DrawPacketDescriptor,
+    GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, LocalPoint3, ModelPlacement3,
+    ModelRevision, Orientation3, PerspectiveProjection, PolicyBudget3D, PolicyLimits3D,
+    PositiveScale3, RasterMode, RenderSnapshot, RenderSnapshotDescriptor, RigidPose3,
+    SampleCount3D, ViewDescriptor3, Viewport3D, Viewport3DError, Viewport3DLifecycleState,
+    Viewport3DViewRevision, WorldPoint3, viewport_audit,
 };
+use crate::widgets::panel::Panel;
 
 fn setup(policy: PolicyLimits3D) -> Option<(WgpuRenderer, Arc<Context3D>, ViewDescriptor3)> {
     let renderer = pollster::block_on(WgpuRenderer::new_headless())?;
     let context = Arc::new(Context3D::with_policy(renderer.gpu_resources(), policy).ok()?);
     Some((renderer, context, view_at(0.0)))
+}
+
+fn render_compiled_surface_center_pixel(
+    renderer: &WgpuRenderer,
+    compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+    surface_id: SurfaceId,
+) -> [u8; 4] {
+    let gpu = renderer.gpu_resources();
+    let descriptor = compiled
+        .get_target(surface_id)
+        .expect("compiled target must exist");
+    let (width, height) = descriptor.physical_size;
+    let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("retained composition output"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: gpu.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
+    let background = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("retained composition background"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: gpu.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let background_view = background.create_view(&wgpu::TextureViewDescriptor::default());
+    let render = renderer
+        .encode_compiled_target_for_test(
+            compiled,
+            surface_id,
+            &output_view,
+            &background_view,
+            (width, height),
+        )
+        .expect("compiled surface data must exist");
+
+    let unpadded_bytes_per_row = width * 4;
+    let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("retained composition readback"),
+        size: u64::from(padded_bytes_per_row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut copy = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("retained composition copy"),
+        });
+    copy.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &output,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([render, copy.finish()]);
+
+    let done = Arc::new(AtomicBool::new(false));
+    let succeeded = Arc::new(AtomicBool::new(false));
+    let done_for_callback = done.clone();
+    let succeeded_for_callback = succeeded.clone();
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        succeeded_for_callback.store(result.is_ok(), Ordering::Release);
+        done_for_callback.store(true, Ordering::Release);
+    });
+    while !done.load(Ordering::Acquire) {
+        let _ = gpu.device.poll(wgpu::PollType::Wait);
+    }
+    assert!(
+        succeeded.load(Ordering::Acquire),
+        "retained composition readback failed"
+    );
+    let data = slice.get_mapped_range();
+    let offset = ((height / 2) * padded_bytes_per_row + (width / 2) * 4) as usize;
+    let stored = [
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ];
+    drop(data);
+    readback.unmap();
+
+    match gpu.format {
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
+            [stored[2], stored[1], stored[0], stored[3]]
+        }
+        wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => stored,
+        format => panic!("unsupported retained composition target format {format:?}"),
+    }
 }
 
 fn point(x: f32, y: f32, z: f32) -> LocalPoint3 {
@@ -317,6 +445,131 @@ fn retained_viewport_prepares_after_layout_paints_one_image_and_reuses_stable_fr
 }
 
 #[test]
+fn retained_viewport_inside_rounded_panel_composes_visible_pixels_at_sample_one_and_four() {
+    const WIDTH: u32 = 64;
+    const HEIGHT: u32 = 64;
+
+    let Some((mut renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let viewport_rect = RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32);
+    let mut compositor = Compositor::new(viewport_rect);
+    let surface_one = compositor.create_surface(0, viewport_rect, SceneKey::BASE);
+    let surface_four = compositor.create_surface(1, viewport_rect, SceneKey::new(4));
+    for surface_id in [surface_one, surface_four] {
+        renderer
+            .register_headless_render_target(surface_id, (WIDTH, HEIGHT), 1.0)
+            .unwrap();
+    }
+
+    let mut surface_scenes = std::collections::HashMap::new();
+    let mut bindings = CustomRenderPresentationBindings::default();
+    let mut retained_viewports = Vec::new();
+    for (surface_id, sample_count, revision) in [
+        (surface_one, SampleCount3D::ONE, 1),
+        (surface_four, SampleCount3D::FOUR, 2),
+    ] {
+        let viewport = Viewport3D::new(
+            context.clone(),
+            Viewport3DViewRevision::new(1),
+            view,
+            snapshot(
+                &context,
+                revision,
+                [1.0, 0.0, 0.0],
+                RasterMode::SingleSided,
+                true,
+            ),
+            sample_count,
+        )
+        .unwrap();
+        let mut tree = WidgetTree::new();
+        let panel = tree.create_root(
+            Box::new(Panel::new(crate::core::widget_tree::NodeId(0))),
+            None,
+            0,
+        );
+        let viewport_id = tree.add_child(panel, Box::new(viewport), None, 0);
+        tree.replace_widget_only(
+            panel,
+            Box::new(
+                Panel::new(viewport_id)
+                    .with_padding(0.0)
+                    .with_background(crate::core::paint::Color::from_hex(0x244D63))
+                    .with_radius(5.0),
+            ),
+        );
+
+        let mut harness = RetainedSceneTestHarness::new();
+        let theme = Theme::default();
+        let mut text = FontManagerTextEngine::new();
+        let icons = IconRegistry::new(&[]);
+        let frame = harness.frame_with_custom_render_target(
+            &mut tree,
+            panel,
+            Constraints::tight(Size::new(WIDTH as f32, HEIGHT as f32)),
+            &theme,
+            &mut text,
+            &icons,
+            CustomRenderTargetSnapshot::new(surface_id, PhysicalExtent::new(WIDTH, HEIGHT), 1.0)
+                .unwrap(),
+        );
+        let image = image_node(&frame.scene_root).expect("Viewport3D image must be retained");
+        assert_eq!(image.z_index, LAYER_CONTENT);
+
+        let viewport = tree_viewport(&tree, viewport_id);
+        let admission = viewport.custom_render_admission().unwrap();
+        let texture_id = viewport
+            .target_texture_id_for_test(surface_id)
+            .expect("Viewport3D front must be published");
+        bindings
+            .publish_for_target(
+                surface_id,
+                admission.presentation_id(),
+                admission.presentation_binding(texture_id),
+            )
+            .unwrap();
+
+        let mut scene = SceneGraph::new();
+        scene.root = frame.scene_root;
+        surface_scenes.insert(surface_id, scene);
+        retained_viewports.push((tree, harness));
+    }
+
+    let mut builder = DrawPlanBuilder::new();
+    let plan = builder.build_multi_with_presentation_bindings(
+        &surface_scenes,
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        &bindings,
+        |_| 1.0,
+        0,
+    );
+    for surface_id in [surface_one, surface_four] {
+        let surface = plan.surface_scene(surface_id).unwrap();
+        assert!(
+            surface.batches.iter().any(|batch| {
+                batch.key.pipeline == PipelineId::SdfRect && batch.key.z_layer == 0
+            })
+        );
+        assert!(surface.batches.iter().any(|batch| {
+            batch.key.pipeline == PipelineId::Image && batch.key.z_layer == LAYER_CONTENT
+        }));
+    }
+
+    renderer.drain_pending_image_registrations();
+    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    for surface_id in [surface_one, surface_four] {
+        let pixel = render_compiled_surface_center_pixel(&renderer, &compiled, surface_id);
+        assert!(
+            pixel[0] > 240 && pixel[1] < 16 && pixel[2] < 16 && pixel[3] > 240,
+            "Viewport3D surface {surface_id:?} was covered by its Panel background: {pixel:?}"
+        );
+    }
+    drop(retained_viewports);
+}
+
+#[test]
 fn surface_dpr_resize_and_inactive_lifecycles_are_exact_and_isolated() {
     let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
         return;
@@ -439,6 +692,157 @@ fn surface_dpr_resize_and_inactive_lifecycles_are_exact_and_isolated() {
     );
     assert!(viewport.target_texture_id_for_test(surface_two).is_none());
     assert!(viewport.target_texture_id_for_test(surface_one).is_some());
+}
+
+#[test]
+fn terminal_device_failure_withdraws_every_front_and_preserves_target_truth() {
+    let Some((renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(
+        &context,
+        1,
+        [0.25, 0.75, 1.0],
+        RasterMode::SingleSided,
+        false,
+    );
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let metrics_a = active_metrics(71, 96, 64, 1.0);
+    let metrics_b = active_metrics(72, 144, 96, 1.5);
+
+    assert!(
+        viewport
+            .prepare_custom_render(&metrics_a)
+            .front_publication_changed
+    );
+    assert!(
+        viewport
+            .prepare_custom_render(&metrics_b)
+            .front_publication_changed
+    );
+    let surface_a = metrics_a.surface_id;
+    let surface_b = metrics_b.surface_id;
+    let requested_a = viewport
+        .status_for(surface_a)
+        .unwrap()
+        .requested()
+        .unwrap()
+        .clone();
+    let committed_a = viewport
+        .status_for(surface_a)
+        .unwrap()
+        .committed()
+        .unwrap()
+        .clone();
+    assert_eq!(viewport.target_statuses().len(), 2);
+    let current = viewport.current_prepared_target().unwrap();
+    assert_eq!(current.surface_id(), surface_b);
+    assert_eq!(current.metrics(), Some(metrics_b));
+
+    let gpu = renderer.gpu_resources();
+    gpu.device.destroy();
+    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let context_failure = context
+        .device_failure()
+        .expect("destroying the captured device must publish terminal status");
+    assert_eq!(context_failure.reason(), GpuDeviceFailureReason::Destroyed);
+
+    let terminal_a = viewport.prepare_custom_render(&metrics_a);
+    assert!(terminal_a.front_publication_changed);
+    assert!(terminal_a.presentation_binding().is_none());
+    let status_a = viewport.status_for(surface_a).unwrap();
+    assert_eq!(
+        status_a.state(),
+        Viewport3DLifecycleState::TerminalDeviceFailure
+    );
+    assert_eq!(
+        status_a.requested().unwrap().request_serial(),
+        requested_a.request_serial()
+    );
+    assert_eq!(
+        status_a.committed().unwrap().request_serial(),
+        committed_a.request_serial()
+    );
+    assert_eq!(
+        status_a.device_failure().unwrap().reason(),
+        GpuDeviceFailureReason::Destroyed
+    );
+    assert!(viewport.target_texture_id_for_test(surface_a).is_none());
+
+    let terminal_b = viewport.prepare_custom_render(&metrics_b);
+    assert!(terminal_b.front_publication_changed);
+    assert!(terminal_b.presentation_binding().is_none());
+    assert!(
+        !viewport
+            .prepare_custom_render(&metrics_b)
+            .front_publication_changed
+    );
+    assert!(viewport.target_statuses().all(|target| {
+        target.status().state() == Viewport3DLifecycleState::TerminalDeviceFailure
+            && target.status().device_failure().is_some()
+    }));
+    let current = viewport.current_prepared_target().unwrap();
+    assert_eq!(current.surface_id(), surface_b);
+    assert_eq!(current.metrics(), Some(metrics_b));
+}
+
+#[test]
+fn renderer_and_gpu_resources_stay_observer_free_until_shared_context_admission() {
+    let before = custom_render_audit::snapshot();
+    let Some(renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    let after_renderer = custom_render_audit::snapshot();
+    assert_eq!(
+        after_renderer.device_lifetime_observations,
+        before.device_lifetime_observations
+    );
+    assert_eq!(
+        after_renderer.device_lost_callbacks,
+        before.device_lost_callbacks
+    );
+
+    let gpu = renderer.gpu_resources();
+    let sibling_gpu = renderer.gpu_resources();
+    let after_gpu_resources = custom_render_audit::snapshot();
+    assert_eq!(after_gpu_resources, after_renderer);
+
+    let mut invalid_policy = PolicyLimits3D::conservative();
+    invalid_policy.max_live_views = 0;
+    assert!(Context3D::with_policy(gpu.clone(), invalid_policy).is_err());
+    assert_eq!(custom_render_audit::snapshot(), after_gpu_resources);
+
+    let first = Context3D::new(gpu.clone()).expect("first context admission failed");
+    let after_first = custom_render_audit::snapshot();
+    assert_eq!(
+        after_first.device_lifetime_observations,
+        before.device_lifetime_observations + 1
+    );
+    assert_eq!(
+        after_first.device_lost_callbacks,
+        before.device_lost_callbacks + 1
+    );
+
+    let second = Context3D::new(sibling_gpu).expect("second context admission failed");
+    assert_eq!(custom_render_audit::snapshot(), after_first);
+
+    gpu.device.destroy();
+    let _ = gpu.device.poll(wgpu::PollType::Wait);
+    let first_failure = first
+        .device_failure()
+        .expect("first context must observe the shared terminal event");
+    let second_failure = second
+        .device_failure()
+        .expect("second context must observe the shared terminal event");
+    assert_eq!(first_failure.reason(), GpuDeviceFailureReason::Destroyed);
+    assert_eq!(second_failure, first_failure);
 }
 
 #[test]
@@ -683,6 +1087,105 @@ fn failed_newer_request_keeps_compatible_last_good_but_resize_withdraws_it() {
             .target_texture_id_for_test(SurfaceId::test_id(1))
             .is_none()
     );
+}
+
+#[test]
+fn pending_request_and_publication_exhaustion_preserve_last_good_and_retry_after_release() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_pending_requests = 1;
+    policy.max_pending_publications = 1;
+    let Some((_renderer, context, view)) = setup(policy) else {
+        return;
+    };
+    let first_snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        first_snapshot,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let metrics = active_metrics(1, 96, 64, 1.0);
+    viewport.prepare_custom_render(&metrics);
+
+    let second_snapshot = snapshot(&context, 2, [0.0, 1.0, 0.0], RasterMode::SingleSided, false);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(1),
+            view,
+            second_snapshot,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    let occupied_request = context.reserve_pending_request().unwrap();
+    let request_failure = viewport.prepare_custom_render(&metrics);
+    assert!(!request_failure.front_publication_changed);
+    let status = viewport.status_for(SurfaceId::test_id(1)).unwrap();
+    assert_eq!(status.state(), Viewport3DLifecycleState::FailedWithLastGood);
+    assert_eq!(status.committed().unwrap().model_revision().value(), 1);
+    assert_eq!(status.requested().unwrap().model_revision().value(), 2);
+    assert_eq!(
+        status.failure().unwrap().error(),
+        &Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::PendingRequests,
+            requested: 2,
+            maximum: 1,
+        })
+    );
+    drop(occupied_request);
+    assert!(
+        viewport
+            .prepare_custom_render(&metrics)
+            .front_publication_changed
+    );
+    assert_eq!(
+        viewport
+            .status_for(SurfaceId::test_id(1))
+            .unwrap()
+            .committed()
+            .unwrap()
+            .model_revision()
+            .value(),
+        2
+    );
+
+    let third_snapshot = snapshot(&context, 3, [0.0, 0.0, 1.0], RasterMode::SingleSided, false);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(1),
+            view,
+            third_snapshot,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    let occupied_publication = context.reserve_pending_publication().unwrap();
+    let publication_failure = viewport.prepare_custom_render(&metrics);
+    assert!(!publication_failure.front_publication_changed);
+    let status = viewport.status_for(SurfaceId::test_id(1)).unwrap();
+    assert_eq!(status.state(), Viewport3DLifecycleState::FailedWithLastGood);
+    assert_eq!(status.committed().unwrap().model_revision().value(), 2);
+    assert_eq!(status.requested().unwrap().model_revision().value(), 3);
+    assert_eq!(
+        status.failure().unwrap().error(),
+        &Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::PendingPublications,
+            requested: 2,
+            maximum: 1,
+        })
+    );
+    drop(occupied_publication);
+    assert!(
+        viewport
+            .prepare_custom_render(&metrics)
+            .front_publication_changed
+    );
+    let status = viewport.status_for(SurfaceId::test_id(1)).unwrap();
+    assert_eq!(status.state(), Viewport3DLifecycleState::Committed);
+    assert_eq!(status.committed().unwrap().model_revision().value(), 3);
+    let usage = context.resource_usage().unwrap();
+    assert_eq!(usage.pending_requests, 0);
+    assert_eq!(usage.pending_publications, 0);
 }
 
 #[test]
@@ -1018,7 +1521,9 @@ fn ordinary_two_d_work_and_context_construction_do_not_enter_viewport_machinery(
     let Some((_renderer, _context, _view)) = setup(PolicyLimits3D::conservative()) else {
         return;
     };
-    assert_eq!(viewport_audit::snapshot(), before);
+    let mut after_context = before;
+    after_context.contexts += 1;
+    assert_eq!(viewport_audit::snapshot(), after_context);
 
     let mut tree = WidgetTree::new();
     let root = tree.create_root(
@@ -1038,5 +1543,5 @@ fn ordinary_two_d_work_and_context_construction_do_not_enter_viewport_machinery(
         &mut text,
         &icons,
     );
-    assert_eq!(viewport_audit::snapshot(), before);
+    assert_eq!(viewport_audit::snapshot(), after_context);
 }

@@ -6,7 +6,8 @@ use crate::three_d::{
     GeometrySemantics, GeometrySourceDescriptor, HeadlessRaster3DError, LocalPoint3, LocalVector3,
     ModelPlacement3, ModelRevision, Orientation3, OrthographicProjection, PerspectiveProjection,
     PolicyBudget3D, PolicyLimits3D, PositiveScale3, RasterMode, RenderSnapshot,
-    RenderSnapshotDescriptor, RigidPose3, TextureCoordinate2, ViewDescriptor3, WorldPoint3,
+    RenderSnapshotDescriptor, RigidPose3, Sampler3D, Texture3D, TextureCoordinate2,
+    TextureFormat3D, ViewDescriptor3, WorldPoint3,
 };
 
 const EXTENT: [u32; 2] = [64, 64];
@@ -676,6 +677,119 @@ fn headless_raster_materializes_the_snapshot_exact_generations_after_replacement
     );
     assert!(pixel[0] > 0.98 && pixel[2] < 0.02 && pixel[3] > 0.98);
     assert_eq!(context.gpu_resident_geometry_bytes_for_test(), 108);
+}
+
+#[test]
+fn textured_snapshots_bind_exact_texture_and_sampler_generations_after_replacement() {
+    let Some((_renderer, gpu, context)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let geometry = context.register_geometry(full_quad(true, false)).unwrap();
+    let sampler = context.register_sampler(Sampler3D::LINEAR_CLAMP).unwrap();
+    let first_texture = context
+        .register_texture(
+            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![255, 0, 0, 255]).unwrap(),
+        )
+        .unwrap();
+    let first_appearance = context
+        .register_appearance(
+            appearance(
+                fallback_source(),
+                GeometrySemantics::new(false, true, false),
+                AppearanceMode::Opaque,
+            )
+            .with_texture(first_texture.handle().clone(), sampler.handle().clone()),
+        )
+        .unwrap();
+    let texture_handle = first_texture.handle().clone();
+    let sampler_handle = sampler.handle().clone();
+    let appearance_handle = first_appearance.handle().clone();
+    let first_snapshot = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            ModelRevision::new(1),
+            vec![DrawPacketDescriptor::new(
+                geometry.handle().clone(),
+                appearance_handle.clone(),
+                placement(0.0, 0.0, -1.0),
+                RasterMode::SingleSided,
+                0,
+            )],
+        ))
+        .unwrap();
+    drop(first_texture);
+    drop(first_appearance);
+    drop(sampler);
+
+    let second_texture = context
+        .replace_texture(
+            &texture_handle,
+            Texture3D::try_new(1, 1, TextureFormat3D::Rgba8Unorm, vec![0, 0, 255, 255]).unwrap(),
+        )
+        .unwrap();
+    let second_sampler = context
+        .replace_sampler(&sampler_handle, Sampler3D::default())
+        .unwrap();
+    let second_appearance = context
+        .replace_appearance(
+            &appearance_handle,
+            appearance(
+                fallback_source(),
+                GeometrySemantics::new(false, true, false),
+                AppearanceMode::Opaque,
+            )
+            .with_texture(
+                second_texture.handle().clone(),
+                second_sampler.handle().clone(),
+            ),
+        )
+        .unwrap();
+    let second_snapshot = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            ModelRevision::new(2),
+            vec![DrawPacketDescriptor::new(
+                geometry.handle().clone(),
+                second_appearance.handle().clone(),
+                placement(0.0, 0.0, -1.0),
+                RasterMode::SingleSided,
+                0,
+            )],
+        ))
+        .unwrap();
+    context.retire_texture(second_texture.handle()).unwrap();
+    context.retire_sampler(second_sampler.handle()).unwrap();
+    context
+        .retire_appearance(second_appearance.handle())
+        .unwrap();
+    drop(second_texture);
+    drop(second_sampler);
+    drop(second_appearance);
+
+    let render_center = |snapshot: &RenderSnapshot| {
+        let output = context
+            .render_headless_snapshot_for_test(
+                snapshot,
+                finite_view(),
+                WorldPoint3::origin(),
+                EXTENT,
+                1,
+            )
+            .unwrap();
+        linear_rgba(
+            output.format(),
+            center(&output.readback_rgba8(&gpu).unwrap()),
+        )
+    };
+    let first_pixel = render_center(&first_snapshot);
+    let second_pixel = render_center(&second_snapshot);
+    assert!(
+        first_pixel[0] > 0.98 && first_pixel[2] < 0.02,
+        "old snapshot did not retain its red texture generation: {first_pixel:?}"
+    );
+    assert!(
+        second_pixel[2] > 0.98 && second_pixel[0] < 0.02,
+        "new snapshot did not bind its blue texture generation: {second_pixel:?}"
+    );
+    assert_eq!(context.resource_usage().unwrap().resident_texture_bytes, 12);
 }
 
 #[test]

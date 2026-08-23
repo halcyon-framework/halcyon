@@ -28,9 +28,10 @@
 //! Ensures fully deterministic draw ordering for all primitives:
 //!
 //! - Each primitive gets a monotonically increasing `order_key` at insertion time
-//! - OrderKey is NOT part of DrawBatchKey (only used for intra-batch sorting)
-//! - Primitives are sorted by `(z_layer ASC, order_key ASC)` before batching
-//! - This guarantees identical output regardless of scene graph traversal order
+//! - `DrawBatchKey` sorts by `(z_layer, clip_hash, pipeline, texture_id, shape_type_id)`
+//! - `order_key` is only the tiebreaker within an identical `DrawBatchKey`
+//! - Visual layering across different batch keys requires a strictly higher z-layer
+//!   under SPEC-PM-007; insertion order is not cross-batch layering authority
 //!
 //! ## SPEC-R-004 Stage 18: Path Instance Deterministic Ordering
 //!

@@ -7,9 +7,10 @@ use thiserror::Error;
 use crate::compositor::SurfaceId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
+use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::renderer::wgpu_renderer::GpuDeviceFailure;
 use crate::renderer::{
     CustomRenderActivity, CustomRenderAdmission, CustomRenderParticipant, CustomRenderPass,
     CustomRenderPassError, CustomRenderPreparationOutcome, CustomRenderTargetMetrics,
@@ -17,14 +18,16 @@ use crate::renderer::{
 };
 use crate::utils::id::WidgetInternalId;
 
+#[cfg(test)]
+use super::audit;
 use super::context::{TargetBudgetLease3D, ViewLease3D};
 use super::raster::{
     DEPTH_FORMAT, HeadlessRaster3DError, Viewport3DRasterTarget, prepare_viewport_snapshot_raster,
     validate_viewport_raster_target,
 };
 use super::{
-    Context3D, Context3DError, Math3DError, ModelRevision, RenderSnapshot, RenderSnapshot3DError,
-    ViewDescriptor3, WorldPoint3,
+    Context3D, Context3DError, Math3DError, ModelRevision, PolicyBudget3D, RenderSnapshot,
+    RenderSnapshot3DError, ViewDescriptor3, WorldPoint3,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -189,6 +192,7 @@ pub struct Viewport3DStatus {
     requested: Option<Viewport3DTuple>,
     committed: Option<Viewport3DTuple>,
     failure: Option<Viewport3DFailure>,
+    device_failure: Option<GpuDeviceFailure>,
 }
 
 impl Viewport3DStatus {
@@ -198,6 +202,7 @@ impl Viewport3DStatus {
             requested: None,
             committed: None,
             failure: None,
+            device_failure: None,
         }
     }
 
@@ -215,6 +220,31 @@ impl Viewport3DStatus {
 
     pub const fn failure(&self) -> Option<&Viewport3DFailure> {
         self.failure.as_ref()
+    }
+
+    pub const fn device_failure(&self) -> Option<&GpuDeviceFailure> {
+        self.device_failure.as_ref()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Viewport3DTargetStatus<'a> {
+    surface_id: SurfaceId,
+    metrics: Option<CustomRenderTargetMetrics>,
+    status: &'a Viewport3DStatus,
+}
+
+impl<'a> Viewport3DTargetStatus<'a> {
+    pub const fn surface_id(self) -> SurfaceId {
+        self.surface_id
+    }
+
+    pub const fn metrics(self) -> Option<CustomRenderTargetMetrics> {
+        self.metrics
+    }
+
+    pub const fn status(self) -> &'a Viewport3DStatus {
+        self.status
     }
 }
 
@@ -386,6 +416,7 @@ struct Viewport3DTargetState {
     render_origin: WorldPoint3,
     last_metrics: Option<CustomRenderTargetMetrics>,
     composition_coverage: Option<PhysicalRect>,
+    terminal_publication_withdrawal_pending: bool,
 }
 
 impl Viewport3DTargetState {
@@ -397,6 +428,7 @@ impl Viewport3DTargetState {
             render_origin,
             last_metrics: None,
             composition_coverage: None,
+            terminal_publication_withdrawal_pending: false,
         }
     }
 
@@ -424,6 +456,18 @@ impl Viewport3DTargetState {
         })
     }
 
+    fn has_retryable_pending_budget_failure(&self) -> bool {
+        self.status.failure.as_ref().is_some_and(|failure| {
+            matches!(
+                failure.error,
+                Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+                    budget: PolicyBudget3D::PendingRequests | PolicyBudget3D::PendingPublications,
+                    ..
+                })
+            )
+        })
+    }
+
     fn retire_incompatible(&mut self) {
         if let Some(mut resources) = self.resources.take() {
             resources.retire();
@@ -432,7 +476,9 @@ impl Viewport3DTargetState {
         self.status.state = Viewport3DLifecycleState::IncompatibleTarget;
         self.status.committed = None;
         self.status.failure = None;
+        self.status.device_failure = None;
         self.composition_coverage = None;
+        self.terminal_publication_withdrawal_pending = false;
     }
 
     fn record_failure(&mut self, request_serial: Viewport3DRequestSerial, error: Viewport3DError) {
@@ -445,6 +491,22 @@ impl Viewport3DTargetState {
             request_serial,
             error,
         });
+        self.status.device_failure = None;
+    }
+
+    fn mark_terminal(&mut self, failure: GpuDeviceFailure) {
+        self.terminal_publication_withdrawal_pending |= self.has_sampleable_front();
+        if let Some(mut resources) = self.resources.take() {
+            resources.retire();
+        }
+        self.status.state = Viewport3DLifecycleState::TerminalDeviceFailure;
+        self.status.failure = None;
+        self.status.device_failure = Some(failure);
+        self.composition_coverage = None;
+    }
+
+    fn take_terminal_publication_withdrawal(&mut self) -> bool {
+        std::mem::take(&mut self.terminal_publication_withdrawal_pending)
     }
 
     fn retire(&mut self, state: Viewport3DLifecycleState) {
@@ -456,7 +518,9 @@ impl Viewport3DTargetState {
         self.status.requested = None;
         self.status.committed = None;
         self.status.failure = None;
+        self.status.device_failure = None;
         self.composition_coverage = None;
+        self.terminal_publication_withdrawal_pending = false;
     }
 }
 
@@ -468,6 +532,7 @@ pub struct Viewport3D {
     requested: RequestedSemanticState,
     next_request_serial: Option<u64>,
     targets: HashMap<SurfaceId, Viewport3DTargetState>,
+    current_prepared_surface: Option<SurfaceId>,
 }
 
 impl Viewport3D {
@@ -498,6 +563,7 @@ impl Viewport3D {
             },
             next_request_serial: Some(1),
             targets: HashMap::new(),
+            current_prepared_surface: None,
         })
     }
 
@@ -545,6 +611,28 @@ impl Viewport3D {
 
     pub fn status_for(&self, surface_id: SurfaceId) -> Option<&Viewport3DStatus> {
         self.targets.get(&surface_id).map(|target| &target.status)
+    }
+
+    pub fn target_statuses(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Viewport3DTargetStatus<'_>> + '_ {
+        self.targets
+            .iter()
+            .map(|(&surface_id, target)| Viewport3DTargetStatus {
+                surface_id,
+                metrics: target.last_metrics,
+                status: &target.status,
+            })
+    }
+
+    pub fn current_prepared_target(&self) -> Option<Viewport3DTargetStatus<'_>> {
+        let surface_id = self.current_prepared_surface?;
+        let target = self.targets.get(&surface_id)?;
+        Some(Viewport3DTargetStatus {
+            surface_id,
+            metrics: target.last_metrics,
+            status: &target.status,
+        })
     }
 
     fn allocate_request_serial(&mut self) -> Result<Viewport3DRequestSerial, Viewport3DError> {
@@ -601,6 +689,26 @@ impl Viewport3D {
             ),
             None => CustomRenderPreparationOutcome::new(front_publication_changed),
         }
+    }
+
+    fn prepare_terminal_device(
+        &mut self,
+        metrics: &CustomRenderTargetMetrics,
+        failure: GpuDeviceFailure,
+    ) -> CustomRenderPreparationOutcome {
+        let initial_origin = self.requested.view.pose().translation();
+        self.targets
+            .entry(metrics.surface_id)
+            .or_insert_with(|| Viewport3DTargetState::new(initial_origin))
+            .last_metrics = Some(*metrics);
+        for target in self.targets.values_mut() {
+            target.mark_terminal(failure.clone());
+        }
+        let front_publication_changed = self
+            .targets
+            .get_mut(&metrics.surface_id)
+            .is_some_and(Viewport3DTargetState::take_terminal_publication_withdrawal);
+        CustomRenderPreparationOutcome::new(front_publication_changed)
     }
 
     fn prepare_inactive_target(
@@ -678,6 +786,7 @@ impl Viewport3D {
             .get(&surface_id)
             .map(|target| {
                 !target.requested_matches(key, &self.requested)
+                    || target.has_retryable_pending_budget_failure()
                     || (target.status.committed.is_some()
                         && target.sampleable_texture_id().is_none())
             })
@@ -692,6 +801,17 @@ impl Viewport3D {
         };
 
         let requested_tuple = self.requested_tuple(request_serial, key);
+        let _pending_request = match self.context.reserve_pending_request() {
+            Ok(lease) => lease,
+            Err(error) => {
+                if let Some(target) = self.targets.get_mut(&surface_id) {
+                    target.key = Some(key);
+                    target.status.requested = Some(requested_tuple);
+                    target.record_failure(request_serial, error.into());
+                }
+                return self.preparation_outcome_for(surface_id, publication_changed);
+            }
+        };
         let committed_tuple = requested_tuple.clone();
         {
             let Some(target) = self.targets.get_mut(&surface_id) else {
@@ -775,6 +895,15 @@ impl Viewport3D {
             }
         };
 
+        let _pending_publication = match self.context.reserve_pending_publication() {
+            Ok(lease) => lease,
+            Err(error) => {
+                if let Some(target) = self.targets.get_mut(&surface_id) {
+                    target.record_failure(request_serial, error.into());
+                }
+                return self.preparation_outcome_for(surface_id, publication_changed);
+            }
+        };
         let submission_result = {
             let Some(target) = self.targets.get_mut(&surface_id) else {
                 return CustomRenderPreparationOutcome::default();
@@ -874,7 +1003,11 @@ impl CustomRenderParticipant for Viewport3D {
         &mut self,
         metrics: &CustomRenderTargetMetrics,
     ) -> CustomRenderPreparationOutcome {
-        match metrics.activity {
+        self.current_prepared_surface = Some(metrics.surface_id);
+        if let Some(failure) = self.context.device_failure() {
+            return self.prepare_terminal_device(metrics, failure);
+        }
+        let outcome = match metrics.activity {
             CustomRenderActivity::Active {
                 physical_render_extent,
                 physical_composition_coverage,
@@ -884,6 +1017,10 @@ impl CustomRenderParticipant for Viewport3D {
                 physical_composition_coverage,
             ),
             CustomRenderActivity::Inactive => self.prepare_inactive_target(metrics),
+        };
+        match self.context.device_failure() {
+            Some(failure) => self.prepare_terminal_device(metrics, failure),
+            None => outcome,
         }
     }
 }
@@ -914,7 +1051,7 @@ impl Widget for Viewport3D {
             self.admission.presentation_id(),
             RectF::new(0.0, 0.0, 1.0, 1.0),
             Color::WHITE,
-            0,
+            LAYER_CONTENT,
             cx.scene_key,
         );
     }
@@ -928,6 +1065,7 @@ impl Widget for Viewport3D {
     }
 
     fn on_unmount(&mut self) {
+        self.current_prepared_surface = None;
         for target in self.targets.values_mut() {
             target.retire(Viewport3DLifecycleState::Retired);
         }
@@ -943,66 +1081,5 @@ impl Widget for Viewport3D {
 
     fn debug_type_name(&self) -> &'static str {
         "Viewport3D"
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod audit {
-    use std::cell::Cell;
-
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-    pub(crate) struct Viewport3DAuditSnapshot {
-        pub viewports: u64,
-        pub targets: u64,
-        pub depth_targets: u64,
-        pub multisample_targets: u64,
-        pub encodes: u64,
-        pub publications: u64,
-    }
-
-    thread_local! {
-        static SNAPSHOT: Cell<Viewport3DAuditSnapshot> =
-            const { Cell::new(Viewport3DAuditSnapshot {
-                viewports: 0,
-                targets: 0,
-                depth_targets: 0,
-                multisample_targets: 0,
-                encodes: 0,
-                publications: 0,
-            }) };
-    }
-
-    fn update(update: impl FnOnce(&mut Viewport3DAuditSnapshot)) {
-        SNAPSHOT.with(|snapshot| {
-            let mut next = snapshot.get();
-            update(&mut next);
-            snapshot.set(next);
-        });
-    }
-
-    pub(crate) fn snapshot() -> Viewport3DAuditSnapshot {
-        SNAPSHOT.get()
-    }
-
-    pub(super) fn record_viewport() {
-        update(|snapshot| snapshot.viewports += 1);
-    }
-
-    pub(super) fn record_target(sample_count: u32) {
-        update(|snapshot| {
-            snapshot.targets += 1;
-            snapshot.depth_targets += 1;
-            if sample_count == 4 {
-                snapshot.multisample_targets += 1;
-            }
-        });
-    }
-
-    pub(super) fn record_encode() {
-        update(|snapshot| snapshot.encodes += 1);
-    }
-
-    pub(super) fn record_publication() {
-        update(|snapshot| snapshot.publications += 1);
     }
 }

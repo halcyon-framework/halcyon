@@ -56,6 +56,7 @@ mod tab_plot;
 mod tab_plot_grids;
 mod tab_property_editor;
 mod tab_tree_view;
+mod tab_viewport_3d;
 mod tab_workbench;
 mod tip;
 
@@ -85,6 +86,7 @@ enum Section {
     OrderBook,
     Workbench,
     NodeGraph,
+    Viewport3D,
 }
 
 impl Section {
@@ -106,6 +108,7 @@ impl Section {
             Section::OrderBook => "Order Book",
             Section::Workbench => "Workbench",
             Section::NodeGraph => "Node Graph",
+            Section::Viewport3D => "Viewport 3D",
         }
     }
 
@@ -131,6 +134,7 @@ impl Section {
             14 => Some(Section::OrderBook),
             15 => Some(Section::Workbench),
             16 => Some(Section::NodeGraph),
+            17 => Some(Section::Viewport3D),
             _ => None,
         }
     }
@@ -153,6 +157,7 @@ impl Section {
             Section::LiveData,
             Section::Workbench,
             Section::NodeGraph,
+            Section::Viewport3D,
         ]
     }
 }
@@ -713,6 +718,13 @@ struct ShowcaseScreen {
     plot_render_pool: Option<Arc<halcyon::plot::PlotRenderPool>>,
     _plot_data_tx: Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
     _plot_ticker_handle: Option<std::thread::JoinHandle<()>>,
+    viewport_3d_id: Option<NodeId>,
+    viewport_3d_target_label_id: Option<NodeId>,
+    viewport_3d_revision_label_id: Option<NodeId>,
+    viewport_3d_lifecycle_label_id: Option<NodeId>,
+    viewport_3d_orthographic: bool,
+    viewport_3d_msaa_4x: bool,
+    viewport_3d_double_sided: bool,
 }
 
 impl ShowcaseScreen {
@@ -772,6 +784,13 @@ impl ShowcaseScreen {
             plot_render_pool: None,
             _plot_data_tx: None,
             _plot_ticker_handle: None,
+            viewport_3d_id: None,
+            viewport_3d_target_label_id: None,
+            viewport_3d_revision_label_id: None,
+            viewport_3d_lifecycle_label_id: None,
+            viewport_3d_orthographic: false,
+            viewport_3d_msaa_4x: true,
+            viewport_3d_double_sided: false,
         }
     }
 }
@@ -989,6 +1008,10 @@ impl Screen for ShowcaseScreen {
         self.overlay_status_grid_id = None;
         self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;
+        self.viewport_3d_id = None;
+        self.viewport_3d_target_label_id = None;
+        self.viewport_3d_revision_label_id = None;
+        self.viewport_3d_lifecycle_label_id = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
         let theme_writer = self.binder.writer();
@@ -1100,6 +1123,7 @@ impl Screen for ShowcaseScreen {
             Section::Overlays => self.build_overlays(cx, content_node),
             Section::Navigator => self.build_navigator(cx, content_node),
             Section::LiveData => self.build_live_data(cx, content_node),
+            Section::Viewport3D => self.build_viewport_3d(cx, content_node),
         }
 
         // slot 7: divider
@@ -1276,6 +1300,20 @@ impl Screen for ShowcaseScreen {
             }
         }
 
+        if self.current_section == Section::Viewport3D {
+            let mut orthographic = self.viewport_3d_orthographic;
+            let mut msaa_4x = self.viewport_3d_msaa_4x;
+            let mut double_sided = self.viewport_3d_double_sided;
+            self.binder.bind(cx, |b| {
+                b.bool("viewport_3d_orthographic").sync(&mut orthographic);
+                b.bool("viewport_3d_msaa_4x").sync(&mut msaa_4x);
+                b.bool("viewport_3d_double_sided").sync(&mut double_sided);
+            });
+            self.viewport_3d_orthographic = orthographic;
+            self.viewport_3d_msaa_4x = msaa_4x;
+            self.viewport_3d_double_sided = double_sided;
+        }
+
         self.flush_overlay_actions(cx);
     }
 
@@ -1406,6 +1444,10 @@ impl Screen for ShowcaseScreen {
                     tree.mark_paint_dirty(id);
                 }
             }
+        }
+
+        if self.current_section == Section::Viewport3D {
+            self.update_viewport_3d(tree);
         }
 
         self.frame_count += 1;

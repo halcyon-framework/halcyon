@@ -4,6 +4,17 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.194.0-beta] — 2026-08-22
+
+### Added
+- **Complete typed 3D texture and sampler vertical** (`Texture3D`, `Sampler3D`) — added immutable CPU values, context-bound generational handles and leases, lazy exact-generation GPU materialization, replacement-safe cache lifetime, and finite source, resident, cache, request, and publication budgets.
+- **Explicit 3D device-terminal truth** (`Viewport3D`) — added lazy generic device-lifetime observation armed only by the first admitted consumer and shared across contexts on the renderer-owned device, per-target terminal status, exact requested/committed tuple retention, and one-time withdrawal of every published surface front after device loss.
+- **Native 3D proof surface** (`SPEC-HAL-355`) — added owner-bound test-only structural counters, an actual Metal `Features::empty()` / `Limits::default()` gate, production Panel/Image composition coverage at 1x and 4x, and a release Showcase viewport with textured geometry, replacement controls, per-target status, zoom, and pan.
+
+### Fixed
+- **Canonical retained 3D composition** — placed viewport Image output on the renderer-owned content layer, corrected ordering documentation, and proved rounded-Panel clipping and production Image alpha composition with target-bound published fronts.
+- **Transactional 3D work admission** — made pending request/publication reservation finite and retry-safe so rejection cannot split last-good image, tuple, front, or lease truth.
+
 ## [0.193.0-beta] — 2026-08-21
 
 ### Added

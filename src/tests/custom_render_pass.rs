@@ -11,6 +11,7 @@ use crate::renderer::draw_plan::DrawPlan;
 use crate::renderer::draw_plan_builder::DrawPlanBuilder;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::wgpu_renderer::{GpuResources, WgpuRenderer};
+use crate::three_d::viewport_audit;
 use std::collections::HashMap;
 use std::sync::{
     Arc, Barrier, Condvar, Mutex,
@@ -571,6 +572,9 @@ fn resource_disjoint_producers_submit_concurrently_on_the_shared_queue() {
 #[test]
 fn showcase_style_2d_scene_has_no_custom_render_activity() {
     let before = audit::snapshot();
+    let three_d_before = viewport_audit::snapshot();
+    assert_eq!(before, Default::default());
+    assert_eq!(three_d_before, Default::default());
     let Some(mut renderer) = setup_renderer() else {
         return;
     };
@@ -619,6 +623,7 @@ fn showcase_style_2d_scene_has_no_custom_render_activity() {
             .is_empty()
     );
     assert_eq!(audit::snapshot(), before);
+    assert_eq!(viewport_audit::snapshot(), three_d_before);
 }
 
 #[test]

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use super::context::{SamplerHandle, TextureHandle};
 use super::{LocalPoint3, LocalVector3};
 
 pub const CANONICAL_POSITION_OFFSET: u64 = 0;
@@ -42,6 +43,199 @@ pub enum Appearance3DError {
     EmptySource,
     #[error("appearance source byte length is not representable")]
     SizeOverflow,
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum Texture3DError {
+    #[error("texture extent must be non-zero, got {width}x{height}")]
+    EmptyExtent { width: u32, height: u32 },
+    #[error("texture extent byte size is not representable")]
+    SizeOverflow,
+    #[error("texture texel byte length mismatch: expected {expected}, got {actual}")]
+    TexelByteLengthMismatch { expected: u64, actual: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextureFormat3D {
+    Rgba8Unorm,
+    Rgba8UnormSrgb,
+}
+
+impl TextureFormat3D {
+    pub const fn bytes_per_texel(self) -> u64 {
+        match self {
+            Self::Rgba8Unorm | Self::Rgba8UnormSrgb => 4,
+        }
+    }
+
+    pub(crate) const fn as_wgpu(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
+            Self::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Texture3D {
+    width: u32,
+    height: u32,
+    format: TextureFormat3D,
+    texels: Arc<[u8]>,
+    texel_byte_len: u64,
+}
+
+impl Texture3D {
+    pub fn try_new(
+        width: u32,
+        height: u32,
+        format: TextureFormat3D,
+        texels: Vec<u8>,
+    ) -> Result<Self, Texture3DError> {
+        if width == 0 || height == 0 {
+            return Err(Texture3DError::EmptyExtent { width, height });
+        }
+        let expected = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|texels| texels.checked_mul(format.bytes_per_texel()))
+            .ok_or(Texture3DError::SizeOverflow)?;
+        let actual = u64::try_from(texels.len()).map_err(|_| Texture3DError::SizeOverflow)?;
+        if actual != expected {
+            return Err(Texture3DError::TexelByteLengthMismatch { expected, actual });
+        }
+        Ok(Self {
+            width,
+            height,
+            format,
+            texels: texels.into(),
+            texel_byte_len: actual,
+        })
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub const fn format(&self) -> TextureFormat3D {
+        self.format
+    }
+
+    pub fn texels(&self) -> &[u8] {
+        &self.texels
+    }
+
+    pub const fn texel_byte_len(&self) -> u64 {
+        self.texel_byte_len
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SamplerAddressMode {
+    ClampToEdge,
+    Repeat,
+    MirrorRepeat,
+}
+
+impl SamplerAddressMode {
+    pub(crate) const fn as_wgpu(self) -> wgpu::AddressMode {
+        match self {
+            Self::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+            Self::Repeat => wgpu::AddressMode::Repeat,
+            Self::MirrorRepeat => wgpu::AddressMode::MirrorRepeat,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SamplerFilterMode {
+    Nearest,
+    Linear,
+}
+
+impl SamplerFilterMode {
+    pub(crate) const fn as_wgpu(self) -> wgpu::FilterMode {
+        match self {
+            Self::Nearest => wgpu::FilterMode::Nearest,
+            Self::Linear => wgpu::FilterMode::Linear,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sampler3D {
+    address_mode_u: SamplerAddressMode,
+    address_mode_v: SamplerAddressMode,
+    mag_filter: SamplerFilterMode,
+    min_filter: SamplerFilterMode,
+}
+
+impl Sampler3D {
+    pub const LINEAR_CLAMP: Self = Self::new(
+        SamplerAddressMode::ClampToEdge,
+        SamplerAddressMode::ClampToEdge,
+        SamplerFilterMode::Linear,
+        SamplerFilterMode::Linear,
+    );
+
+    pub const fn new(
+        address_mode_u: SamplerAddressMode,
+        address_mode_v: SamplerAddressMode,
+        mag_filter: SamplerFilterMode,
+        min_filter: SamplerFilterMode,
+    ) -> Self {
+        Self {
+            address_mode_u,
+            address_mode_v,
+            mag_filter,
+            min_filter,
+        }
+    }
+
+    pub const fn address_mode_u(self) -> SamplerAddressMode {
+        self.address_mode_u
+    }
+
+    pub const fn address_mode_v(self) -> SamplerAddressMode {
+        self.address_mode_v
+    }
+
+    pub const fn mag_filter(self) -> SamplerFilterMode {
+        self.mag_filter
+    }
+
+    pub const fn min_filter(self) -> SamplerFilterMode {
+        self.min_filter
+    }
+}
+
+impl Default for Sampler3D {
+    fn default() -> Self {
+        Self::LINEAR_CLAMP
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppearanceTextureBinding {
+    texture: TextureHandle,
+    sampler: SamplerHandle,
+}
+
+impl AppearanceTextureBinding {
+    pub fn new(texture: TextureHandle, sampler: SamplerHandle) -> Self {
+        Self { texture, sampler }
+    }
+
+    pub const fn texture(&self) -> &TextureHandle {
+        &self.texture
+    }
+
+    pub const fn sampler(&self) -> &SamplerHandle {
+        &self.sampler
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -303,6 +497,7 @@ pub struct AppearanceSourceDescriptor {
     source_byte_len: u64,
     required_semantics: GeometrySemantics,
     mode: AppearanceMode,
+    texture_binding: Option<AppearanceTextureBinding>,
 }
 
 impl AppearanceSourceDescriptor {
@@ -329,6 +524,7 @@ impl AppearanceSourceDescriptor {
             source_byte_len,
             required_semantics,
             mode,
+            texture_binding: None,
         })
     }
 
@@ -348,6 +544,15 @@ impl AppearanceSourceDescriptor {
 
     pub const fn mode(&self) -> AppearanceMode {
         self.mode
+    }
+
+    pub fn with_texture(mut self, texture: TextureHandle, sampler: SamplerHandle) -> Self {
+        self.texture_binding = Some(AppearanceTextureBinding::new(texture, sampler));
+        self
+    }
+
+    pub const fn texture_binding(&self) -> Option<&AppearanceTextureBinding> {
+        self.texture_binding.as_ref()
     }
 }
 

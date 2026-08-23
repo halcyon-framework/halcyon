@@ -40,6 +40,7 @@
 //! - `tree_row_provider`: Tree ↔ ListView projection contract + substrate integration
 //! - `three_d_context`: SPEC-HAL-355 finite CPU context, descriptors, generations, and leases
 //! - `three_d_appearance`: SPEC-HAL-355 bounded Naga admission and fixed shader ABI
+//! - `three_d_backend`: SPEC-HAL-355 explicit native backend availability gate
 //! - `three_d_geometry`: SPEC-HAL-355 canonical vertex/index byte packing and GPU cache
 //! - `three_d_math`: SPEC-HAL-355 checked precision, projection, ray, and intersection kernel
 //! - `three_d_snapshot`: SPEC-HAL-355 immutable render snapshots and CPU resource leases
@@ -119,6 +120,7 @@ mod temporal_lanes;
 mod temporal_projection;
 mod temporal_substrate;
 mod three_d_appearance;
+mod three_d_backend;
 mod three_d_context;
 mod three_d_geometry;
 mod three_d_math;
