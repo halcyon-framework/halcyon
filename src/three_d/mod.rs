@@ -3,6 +3,7 @@ mod content;
 mod context;
 mod geometry;
 pub(crate) mod math;
+mod navigation;
 mod raster;
 mod snapshot;
 mod viewport;
@@ -251,6 +252,11 @@ pub use math::{
     OrthographicProjection, PerspectiveFar, PerspectiveProjection, PositiveScale3, Projection3,
     Ray3, RayHit3, RayIntervalHit3, RenderRelativeTranslation3, RigidPose3, TriangleHit3,
     ViewDescriptor3, WorldPoint3, WorldVector3,
+};
+pub use navigation::{
+    CameraNavigationController3, CameraNavigationError, CameraNavigationMode3,
+    CameraNavigationPolicy3, CameraNavigationPolicyDescriptor3, CameraPointerGesture3,
+    CameraState3, FlyKeyBindings3,
 };
 #[cfg(test)]
 pub(crate) use raster::{HeadlessRaster3DError, HeadlessRasterOutput};

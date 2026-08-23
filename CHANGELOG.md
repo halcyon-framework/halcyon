@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.196.0-beta] — 2026-08-24
+
+### Added
+- **First-class 3D camera navigation authority** (`SPEC-HAL-356`) — adopted the binding owner split for checked camera presentation state, optional application/widget Orbit and Fly policy, explicit EventRouter capture, engine-`dt` held motion, pose-preserving mode switches, camera-only pan/strafe, and honest absolute-pointer portability limits.
+- **Reusable 3D camera controller** (`CameraNavigationController3`) — added checked perspective dolly, orthographic zoom, orbit rotation, pointer pan, fly look, normalized forward/back/strafe/vertical motion, configurable logical key bindings, bounded speed modification, repeat-free held-key lifecycle, and transactional cancellation/reset operations without `Viewport3D`, model, renderer, Timeline, or private-clock ownership.
+
+### Changed
+- **Showcase 3D navigation** — replaced demo-local orbit arithmetic with the public controller, added a visible Orbit/Fly switch, primary rotate/look, middle-button true camera pan, explicit keyboard capture with Escape/focus-loss release, WASD/QE/Shift Fly controls, and decimated mode/pose/held-state diagnostics while preserving model spin and renderer controls.
+
 ## [0.195.0-beta] — 2026-08-23
 
 ### Added

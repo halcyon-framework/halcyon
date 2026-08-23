@@ -12,13 +12,14 @@ use halcyon::renderer::{
     CustomRenderPreparationOutcome, CustomRenderTargetMetrics,
 };
 use halcyon::three_d::{
-    AppearanceMode, AppearanceSourceDescriptor, Context3D, DrawPacketDescriptor, GeometryIndices,
-    GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3,
-    ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
-    OrthographicProjection, PerspectiveProjection, PositiveScale3, RasterMode, RenderSnapshot,
-    RenderSnapshotDescriptor, RigidPose3, SampleCount3D, Sampler3D, SamplerAddressMode,
-    SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
-    ViewDescriptor3, Viewport3D, Viewport3DViewRevision, WorldPoint3,
+    AppearanceMode, AppearanceSourceDescriptor, CameraNavigationController3, CameraNavigationMode3,
+    CameraNavigationPolicy3, CameraNavigationPolicyDescriptor3, CameraPointerGesture3,
+    CameraState3, Context3D, DrawPacketDescriptor, GeometryIndices, GeometrySemantics,
+    GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3, ModelPlacement3, ModelRevision,
+    ModelState, ModelStateDescriptor, Orientation3, OrthographicProjection, PerspectiveProjection,
+    PositiveScale3, Projection3, RasterMode, RenderSnapshot, RenderSnapshotDescriptor,
+    SampleCount3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, StructuralRevision, Texture3D,
+    TextureCoordinate2, TextureFormat3D, Viewport3D, Viewport3DViewRevision, WorldPoint3,
 };
 
 use super::*;
@@ -100,6 +101,7 @@ const MODEL_SPIN_DURATION: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Viewport3DControlState {
+    fly: bool,
     orthographic: bool,
     msaa_4x: bool,
     double_sided: bool,
@@ -131,11 +133,8 @@ pub(super) struct Viewport3DDemo {
     spin_animation: Option<TransitionHandle>,
     spin_enabled: bool,
     last_spin_angle: Option<f32>,
-    yaw: f32,
-    pitch: f32,
-    radius: f64,
-    dragging: bool,
-    last_pointer: Option<(f32, f32)>,
+    navigation: CameraNavigationController3,
+    navigation_button: Option<PointerButton>,
     #[cfg(feature = "render-audit")]
     cadence: Viewport3DDemoCadence,
     #[cfg(feature = "render-audit")]
@@ -178,10 +177,12 @@ impl Viewport3DDemo {
             ModelRevision::new(1),
         )?;
         let view_revision = Viewport3DViewRevision::new(1);
-        let yaw = 0.0;
-        let pitch = 0.0;
-        let radius = 3.8;
-        let view = orbit_view(yaw, pitch, radius, controls.orthographic)?;
+        let camera = initial_camera(controls.orthographic)?;
+        let policy = showcase_camera_policy()?;
+        let navigation =
+            CameraNavigationController3::try_new(camera, policy, navigation_mode(controls.fly))
+                .map_err(|error| error.to_string())?;
+        let view = navigation.view_descriptor();
         let viewport = Viewport3D::new(
             context.clone(),
             view_revision,
@@ -208,11 +209,8 @@ impl Viewport3DDemo {
             spin_animation: None,
             spin_enabled: true,
             last_spin_angle: None,
-            yaw,
-            pitch,
-            radius,
-            dragging: false,
-            last_pointer: None,
+            navigation,
+            navigation_button: None,
             #[cfg(feature = "render-audit")]
             cadence: Viewport3DDemoCadence::default(),
             #[cfg(feature = "render-audit")]
@@ -266,19 +264,26 @@ impl Viewport3DDemo {
             self.model.clone()
         };
 
-        let view_revision = if controls.orthographic != self.active_controls.orthographic {
+        let mut navigation = self.navigation.clone();
+        if controls.orthographic != self.active_controls.orthographic {
+            navigation
+                .set_projection(showcase_projection(controls.orthographic)?)
+                .map_err(|error| error.to_string())?;
+        }
+        navigation.set_mode(navigation_mode(controls.fly));
+        let view_changed = navigation.view_descriptor() != self.navigation.view_descriptor();
+        let view_revision = if view_changed {
             self.view_revision
                 .checked_next()
                 .map_err(|error| error.to_string())?
         } else {
             self.view_revision
         };
-        let view = orbit_view(self.yaw, self.pitch, self.radius, controls.orthographic)?;
 
         self.viewport
             .set_request(
                 view_revision,
-                view,
+                navigation.view_descriptor(),
                 snapshot.clone(),
                 model.clone(),
                 controls.sample_count(),
@@ -287,6 +292,7 @@ impl Viewport3DDemo {
 
         self.snapshot = snapshot;
         self.model = model;
+        self.navigation = navigation;
         self.view_revision = view_revision;
         self.active_controls = controls;
         Ok(())
@@ -298,16 +304,10 @@ impl Viewport3DDemo {
                 .view_revision
                 .checked_next()
                 .map_err(|error| error.to_string())?;
-            let view = orbit_view(
-                self.yaw,
-                self.pitch,
-                self.radius,
-                self.active_controls.orthographic,
-            )?;
             self.viewport
                 .set_request(
                     revision,
-                    view,
+                    self.navigation.view_descriptor(),
                     self.snapshot.clone(),
                     self.model.clone(),
                     self.active_controls.sample_count(),
@@ -357,16 +357,10 @@ impl Viewport3DDemo {
             .checked_next()
             .map_err(|error| error.to_string())?;
         let model = admit_model(&self.context, &self.snapshot, placements, revision)?;
-        let view = orbit_view(
-            self.yaw,
-            self.pitch,
-            self.radius,
-            self.active_controls.orthographic,
-        )?;
         self.viewport
             .set_request(
                 self.view_revision,
-                view,
+                self.navigation.view_descriptor(),
                 self.snapshot.clone(),
                 model.clone(),
                 self.active_controls.sample_count(),
@@ -382,10 +376,16 @@ impl Viewport3DDemo {
     }
 
     fn reset_camera(&mut self) {
-        self.yaw = 0.0;
-        self.pitch = 0.0;
-        self.radius = 3.8;
-        self.apply_camera();
+        let result = initial_camera(self.active_controls.orthographic).and_then(|camera| {
+            self.navigation
+                .reset(camera)
+                .map_err(|error| error.to_string())
+        });
+        match result {
+            Ok(true) => self.apply_camera(),
+            Ok(false) => self.controller_error = None,
+            Err(error) => self.controller_error = Some(error),
+        }
     }
 
     fn diagnostics(&self) -> [String; 3] {
@@ -453,9 +453,21 @@ impl Viewport3DDemo {
     }
 
     fn controller_status(&self, lifecycle: &str) -> String {
+        let mode = match self.navigation.mode() {
+            CameraNavigationMode3::Orbit => "Orbit",
+            CameraNavigationMode3::Fly => "Fly",
+        };
+        let position = self.navigation.state().position();
+        let camera = format!(
+            "mode: {mode} · camera: ({:.2}, {:.2}, {:.2}) · held: {}",
+            position.x(),
+            position.y(),
+            position.z(),
+            self.navigation.held_key_count(),
+        );
         match &self.controller_error {
-            Some(error) => format!("{lifecycle} · controller: {error}"),
-            None => format!("{lifecycle} · controller: ok"),
+            Some(error) => format!("{lifecycle} · controller: {error} · {camera}"),
+            None => format!("{lifecycle} · controller: ok · {camera}"),
         }
     }
 
@@ -559,11 +571,24 @@ impl CustomRenderParticipant for Viewport3DDemo {
 }
 
 impl Widget for Viewport3DDemo {
-    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         #[cfg(feature = "render-audit")]
         {
             self.cadence.admitted_updates += 1;
         }
+
+        match self.navigation.advance(dt) {
+            Ok(true) => {
+                self.apply_camera();
+                cx.invalidate_paint();
+            }
+            Ok(false) => {}
+            Err(error) => {
+                self.controller_error = Some(error.to_string());
+                self.navigation.cancel_input();
+            }
+        }
+
         if !self.spin_enabled {
             return;
         }
@@ -611,7 +636,7 @@ impl Widget for Viewport3DDemo {
     }
 
     fn needs_update(&self) -> bool {
-        self.spin_enabled
+        self.spin_enabled || self.navigation.needs_update()
     }
 
     fn layout(
@@ -631,43 +656,83 @@ impl Widget for Viewport3DDemo {
         if phase != EventPhase::Target {
             return false;
         }
+        if let Event::Key(key) = event {
+            let handled = self.navigation.handle_key_event(key, cx.keyboard_mode);
+            if handled {
+                cx.request_continuous_frames();
+            }
+            return handled;
+        }
         let Event::Pointer(pointer) = event else {
             return false;
         };
 
         match pointer.kind {
-            PointerEventKind::Down if pointer.button == Some(PointerButton::Primary) => {
-                self.dragging = true;
-                self.last_pointer = Some(pointer.local_pos);
-                cx.request_focus();
-                cx.capture_pointer(PointerButton::Primary);
+            PointerEventKind::Down => {
+                let Some(button) = pointer.button else {
+                    return false;
+                };
+                let gesture = match button {
+                    PointerButton::Primary => CameraPointerGesture3::RotateOrLook,
+                    PointerButton::Auxiliary => CameraPointerGesture3::Pan,
+                    PointerButton::Secondary => return false,
+                };
+                match self
+                    .navigation
+                    .begin_pointer_gesture(gesture, pointer.local_pos)
+                {
+                    Ok(true) => {
+                        self.controller_error = None;
+                        self.navigation_button = Some(button);
+                        cx.request_focus();
+                        cx.request_keyboard_capture();
+                        cx.capture_pointer(button);
+                        true
+                    }
+                    Ok(false) => false,
+                    Err(error) => {
+                        self.controller_error = Some(error.to_string());
+                        false
+                    }
+                }
+            }
+            PointerEventKind::DragStart if self.navigation.active_pointer_gesture().is_some() => {
                 true
             }
-            PointerEventKind::DragStart if self.dragging => true,
-            PointerEventKind::Move if self.dragging => {
-                if let Some(previous) = self.last_pointer.replace(pointer.local_pos) {
-                    let dx = pointer.local_pos.0 - previous.0;
-                    let dy = pointer.local_pos.1 - previous.1;
-                    self.yaw -= dx * 0.008;
-                    self.pitch = (self.pitch + dy * 0.008).clamp(-1.2, 1.2);
-                    self.apply_camera();
-                    cx.invalidate_paint();
+            PointerEventKind::Move if self.navigation.active_pointer_gesture().is_some() => {
+                match self.navigation.pointer_moved(pointer.local_pos) {
+                    Ok(true) => {
+                        self.controller_error = None;
+                        self.apply_camera();
+                        cx.invalidate_paint();
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.controller_error = Some(error.to_string());
+                        self.navigation.cancel_input();
+                        self.navigation_button = None;
+                        cx.release_pointer();
+                    }
                 }
                 true
             }
-            PointerEventKind::Up if pointer.button == Some(PointerButton::Primary) => {
-                let was_dragging = self.dragging;
-                self.dragging = false;
-                self.last_pointer = None;
+            PointerEventKind::Up if pointer.button == self.navigation_button => {
+                self.navigation.end_pointer_gesture();
+                self.navigation_button = None;
                 cx.release_pointer();
-                was_dragging
-            }
-            PointerEventKind::Scroll { delta_y, .. } if delta_y != 0.0 => {
-                let factor = if delta_y > 0.0 { 0.87 } else { 1.15 };
-                self.radius = (self.radius * factor).clamp(1.8, 9.0);
-                self.apply_camera();
-                cx.invalidate_paint();
                 true
+            }
+            PointerEventKind::Scroll { delta_y, .. } => {
+                match self.navigation.scroll(delta_y) {
+                    Ok(true) => {
+                        self.controller_error = None;
+                        self.apply_camera();
+                        cx.invalidate_paint();
+                    }
+                    Ok(false) => {}
+                    Err(error) => self.controller_error = Some(error.to_string()),
+                }
+                delta_y != 0.0
             }
             PointerEventKind::DoubleClick => {
                 self.reset_camera();
@@ -687,14 +752,21 @@ impl Widget for Viewport3DDemo {
     }
 
     fn on_unmount(&mut self) {
-        self.dragging = false;
-        self.last_pointer = None;
+        self.navigation.cancel_input();
+        self.navigation_button = None;
         self.viewport.on_unmount();
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        self.dragging = false;
-        self.last_pointer = None;
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.navigation.cancel_input();
+        self.navigation_button = None;
+        cx.release_pointer();
+    }
+
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.navigation.cancel_input();
+        self.navigation_button = None;
+        cx.release_pointer();
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -752,7 +824,10 @@ impl ShowcaseScreen {
         cx.tree.add_child(
             outer,
             Box::new(
-                Label::new("Drag to orbit · wheel to zoom · double-click to reset").with_size(11.0),
+                Label::new(
+                    "Primary drag: orbit/look · middle drag: pan · wheel: dolly/zoom · Fly: WASD + Q/E + Shift · Escape releases",
+                )
+                .with_size(11.0),
             ),
             None,
             1,
@@ -769,18 +844,22 @@ impl ShowcaseScreen {
             2,
         );
         let writer = self.binder.writer();
+        let mut fly = Switch::on(self.viewport_3d_fly).with_label("Fly camera");
+        fly.set_binding("viewport_3d_fly", writer.clone());
+        cx.tree.add_child(controls, Box::new(fly), None, 0);
+
         let mut projection = Switch::on(self.viewport_3d_orthographic).with_label("Orthographic");
         projection.set_binding("viewport_3d_orthographic", writer.clone());
-        cx.tree.add_child(controls, Box::new(projection), None, 0);
+        cx.tree.add_child(controls, Box::new(projection), None, 1);
 
         let mut msaa = Switch::on(self.viewport_3d_msaa_4x).with_label("4x MSAA");
         msaa.set_binding("viewport_3d_msaa_4x", writer.clone());
-        cx.tree.add_child(controls, Box::new(msaa), None, 1);
+        cx.tree.add_child(controls, Box::new(msaa), None, 2);
 
         let mut double_sided =
             Switch::on(self.viewport_3d_double_sided).with_label("Double-sided probe");
         double_sided.set_binding("viewport_3d_double_sided", writer);
-        cx.tree.add_child(controls, Box::new(double_sided), None, 2);
+        cx.tree.add_child(controls, Box::new(double_sided), None, 3);
 
         let underlay = cx
             .tree
@@ -957,6 +1036,7 @@ impl ShowcaseScreen {
 
     fn viewport_3d_controls(&self) -> Viewport3DControlState {
         Viewport3DControlState {
+            fly: self.viewport_3d_fly,
             orthographic: self.viewport_3d_orthographic,
             msaa_4x: self.viewport_3d_msaa_4x,
             double_sided: self.viewport_3d_double_sided,
@@ -1303,47 +1383,42 @@ fn animated_placements(
     Ok(placements)
 }
 
-fn orbit_view(
-    yaw: f32,
-    pitch: f32,
-    radius: f64,
-    orthographic: bool,
-) -> Result<ViewDescriptor3, String> {
-    const TARGET_Z: f64 = -3.0;
+fn navigation_mode(fly: bool) -> CameraNavigationMode3 {
+    if fly {
+        CameraNavigationMode3::Fly
+    } else {
+        CameraNavigationMode3::Orbit
+    }
+}
 
-    let cos_pitch = pitch.cos() as f64;
-    let camera = WorldPoint3::try_new(
-        radius * yaw.sin() as f64 * cos_pitch,
-        radius * pitch.sin() as f64,
-        TARGET_Z + radius * yaw.cos() as f64 * cos_pitch,
-    )
-    .map_err(|error| error.to_string())?;
+fn showcase_camera_policy() -> Result<CameraNavigationPolicy3, String> {
+    let mut descriptor = CameraNavigationPolicyDescriptor3::default();
+    descriptor.minimum_orbit_distance = 1.8;
+    descriptor.maximum_orbit_distance = 9.0;
+    descriptor.minimum_orthographic_span = 1.5;
+    descriptor.maximum_orthographic_span = 12.0;
+    CameraNavigationPolicy3::try_new(descriptor).map_err(|error| error.to_string())
+}
 
-    let half_yaw = yaw * 0.5;
-    let half_negative_pitch = -pitch * 0.5;
-    let sin_yaw = half_yaw.sin();
-    let cos_yaw = half_yaw.cos();
-    let sin_pitch = half_negative_pitch.sin();
-    let cos_pitch = half_negative_pitch.cos();
-    let orientation = Orientation3::try_from_xyzw(
-        cos_yaw * sin_pitch,
-        sin_yaw * cos_pitch,
-        -sin_yaw * sin_pitch,
-        cos_yaw * cos_pitch,
-    )
-    .map_err(|error| error.to_string())?;
-
-    let projection = if orthographic {
+fn showcase_projection(orthographic: bool) -> Result<Projection3, String> {
+    if orthographic {
         OrthographicProjection::try_new(5.0, 0.1, 100.0)
-            .map_err(|error| error.to_string())?
-            .into()
+            .map(Projection3::from)
+            .map_err(|error| error.to_string())
     } else {
         PerspectiveProjection::try_finite(55.0_f32.to_radians(), 0.1, 100.0)
-            .map_err(|error| error.to_string())?
-            .into()
-    };
-    Ok(ViewDescriptor3::new(
-        RigidPose3::new(camera, orientation),
-        projection,
-    ))
+            .map(Projection3::from)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn initial_camera(orthographic: bool) -> Result<CameraState3, String> {
+    CameraState3::try_orbit(
+        WorldPoint3::try_new(0.0, 0.0, -3.0).map_err(|error| error.to_string())?,
+        0.0,
+        0.0,
+        3.8,
+        showcase_projection(orthographic)?,
+    )
+    .map_err(|error| error.to_string())
 }

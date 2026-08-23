@@ -731,6 +731,7 @@ struct ShowcaseScreen {
     #[cfg(feature = "render-audit")]
     viewport_3d_cadence_label_ids: [Option<NodeId>; 3],
     viewport_3d_last_diagnostics: Option<Instant>,
+    viewport_3d_fly: bool,
     viewport_3d_orthographic: bool,
     viewport_3d_msaa_4x: bool,
     viewport_3d_double_sided: bool,
@@ -800,6 +801,7 @@ impl ShowcaseScreen {
             #[cfg(feature = "render-audit")]
             viewport_3d_cadence_label_ids: [None; 3],
             viewport_3d_last_diagnostics: None,
+            viewport_3d_fly: false,
             viewport_3d_orthographic: false,
             viewport_3d_msaa_4x: true,
             viewport_3d_double_sided: false,
@@ -1328,14 +1330,17 @@ impl Screen for ShowcaseScreen {
         }
 
         if self.current_section == Section::Viewport3D {
+            let mut fly = self.viewport_3d_fly;
             let mut orthographic = self.viewport_3d_orthographic;
             let mut msaa_4x = self.viewport_3d_msaa_4x;
             let mut double_sided = self.viewport_3d_double_sided;
             self.binder.bind(cx, |b| {
+                b.bool("viewport_3d_fly").sync(&mut fly);
                 b.bool("viewport_3d_orthographic").sync(&mut orthographic);
                 b.bool("viewport_3d_msaa_4x").sync(&mut msaa_4x);
                 b.bool("viewport_3d_double_sided").sync(&mut double_sided);
             });
+            self.viewport_3d_fly = fly;
             self.viewport_3d_orthographic = orthographic;
             self.viewport_3d_msaa_4x = msaa_4x;
             self.viewport_3d_double_sided = double_sided;

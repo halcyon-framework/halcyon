@@ -17,6 +17,7 @@
 **Runtime scope:** Canonical `App::run` ownership topology only
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, SPEC-HAL-354
 **Extends without amending:** SPEC-HAL-295A admitted offscreen production, SPEC-HAL-263A Image alpha, and SPEC-HAL-266A per-target preparation
+**Extended without amendment by:** SPEC-HAL-356 optional application/widget 3D camera navigation policy
 **Implementation status:** Not implemented by this document
 
 This document is adopted and binding. It establishes the baseline public 3D
