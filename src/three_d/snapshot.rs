@@ -4,10 +4,37 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use super::context::ModelStateLease3D;
 use super::{
     AppearanceHandle, AppearanceLease, AppearanceMode, Context3D, Context3DError, GeometryHandle,
     GeometryLease, ModelPlacement3, PolicyBudget3D,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StructuralRevision(u64);
+
+impl StructuralRevision {
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+
+    pub fn checked_next(self) -> Result<Self, RenderSnapshot3DError> {
+        self.0
+            .checked_add(1)
+            .map(Self)
+            .ok_or(RenderSnapshot3DError::StructuralRevisionExhausted { revision: self })
+    }
+}
+
+impl fmt::Display for StructuralRevision {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModelRevision(u64);
@@ -21,11 +48,11 @@ impl ModelRevision {
         self.0
     }
 
-    pub fn checked_next(self) -> Result<Self, RenderSnapshot3DError> {
+    pub fn checked_next(self) -> Result<Self, ModelStateError> {
         self.0
             .checked_add(1)
             .map(Self)
-            .ok_or(RenderSnapshot3DError::ModelRevisionExhausted { revision: self })
+            .ok_or(ModelStateError::RevisionExhausted { revision: self })
     }
 }
 
@@ -52,7 +79,6 @@ impl RasterMode {
 pub struct DrawPacketDescriptor {
     geometry: GeometryHandle,
     appearance: AppearanceHandle,
-    placement: ModelPlacement3,
     raster_mode: RasterMode,
     stable_ordinal: u64,
 }
@@ -61,14 +87,12 @@ impl DrawPacketDescriptor {
     pub fn new(
         geometry: GeometryHandle,
         appearance: AppearanceHandle,
-        placement: ModelPlacement3,
         raster_mode: RasterMode,
         stable_ordinal: u64,
     ) -> Self {
         Self {
             geometry,
             appearance,
-            placement,
             raster_mode,
             stable_ordinal,
         }
@@ -82,10 +106,6 @@ impl DrawPacketDescriptor {
         &self.appearance
     }
 
-    pub const fn placement(&self) -> ModelPlacement3 {
-        self.placement
-    }
-
     pub const fn raster_mode(&self) -> RasterMode {
         self.raster_mode
     }
@@ -97,27 +117,30 @@ impl DrawPacketDescriptor {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderSnapshotDescriptor {
-    model_revision: ModelRevision,
+    structural_revision: StructuralRevision,
     draw_packets: Arc<[DrawPacketDescriptor]>,
 }
 
 impl RenderSnapshotDescriptor {
-    pub fn new(model_revision: ModelRevision, draw_packets: Vec<DrawPacketDescriptor>) -> Self {
-        Self::from_shared(model_revision, draw_packets.into())
+    pub fn new(
+        structural_revision: StructuralRevision,
+        draw_packets: Vec<DrawPacketDescriptor>,
+    ) -> Self {
+        Self::from_shared(structural_revision, draw_packets.into())
     }
 
     pub fn from_shared(
-        model_revision: ModelRevision,
+        structural_revision: StructuralRevision,
         draw_packets: Arc<[DrawPacketDescriptor]>,
     ) -> Self {
         Self {
-            model_revision,
+            structural_revision,
             draw_packets,
         }
     }
 
-    pub const fn model_revision(&self) -> ModelRevision {
-        self.model_revision
+    pub const fn structural_revision(&self) -> StructuralRevision {
+        self.structural_revision
     }
 
     pub fn draw_packets(&self) -> &[DrawPacketDescriptor] {
@@ -134,17 +157,73 @@ pub enum RenderSnapshot3DError {
         packet_index: u32,
         source: Context3DError,
     },
+    #[error("structural revision {revision} exhausted its non-wrapping space")]
+    StructuralRevisionExhausted { revision: StructuralRevision },
+    #[error("structural revision {requested} is stale; current revision is {current}")]
+    StaleStructuralRevision {
+        current: StructuralRevision,
+        requested: StructuralRevision,
+    },
+    #[error(
+        "structural revision {revision} is already bound to another immutable snapshot identity"
+    )]
+    ReusedStructuralRevision { revision: StructuralRevision },
+    #[error("unable to reserve CPU lease storage for {packet_count} bounded draw packets")]
+    SnapshotStorageUnavailable { packet_count: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelStateDescriptor {
+    revision: ModelRevision,
+    placements: Arc<[ModelPlacement3]>,
+}
+
+impl ModelStateDescriptor {
+    pub fn new(revision: ModelRevision, placements: Vec<ModelPlacement3>) -> Self {
+        Self::from_shared(revision, placements.into())
+    }
+
+    pub fn from_shared(revision: ModelRevision, placements: Arc<[ModelPlacement3]>) -> Self {
+        Self {
+            revision,
+            placements,
+        }
+    }
+
+    pub const fn revision(&self) -> ModelRevision {
+        self.revision
+    }
+
+    pub fn placements(&self) -> &[ModelPlacement3] {
+        &self.placements
+    }
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ModelStateError {
+    #[error(transparent)]
+    Context(#[from] Context3DError),
     #[error("model revision {revision} exhausted its non-wrapping space")]
-    ModelRevisionExhausted { revision: ModelRevision },
+    RevisionExhausted { revision: ModelRevision },
     #[error("model revision {requested} is stale; current revision is {current}")]
-    StaleModelRevision {
+    StaleRevision {
         current: ModelRevision,
         requested: ModelRevision,
     },
-    #[error("model revision {revision} is already bound to another immutable snapshot identity")]
-    ReusedModelRevision { revision: ModelRevision },
-    #[error("unable to reserve CPU lease storage for {packet_count} bounded draw packets")]
-    SnapshotStorageUnavailable { packet_count: u64 },
+    #[error("model revision {revision} is already bound to another immutable state identity")]
+    ReusedRevision { revision: ModelRevision },
+    #[error(
+        "model state placement count {actual} does not match structural packet count {expected}"
+    )]
+    PlacementCountMismatch { expected: u64, actual: u64 },
+    #[error("model state belongs to another immutable render snapshot identity")]
+    StructuralIdentityMismatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelStateChange {
+    Unchanged,
+    Advanced,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,8 +271,8 @@ impl RenderSnapshot {
         &self.committed.descriptor
     }
 
-    pub fn model_revision(&self) -> ModelRevision {
-        self.committed.descriptor.model_revision()
+    pub fn structural_revision(&self) -> StructuralRevision {
+        self.committed.descriptor.structural_revision()
     }
 
     pub fn draw_packets(&self) -> &[DrawPacketDescriptor] {
@@ -216,14 +295,17 @@ impl RenderSnapshot {
             return Err(Context3DError::ContextMismatch.into());
         }
 
-        match requested.model_revision().cmp(&self.model_revision()) {
-            Ordering::Less => Err(RenderSnapshot3DError::StaleModelRevision {
-                current: self.model_revision(),
-                requested: requested.model_revision(),
+        match requested
+            .structural_revision()
+            .cmp(&self.structural_revision())
+        {
+            Ordering::Less => Err(RenderSnapshot3DError::StaleStructuralRevision {
+                current: self.structural_revision(),
+                requested: requested.structural_revision(),
             }),
             Ordering::Equal if self.same_identity(requested) => Ok(RenderSnapshotChange::Unchanged),
-            Ordering::Equal => Err(RenderSnapshot3DError::ReusedModelRevision {
-                revision: requested.model_revision(),
+            Ordering::Equal => Err(RenderSnapshot3DError::ReusedStructuralRevision {
+                revision: requested.structural_revision(),
             }),
             Ordering::Greater => Ok(RenderSnapshotChange::Advanced),
         }
@@ -236,6 +318,83 @@ impl RenderSnapshot {
 
     pub(crate) fn context(&self) -> &Context3D {
         &self.committed.context
+    }
+}
+
+struct CommittedModelState {
+    snapshot: RenderSnapshot,
+    descriptor: ModelStateDescriptor,
+    _retention: ModelStateLease3D,
+}
+
+#[derive(Clone)]
+pub struct ModelState {
+    committed: Arc<CommittedModelState>,
+}
+
+impl ModelState {
+    pub fn descriptor(&self) -> &ModelStateDescriptor {
+        &self.committed.descriptor
+    }
+
+    pub fn revision(&self) -> ModelRevision {
+        self.committed.descriptor.revision()
+    }
+
+    pub fn placements(&self) -> &[ModelPlacement3] {
+        self.committed.descriptor.placements()
+    }
+
+    pub fn snapshot(&self) -> &RenderSnapshot {
+        &self.committed.snapshot
+    }
+
+    pub fn matches_snapshot(&self, snapshot: &RenderSnapshot) -> bool {
+        self.committed.snapshot.same_identity(snapshot)
+    }
+
+    pub fn same_identity(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.committed, &other.committed)
+    }
+
+    pub fn validate_successor(
+        &self,
+        requested: &Self,
+    ) -> Result<ModelStateChange, ModelStateError> {
+        if !self
+            .committed
+            .snapshot
+            .context()
+            .same_resource_family(requested.committed.snapshot.context())
+        {
+            return Err(Context3DError::ContextMismatch.into());
+        }
+
+        match requested.revision().cmp(&self.revision()) {
+            Ordering::Less => Err(ModelStateError::StaleRevision {
+                current: self.revision(),
+                requested: requested.revision(),
+            }),
+            Ordering::Equal if self.same_identity(requested) => Ok(ModelStateChange::Unchanged),
+            Ordering::Equal => Err(ModelStateError::ReusedRevision {
+                revision: requested.revision(),
+            }),
+            Ordering::Greater => Ok(ModelStateChange::Advanced),
+        }
+    }
+}
+
+impl fmt::Debug for ModelState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ModelState")
+            .field("revision", &self.revision())
+            .field("placement_count", &self.placements().len())
+            .field(
+                "structural_revision",
+                &self.snapshot().structural_revision(),
+            )
+            .finish_non_exhaustive()
     }
 }
 
@@ -314,6 +473,38 @@ impl Context3D {
                 context: self.clone(),
                 descriptor,
                 packets: committed_packets.into(),
+            }),
+        })
+    }
+
+    pub fn admit_model_state(
+        &self,
+        snapshot: &RenderSnapshot,
+        descriptor: ModelStateDescriptor,
+    ) -> Result<ModelState, ModelStateError> {
+        if !self.same_resource_family(snapshot.context()) {
+            return Err(Context3DError::ContextMismatch.into());
+        }
+        let expected = u64::try_from(snapshot.draw_packets().len()).map_err(|_| {
+            Context3DError::ArithmeticOverflow {
+                operation: "representing a render snapshot draw packet count",
+            }
+        })?;
+        let actual = u64::try_from(descriptor.placements().len()).map_err(|_| {
+            Context3DError::ArithmeticOverflow {
+                operation: "representing a model state placement count",
+            }
+        })?;
+        if actual != expected {
+            return Err(ModelStateError::PlacementCountMismatch { expected, actual });
+        }
+        let retention = self.reserve_model_state()?;
+
+        Ok(ModelState {
+            committed: Arc::new(CommittedModelState {
+                snapshot: snapshot.clone(),
+                descriptor,
+                _retention: retention,
             }),
         })
     }

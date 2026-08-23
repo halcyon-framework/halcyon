@@ -42,6 +42,20 @@ pub struct PolicyLimits3D {
     pub max_draw_packets_per_snapshot: u32,
     /// Canonical source bytes newly materialized during one preparation/frame budget scope.
     pub max_upload_bytes_per_frame: u64,
+    /// Retained view/object uniform bytes for one live viewport target.
+    pub max_dynamic_storage_bytes_per_target: u64,
+    /// Aggregate retained view/object uniform bytes across this context.
+    pub max_total_dynamic_storage_bytes: u64,
+    /// Aggregate object slots retained by live dynamic-storage allocations.
+    pub max_total_dynamic_object_capacity: u64,
+    /// Live or transactionally overlapping target-local dynamic-storage slots.
+    pub max_dynamic_storage_slots: u32,
+    /// Aggregate logical CPU packing/staging bytes retained by dynamic-storage slots.
+    pub max_retained_dynamic_cpu_bytes: u64,
+    /// View/object uniform bytes written for one target preparation.
+    pub max_dynamic_upload_bytes_per_frame: u64,
+    /// Distinct immutable model-state values simultaneously retained by the context.
+    pub max_retained_model_states: u32,
     pub max_resource_slots: u32,
     pub max_retained_generations: u32,
     pub max_appearance_source_bytes: u64,
@@ -74,6 +88,13 @@ impl PolicyLimits3D {
             max_resident_texture_bytes: 536_870_912,
             max_draw_packets_per_snapshot: 100_000,
             max_upload_bytes_per_frame: 67_108_864,
+            max_dynamic_storage_bytes_per_target: 67_108_864,
+            max_total_dynamic_storage_bytes: 536_870_912,
+            max_total_dynamic_object_capacity: 1_000_000,
+            max_dynamic_storage_slots: 64,
+            max_retained_dynamic_cpu_bytes: 1_073_741_824,
+            max_dynamic_upload_bytes_per_frame: 67_108_864,
+            max_retained_model_states: 256,
             max_resource_slots: 65_536,
             max_retained_generations: 131_072,
             max_appearance_source_bytes: 65_536,
@@ -131,6 +152,34 @@ impl PolicyLimits3D {
             (
                 "max_upload_bytes_per_frame",
                 self.max_upload_bytes_per_frame,
+            ),
+            (
+                "max_dynamic_storage_bytes_per_target",
+                self.max_dynamic_storage_bytes_per_target,
+            ),
+            (
+                "max_total_dynamic_storage_bytes",
+                self.max_total_dynamic_storage_bytes,
+            ),
+            (
+                "max_total_dynamic_object_capacity",
+                self.max_total_dynamic_object_capacity,
+            ),
+            (
+                "max_dynamic_storage_slots",
+                u64::from(self.max_dynamic_storage_slots),
+            ),
+            (
+                "max_retained_dynamic_cpu_bytes",
+                self.max_retained_dynamic_cpu_bytes,
+            ),
+            (
+                "max_dynamic_upload_bytes_per_frame",
+                self.max_dynamic_upload_bytes_per_frame,
+            ),
+            (
+                "max_retained_model_states",
+                u64::from(self.max_retained_model_states),
             ),
             ("max_resource_slots", u64::from(self.max_resource_slots)),
             (
@@ -284,6 +333,13 @@ pub enum PolicyBudget3D {
     ResidentGeometryBytes,
     DrawPacketsPerSnapshot,
     UploadBytesPerFrame,
+    DynamicStorageBytesPerTarget,
+    TotalDynamicStorageBytes,
+    TotalDynamicObjectCapacity,
+    DynamicStorageSlots,
+    RetainedDynamicCpuBytes,
+    DynamicUploadBytesPerFrame,
+    RetainedModelStates,
     ResourceSlots,
     RetainedGenerations,
     AppearanceSourceBytes,
@@ -372,6 +428,8 @@ pub enum Context3DError {
     PipelineCacheUnavailable,
     #[error("3D viewport accounting is unavailable")]
     ViewportAccountingUnavailable,
+    #[error("3D dynamic-state accounting is unavailable")]
+    DynamicStateAccountingUnavailable,
     #[error("3D pending-work accounting is unavailable")]
     PendingWorkAccountingUnavailable,
 }
@@ -406,6 +464,41 @@ struct ViewportAccountingState {
 #[derive(Default)]
 struct ViewportAccounting {
     state: Mutex<ViewportAccountingState>,
+}
+
+#[derive(Default)]
+struct DynamicStateAccountingState {
+    dynamic_storage_bytes: u64,
+    dynamic_storage_bytes_high_water: u64,
+    dynamic_object_capacity: u64,
+    dynamic_object_capacity_high_water: u64,
+    dynamic_storage_slots: u32,
+    dynamic_storage_slots_high_water: u32,
+    retained_cpu_bytes: u64,
+    retained_cpu_bytes_high_water: u64,
+}
+
+#[derive(Default)]
+struct DynamicStateAccounting {
+    state: Mutex<DynamicStateAccountingState>,
+    retained_model_states: AtomicU32,
+    retained_model_states_high_water: AtomicU32,
+    storage_release_revision: AtomicU64,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DynamicStateAccountingSnapshot3D {
+    pub dynamic_storage_bytes: u64,
+    pub dynamic_storage_bytes_high_water: u64,
+    pub dynamic_object_capacity: u64,
+    pub dynamic_object_capacity_high_water: u64,
+    pub dynamic_storage_slots: u32,
+    pub dynamic_storage_slots_high_water: u32,
+    pub retained_cpu_bytes: u64,
+    pub retained_cpu_bytes_high_water: u64,
+    pub retained_model_states: u32,
+    pub retained_model_states_high_water: u32,
 }
 
 #[derive(Default)]
@@ -477,6 +570,57 @@ impl Drop for TargetBudgetLease3D {
             .active_target_pixels
             .saturating_sub(self.active_target_pixels);
         state.attachment_bytes = state.attachment_bytes.saturating_sub(self.attachment_bytes);
+    }
+}
+
+pub(super) struct DynamicStorageLease3D {
+    accounting: Arc<DynamicStateAccounting>,
+    dynamic_storage_bytes: u64,
+    dynamic_object_capacity: u64,
+    dynamic_storage_slots: u32,
+    retained_cpu_bytes: u64,
+}
+
+impl Drop for DynamicStorageLease3D {
+    fn drop(&mut self) {
+        let mut state = match self.accounting.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.dynamic_storage_bytes = state
+            .dynamic_storage_bytes
+            .saturating_sub(self.dynamic_storage_bytes);
+        state.dynamic_object_capacity = state
+            .dynamic_object_capacity
+            .saturating_sub(self.dynamic_object_capacity);
+        state.dynamic_storage_slots = state
+            .dynamic_storage_slots
+            .saturating_sub(self.dynamic_storage_slots);
+        state.retained_cpu_bytes = state
+            .retained_cpu_bytes
+            .saturating_sub(self.retained_cpu_bytes);
+        let _ = self.accounting.storage_release_revision.fetch_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |revision| revision.checked_add(1),
+        );
+    }
+}
+
+pub(crate) struct ModelStateLease3D {
+    accounting: Arc<DynamicStateAccounting>,
+}
+
+impl Drop for ModelStateLease3D {
+    fn drop(&mut self) {
+        let previous = self
+            .accounting
+            .retained_model_states
+            .fetch_sub(1, Ordering::AcqRel);
+        debug_assert!(
+            previous > 0,
+            "a model-state lease must balance one reservation"
+        );
     }
 }
 
@@ -1200,6 +1344,7 @@ struct Context3DCore {
     canonical_vertex_module: Mutex<Option<Arc<CanonicalVertexModule>>>,
     raster_gpu: Mutex<Option<Arc<GpuState3D>>>,
     viewport_accounting: Arc<ViewportAccounting>,
+    dynamic_state_accounting: Arc<DynamicStateAccounting>,
     pending_work_accounting: Arc<PendingWorkAccounting>,
     #[cfg(test)]
     geometry_materializations: AtomicU64,
@@ -1280,6 +1425,7 @@ impl Context3D {
                 canonical_vertex_module: Mutex::new(None),
                 raster_gpu: Mutex::new(None),
                 viewport_accounting: Arc::new(ViewportAccounting::default()),
+                dynamic_state_accounting: Arc::new(DynamicStateAccounting::default()),
                 pending_work_accounting: Arc::new(PendingWorkAccounting::default()),
                 #[cfg(test)]
                 geometry_materializations: AtomicU64::new(0),
@@ -1397,6 +1543,130 @@ impl Context3D {
             active_target_pixels,
             attachment_bytes,
         })
+    }
+
+    pub(super) fn reserve_dynamic_storage(
+        &self,
+        dynamic_storage_bytes: u64,
+        dynamic_object_capacity: u64,
+        dynamic_storage_slots: u32,
+        retained_cpu_bytes: u64,
+    ) -> Result<DynamicStorageLease3D, Context3DError> {
+        let mut state = self
+            .core
+            .dynamic_state_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::DynamicStateAccountingUnavailable)?;
+        let requested_storage_bytes = state
+            .dynamic_storage_bytes
+            .checked_add(dynamic_storage_bytes)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "counting aggregate 3D dynamic-storage bytes",
+            })?;
+        let requested_object_capacity = state
+            .dynamic_object_capacity
+            .checked_add(dynamic_object_capacity)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "counting aggregate 3D dynamic object capacity",
+            })?;
+        let requested_slots = state
+            .dynamic_storage_slots
+            .checked_add(dynamic_storage_slots)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "counting live 3D dynamic-storage slots",
+            })?;
+        let requested_cpu_bytes = state
+            .retained_cpu_bytes
+            .checked_add(retained_cpu_bytes)
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "counting retained 3D dynamic CPU staging bytes",
+            })?;
+
+        validate_policy_budget(
+            PolicyBudget3D::TotalDynamicStorageBytes,
+            requested_storage_bytes,
+            self.core.limits.policy.max_total_dynamic_storage_bytes,
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::TotalDynamicObjectCapacity,
+            requested_object_capacity,
+            self.core.limits.policy.max_total_dynamic_object_capacity,
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::DynamicStorageSlots,
+            u64::from(requested_slots),
+            u64::from(self.core.limits.policy.max_dynamic_storage_slots),
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::RetainedDynamicCpuBytes,
+            requested_cpu_bytes,
+            self.core.limits.policy.max_retained_dynamic_cpu_bytes,
+        )?;
+
+        state.dynamic_storage_bytes = requested_storage_bytes;
+        state.dynamic_storage_bytes_high_water = state
+            .dynamic_storage_bytes_high_water
+            .max(requested_storage_bytes);
+        state.dynamic_object_capacity = requested_object_capacity;
+        state.dynamic_object_capacity_high_water = state
+            .dynamic_object_capacity_high_water
+            .max(requested_object_capacity);
+        state.dynamic_storage_slots = requested_slots;
+        state.dynamic_storage_slots_high_water =
+            state.dynamic_storage_slots_high_water.max(requested_slots);
+        state.retained_cpu_bytes = requested_cpu_bytes;
+        state.retained_cpu_bytes_high_water =
+            state.retained_cpu_bytes_high_water.max(requested_cpu_bytes);
+        drop(state);
+
+        Ok(DynamicStorageLease3D {
+            accounting: self.core.dynamic_state_accounting.clone(),
+            dynamic_storage_bytes,
+            dynamic_object_capacity,
+            dynamic_storage_slots,
+            retained_cpu_bytes,
+        })
+    }
+
+    pub(crate) fn reserve_model_state(&self) -> Result<ModelStateLease3D, Context3DError> {
+        let accounting = &self.core.dynamic_state_accounting;
+        let maximum = self.core.limits.policy.max_retained_model_states;
+        let mut current = accounting.retained_model_states.load(Ordering::Acquire);
+        let requested = loop {
+            let requested = current
+                .checked_add(1)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "counting retained immutable 3D model states",
+                })?;
+            validate_policy_budget(
+                PolicyBudget3D::RetainedModelStates,
+                u64::from(requested),
+                u64::from(maximum),
+            )?;
+            match accounting.retained_model_states.compare_exchange_weak(
+                current,
+                requested,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break requested,
+                Err(observed) => current = observed,
+            }
+        };
+        accounting
+            .retained_model_states_high_water
+            .fetch_max(requested, Ordering::AcqRel);
+        Ok(ModelStateLease3D {
+            accounting: self.core.dynamic_state_accounting.clone(),
+        })
+    }
+
+    pub(super) fn dynamic_storage_release_revision(&self) -> u64 {
+        self.core
+            .dynamic_state_accounting
+            .storage_release_revision
+            .load(Ordering::Acquire)
     }
 
     pub(crate) fn reserve_pending_request(&self) -> Result<PendingRequestLease3D, Context3DError> {
@@ -2139,6 +2409,38 @@ impl Context3D {
             context: self.core.id.clone(),
             remaining_bytes: self.core.limits.policy.max_upload_bytes_per_frame,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dynamic_state_accounting_for_test(
+        &self,
+    ) -> Result<DynamicStateAccountingSnapshot3D, Context3DError> {
+        let state = self
+            .core
+            .dynamic_state_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::DynamicStateAccountingUnavailable)?;
+        Ok(DynamicStateAccountingSnapshot3D {
+            dynamic_storage_bytes: state.dynamic_storage_bytes,
+            dynamic_storage_bytes_high_water: state.dynamic_storage_bytes_high_water,
+            dynamic_object_capacity: state.dynamic_object_capacity,
+            dynamic_object_capacity_high_water: state.dynamic_object_capacity_high_water,
+            dynamic_storage_slots: state.dynamic_storage_slots,
+            dynamic_storage_slots_high_water: state.dynamic_storage_slots_high_water,
+            retained_cpu_bytes: state.retained_cpu_bytes,
+            retained_cpu_bytes_high_water: state.retained_cpu_bytes_high_water,
+            retained_model_states: self
+                .core
+                .dynamic_state_accounting
+                .retained_model_states
+                .load(Ordering::Acquire),
+            retained_model_states_high_water: self
+                .core
+                .dynamic_state_accounting
+                .retained_model_states_high_water
+                .load(Ordering::Acquire),
+        })
     }
 
     #[cfg(test)]

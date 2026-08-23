@@ -14,7 +14,7 @@
 //
 // ============================================================================
 
-use crate::core::animation::{AnimationContext, Timeline, TransitionHandle};
+use crate::core::animation::{AnimationContext, AnimationOwnerId, Timeline, TransitionHandle};
 
 /// TransitionLayer: engine-owned subsystem for animation lifetimes and policy.
 ///
@@ -61,7 +61,9 @@ impl TransitionLayer {
     ///
     /// INV-TL-3: Timeline does not request frames; caller decides when to call.
     pub fn advance(&mut self, now_secs: f64) {
-        self.timeline.update(now_secs);
+        self.timeline
+            .update(now_secs)
+            .expect("EngineTicker supplied an invalid animation timestamp");
     }
 
     /// Returns true if there are any active animations.
@@ -98,6 +100,11 @@ impl TransitionLayer {
     pub fn cancel_animation(&mut self, handle: TransitionHandle) {
         self.timeline.cancel(handle);
     }
+
+    /// Cancel all animation handles owned by a removed engine object.
+    pub(crate) fn cancel_animation_owner(&mut self, owner: AnimationOwnerId) {
+        self.timeline.cancel_owner(owner);
+    }
 }
 
 #[cfg(test)]
@@ -116,6 +123,7 @@ mod tests {
         let handle = {
             let mut ctx = layer.animation_context();
             ctx.start(Animation::new(0.0f32, 100.0f32, 1.0, Easing::Linear))
+                .unwrap()
         };
 
         // Now has active animations
@@ -141,12 +149,14 @@ mod tests {
         // Can create multiple scoped contexts (not simultaneously)
         {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 10.0f32, 0.5, Easing::Linear));
+            ctx.start(Animation::new(0.0f32, 10.0f32, 0.5, Easing::Linear))
+                .unwrap();
         }
 
         {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 20.0f32, 1.0, Easing::Linear));
+            ctx.start(Animation::new(0.0f32, 20.0f32, 1.0, Easing::Linear))
+                .unwrap();
         }
 
         // Both animations active
@@ -171,7 +181,9 @@ mod tests {
 
         // Widget tries to start animation - returns None when capability absent
         let handle: Option<TransitionHandle> = animation_capability
-            .map(|mut ctx| ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)));
+            .map(|mut ctx| ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)))
+            .transpose()
+            .unwrap();
 
         // INV-TL-2: Absence of animation capability is safe and explicit
         assert!(
@@ -190,7 +202,10 @@ mod tests {
         let handle: Option<TransitionHandle> = {
             let mut ctx = layer.animation_context();
             // Widget starts animation through the provided capability
-            Some(ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)))
+            Some(
+                ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear))
+                    .unwrap(),
+            )
         };
 
         // Animation was started successfully
@@ -226,7 +241,9 @@ mod tests {
         {
             let animation: Option<AnimationContext<'_>> = None;
             let result = animation
-                .map(|mut ctx| ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)));
+                .map(|mut ctx| ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)))
+                .transpose()
+                .unwrap();
             widget_handle.set(result);
         }
         assert!(
@@ -238,7 +255,10 @@ mod tests {
         let mut layer = TransitionLayer::new();
         {
             let mut ctx = layer.animation_context();
-            let result = Some(ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)));
+            let result = Some(
+                ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear))
+                    .unwrap(),
+            );
             widget_handle.set(result);
         }
         assert!(
@@ -266,7 +286,8 @@ mod tests {
         // Start animation → frame needed
         {
             let mut ctx = layer.animation_context();
-            ctx.start(Animation::new(0.0f32, 1.0f32, 1.0, Easing::Linear));
+            ctx.start(Animation::new(0.0f32, 1.0f32, 1.0, Easing::Linear))
+                .unwrap();
         }
         assert!(layer.has_active_animations());
 
@@ -305,8 +326,10 @@ mod tests {
         {
             let mut ctx = layer.animation_context();
             // Widget's on_hover_enter can start animation because capability is present
-            handle_with_capability =
-                Some(ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)));
+            handle_with_capability = Some(
+                ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear))
+                    .unwrap(),
+            );
         }
 
         // Verify: animation was started
@@ -325,7 +348,9 @@ mod tests {
             let animation_capability: Option<AnimationContext<'_>> = None;
             // Widget's on_hover_enter CANNOT start animation because capability is absent
             handle_without_capability = animation_capability
-                .map(|mut ctx| ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)));
+                .map(|mut ctx| ctx.start(Animation::new(0.0f32, 1.0f32, 0.5, Easing::Linear)))
+                .transpose()
+                .unwrap();
         }
 
         // Verify: no animation was started (capability was absent)

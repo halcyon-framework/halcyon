@@ -5,7 +5,7 @@
 **Amendment Type:** C — Structural Amendment
 **Amends with literal replacement text:** SPEC-HAL-295 INV-295-RSZ1
 **Parent scope read subject to this amendment:** SPEC-HAL-266 §§2, 4, 5, and 8; SPEC-HAL-295 §§4.2–4.3, 4.8, 5, 7, and 13
-**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-082, SPEC-HAL-158, SPEC-HAL-266, SPEC-HAL-295, SPEC-HAL-295A
+**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-082, SPEC-HAL-158, SPEC-HAL-266, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-354
 **Extended by:** SPEC-HAL-355 (Adopted / Binding; 3D-viewport specialization of the per-target preparation boundary without changing its authority)
 **Runtime scope:** Canonical `App::run` path
 
@@ -123,6 +123,10 @@ an admitted SPEC-HAL-295 participant to mutate only its GPU cache and lifecycle
 state using the immutable target metrics.
 
 It is not a general Widget update, layout, or paint callback.
+It receives no Timeline or animation mutation/sampling capability. When animated
+state is required, the owning widget samples SPEC-HAL-021 during the earlier
+Widget update phase and publishes a complete immutable value/revision that
+preparation consumes as an already-authorized input.
 
 ### 3.5 Registered Participant Set
 
@@ -146,7 +150,12 @@ For the retained WidgetTree target being built by canonical `App::run` (the base
 surface in the live runtime):
 
 ```text
-event/update admission
+SPEC-HAL-042 captures one frame time, completes pre-routing scroll/input, and
+advances Timeline once
+    ↓
+event routing may start/cancel animation handles
+    ↓
+Widget update samples Timeline read-only and publishes immutable owner state
     ↓
 logical layout reaches its final result
     ↓
@@ -295,6 +304,12 @@ During preparation, a participant may:
 - queue front-view registration or unregistration through the declared image
   lifecycle.
 
+Already-authorized inputs may include an immutable widget-owned value/revision
+published during same-frame Update under SPEC-HAL-021 and SPEC-HAL-354. The
+participant cannot receive a Timeline handle/capability, sample or advance
+Timeline, or derive and write a new semantic value back to widget/application
+state.
+
 It must not mutate layout results, WidgetTree structure, application/domain
 state, interaction semantics, navigation, compositor intent, or another
 participant's state.
@@ -340,7 +355,9 @@ uniforms without recomputing them from logical values or DPR.
 
 Repeated preparation with unchanged participant inputs and identical target
 metrics must reuse compatible GPU resources. It must not recreate textures,
-pipelines, or registrations merely because another application frame began.
+buffers, bind groups, pipelines, or registrations merely because another
+application frame began. A changed immutable owner revision is an explicit input
+change; a new frame with an equal revision/value is not.
 
 ### INV-266A-010 — Explicit Invalidation
 
@@ -375,6 +392,13 @@ materialization and presentation for that application frame. The engine must
 neither skip the frame because the root fragment is clean nor repaint/descend
 through the whole WidgetTree merely to observe the new registered view.
 
+### INV-266A-014 — Same-Frame Update-Owned Input
+
+When Widget update publishes a changed immutable owner value/revision from a
+SPEC-HAL-021 sample, preparation for that application frame consumes exactly that
+revision after layout and before paint. It must not consume the previous frame's
+revision, wait for paint, or query Timeline directly.
+
 ---
 
 ## 7. Forbidden Behaviors
@@ -403,7 +427,9 @@ The following are non-conformant:
 15. copying the current scissor rounding formula into a second owner without
     production pixel-coverage equivalence; or
 16. publishing a new front while allowing retained-scene and present gates to
-    classify the frame as visually unchanged.
+    classify the frame as visually unchanged; or
+17. supplying Timeline, an animation sampler, or a private clock to preparation,
+    or deriving/writing animation-owned widget/application state there.
 
 ---
 
@@ -492,6 +518,10 @@ following:
     without local repaint or a full tree descent;
 15. all published fronts satisfy the authoritative Image alpha contract (and
     SPEC-HAL-263A if adopted), while all GPU work satisfies SPEC-HAL-295A.
+16. an event-started animation samples exact `from` during same-frame Widget
+    update, publishes one immutable participant input revision, and preparation
+    consumes that exact revision before paint with no Timeline capability and no
+    one-frame lag.
 
 The proof consumer must be generic. Plot migration may validate the contract,
 but Plot is an implementation consequence, not the owner of this phase or its
@@ -513,12 +543,14 @@ independently. Compliance with one cannot be cited as evidence for another.
 | Law | Result |
 |---|---|
 | SPEC-HAL-002 phase separation | Strengthened. Logical layout, GPU preparation, immutable paint, and renderer execution have distinct mutation rights. |
+| SPEC-HAL-021 generic animation | Preserved. Timeline advances once and is sampled read-only during Update; preparation receives only immutable owner state. |
 | SPEC-HAL-024 coordinate model | Preserved. Logical coordinates remain authoritative until one engine-owned target conversion. |
 | SPEC-HAL-082 per-window state | Preserved through explicit `SurfaceId` and target-keyed resources. |
 | SPEC-HAL-158 layout authority | Preserved. Preparation cannot change layout outputs. |
 | SPEC-HAL-266 DPR authority | Strengthened. No global or layout-time DPR path remains. |
 | SPEC-HAL-295 custom GPU permission | Imported from SPEC-HAL-295A; not widened. |
 | SPEC-HAL-263 image semantics | Not redefined; the currently authoritative SPEC-HAL-263 contract, as amended by SPEC-HAL-263A if adopted, is imported. |
+| SPEC-HAL-354 retained update | Preserved. Update owns animation-derived widget/application mutation and preparation remains a later GPU-only consumer. |
 
 The boundary is an opt-in participant capability rather than an all-Widget
 phase, uses the existing post-layout/pre-paint insertion point and final geometry
@@ -554,6 +586,11 @@ post-layout callback in `App`, the renderer-owned target metrics and physical
 coverage modules, the Plot participant, and focused coverage in
 `src/tests/custom_render_preparation.rs`.
 
+The 2026-08-23 same-frame animation-input amendment is binding but is not claimed
+implemented by that evidence. The existing callback remains Timeline-free;
+UpdateContext sampling and the exact same-frame immutable owner-revision proof
+remain implementation work under SPEC-HAL-021 and §9.16.
+
 ---
 
 ## 12. Non-Goals
@@ -561,6 +598,7 @@ coverage modules, the Plot participant, and focused coverage in
 - granting custom GPU resource ownership;
 - defining Image alpha semantics;
 - defining a 3D subsystem;
+- defining animation playback or exposing Timeline to custom renderers;
 - changing logical layout or adding DPR to `LayoutContext`;
 - traversing every Widget after layout;
 - defining device-loss recovery;

@@ -739,7 +739,7 @@ fn update_only_polling_is_admitted_at_engine_cadence_under_event_loop_pressure()
     let start = Instant::now();
     let mut pacer = ContinuousFramePacer::default();
     let mut admitted = 0;
-    for micros in 0..1_000_000 {
+    for micros in 0..=1_000_000 {
         let now = start + Duration::from_micros(micros);
         let _ = pacer.deadline(now, tree.any_widget_needs_update());
         if pacer.take_due(now, tree.any_widget_needs_update()) {
@@ -752,6 +752,62 @@ fn update_only_polling_is_admitted_at_engine_cadence_under_event_loop_pressure()
 
     assert_eq!(admitted, 120);
     assert_eq!(updates.get(), 120);
+}
+
+#[test]
+fn continuous_frame_pacer_preserves_display_phase_across_late_wakeups() {
+    let start = Instant::now();
+    let interval = Duration::from_nanos(8_333_333);
+    let wake_latency = Duration::from_micros(750);
+    let mut pacer = ContinuousFramePacer::new(Some(120_000));
+    let mut expected_deadline = start + interval;
+
+    assert_eq!(pacer.deadline(start, true), Some(expected_deadline));
+    for _ in 0..120 {
+        let woke_at = expected_deadline + wake_latency;
+        assert!(pacer.take_due(woke_at, true));
+        expected_deadline += interval;
+        assert_eq!(pacer.deadline(woke_at, true), Some(expected_deadline));
+    }
+
+    assert_eq!(
+        expected_deadline.duration_since(start),
+        interval.checked_mul(121).unwrap()
+    );
+}
+
+#[test]
+fn continuous_frame_pacer_skips_stalled_periods_without_a_redraw_burst() {
+    let start = Instant::now();
+    let interval = Duration::from_nanos(16_666_667);
+    let mut pacer = ContinuousFramePacer::new(Some(60_000));
+    let first_deadline = pacer.deadline(start, true).unwrap();
+    let woke_at = first_deadline + interval.checked_mul(4).unwrap() + Duration::from_millis(1);
+
+    assert!(pacer.take_due(woke_at, true));
+    let next_deadline = pacer.deadline(woke_at, true).unwrap();
+    assert_eq!(
+        next_deadline,
+        first_deadline + interval.checked_mul(5).unwrap()
+    );
+    assert!(next_deadline > woke_at);
+    assert!(!pacer.take_due(woke_at, true));
+}
+
+#[test]
+fn continuous_frame_pacer_uses_reported_refresh_rate_and_resets_on_change() {
+    let start = Instant::now();
+    let mut pacer = ContinuousFramePacer::new(Some(60_000));
+    assert_eq!(
+        pacer.deadline(start, true).unwrap().duration_since(start),
+        Duration::from_nanos(16_666_667)
+    );
+
+    pacer.set_refresh_rate_millihertz(Some(144_000));
+    assert_eq!(
+        pacer.deadline(start, true).unwrap().duration_since(start),
+        Duration::from_nanos(6_944_444)
+    );
 }
 
 #[test]

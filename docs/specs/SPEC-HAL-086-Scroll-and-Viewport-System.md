@@ -45,11 +45,12 @@ However, a pragmatic `ScrollContainer` model provides working scroll functionali
 - **Stage 1**: `ScrollContainer` struct with content_size, viewport_size, scroll offsets
 - **Stage 2**: `LayoutResult` with viewport-aware layout protocol
 - **Stage 3**: Dual-offset state machine (target vs visual offsets, exponential smoothing)
-- **Stage 4**: Global Animation Tick integration
+- **Stage 4**: Engine-owned pre-routing scroll visual update
   - `WidgetTree::update_scroll_animations(dt_secs)` called in frame loop
-  - Runs after event routing, before layout/scene build
+  - Runs before event routing so hit-test projections match displayed content
   - `ScrollArea` event handlers only set target offset; visual smoothing is centralized
-  - Compliant with SPEC-041/042 timing model
+  - This delta-based scroll subsystem is separate from SPEC-HAL-021 generic
+    Timeline playback and follows the literal SPEC-HAL-042 split phase order
 - **Stage 5**: ScrollableViewport rewriter in layout phase (SUPERSEDED by Stage 7)
   - `LayoutResult` extended with `viewport_size` and `scroll_offset` fields
   - `WidgetNode` stores `layout_scroll_offset` from layout result

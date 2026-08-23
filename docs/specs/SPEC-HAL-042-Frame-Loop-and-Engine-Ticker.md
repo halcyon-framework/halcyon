@@ -1,10 +1,10 @@
 # SPEC-HAL-042: Frame Loop & Engine Ticker
 
-Status: Implemented
+Status: Implemented baseline; 2026-08-23 binding animation amendment pending
 Author: JC / JC
 Depends on: SPEC-HAL-032 (Hit-Test Acceleration), SPEC-HAL-033 (Input Fusion Layer), SPEC-HAL-036 (Input Coalescing)
 Planned follow-ups: SPEC-HAL-043/044/045/046
-Extended by: SPEC-HAL-354 for cadence-neutral data invalidation, no-op clean phases, retained scene fragments, and proportional renderer preparation
+Extended by: SPEC-HAL-021 for generic Timeline advance and same-frame sampling; SPEC-HAL-354 for cadence-neutral data invalidation, no-op clean phases, retained scene fragments, and proportional renderer preparation
 
 ---
 
@@ -16,7 +16,11 @@ Extended by: SPEC-HAL-354 for cadence-neutral data invalidation, no-op clean pha
 
 **Examples**: All examples (`input_fusion_debug`, `flow_grid_*`, `shortcut_demo`) use canonical frame loop.
 
-**Animation Tick phase**: Implemented via `WidgetTree::update_scroll_animations(dt_secs)` in `run_ui_loop()` step 9, per SPEC-HAL-086 Stage 4. Scroll containers' visual offsets are updated centrally; `ScrollArea::handle_event` only sets target offsets.
+**Animation phases**: The live loop already advances engine-owned scroll visual
+state and existing Timeline handles before event routing, then runs Widget update
+after routing and before layout. SPEC-HAL-021's read-only UpdateContext sampling,
+handle-state, and playback contract is binding but not yet implemented. Scroll
+smoothing remains its separate subsystem and is not a Timeline playback mode.
 
 ---
 
@@ -78,21 +82,24 @@ We need a **single, canonical frame loop** that:
   2. update momentum once per frame
   3. flush coalesced events
   4. route fused events to widgets
-- R3: Animation Tick runs after event routing and before layout, updating all visual/animated state.
-- R4: Layout and scene building run only when needed but, when they run, they use the **same `now`** as the rest of the frame.
-- R5: Rendering and presentation happen **after** routing fused input, animation tick, and layout/scene updates for that frame.
+- R3: Existing Timeline handles advance exactly once from the captured frame time before event routing. Event-started handles bind to that same time and therefore sample exact `from` in the start frame.
+- R4: After event routing, Widget update samples Timeline read-only, publishes widget-owned presentation state, and reports the narrowest invalidation before layout.
+- R5: Layout, post-layout transition projection, custom-render preparation, retained paint, rendering, and presentation consume the same frame's stable state in that order.
+- R6: Layout and scene building run only when needed but, when they run, they use the **same `now`** as the rest of the frame.
 
 ### 3.2 Ordering invariants
 
 Within a single frame:
 
-1. **OS events drain** before any engine work.
-2. All **raw → fused input** happens before event routing.
-3. All **event routing** happens before Animation Tick.
-4. All **Animation Tick** happens before layout.
-5. All **layout** happens before scene build.
-6. All **scene build** happens before render.
-7. All **GPU work** happens before frame is considered complete.
+1. **OS events drain** before the admitted frame consumes them.
+2. EngineTicker captures the frame's sole timestamp/delta/index.
+3. Engine-owned pre-routing visual state advances; all **raw → fused input** completes before event routing.
+4. The generic Timeline advances exactly once before event routing.
+5. **Event routing** may set targets and start/cancel handles at the captured time.
+6. **Widget update** samples Timeline read-only and publishes owner state before layout.
+7. **Layout** precedes post-layout geometry-transition projection.
+8. Post-layout projection precedes custom-render preparation and retained scene paint.
+9. Scene materialization precedes render, presentation, and frame completion.
 
 ### 3.3 Safety/consistency invariants
 
@@ -102,9 +109,9 @@ Within a single frame:
 - I4: If the renderer reports the window as unfocused, the frame loop may skip GPU work but must still be able to:
   - drain events
   - update input state
-  - run Animation Tick
+  - run the pre-routing scroll-visual and Timeline advances and the pre-layout Widget update
   - resume cleanly when focus returns
-- I5: **No per-widget update of visual/animated values is allowed inside event handlers, layout, or paint.** Widgets express only the target state; the Animation Tick updates visual state globally.
+- I5: Event handlers may set targets and start/cancel handles but do not advance Timeline or derive later-phase state. Widget-owned visual/animated values mutate during Update. Layout, custom preparation, and paint consume them read-only, except for the separate pure SPEC-HAL-147 post-layout geometry projection.
 
 ---
 
@@ -121,35 +128,43 @@ At a high level:
 
 ```text
 while running:
-    // 1) Tick time
-    tick = engine_ticker.next_frame()
-
-    // 2) Drain platform events → raw input, window events, quit signals
+    // 1) Drain platform events → raw input, window events, quit signals
     drain_platform_events()
 
-    // 3) Feed raw input into InputFusion
+    // 2) Capture the one authoritative frame time
+    tick = engine_ticker.next_frame()
+
+    // 3) Advance engine-owned pre-routing visual state
+    update_scroll_visuals(tick.dt)
+
+    // 4) Feed raw input into InputFusion
     input_fusion.process_raw(...)
 
-    // 4) Per-frame momentum and coalescing
+    // 5) Per-frame momentum and coalescing
     input_fusion.update_momentum(tick.now, &mut fused)
     input_fusion.flush(&mut fused)
 
-    // 5) Route fused events
+    // 6) Advance existing generic Timeline handles exactly once
+    timeline.advance(tick.now)
+
+    // 7) Route fused events; handlers may set targets/start/cancel
     event_router.route_input_event(&mut widget_tree, fused_event)
 
-    // 6) Animation Tick (NEW - SPEC-HAL-086)
-    update_scroll_animations(&mut widget_tree, tick.dt.as_secs_f32())
+    // 8) Sample Timeline in Widget update and publish owner state
+    update_widgets(&mut widget_tree, timeline.samples())
 
-    // 7) If dirty: layout, scene build
+    // 9) If dirty: layout; then post-layout projections/preparation/scene
     if frame_needs_layout_or_scene:
         layout_tree(...)
+        compute_layout_transition_projection(...)
+        prepare_custom_render_participants(...)
         build_scene(...)
 
-    // 8) Render & present (if focused / visible)
+    // 10) Render & present (if focused / visible)
     renderer.render_frame(...)
 
-    // 9) Loop; ticker decides when the next frame is allowed (future SPECs)
-````
+    // 11) Loop; ticker decides when the next frame is allowed
+```
 
 This SPEC locks down **what must happen and in what order**, but leaves **how we schedule the next frame** flexible for follow-up SPECs.
 
@@ -240,13 +255,17 @@ The exact merging priority of reasons is part of SPEC-043; for 042 it is enough 
 
 ### 5.4 Delta time usage
 
-All animation systems use:
+All frame-time consumers receive the same `FrameTime`. Delta-based subsystems such
+as scroll smoothing may use:
 
 ```rust
 dt_secs = frame_time.dt.as_secs_f32()
 ```
 
-The frame loop guarantees a single `dt` per frame. No subsystem may compute its own delta or call `Instant::now()`.
+The generic Timeline instead evaluates from absolute `frame_time.now` and its
+recorded start time, per SPEC-HAL-021; it does not accumulate `dt`. The frame loop
+guarantees one timestamp and one `dt` per frame. No subsystem may compute its own
+delta or call `Instant::now()`.
 
 ---
 
@@ -306,7 +325,18 @@ let frame_time = engine_ticker.begin_frame();
 
 This `frame_time` object is passed (or made visible) to any subsystem that needs `now` / `dt`.
 
-### 6.3 Input Fusion phase
+### 6.3 Pre-Routing Visual State and Input Fusion
+
+Immediately after the frame tick, engine-owned scroll visual state advances once
+from the captured delta:
+
+```rust
+widget_tree.update_scroll_animations(frame_time.dt.as_secs_f32());
+```
+
+This update precedes event routing so hit-test projections use the visual scroll
+state displayed for the frame. It is the separate delta-based scroll subsystem,
+not generic Timeline playback.
 
 For each `raw` in drained raw input:
 
@@ -323,17 +353,27 @@ input_fusion.flush(&mut fused_events);
 
 Notes:
 
-* `update_momentum` **must** be called exactly once per frame, before `flush`.
-* `flush` must be called before any event routing.
-* `flush` is responsible for:
+* scroll visual state advances at most once per admitted frame;
+* `update_momentum` **must** be called exactly once per frame, before `flush`;
+* `flush` must be called before any event routing; and
+* `flush` emits coalesced pointer moves, scrolls, and drag updates.
 
-    * emitting coalesced pointer moves
-    * emitting coalesced scrolls
-    * emitting coalesced drag updates
+Neither scroll advancement nor InputFusion routes an event itself.
 
-**InputFusion and event routing always run BEFORE Animation Tick.**
+### 6.4 Generic Timeline Advance
 
-### 6.4 Event routing phase
+After InputFusion and before event routing, the engine advances existing generic
+Timeline handles exactly once:
+
+```rust
+timeline.advance(frame_time.now);
+```
+
+Timeline derives playback from the absolute captured time under SPEC-HAL-021.
+A handle started later in this frame receives no second advance; it binds to
+`frame_time.now` and its first sample is exact `from`.
+
+### 6.5 Event Routing Phase
 
 For each `event` in `fused_events`:
 
@@ -343,68 +383,37 @@ event_router.route_input_event(&mut widget_tree, event);
 
 This phase may:
 
-* update widget internal state (target values only)
+* update event-owned target state
 * request layout or paint invalidation
-* set animation targets (e.g., scroll target offset)
+* set animation targets and start/cancel Timeline handles at the captured frame time
 
 The routing phase **must not**:
 
 * perform layout, scene build, or GPU work directly
-* update visual/animated state (that happens in Animation Tick)
+* advance Timeline or sample/publish state reserved for Widget update
 * call `Instant::now()` or compute time deltas
 
 It only marks state and dirty flags.
 
-### 6.5 Animation Tick phase (NEW)
+### 6.6 Widget Update Phase
 
-**Animation Tick always runs AFTER event routing and BEFORE layout/scene build.**
+After routing and before layout, Widget update receives read-only same-frame
+Timeline sampling. A newly started handle samples exact `from`; an existing
+handle exposes the value already derived from `frame_time.now`.
 
-For each widget that exposes a scroll container or other future animatable state, the engine iterates over the widget tree and calls the corresponding update functions with:
+Update may change widget-owned presentation values and revisions and must report
+the narrowest valid invalidation. Once Update completes, Timeline and
+widget-owned inputs are immutable through layout, post-layout projection, custom
+preparation, paint, and rendering.
 
-```rust
-dt_secs = frame_time.dt.as_secs_f32()
-```
+The old phrase “Animation Tick” covered the distinct §6.3 scroll update, §6.4
+Timeline advance, and this Update-owned sampling boundary. It is not a legal
+ordering shorthand. Timeline itself never schedules a frame. Active Timeline or
+scroll state reports animation demand to the existing EngineTicker owner.
 
-This phase is the **only place** where scroll smoothing and other frame-based animations occur.
+### 6.7 Layout and Scene Phase
 
-Example implementation:
-
-```rust
-fn update_scroll_animations(tree: &mut WidgetTree, dt_secs: f32) {
-    // Iterate all nodes with scroll containers
-    for node_id in tree.scroll_container_nodes() {
-        if let Some(widget) = tree.widget_mut(node_id) {
-            if let Some(scroll) = widget.scroll_container_mut() {
-                scroll.update_visual(dt_secs);
-            }
-        }
-    }
-}
-```
-
-**ScrollContainer example:**
-
-```rust
-impl ScrollContainer {
-    /// Update visual offset toward target using exponential smoothing.
-    /// Called once per frame during Animation Tick.
-    pub fn update_visual(&mut self, dt_secs: f32) {
-        // Smoothing factor (can be frame-time-aware in future)
-        let k = self.smoothing_factor;
-
-        self.scroll_offset_visual.0 +=
-            (self.scroll_offset_target.0 - self.scroll_offset_visual.0) * k;
-        self.scroll_offset_visual.1 +=
-            (self.scroll_offset_target.1 - self.scroll_offset_visual.1) * k;
-    }
-}
-```
-
-The widget's `scroll_offset()` method returns `visual_offset()` for rendering, while event handlers modify only `target_offset()`.
-
-### 6.6 Layout and scene phase
-
-After Animation Tick completes:
+After Widget update completes:
 
 1. Query the widget tree and/or engine state to see if layout or scene updates are needed (dirty flags).
 2. If yes:
@@ -416,9 +425,12 @@ layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
 let scene = scene_builder.build(&widget_tree, &theme, text_engine);
 ```
 
-Layout and scene building use the **already-updated visual state** from Animation Tick.
+Layout uses the stable Widget-update result. SPEC-HAL-147 geometry-transition
+projection then runs after layout. SPEC-HAL-266A custom-render preparation consumes
+already-authorized immutable widget state after that projection and before
+retained paint. Scene building and paint do not advance or mutate Timeline.
 
-### 6.7 Render and present phase
+### 6.8 Render and Present Phase
 
 If the window is focused or otherwise allowed to render:
 
@@ -448,7 +460,7 @@ This SPEC formalizes the place of `InputFusion` in the frame:
 1. `process_raw` is called **per event** when events are drained.
 2. `update_momentum(now, out)` is called **once per frame** with `frame_time.now`.
 3. `flush(out)` is called **once per frame**, **after** `update_momentum`.
-4. All fused events are routed before Animation Tick and layout/scene.
+4. Timeline advances before routing; all fused events route before Widget update and layout/scene.
 
 Existing examples that manually call `update_momentum` and `flush` in their `RedrawRequested` handlers must be migrated to use the Engine Ticker driven frame loop.
 
@@ -463,17 +475,19 @@ event_router.route_input_event(&mut widget_tree, fused);
 The SPEC requires that:
 
 * Routing happens only after all fusion for the frame is complete.
-* Routing sets dirty flags and target values instead of doing layout/paint directly.
-* **Routing does not update visual/animated state** — that's Animation Tick's job.
+* Routing sets dirty flags and targets and may start/cancel Timeline handles instead of doing layout/paint directly.
+* Routing does not advance Timeline or publish state reserved for Widget update.
 
-### 7.3 ScrollContainer and Animation Tick
+### 7.3 ScrollContainer and Pre-Routing Visual Update
 
 SPEC-HAL-086 introduces the dual-offset scroll model:
 
 * `scroll_offset_target`: logical position set by event handlers
 * `scroll_offset_visual`: smoothed position used for rendering
 
-The Animation Tick phase calls `scroll.update_visual(dt_secs)` to interpolate visual toward target.
+The engine-owned pre-routing visual-update phase calls
+`scroll.update_visual(dt_secs)` to interpolate visual toward target. This is
+scroll-subsystem behavior, not generic Timeline repetition.
 
 **Widget event handlers only modify target offset:**
 
@@ -481,7 +495,7 @@ The Animation Tick phase calls `scroll.update_visual(dt_secs)` to interpolate vi
 // In ScrollArea::handle_event
 let (cur_x, cur_y) = self.scroll.target_offset();
 self.scroll.set_target_offset((cur_x - delta_x, cur_y - delta_y));
-// Do NOT call update_visual() here — Animation Tick handles it
+// Do NOT call update_visual() here — the pre-routing engine phase handles it
 ```
 
 **Rendering uses visual offset:**
@@ -533,7 +547,7 @@ This SPEC intentionally stops short of advanced behavior. The later SPECs plug i
 
 The key point: all of these features build on the **same frame order** defined here. None of them are allowed to reorder:
 
-`events → fusion → routing → animation tick → layout → scene → render → present`.
+`platform event drain → frame time → pre-routing scroll visual advance → input fusion → Timeline advance → routing → Widget update sampling → layout → post-layout transition → custom preparation → retained scene → render → present`.
 
 ---
 
@@ -548,10 +562,15 @@ The key point: all of these features build on the **same frame order** defined h
 * InputFusion conformance:
 
     * Verify that one call to `update_momentum` + `flush` per frame yields the same events as the existing tests assume.
-* ScrollContainer animation:
+* ScrollContainer visual update:
 
     * Verify `update_visual(dt_secs)` correctly interpolates toward target
     * Verify event handlers modify only target, not visual
+* Generic Timeline ordering:
+
+    * Verify exactly one pre-routing advance from the captured timestamp
+    * Verify event-started handles sample exact `from` in same-frame Widget update
+    * Verify existing handles sample current frame time and later phases read only
 
 ### 9.2 Integration-level
 
@@ -561,7 +580,7 @@ New example: `examples/frame_loop_debug.rs` (later):
 
     * `now`, `dt`, `reason`
     * counts of raw and fused events
-    * flags: `did_animation_tick`, `did_layout`, `did_scene`, `did_render`
+    * flags: `did_timeline_advance`, `did_widget_update`, `did_layout`, `did_scene`, `did_render`
 
 Manual testing:
 
@@ -586,17 +605,19 @@ Manual testing:
 2. **Time usage**
 
     * Any subsystem currently using `Instant::now()` directly inside the frame loop must instead take `FrameTime` or `now/dt` from the ticker.
-    * Animation code must use `dt_secs = frame_time.dt.as_secs_f32()`.
+    * Delta-based subsystems use `frame_time.dt`; generic Timeline playback uses
+      absolute `frame_time.now` and never accumulates delta.
 
 3. **Scroll animations**
 
     * Widgets must not call `scroll.update_visual()` in event handlers.
-    * Animation Tick phase is responsible for all visual state updates.
+    * The pre-routing engine phase owns scroll visual advance; Widget event
+      handlers own targets only.
 
 4. **Future changes**
 
     * Once 043–046 are implemented, the core loop will remain the same; only the ticker's internals and how frames are scheduled will change.
-    * The contract defined in Sections 6.1–6.7 must stay stable unless a future SPEC explicitly revises it.
+    * The contract defined in Sections 6.1–6.8 must stay stable unless a future SPEC explicitly revises it.
 
 ---
 

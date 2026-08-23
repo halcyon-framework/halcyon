@@ -5,6 +5,10 @@
 **Status:** Draft
 **Scope:** Timing, Input, Animation, Frame Pacing
 **Purpose:** Define a **single, global, deterministic, monotonic time source** used for *all* time-dependent systems in Halcyon: animations, throttling, input coalescing, frame pacing, double-click logic, fling/scroll inertia, chart interactions, and interpolation. Remove all ad-hoc timestamps. Prevent drift, jitter, stutter, and timing desyncs across systems.
+**Controlling authority:** The single-time-source principle remains design
+evidence. Binding generic Timeline playback/sampling and literal frame order are
+owned by SPEC-HAL-021 and SPEC-HAL-042; their split advance/routing/Update order
+supersedes every “global Animation Tick” shorthand below.
 
 ---
 
@@ -93,14 +97,16 @@ Every rendering cycle:
 
 ```
 1. Winit event loop wakes the app
-2. Renderer acquires next frame
-3. EngineTicker updates the timestamp (begin_frame)
-4. Input coalescing layer consumes dt
-5. Widgets perform event handling using frame_time
-6. Animation Tick (global animation update phase)
-7. Layout
-8. Paint
-9. Render
+2. EngineTicker captures the one frame timestamp/delta/index (begin_frame)
+3. Engine-owned pre-routing visual state advances
+4. Input coalescing/fusion consumes the same frame time
+5. Generic Timeline advances existing handles once
+6. Widgets handle events and may start/cancel handles at that frame time
+7. Widget update samples Timeline read-only and publishes owner state
+8. Layout
+9. Authorized post-layout projection and custom preparation
+10. Paint
+11. Render
 ```
 
 Every part of the pipeline receives the **same `now` and `dt`**.
@@ -198,26 +204,33 @@ All subsystems obtain timing exclusively through:
 ```
 frame_time.now           // Instant - current frame timestamp
 frame_time.dt            // Duration - time since last frame
-frame_time.dt.as_secs_f32()  // f32 - float seconds for animation math
+frame_time.dt.as_secs_f32()  // f32 - float seconds for delta-driven subsystem math
 ```
 
 **No widget, renderer, or subsystem is allowed to call `Instant::now()` for frame-time-relative calculations.**
 
-The frame loop guarantees a single `dt` per frame. All animation systems use:
+The frame loop guarantees a single `dt` per frame. Delta-based subsystems may use:
 
 ```
 dt_secs = frame_time.dt.as_secs_f32()
 ```
 
+Generic SPEC-HAL-021 Timeline playback derives phase from absolute captured
+`frame_time.now - start_time`; it never accumulates `dt`.
+
 ---
 
 # **9. Widget Animation Prohibition**
 
-**Widgets must not perform animation, smoothing, or momentum inside event handlers.**
+**Widgets must not advance time-based state inside event handlers.**
 
-All time-based progression is executed by the frame loop's global **Animation Tick** phase (see SPEC-HAL-042 Section 6.5).
+The engine advances existing Timeline/engine-owned visual state before routing.
+Event handlers may set targets and start/cancel handles at the captured frame
+time. Widget update then samples generic Timeline state read-only and publishes
+the widget-owned visual value before layout.
 
-Widgets express only the **target state** (e.g., scroll target offset). The Animation Tick updates **visual state** globally each frame.
+Layout, custom preparation, paint, and renderer phases do not advance Timeline or
+derive new widget/application state.
 
 This ensures:
 
@@ -290,17 +303,21 @@ Any attempt to read Instant directly is considered a bug.
 
 Never compute your own dt.
 
-### Invariant 4 — Animations Use dt.as_secs_f32() Only
+### Invariant 4 — Time Consumers Use Only Captured Frame Time
 
-No integer durations inside easing math.
+Delta-based subsystems use captured `dt`. Generic Timeline playback uses captured
+absolute `now` and never accumulated delta. No private timestamp or integer
+duration arithmetic enters easing math.
 
 ### Invariant 5 — Physics-Motion Code Uses Soft Clock Only
 
 Scroll inertia must be stable across frame spikes.
 
-### Invariant 6 — No Per-Widget Animation in Event Handlers
+### Invariant 6 — No Time Advancement in Event Handlers or Later Phases
 
-All smoothing/animation happens in Animation Tick phase, not inside widget code.
+Event handlers may choose targets and start/cancel handles. Timeline advance is
+engine-owned; sampled widget-state mutation is Update-owned; layout, custom
+preparation, paint, and rendering consume the result read-only.
 
 ---
 
@@ -321,8 +338,9 @@ All smoothing/animation happens in Animation Tick phase, not inside widget code.
 
 ### Animation
 
-* [ ] Create Animation Tick phase in frame loop
-* [ ] Ensure predictable easing using `dt.as_secs_f32()`
+* [ ] Implement the binding SPEC-HAL-021 pre-routing Timeline advance and
+  same-frame Update sampling split
+* [ ] Ensure predictable easing from absolute captured engine time
 
 ### Renderer
 
@@ -331,7 +349,7 @@ All smoothing/animation happens in Animation Tick phase, not inside widget code.
 ### Widgets
 
 * [ ] TextField caret blink uses `now`
-* [ ] ScrollArea inertia uses Animation Tick phase
+* [ ] ScrollArea time progression uses the engine-owned pre-routing scroll phase
 * [ ] Tooltip delays use `now`
 * [ ] Button long-press logic uses `now`
 

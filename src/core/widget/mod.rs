@@ -890,6 +890,14 @@ impl<'a> PaintContext<'a> {
         self.timeline.get(handle)
     }
 
+    /// Sample animation value and lifecycle state without mutation.
+    pub fn sample_animation<T: crate::core::animation::Interpolatable>(
+        &self,
+        handle: crate::core::animation::TransitionHandle,
+    ) -> crate::core::animation::AnimationSample<T> {
+        self.timeline.sample(handle)
+    }
+
     /// SPEC-HAL-078 Stage 3 / SPEC-HAL-145: Get the visual rect for paint.
     ///
     /// Returns the pre-computed interpolated rect if one exists for this widget,
@@ -1681,7 +1689,44 @@ impl<'a> EventContext<'a> {
         &mut self,
         animation: crate::core::animation::Animation<T>,
     ) -> Option<crate::core::animation::TransitionHandle> {
-        self.animation.as_mut().map(|ctx| ctx.start(animation))
+        match self.try_start_animation(animation) {
+            Ok(handle) => handle,
+            Err(error) => {
+                tracing::error!(%error, "Timeline rejected widget animation");
+                None
+            }
+        }
+    }
+
+    /// Start a `Once` animation while preserving admission failure separately
+    /// from an unavailable animation capability.
+    pub fn try_start_animation<T: crate::core::animation::Interpolatable>(
+        &mut self,
+        animation: crate::core::animation::Animation<T>,
+    ) -> Result<
+        Option<crate::core::animation::TransitionHandle>,
+        crate::core::animation::AnimationStartError,
+    > {
+        let owner = crate::core::animation::AnimationOwnerId::new(self.widget_id.0);
+        self.animation
+            .as_mut()
+            .map(|ctx| ctx.start_for_owner(owner, animation))
+            .transpose()
+    }
+
+    /// Start an animation with explicit Once/Loop/Alternate playback.
+    pub fn start_animation_descriptor<T: crate::core::animation::Interpolatable>(
+        &mut self,
+        descriptor: crate::core::animation::AnimationDescriptor<T>,
+    ) -> Result<
+        Option<crate::core::animation::TransitionHandle>,
+        crate::core::animation::AnimationStartError,
+    > {
+        let owner = crate::core::animation::AnimationOwnerId::new(self.widget_id.0);
+        self.animation
+            .as_mut()
+            .map(|ctx| ctx.start_descriptor_for_owner(owner, descriptor))
+            .transpose()
     }
 
     /// Cancel an in-flight animation by handle.
@@ -1948,6 +1993,7 @@ impl<'a> EventContext<'a> {
 pub struct UpdateContext<'a> {
     /// Animation capability — start/cancel transitions.
     animation: Option<crate::core::animation::AnimationContext<'a>>,
+    animation_owner: Option<crate::core::animation::AnimationOwnerId>,
     /// Active theme for this frame. Present for engine-driven updates.
     theme: Option<&'a Theme>,
     paint_invalidated: bool,
@@ -1959,6 +2005,7 @@ impl<'a> UpdateContext<'a> {
     pub fn new(animation: Option<crate::core::animation::AnimationContext<'a>>) -> Self {
         Self {
             animation,
+            animation_owner: None,
             theme: None,
             paint_invalidated: false,
             subtree_paint_invalidated: false,
@@ -1972,6 +2019,7 @@ impl<'a> UpdateContext<'a> {
     ) -> Self {
         Self {
             animation,
+            animation_owner: None,
             theme: Some(theme),
             paint_invalidated: false,
             subtree_paint_invalidated: false,
@@ -1990,7 +2038,62 @@ impl<'a> UpdateContext<'a> {
         &mut self,
         anim: crate::core::animation::Animation<T>,
     ) -> Option<crate::core::animation::TransitionHandle> {
-        self.animation.as_mut().map(|ctx| ctx.start(anim))
+        match self.try_start_animation(anim) {
+            Ok(handle) => handle,
+            Err(error) => {
+                tracing::error!(%error, "Timeline rejected update animation");
+                None
+            }
+        }
+    }
+
+    pub fn try_start_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
+        &mut self,
+        animation: crate::core::animation::Animation<T>,
+    ) -> Result<
+        Option<crate::core::animation::TransitionHandle>,
+        crate::core::animation::AnimationStartError,
+    > {
+        self.animation
+            .as_mut()
+            .map(|ctx| match self.animation_owner {
+                Some(owner) => ctx.start_for_owner(owner, animation),
+                None => ctx.start(animation),
+            })
+            .transpose()
+    }
+
+    pub fn start_animation_descriptor<
+        T: crate::core::animation::Interpolatable + Copy + 'static,
+    >(
+        &mut self,
+        descriptor: crate::core::animation::AnimationDescriptor<T>,
+    ) -> Result<
+        Option<crate::core::animation::TransitionHandle>,
+        crate::core::animation::AnimationStartError,
+    > {
+        self.animation
+            .as_mut()
+            .map(|ctx| match self.animation_owner {
+                Some(owner) => ctx.start_descriptor_for_owner(owner, descriptor),
+                None => ctx.start_descriptor(descriptor),
+            })
+            .transpose()
+    }
+
+    /// Cancel an animation owned by this update consumer.
+    pub fn cancel_animation(&mut self, handle: crate::core::animation::TransitionHandle) {
+        if let Some(ctx) = self.animation.as_mut() {
+            ctx.cancel(handle);
+        }
+    }
+
+    /// Read the frame-stable sample established by the pre-routing advance.
+    pub fn sample_animation<T: crate::core::animation::Interpolatable + Copy + 'static>(
+        &self,
+        handle: crate::core::animation::TransitionHandle,
+    ) -> Option<crate::core::animation::AnimationSample<T>> {
+        self.animation.as_ref().map(|ctx| ctx.sample(handle))
     }
 
     /// SPEC-HAL-354: Request local paint regeneration after this update.
@@ -2014,6 +2117,14 @@ impl<'a> UpdateContext<'a> {
     }
 
     pub(crate) fn begin_widget_update(&mut self) {
+        self.animation_owner = None;
+        self.paint_invalidated = false;
+        self.subtree_paint_invalidated = false;
+        self.layout_invalidated = false;
+    }
+
+    pub(crate) fn begin_widget_update_for_owner(&mut self, owner: TreeWidgetId) {
+        self.animation_owner = Some(crate::core::animation::AnimationOwnerId::new(owner.0));
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;

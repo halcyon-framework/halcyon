@@ -20,14 +20,17 @@ use crate::utils::id::WidgetInternalId;
 
 #[cfg(test)]
 use super::audit;
+#[cfg(feature = "render-audit")]
+use super::cadence_audit;
 use super::context::{TargetBudgetLease3D, ViewLease3D};
 use super::raster::{
-    DEPTH_FORMAT, HeadlessRaster3DError, Viewport3DRasterTarget, prepare_viewport_snapshot_raster,
-    validate_viewport_raster_target,
+    DEPTH_FORMAT, HeadlessRaster3DError, PreparedRaster3D, Viewport3DRasterTarget,
+    prepare_viewport_snapshot_raster, validate_viewport_raster_target,
 };
 use super::{
-    Context3D, Context3DError, Math3DError, ModelRevision, PolicyBudget3D, RenderSnapshot,
-    RenderSnapshot3DError, ViewDescriptor3, WorldPoint3,
+    Context3D, Context3DError, Math3DError, ModelRevision, ModelState, ModelStateError,
+    PolicyBudget3D, RenderSnapshot, RenderSnapshot3DError, StructuralRevision, ViewDescriptor3,
+    WorldPoint3,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -126,6 +129,7 @@ pub struct Viewport3DTuple {
     view_revision: Viewport3DViewRevision,
     view: ViewDescriptor3,
     snapshot: RenderSnapshot,
+    model: ModelState,
 }
 
 impl Viewport3DTuple {
@@ -150,7 +154,15 @@ impl Viewport3DTuple {
     }
 
     pub fn model_revision(&self) -> ModelRevision {
-        self.snapshot.model_revision()
+        self.model.revision()
+    }
+
+    pub fn structural_revision(&self) -> StructuralRevision {
+        self.snapshot.structural_revision()
+    }
+
+    pub fn model(&self) -> &ModelState {
+        &self.model
     }
 
     pub const fn sample_count(&self) -> SampleCount3D {
@@ -255,6 +267,8 @@ pub enum Viewport3DError {
     #[error(transparent)]
     Snapshot(#[from] RenderSnapshot3DError),
     #[error(transparent)]
+    Model(#[from] ModelStateError),
+    #[error(transparent)]
     Math(#[from] Math3DError),
     #[error(transparent)]
     CustomRender(#[from] CustomRenderPassError),
@@ -293,6 +307,7 @@ impl From<HeadlessRaster3DError> for Viewport3DError {
         match error {
             HeadlessRaster3DError::Context(error) => Self::Context(error),
             HeadlessRaster3DError::Math(error) => Self::Math(error),
+            HeadlessRaster3DError::Model(error) => Self::Model(error),
             HeadlessRaster3DError::InactiveExtent { width, height } => {
                 Self::InactiveTarget { width, height }
             }
@@ -328,6 +343,7 @@ struct RequestedSemanticState {
     view_revision: Viewport3DViewRevision,
     view: ViewDescriptor3,
     snapshot: RenderSnapshot,
+    model: ModelState,
     sample_count: SampleCount3D,
 }
 
@@ -338,6 +354,7 @@ struct Viewport3DTargetResources {
     _multisample_texture: Option<wgpu::Texture>,
     multisample_view: Option<wgpu::TextureView>,
     raster_target: Viewport3DRasterTarget,
+    prepared: Option<PreparedRaster3D>,
     _budget: TargetBudgetLease3D,
 }
 
@@ -388,6 +405,7 @@ impl Viewport3DTargetResources {
             _multisample_texture: multisample_texture,
             multisample_view,
             raster_target: target,
+            prepared: None,
             _budget: budget,
         })
     }
@@ -396,7 +414,39 @@ impl Viewport3DTargetResources {
         self.pass.as_ref().map(CustomRenderPass::texture_id)
     }
 
+    fn prepare_or_update(
+        &mut self,
+        context: &Context3D,
+        requested: &RequestedSemanticState,
+        render_origin: WorldPoint3,
+    ) -> Result<Option<PreparedRaster3D>, HeadlessRaster3DError> {
+        if self
+            .prepared
+            .as_ref()
+            .is_some_and(|prepared| prepared.matches_structure(&requested.snapshot))
+        {
+            let Some(prepared) = self.prepared.as_mut() else {
+                return Err(HeadlessRaster3DError::SnapshotInvariant);
+            };
+            prepared.update_dynamic(context, &requested.model, requested.view, render_origin)?;
+            Ok(None)
+        } else {
+            prepare_viewport_snapshot_raster(
+                context,
+                &requested.snapshot,
+                &requested.model,
+                requested.view,
+                render_origin,
+                self.raster_target,
+            )
+            .map(Some)
+        }
+    }
+
     fn retire(&mut self) {
+        if let Some(prepared) = self.prepared.take() {
+            prepared.retire_after_submitted_work();
+        }
         if let Some(pass) = self.pass.take() {
             let _ = pass.destroy_deferred();
         }
@@ -417,6 +467,7 @@ struct Viewport3DTargetState {
     last_metrics: Option<CustomRenderTargetMetrics>,
     composition_coverage: Option<PhysicalRect>,
     terminal_publication_withdrawal_pending: bool,
+    last_dynamic_budget_attempt_revision: u64,
 }
 
 impl Viewport3DTargetState {
@@ -429,6 +480,7 @@ impl Viewport3DTargetState {
             last_metrics: None,
             composition_coverage: None,
             terminal_publication_withdrawal_pending: false,
+            last_dynamic_budget_attempt_revision: 0,
         }
     }
 
@@ -453,6 +505,7 @@ impl Viewport3DTargetState {
                 && tuple.view_revision == requested.view_revision
                 && tuple.view == requested.view
                 && tuple.snapshot.same_identity(&requested.snapshot)
+                && tuple.model.same_identity(&requested.model)
         })
     }
 
@@ -466,6 +519,22 @@ impl Viewport3DTargetState {
                 })
             )
         })
+    }
+
+    fn has_released_dynamic_budget_failure(&self, current_release_revision: u64) -> bool {
+        self.last_dynamic_budget_attempt_revision != current_release_revision
+            && self.status.failure.as_ref().is_some_and(|failure| {
+                matches!(
+                    failure.error,
+                    Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+                        budget: PolicyBudget3D::TotalDynamicStorageBytes
+                            | PolicyBudget3D::TotalDynamicObjectCapacity
+                            | PolicyBudget3D::DynamicStorageSlots
+                            | PolicyBudget3D::RetainedDynamicCpuBytes,
+                        ..
+                    })
+                )
+            })
     }
 
     fn retire_incompatible(&mut self) {
@@ -482,6 +551,8 @@ impl Viewport3DTargetState {
     }
 
     fn record_failure(&mut self, request_serial: Viewport3DRequestSerial, error: Viewport3DError) {
+        #[cfg(feature = "render-audit")]
+        cadence_audit::record_failed_preparation();
         self.status.state = if self.has_sampleable_front() {
             Viewport3DLifecycleState::FailedWithLastGood
         } else {
@@ -541,10 +612,14 @@ impl Viewport3D {
         view_revision: Viewport3DViewRevision,
         view: ViewDescriptor3,
         snapshot: RenderSnapshot,
+        model: ModelState,
         sample_count: SampleCount3D,
     ) -> Result<Self, Viewport3DError> {
         if !context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
+        }
+        if !model.matches_snapshot(&snapshot) {
+            return Err(ModelStateError::StructuralIdentityMismatch.into());
         }
         let gpu = context.gpu_resources()?;
         let view_lease = context.reserve_view()?;
@@ -559,6 +634,7 @@ impl Viewport3D {
                 view_revision,
                 view,
                 snapshot,
+                model,
                 sample_count,
             },
             next_request_serial: Some(1),
@@ -571,15 +647,24 @@ impl Viewport3D {
         &self.context
     }
 
+    #[cfg(test)]
+    pub(crate) fn requested_model_for_test(&self) -> &ModelState {
+        &self.requested.model
+    }
+
     pub fn set_request(
         &mut self,
         view_revision: Viewport3DViewRevision,
         view: ViewDescriptor3,
         snapshot: RenderSnapshot,
+        model: ModelState,
         sample_count: SampleCount3D,
     ) -> Result<(), Viewport3DError> {
         if !self.context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
+        }
+        if !model.matches_snapshot(&snapshot) {
+            return Err(ModelStateError::StructuralIdentityMismatch.into());
         }
         if view_revision < self.requested.view_revision {
             return Err(Viewport3DError::StaleViewRevision {
@@ -593,8 +678,10 @@ impl Viewport3D {
             });
         }
         self.requested.snapshot.validate_successor(&snapshot)?;
+        self.requested.model.validate_successor(&model)?;
         if view_revision == self.requested.view_revision
             && self.requested.snapshot.same_identity(&snapshot)
+            && self.requested.model.same_identity(&model)
             && sample_count == self.requested.sample_count
         {
             return Ok(());
@@ -604,6 +691,7 @@ impl Viewport3D {
             view_revision,
             view,
             snapshot,
+            model,
             sample_count,
         };
         Ok(())
@@ -669,6 +757,7 @@ impl Viewport3D {
             view_revision: self.requested.view_revision,
             view: self.requested.view,
             snapshot: self.requested.snapshot.clone(),
+            model: self.requested.model.clone(),
         }
     }
 
@@ -715,6 +804,8 @@ impl Viewport3D {
         &mut self,
         metrics: &CustomRenderTargetMetrics,
     ) -> CustomRenderPreparationOutcome {
+        #[cfg(feature = "render-audit")]
+        cadence_audit::record_inactive_preparation();
         let surface_id = metrics.surface_id;
         let key = self.key_for(surface_id, PhysicalExtent::new(0, 0));
         let initial_origin = self.requested.view.pose().translation();
@@ -726,6 +817,8 @@ impl Viewport3D {
                 && target.requested_matches(key, &self.requested)
         });
         if stable {
+            #[cfg(feature = "render-audit")]
+            cadence_audit::record_unchanged_preparation();
             return CustomRenderPreparationOutcome::default();
         }
 
@@ -737,6 +830,8 @@ impl Viewport3D {
         let request_serial = match self.allocate_request_serial() {
             Ok(serial) => serial,
             Err(_) => {
+                #[cfg(feature = "render-audit")]
+                cadence_audit::record_failed_preparation();
                 if let Some(target) = self.targets.get_mut(&surface_id) {
                     target.last_metrics = Some(*metrics);
                     target.retire(Viewport3DLifecycleState::Inactive);
@@ -781,23 +876,34 @@ impl Viewport3D {
             target.composition_coverage = Some(physical_composition_coverage);
         }
 
+        let dynamic_release_revision = self.context.dynamic_storage_release_revision();
         let needs_attempt = self
             .targets
             .get(&surface_id)
             .map(|target| {
                 !target.requested_matches(key, &self.requested)
                     || target.has_retryable_pending_budget_failure()
+                    || target.has_released_dynamic_budget_failure(dynamic_release_revision)
                     || (target.status.committed.is_some()
                         && target.sampleable_texture_id().is_none())
             })
             .unwrap_or(true);
         if !needs_attempt {
+            #[cfg(feature = "render-audit")]
+            cadence_audit::record_unchanged_preparation();
             return self.preparation_outcome_for(surface_id, publication_changed);
+        }
+        if let Some(target) = self.targets.get_mut(&surface_id) {
+            target.last_dynamic_budget_attempt_revision = dynamic_release_revision;
         }
 
         let request_serial = match self.allocate_request_serial() {
             Ok(serial) => serial,
-            Err(_) => return self.preparation_outcome_for(surface_id, publication_changed),
+            Err(_) => {
+                #[cfg(feature = "render-audit")]
+                cadence_audit::record_failed_preparation();
+                return self.preparation_outcome_for(surface_id, publication_changed);
+            }
         };
 
         let requested_tuple = self.requested_tuple(request_serial, key);
@@ -821,6 +927,20 @@ impl Viewport3D {
             target.status.requested = Some(requested_tuple);
             target.status.failure = None;
             target.status.state = Viewport3DLifecycleState::ReadyWithoutCommit;
+        }
+        let _pending_publication = match self.context.reserve_pending_publication() {
+            Ok(lease) => lease,
+            Err(error) => {
+                if let Some(target) = self.targets.get_mut(&surface_id) {
+                    target.record_failure(request_serial, error.into());
+                }
+                return self.preparation_outcome_for(surface_id, publication_changed);
+            }
+        };
+        {
+            let Some(target) = self.targets.get_mut(&surface_id) else {
+                return CustomRenderPreparationOutcome::default();
+            };
             if target.resources.is_none() {
                 let raster_target = match validate_viewport_raster_target(
                     &self.context,
@@ -844,13 +964,10 @@ impl Viewport3D {
             }
         }
 
-        let Some((raster_target, render_origin)) =
-            self.targets.get(&surface_id).and_then(|target| {
-                target
-                    .resources
-                    .as_ref()
-                    .map(|resources| (resources.raster_target, target.render_origin))
-            })
+        let Some(render_origin) = self
+            .targets
+            .get(&surface_id)
+            .and_then(|target| target.resources.as_ref().map(|_| target.render_origin))
         else {
             if let Some(target) = self.targets.get_mut(&surface_id) {
                 target.record_failure(request_serial, Viewport3DError::SnapshotInvariant);
@@ -858,26 +975,45 @@ impl Viewport3D {
             return self.preparation_outcome_for(surface_id, publication_changed);
         };
         let camera_origin = self.requested.view.pose().translation();
-        let first_preparation = prepare_viewport_snapshot_raster(
-            &self.context,
-            &self.requested.snapshot,
-            self.requested.view,
-            render_origin,
-            raster_target,
-        );
-        let (prepared, committed_origin) = match first_preparation {
+        let mut frame = match self
+            .targets
+            .get(&surface_id)
+            .and_then(|target| target.resources.as_ref())
+            .and_then(|resources| resources.pass.as_ref())
+            .ok_or(CustomRenderPassError::Destroyed)
+            .and_then(|pass| pass.begin_frame(Some("Halcyon 3D Viewport Raster Encoder")))
+        {
+            Ok(frame) => frame,
+            Err(error) => {
+                if let Some(target) = self.targets.get_mut(&surface_id) {
+                    target.record_failure(request_serial, error.into());
+                }
+                return self.preparation_outcome_for(surface_id, publication_changed);
+            }
+        };
+        let first_preparation = self
+            .targets
+            .get_mut(&surface_id)
+            .and_then(|target| target.resources.as_mut())
+            .ok_or(HeadlessRaster3DError::SnapshotInvariant)
+            .and_then(|resources| {
+                resources.prepare_or_update(&self.context, &self.requested, render_origin)
+            });
+        let (mut prepared, committed_origin) = match first_preparation {
             Ok(prepared) => (prepared, render_origin),
             Err(HeadlessRaster3DError::Math(
                 Math3DError::NonRepresentableRenderRelativeTranslation
                 | Math3DError::NonRepresentableViewTransform,
             )) if render_origin != camera_origin => {
-                match prepare_viewport_snapshot_raster(
-                    &self.context,
-                    &self.requested.snapshot,
-                    self.requested.view,
-                    camera_origin,
-                    raster_target,
-                ) {
+                let retry = self
+                    .targets
+                    .get_mut(&surface_id)
+                    .and_then(|target| target.resources.as_mut())
+                    .ok_or(HeadlessRaster3DError::SnapshotInvariant)
+                    .and_then(|resources| {
+                        resources.prepare_or_update(&self.context, &self.requested, camera_origin)
+                    });
+                match retry {
                     Ok(prepared) => (prepared, camera_origin),
                     Err(error) => {
                         if let Some(target) = self.targets.get_mut(&surface_id) {
@@ -895,22 +1031,20 @@ impl Viewport3D {
             }
         };
 
-        let _pending_publication = match self.context.reserve_pending_publication() {
-            Ok(lease) => lease,
-            Err(error) => {
-                if let Some(target) = self.targets.get_mut(&surface_id) {
-                    target.record_failure(request_serial, error.into());
-                }
-                return self.preparation_outcome_for(surface_id, publication_changed);
-            }
-        };
-        let submission_result = {
+        {
             let Some(target) = self.targets.get_mut(&surface_id) else {
                 return CustomRenderPreparationOutcome::default();
             };
             let Some(resources) = target.resources.as_mut() else {
                 target.record_failure(request_serial, Viewport3DError::SnapshotInvariant);
                 return self.preparation_outcome_for(surface_id, publication_changed);
+            };
+            let prepared_raster = match prepared.as_ref().or(resources.prepared.as_ref()) {
+                Some(prepared) => prepared,
+                None => {
+                    target.record_failure(request_serial, Viewport3DError::SnapshotInvariant);
+                    return self.preparation_outcome_for(surface_id, publication_changed);
+                }
             };
             let Some(pass) = resources.pass.as_mut() else {
                 target.record_failure(
@@ -919,16 +1053,9 @@ impl Viewport3D {
                 );
                 return self.preparation_outcome_for(surface_id, publication_changed);
             };
-            let mut frame = match pass.begin_frame(Some("Halcyon 3D Viewport Raster Encoder")) {
-                Ok(frame) => frame,
-                Err(error) => {
-                    target.record_failure(request_serial, error.into());
-                    return self.preparation_outcome_for(surface_id, publication_changed);
-                }
-            };
             {
                 let (encoder, back_view) = frame.encoder_and_view();
-                prepared.encode(
+                prepared_raster.encode(
                     encoder,
                     back_view,
                     &resources.depth_view,
@@ -937,26 +1064,37 @@ impl Viewport3D {
             }
             #[cfg(test)]
             audit::record_encode();
+            #[cfg(feature = "render-audit")]
+            cadence_audit::record_encode();
             pass.submit_and_swap(frame)
-        };
-        if let Err(error) = submission_result {
-            if let Some(target) = self.targets.get_mut(&surface_id) {
-                target.record_failure(request_serial, error.into());
-            }
-            return self.preparation_outcome_for(surface_id, publication_changed);
+                .expect("a retained pass that began this frame must submit and swap");
+            #[cfg(feature = "render-audit")]
+            cadence_audit::record_submission_and_swap();
         }
 
-        {
-            let Some(target) = self.targets.get_mut(&surface_id) else {
-                return CustomRenderPreparationOutcome::front_publication_changed();
-            };
-            target.render_origin = committed_origin;
-            target.status.committed = Some(committed_tuple);
-            target.status.failure = None;
-            target.status.state = Viewport3DLifecycleState::Committed;
+        let target = self
+            .targets
+            .get_mut(&surface_id)
+            .expect("submitted viewport target must remain retained through local commit");
+        if let Some(prepared) = prepared.take() {
+            let retired = target
+                .resources
+                .as_mut()
+                .expect("submitted viewport resources must remain retained through local commit")
+                .prepared
+                .replace(prepared);
+            if let Some(retired) = retired {
+                retired.retire_after_submitted_work();
+            }
         }
+        target.render_origin = committed_origin;
+        target.status.committed = Some(committed_tuple);
+        target.status.failure = None;
+        target.status.state = Viewport3DLifecycleState::Committed;
         #[cfg(test)]
         audit::record_publication();
+        #[cfg(feature = "render-audit")]
+        cadence_audit::record_publication();
         self.preparation_outcome_for(surface_id, true)
     }
 
@@ -986,6 +1124,34 @@ impl Viewport3D {
             .get(&surface_id)
             .and_then(|target| target.composition_coverage)
     }
+
+    #[cfg(test)]
+    pub(crate) fn target_dynamic_storage_bytes_for_test(
+        &self,
+        surface_id: SurfaceId,
+    ) -> Option<u64> {
+        self.targets
+            .get(&surface_id)?
+            .resources
+            .as_ref()?
+            .prepared
+            .as_ref()
+            .map(PreparedRaster3D::dynamic_storage_bytes_for_test)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn target_dynamic_bytes_for_test(
+        &self,
+        surface_id: SurfaceId,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        self.targets
+            .get(&surface_id)?
+            .resources
+            .as_ref()?
+            .prepared
+            .as_ref()
+            .map(PreparedRaster3D::dynamic_bytes_for_test)
+    }
 }
 
 impl WidgetDowncast for Viewport3D {
@@ -1003,8 +1169,12 @@ impl CustomRenderParticipant for Viewport3D {
         &mut self,
         metrics: &CustomRenderTargetMetrics,
     ) -> CustomRenderPreparationOutcome {
+        #[cfg(feature = "render-audit")]
+        cadence_audit::record_custom_preparation();
         self.current_prepared_surface = Some(metrics.surface_id);
         if let Some(failure) = self.context.device_failure() {
+            #[cfg(feature = "render-audit")]
+            cadence_audit::record_failed_preparation();
             return self.prepare_terminal_device(metrics, failure);
         }
         let outcome = match metrics.activity {
@@ -1019,7 +1189,17 @@ impl CustomRenderParticipant for Viewport3D {
             CustomRenderActivity::Inactive => self.prepare_inactive_target(metrics),
         };
         match self.context.device_failure() {
-            Some(failure) => self.prepare_terminal_device(metrics, failure),
+            Some(failure) => {
+                #[cfg(feature = "render-audit")]
+                if !self
+                    .targets
+                    .get(&metrics.surface_id)
+                    .is_some_and(|target| target.status.failure.is_some())
+                {
+                    cadence_audit::record_failed_preparation();
+                }
+                self.prepare_terminal_device(metrics, failure)
+            }
             None => outcome,
         }
     }

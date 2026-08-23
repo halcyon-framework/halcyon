@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey, SurfaceId};
+use crate::core::animation::{Animation, AnimationSample, Easing, Timeline};
 use crate::core::app::RetainedSceneTestHarness;
 use crate::core::icon::IconRegistry;
 use crate::core::layout::Constraints;
@@ -29,10 +30,11 @@ use crate::renderer::{DrawPlan, DrawPlanBuilder, PhysicalExtent, PhysicalRect};
 use crate::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, Context3D, Context3DError, DrawPacketDescriptor,
     GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, LocalPoint3, ModelPlacement3,
-    ModelRevision, Orientation3, PerspectiveProjection, PolicyBudget3D, PolicyLimits3D,
-    PositiveScale3, RasterMode, RenderSnapshot, RenderSnapshotDescriptor, RigidPose3,
-    SampleCount3D, ViewDescriptor3, Viewport3D, Viewport3DError, Viewport3DLifecycleState,
-    Viewport3DViewRevision, WorldPoint3, viewport_audit,
+    ModelRevision, ModelState, ModelStateDescriptor, Orientation3, PerspectiveProjection,
+    PolicyBudget3D, PolicyLimits3D, PositiveScale3, RasterMode, RenderSnapshot,
+    RenderSnapshotDescriptor, RigidPose3, SampleCount3D, StructuralRevision, ViewDescriptor3,
+    Viewport3D, Viewport3DError, Viewport3DLifecycleState, Viewport3DViewRevision, WorldPoint3,
+    viewport_audit,
 };
 use crate::widgets::panel::Panel;
 
@@ -243,21 +245,80 @@ fn snapshot(
         .unwrap();
     context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(revision),
+            StructuralRevision::new(revision),
             vec![DrawPacketDescriptor::new(
                 geometry.handle().clone(),
                 appearance.handle().clone(),
-                ModelPlacement3::try_new(
-                    WorldPoint3::try_new(0.0, 0.0, -1.0).unwrap(),
-                    Orientation3::identity(),
-                    PositiveScale3::one(),
-                )
-                .unwrap(),
                 raster_mode,
                 0,
             )],
         ))
         .unwrap()
+}
+
+fn model(context: &Context3D, snapshot: &RenderSnapshot, revision: u64) -> ModelState {
+    model_at(context, snapshot, revision, 0.0)
+}
+
+fn model_at(context: &Context3D, snapshot: &RenderSnapshot, revision: u64, x: f64) -> ModelState {
+    context
+        .admit_model_state(
+            snapshot,
+            ModelStateDescriptor::new(
+                ModelRevision::new(revision),
+                vec![
+                    ModelPlacement3::try_new(
+                        WorldPoint3::try_new(x, 0.0, -1.0).unwrap(),
+                        Orientation3::identity(),
+                        PositiveScale3::one(),
+                    )
+                    .unwrap(),
+                ],
+            ),
+        )
+        .unwrap()
+}
+
+fn make_viewport(
+    context: Arc<Context3D>,
+    view_revision: Viewport3DViewRevision,
+    view: ViewDescriptor3,
+    snapshot: RenderSnapshot,
+    sample_count: SampleCount3D,
+) -> Result<Viewport3D, Viewport3DError> {
+    let model = model(&context, &snapshot, snapshot.structural_revision().value());
+    Viewport3D::new(context, view_revision, view, snapshot, model, sample_count)
+}
+
+trait ViewportTestExt {
+    fn set_scene_request(
+        &mut self,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        snapshot: RenderSnapshot,
+        sample_count: SampleCount3D,
+    ) -> Result<(), Viewport3DError>;
+}
+
+impl ViewportTestExt for Viewport3D {
+    fn set_scene_request(
+        &mut self,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        snapshot: RenderSnapshot,
+        sample_count: SampleCount3D,
+    ) -> Result<(), Viewport3DError> {
+        let model = if self.requested_model_for_test().matches_snapshot(&snapshot) {
+            self.requested_model_for_test().clone()
+        } else {
+            model(
+                self.context(),
+                &snapshot,
+                snapshot.structural_revision().value(),
+            )
+        };
+        self.set_request(view_revision, view, snapshot, model, sample_count)
+    }
 }
 
 fn active_metrics(
@@ -372,7 +433,7 @@ fn retained_viewport_prepares_after_layout_paints_one_image_and_reuses_stable_fr
         return;
     };
     let snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
-    let viewport_widget = Viewport3D::new(
+    let viewport_widget = make_viewport(
         context,
         Viewport3DViewRevision::new(1),
         view,
@@ -469,7 +530,7 @@ fn retained_viewport_inside_rounded_panel_composes_visible_pixels_at_sample_one_
         (surface_one, SampleCount3D::ONE, 1),
         (surface_four, SampleCount3D::FOUR, 2),
     ] {
-        let viewport = Viewport3D::new(
+        let viewport = make_viewport(
             context.clone(),
             Viewport3DViewRevision::new(1),
             view,
@@ -575,7 +636,7 @@ fn surface_dpr_resize_and_inactive_lifecycles_are_exact_and_isolated() {
         return;
     };
     let snapshot = snapshot(&context, 1, [0.0, 1.0, 0.0], RasterMode::SingleSided, false);
-    let mut viewport = Viewport3D::new(
+    let mut viewport = make_viewport(
         context,
         Viewport3DViewRevision::new(1),
         view,
@@ -706,7 +767,7 @@ fn terminal_device_failure_withdraws_every_front_and_preserves_target_truth() {
         RasterMode::SingleSided,
         false,
     );
-    let mut viewport = Viewport3D::new(
+    let mut viewport = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -857,7 +918,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         RasterMode::SingleSided,
         false,
     );
-    let mut viewport = Viewport3D::new(
+    let mut viewport = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -935,7 +996,7 @@ fn viewport_target_bindings_resolve_per_surface_and_serials_order_actual_attempt
         false,
     );
     viewport
-        .set_request(
+        .set_scene_request(
             Viewport3DViewRevision::new(2),
             view,
             second_snapshot,
@@ -1033,7 +1094,7 @@ fn failed_newer_request_keeps_compatible_last_good_but_resize_withdraws_it() {
         return;
     };
     let first_snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
-    let mut viewport = Viewport3D::new(
+    let mut viewport = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1049,7 +1110,7 @@ fn failed_newer_request_keeps_compatible_last_good_but_resize_withdraws_it() {
 
     let failed_snapshot = snapshot(&context, 2, [0.0, 0.0, 1.0], RasterMode::DoubleSided, false);
     viewport
-        .set_request(
+        .set_scene_request(
             Viewport3DViewRevision::new(1),
             view,
             failed_snapshot,
@@ -1098,7 +1159,7 @@ fn pending_request_and_publication_exhaustion_preserve_last_good_and_retry_after
         return;
     };
     let first_snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
-    let mut viewport = Viewport3D::new(
+    let mut viewport = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1111,7 +1172,7 @@ fn pending_request_and_publication_exhaustion_preserve_last_good_and_retry_after
 
     let second_snapshot = snapshot(&context, 2, [0.0, 1.0, 0.0], RasterMode::SingleSided, false);
     viewport
-        .set_request(
+        .set_scene_request(
             Viewport3DViewRevision::new(1),
             view,
             second_snapshot,
@@ -1152,7 +1213,7 @@ fn pending_request_and_publication_exhaustion_preserve_last_good_and_retry_after
 
     let third_snapshot = snapshot(&context, 3, [0.0, 0.0, 1.0], RasterMode::SingleSided, false);
     viewport
-        .set_request(
+        .set_scene_request(
             Viewport3DViewRevision::new(1),
             view,
             third_snapshot,
@@ -1160,6 +1221,7 @@ fn pending_request_and_publication_exhaustion_preserve_last_good_and_retry_after
         )
         .unwrap();
     let occupied_publication = context.reserve_pending_publication().unwrap();
+    let before_publication_failure = viewport_audit::snapshot();
     let publication_failure = viewport.prepare_custom_render(&metrics);
     assert!(!publication_failure.front_publication_changed);
     let status = viewport.status_for(SurfaceId::test_id(1)).unwrap();
@@ -1173,6 +1235,23 @@ fn pending_request_and_publication_exhaustion_preserve_last_good_and_retry_after
             requested: 2,
             maximum: 1,
         })
+    );
+    let after_publication_failure = viewport_audit::snapshot();
+    assert_eq!(
+        after_publication_failure.structural_preparations,
+        before_publication_failure.structural_preparations
+    );
+    assert_eq!(
+        after_publication_failure.dynamic_writes,
+        before_publication_failure.dynamic_writes
+    );
+    assert_eq!(
+        after_publication_failure.gpu_buffers,
+        before_publication_failure.gpu_buffers
+    );
+    assert_eq!(
+        after_publication_failure.encodes,
+        before_publication_failure.encodes
     );
     drop(occupied_publication);
     assert!(
@@ -1194,7 +1273,7 @@ fn semantic_revision_identity_is_enforced_and_target_changes_get_new_serials() {
         return;
     };
     let first_snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
-    let mut viewport = Viewport3D::new(
+    let mut viewport = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1203,7 +1282,7 @@ fn semantic_revision_identity_is_enforced_and_target_changes_get_new_serials() {
     )
     .unwrap();
     assert!(matches!(
-        viewport.set_request(
+        viewport.set_scene_request(
             Viewport3DViewRevision::new(1),
             view_at(0.25),
             first_snapshot.clone(),
@@ -1214,14 +1293,14 @@ fn semantic_revision_identity_is_enforced_and_target_changes_get_new_serials() {
     let same_revision_new_identity =
         snapshot(&context, 1, [0.0, 1.0, 0.0], RasterMode::SingleSided, false);
     assert!(matches!(
-        viewport.set_request(
+        viewport.set_scene_request(
             Viewport3DViewRevision::new(1),
             view,
             same_revision_new_identity,
             SampleCount3D::ONE,
         ),
         Err(Viewport3DError::Snapshot(
-            crate::three_d::RenderSnapshot3DError::ReusedModelRevision { .. }
+            crate::three_d::RenderSnapshot3DError::ReusedStructuralRevision { .. }
         ))
     ));
 
@@ -1245,7 +1324,7 @@ fn semantic_revision_identity_is_enforced_and_target_changes_get_new_serials() {
     );
 
     viewport
-        .set_request(
+        .set_scene_request(
             Viewport3DViewRevision::new(1),
             view,
             first_snapshot,
@@ -1279,7 +1358,7 @@ fn two_viewports_share_context_pipeline_cache_but_not_target_publication_identit
         return;
     };
     let snapshot = snapshot(&context, 1, [1.0, 0.5, 0.0], RasterMode::SingleSided, false);
-    let mut first = Viewport3D::new(
+    let mut first = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1287,7 +1366,7 @@ fn two_viewports_share_context_pipeline_cache_but_not_target_publication_identit
         SampleCount3D::ONE,
     )
     .unwrap();
-    let mut second = Viewport3D::new(
+    let mut second = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1326,7 +1405,7 @@ fn viewport_fronts_compose_through_production_image_alpha_at_sample_one_and_four
         return;
     };
     let opaque = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, true);
-    let mut sample_one = Viewport3D::new(
+    let mut sample_one = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1337,7 +1416,7 @@ fn viewport_fronts_compose_through_production_image_alpha_at_sample_one_and_four
     sample_one.prepare_custom_render(&active_metrics(1, 64, 64, 1.0));
 
     let partial = snapshot(&context, 2, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
-    let mut sample_four = Viewport3D::new(
+    let mut sample_four = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1348,8 +1427,16 @@ fn viewport_fronts_compose_through_production_image_alpha_at_sample_one_and_four
     sample_four.prepare_custom_render(&active_metrics(2, 64, 64, 1.0));
 
     let gpu = renderer.gpu_resources();
+    let partial_model = model(&context, &partial, partial.structural_revision().value());
     let direct_sample_four = context
-        .render_headless_snapshot_for_test(&partial, view, view.pose().translation(), [64, 64], 4)
+        .render_headless_snapshot_for_test(
+            &partial,
+            &partial_model,
+            view,
+            view.pose().translation(),
+            [64, 64],
+            4,
+        )
         .unwrap();
     let direct_pixels = direct_sample_four.readback_rgba8(&gpu).unwrap();
     let (partial_index, partial_pixel) = direct_pixels
@@ -1421,7 +1508,7 @@ fn removal_queues_unregistration_retains_front_back_and_releases_live_view_budge
         return;
     };
     let first_snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
-    let viewport = Viewport3D::new(
+    let viewport = make_viewport(
         context.clone(),
         Viewport3DViewRevision::new(1),
         view,
@@ -1460,7 +1547,7 @@ fn removal_queues_unregistration_retains_front_back_and_releases_live_view_budge
     let replacement_snapshot =
         snapshot(&context, 2, [0.0, 1.0, 0.0], RasterMode::SingleSided, false);
     assert!(
-        Viewport3D::new(
+        make_viewport(
             context,
             Viewport3DViewRevision::new(2),
             view,
@@ -1479,7 +1566,7 @@ fn viewport_construction_admits_identity_without_instantiating_target_raster_res
     let snapshot = snapshot(&context, 1, [1.0, 0.0, 0.0], RasterMode::SingleSided, false);
     let viewport_before = viewport_audit::snapshot();
     let custom_before = custom_render_audit::snapshot();
-    let _viewport = Viewport3D::new(
+    let _viewport = make_viewport(
         context,
         Viewport3DViewRevision::new(1),
         view,
@@ -1544,4 +1631,952 @@ fn ordinary_two_d_work_and_context_construction_do_not_enter_viewport_machinery(
         &icons,
     );
     assert_eq!(viewport_audit::snapshot(), after_context);
+}
+
+#[test]
+fn viewport_dynamic_model_updates_reuse_warm_structural_resources_for_60_and_120_frames() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [0.2, 0.8, 1.0], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot.clone(),
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let metrics = active_metrics(1, 96, 72, 1.0);
+    viewport.prepare_custom_render(&metrics);
+
+    let warm = viewport_audit::snapshot();
+    #[cfg(feature = "render-audit")]
+    let cadence_warm = crate::three_d::viewport_cadence_snapshot();
+    let texture = viewport.target_texture_id_for_test(surface).unwrap();
+    let dynamic_bytes = viewport
+        .target_dynamic_storage_bytes_for_test(surface)
+        .unwrap();
+    assert!(dynamic_bytes <= context.limits().policy.max_dynamic_storage_bytes_per_target);
+
+    let mut after_sixty = None;
+    for revision in 2..=121 {
+        let next_model = model_at(
+            &context,
+            &snapshot,
+            revision,
+            f64::from(revision as u32) * 0.0005,
+        );
+        viewport
+            .set_request(
+                Viewport3DViewRevision::new(1),
+                view,
+                snapshot.clone(),
+                next_model,
+                SampleCount3D::ONE,
+            )
+            .unwrap();
+        viewport.prepare_custom_render(&metrics);
+        if revision == 61 {
+            after_sixty = Some(viewport_audit::snapshot());
+        }
+    }
+
+    let after_sixty = after_sixty.unwrap();
+    let after_one_twenty = viewport_audit::snapshot();
+    for observed in [after_sixty, after_one_twenty] {
+        assert_eq!(observed.resource_generations, warm.resource_generations);
+        assert_eq!(observed.gpu_buffers, warm.gpu_buffers);
+        assert_eq!(observed.gpu_textures, warm.gpu_textures);
+        assert_eq!(observed.gpu_samplers, warm.gpu_samplers);
+        assert_eq!(observed.raster_states, warm.raster_states);
+        assert_eq!(observed.shader_modules, warm.shader_modules);
+        assert_eq!(observed.pipelines, warm.pipelines);
+        assert_eq!(
+            observed.structural_preparations,
+            warm.structural_preparations
+        );
+        assert_eq!(observed.dynamic_buffers, warm.dynamic_buffers);
+        assert_eq!(observed.dynamic_bind_groups, warm.dynamic_bind_groups);
+    }
+    assert_eq!(after_sixty.dynamic_writes - warm.dynamic_writes, 60);
+    assert_eq!(after_one_twenty.dynamic_writes - warm.dynamic_writes, 120);
+    assert_eq!(
+        after_one_twenty.dynamic_bytes_written - warm.dynamic_bytes_written,
+        context.abi_layout().object_block_size() * 120
+    );
+    #[cfg(feature = "render-audit")]
+    {
+        let cadence = crate::three_d::viewport_cadence_snapshot();
+        assert_eq!(
+            cadence.custom_preparations - cadence_warm.custom_preparations,
+            120
+        );
+        assert_eq!(cadence.encodes - cadence_warm.encodes, 120);
+        assert_eq!(cadence.submissions - cadence_warm.submissions, 120);
+        assert_eq!(cadence.swaps - cadence_warm.swaps, 120);
+        assert_eq!(cadence.publications - cadence_warm.publications, 120);
+        assert_eq!(
+            cadence.unchanged_preparations,
+            cadence_warm.unchanged_preparations
+        );
+        assert_eq!(
+            cadence.failed_preparations,
+            cadence_warm.failed_preparations
+        );
+    }
+    assert_eq!(viewport.target_texture_id_for_test(surface), Some(texture));
+    assert_eq!(
+        viewport.target_dynamic_storage_bytes_for_test(surface),
+        Some(dynamic_bytes)
+    );
+    let committed = viewport.status_for(surface).unwrap().committed().unwrap();
+    assert_eq!(committed.structural_revision(), StructuralRevision::new(1));
+    assert_eq!(committed.model_revision(), ModelRevision::new(121));
+}
+
+#[test]
+fn viewport_dynamic_updates_write_only_changed_uniform_blocks() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [0.2, 0.8, 1.0], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot.clone(),
+        initial_model.clone(),
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let metrics = active_metrics(1, 96, 72, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    let warm = viewport_audit::snapshot();
+
+    let moved_view = view_at(0.1);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            moved_view,
+            snapshot.clone(),
+            initial_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+    let after_view = viewport_audit::snapshot();
+    assert_eq!(after_view.dynamic_writes - warm.dynamic_writes, 1);
+    assert_eq!(
+        after_view.dynamic_bytes_written - warm.dynamic_bytes_written,
+        context.abi_layout().view_block_size()
+    );
+
+    let moved_model = model_at(&context, &snapshot, 2, 0.1);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            moved_view,
+            snapshot.clone(),
+            moved_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+    let after_model = viewport_audit::snapshot();
+    assert_eq!(after_model.dynamic_writes - after_view.dynamic_writes, 1);
+    assert_eq!(
+        after_model.dynamic_bytes_written - after_view.dynamic_bytes_written,
+        context.abi_layout().object_block_size()
+    );
+
+    let equal_model = model_at(&context, &snapshot, 3, 0.1);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            moved_view,
+            snapshot,
+            equal_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+    let after_equal_model = viewport_audit::snapshot();
+    assert_eq!(after_equal_model.dynamic_writes, after_model.dynamic_writes);
+    assert_eq!(
+        after_equal_model.dynamic_bytes_written,
+        after_model.dynamic_bytes_written
+    );
+    assert_eq!(after_equal_model.encodes - after_model.encodes, 1);
+    assert_eq!(after_equal_model.publications - after_model.publications, 1);
+    assert_eq!(
+        viewport
+            .status_for(surface)
+            .unwrap()
+            .committed()
+            .unwrap()
+            .model_revision(),
+        ModelRevision::new(3)
+    );
+}
+
+#[test]
+fn viewport_dynamic_failure_preserves_last_good_then_commits_camera_and_model_atomically() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [1.0, 0.3, 0.1], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot.clone(),
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let metrics = active_metrics(1, 96, 72, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    let texture = viewport.target_texture_id_for_test(surface).unwrap();
+    let warm = viewport_audit::snapshot();
+    #[cfg(feature = "render-audit")]
+    let cadence_warm = crate::three_d::viewport_cadence_snapshot();
+
+    let invalid_model = model_at(&context, &snapshot, 2, 1.0e300);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(1),
+            view,
+            snapshot.clone(),
+            invalid_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+    let failed = viewport.status_for(surface).unwrap();
+    assert_eq!(failed.state(), Viewport3DLifecycleState::FailedWithLastGood);
+    assert_eq!(
+        failed.requested().unwrap().model_revision(),
+        ModelRevision::new(2)
+    );
+    assert_eq!(
+        failed.committed().unwrap().model_revision(),
+        ModelRevision::new(1)
+    );
+    assert_eq!(viewport.target_texture_id_for_test(surface), Some(texture));
+    let after_failure = viewport_audit::snapshot();
+    assert_eq!(after_failure.dynamic_writes, warm.dynamic_writes);
+    assert_eq!(after_failure.encodes, warm.encodes);
+    assert_eq!(
+        after_failure.structural_preparations,
+        warm.structural_preparations
+    );
+    assert_eq!(after_failure.gpu_buffers, warm.gpu_buffers);
+    #[cfg(feature = "render-audit")]
+    {
+        let cadence = crate::three_d::viewport_cadence_snapshot();
+        assert_eq!(
+            cadence.custom_preparations - cadence_warm.custom_preparations,
+            1
+        );
+        assert_eq!(
+            cadence.failed_preparations - cadence_warm.failed_preparations,
+            1
+        );
+        assert_eq!(cadence.encodes, cadence_warm.encodes);
+        assert_eq!(cadence.publications, cadence_warm.publications);
+    }
+
+    let next_view = view_at(0.1);
+    let valid_model = model_at(&context, &snapshot, 3, 0.05);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            next_view,
+            snapshot,
+            valid_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+    let committed = viewport.status_for(surface).unwrap().committed().unwrap();
+    assert_eq!(committed.view_revision(), Viewport3DViewRevision::new(2));
+    assert_eq!(committed.view(), next_view);
+    assert_eq!(committed.model_revision(), ModelRevision::new(3));
+    let recovered = viewport_audit::snapshot();
+    assert_eq!(recovered.dynamic_writes - warm.dynamic_writes, 1);
+    assert_eq!(
+        recovered.structural_preparations,
+        warm.structural_preparations
+    );
+    assert_eq!(recovered.gpu_buffers, warm.gpu_buffers);
+}
+
+#[test]
+fn viewport_dynamic_semantic_failure_preserves_committed_packed_bytes_atomically() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let geometry = context.register_geometry(geometry(false)).unwrap();
+    let appearance = context
+        .register_appearance(
+            AppearanceSourceDescriptor::try_new_with_mode(
+                constant_source([0.2, 0.7, 1.0]),
+                GeometrySemantics::NONE,
+                AppearanceMode::Opaque,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let packets = (0..2)
+        .map(|ordinal| {
+            DrawPacketDescriptor::new(
+                geometry.handle().clone(),
+                appearance.handle().clone(),
+                RasterMode::SingleSided,
+                ordinal,
+            )
+        })
+        .collect();
+    let snapshot = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            StructuralRevision::new(1),
+            packets,
+        ))
+        .unwrap();
+    let placement = |x| {
+        ModelPlacement3::try_new(
+            WorldPoint3::try_new(x, 0.0, -1.0).unwrap(),
+            Orientation3::identity(),
+            PositiveScale3::one(),
+        )
+        .unwrap()
+    };
+    let initial_model = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(
+                ModelRevision::new(1),
+                vec![placement(-0.25), placement(0.25)],
+            ),
+        )
+        .unwrap();
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot.clone(),
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let metrics = active_metrics(1, 96, 72, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    let committed_bytes = viewport.target_dynamic_bytes_for_test(surface).unwrap();
+    let warm = viewport_audit::snapshot();
+
+    let invalid_model = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(
+                ModelRevision::new(2),
+                vec![placement(0.4), placement(1.0e300)],
+            ),
+        )
+        .unwrap();
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            view_at(0.2),
+            snapshot,
+            invalid_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+
+    assert_eq!(
+        viewport.target_dynamic_bytes_for_test(surface),
+        Some(committed_bytes)
+    );
+    let after = viewport_audit::snapshot();
+    assert_eq!(after.dynamic_writes, warm.dynamic_writes);
+    assert_eq!(after.encodes, warm.encodes);
+    assert_eq!(after.publications, warm.publications);
+    let status = viewport.status_for(surface).unwrap();
+    assert_eq!(status.state(), Viewport3DLifecycleState::FailedWithLastGood);
+    assert_eq!(
+        status.committed().unwrap().model_revision(),
+        ModelRevision::new(1)
+    );
+}
+
+#[test]
+fn viewport_dynamic_updates_are_target_isolated_and_unchanged_targets_do_zero_work() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [0.8, 0.8, 0.2], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot.clone(),
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let first_surface = SurfaceId::test_id(1);
+    let second_surface = SurfaceId::test_id(2);
+    let first_metrics = active_metrics(1, 96, 72, 1.0);
+    let second_metrics = active_metrics(2, 96, 72, 1.0);
+    viewport.prepare_custom_render(&first_metrics);
+    viewport.prepare_custom_render(&second_metrics);
+    let first_texture = viewport.target_texture_id_for_test(first_surface).unwrap();
+    let second_texture = viewport.target_texture_id_for_test(second_surface).unwrap();
+    let warm = viewport_audit::snapshot();
+    #[cfg(feature = "render-audit")]
+    let cadence_warm = crate::three_d::viewport_cadence_snapshot();
+
+    viewport.prepare_custom_render(&first_metrics);
+    assert_eq!(viewport_audit::snapshot(), warm);
+    #[cfg(feature = "render-audit")]
+    {
+        let cadence = crate::three_d::viewport_cadence_snapshot();
+        assert_eq!(
+            cadence.custom_preparations - cadence_warm.custom_preparations,
+            1
+        );
+        assert_eq!(
+            cadence.unchanged_preparations - cadence_warm.unchanged_preparations,
+            1
+        );
+        assert_eq!(cadence.encodes, cadence_warm.encodes);
+        assert_eq!(cadence.submissions, cadence_warm.submissions);
+        assert_eq!(cadence.swaps, cadence_warm.swaps);
+        assert_eq!(cadence.publications, cadence_warm.publications);
+        assert_eq!(
+            cadence.failed_preparations,
+            cadence_warm.failed_preparations
+        );
+    }
+
+    let next_model = model_at(&context, &snapshot, 2, 0.05);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(1),
+            view,
+            snapshot,
+            next_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&first_metrics);
+    assert_eq!(
+        viewport
+            .status_for(first_surface)
+            .unwrap()
+            .committed()
+            .unwrap()
+            .model_revision(),
+        ModelRevision::new(2)
+    );
+    assert_eq!(
+        viewport
+            .status_for(second_surface)
+            .unwrap()
+            .committed()
+            .unwrap()
+            .model_revision(),
+        ModelRevision::new(1)
+    );
+    viewport.prepare_custom_render(&second_metrics);
+
+    let updated = viewport_audit::snapshot();
+    assert_eq!(updated.dynamic_writes - warm.dynamic_writes, 2);
+    assert_eq!(
+        updated.structural_preparations,
+        warm.structural_preparations
+    );
+    assert_eq!(updated.gpu_buffers, warm.gpu_buffers);
+    assert_eq!(updated.dynamic_buffers, warm.dynamic_buffers);
+    assert_eq!(updated.dynamic_bind_groups, warm.dynamic_bind_groups);
+    assert_eq!(
+        viewport.target_texture_id_for_test(first_surface),
+        Some(first_texture)
+    );
+    assert_eq!(
+        viewport.target_texture_id_for_test(second_surface),
+        Some(second_texture)
+    );
+}
+
+#[test]
+fn viewport_dynamic_timeline_sample_commits_model_state_in_the_same_frame() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [0.3, 0.7, 1.0], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot.clone(),
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let metrics = active_metrics(1, 96, 72, 1.0);
+    viewport.prepare_custom_render(&metrics);
+    let warm = viewport_audit::snapshot();
+
+    let mut timeline = Timeline::new();
+    timeline.update(0.0).unwrap();
+    let handle = timeline
+        .start(Animation::new(0.0_f32, 1.0, 1.0, Easing::Linear))
+        .unwrap();
+    timeline.update(1.0 / 120.0).unwrap();
+    let AnimationSample::Active(sample) = timeline.sample::<f32>(handle) else {
+        panic!("the admitted frame must expose an active Timeline sample");
+    };
+    assert!(sample > 0.0);
+
+    let same_frame_model = model_at(&context, &snapshot, 2, f64::from(sample));
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(1),
+            view,
+            snapshot,
+            same_frame_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    viewport.prepare_custom_render(&metrics);
+
+    let committed = viewport.status_for(surface).unwrap().committed().unwrap();
+    assert_eq!(committed.model_revision(), ModelRevision::new(2));
+    assert_eq!(
+        committed.model().placements()[0].translation().x(),
+        f64::from(sample)
+    );
+    let after = viewport_audit::snapshot();
+    assert_eq!(after.dynamic_writes - warm.dynamic_writes, 1);
+    assert_eq!(after.structural_preparations, warm.structural_preparations);
+    assert_eq!(after.dynamic_buffers, warm.dynamic_buffers);
+    assert_eq!(after.dynamic_bind_groups, warm.dynamic_bind_groups);
+}
+
+#[test]
+fn viewport_dynamic_storage_budget_fails_before_dynamic_resource_creation() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_dynamic_storage_bytes_per_target = 1;
+    let Some((_renderer, context, view)) = setup(policy) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [1.0, 0.2, 0.2], RasterMode::SingleSided, false);
+    let expected_dynamic_bytes = context
+        .abi_layout()
+        .view_dynamic_stride()
+        .checked_add(context.abi_layout().object_dynamic_stride())
+        .unwrap();
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context,
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot,
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let before = viewport_audit::snapshot();
+
+    let outcome = viewport.prepare_custom_render(&active_metrics(1, 96, 72, 1.0));
+
+    assert!(!outcome.front_publication_changed);
+    let status = viewport.status_for(surface).unwrap();
+    assert_eq!(status.state(), Viewport3DLifecycleState::ReadyWithoutCommit);
+    assert_eq!(
+        status.failure().unwrap().error(),
+        &Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::DynamicStorageBytesPerTarget,
+            requested: expected_dynamic_bytes,
+            maximum: 1,
+        })
+    );
+    assert!(status.committed().is_none());
+    assert!(viewport.target_texture_id_for_test(surface).is_none());
+    let after = viewport_audit::snapshot();
+    assert_eq!(
+        after.structural_preparations,
+        before.structural_preparations
+    );
+    assert_eq!(after.dynamic_buffers, before.dynamic_buffers);
+    assert_eq!(after.dynamic_bind_groups, before.dynamic_bind_groups);
+    assert_eq!(after.dynamic_writes, before.dynamic_writes);
+}
+
+#[test]
+fn viewport_structural_replacement_tracks_dynamic_high_water_and_releases_every_lease() {
+    let Some((renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let first_snapshot = snapshot(&context, 1, [1.0, 0.2, 0.2], RasterMode::SingleSided, false);
+    let first_model = model_at(&context, &first_snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        first_snapshot,
+        first_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    assert!(
+        viewport
+            .prepare_custom_render(&active_metrics(1, 96, 72, 1.0))
+            .front_publication_changed
+    );
+
+    let warm = context.dynamic_state_accounting_for_test().unwrap();
+    assert!(warm.dynamic_storage_bytes > 0);
+    assert_eq!(warm.dynamic_object_capacity, 1);
+    assert_eq!(warm.dynamic_storage_slots, 1);
+    assert!(warm.retained_cpu_bytes > 0);
+    assert_eq!(warm.retained_model_states, 1);
+
+    let next_snapshot = snapshot(&context, 2, [0.2, 1.0, 0.2], RasterMode::SingleSided, false);
+    let next_model = model_at(&context, &next_snapshot, 2, 0.25);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            view,
+            next_snapshot,
+            next_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    assert!(
+        viewport
+            .prepare_custom_render(&active_metrics(1, 96, 72, 1.0))
+            .front_publication_changed
+    );
+
+    let in_flight = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(
+        in_flight.dynamic_storage_bytes,
+        warm.dynamic_storage_bytes.checked_mul(2).unwrap()
+    );
+    assert_eq!(in_flight.dynamic_object_capacity, 2);
+    assert_eq!(in_flight.dynamic_storage_slots, 2);
+    assert_eq!(
+        in_flight.retained_cpu_bytes,
+        warm.retained_cpu_bytes.checked_mul(2).unwrap()
+    );
+    assert_eq!(in_flight.retained_model_states, 1);
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+
+    let replaced = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(replaced.dynamic_storage_bytes, warm.dynamic_storage_bytes);
+    assert_eq!(
+        replaced.dynamic_storage_bytes_high_water,
+        warm.dynamic_storage_bytes.checked_mul(2).unwrap()
+    );
+    assert_eq!(replaced.dynamic_object_capacity, 1);
+    assert_eq!(replaced.dynamic_object_capacity_high_water, 2);
+    assert_eq!(replaced.dynamic_storage_slots, 1);
+    assert_eq!(replaced.dynamic_storage_slots_high_water, 2);
+    assert_eq!(replaced.retained_cpu_bytes, warm.retained_cpu_bytes);
+    assert_eq!(
+        replaced.retained_cpu_bytes_high_water,
+        warm.retained_cpu_bytes.checked_mul(2).unwrap()
+    );
+    assert_eq!(replaced.retained_model_states, 1);
+    assert_eq!(replaced.retained_model_states_high_water, 2);
+
+    drop(viewport);
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+    let released = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(released.dynamic_storage_bytes, 0);
+    assert_eq!(released.dynamic_object_capacity, 0);
+    assert_eq!(released.dynamic_storage_slots, 0);
+    assert_eq!(released.retained_cpu_bytes, 0);
+    assert_eq!(released.retained_model_states, 0);
+    assert_eq!(
+        released.dynamic_storage_bytes_high_water,
+        replaced.dynamic_storage_bytes_high_water
+    );
+    assert_eq!(
+        released.dynamic_object_capacity_high_water,
+        replaced.dynamic_object_capacity_high_water
+    );
+    assert_eq!(
+        released.dynamic_storage_slots_high_water,
+        replaced.dynamic_storage_slots_high_water
+    );
+    assert_eq!(
+        released.retained_cpu_bytes_high_water,
+        replaced.retained_cpu_bytes_high_water
+    );
+    assert_eq!(
+        released.retained_model_states_high_water,
+        replaced.retained_model_states_high_water
+    );
+}
+
+#[test]
+fn viewport_aggregate_object_capacity_failure_preserves_the_prior_surface_and_accounting() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_total_dynamic_object_capacity = 1;
+    let Some((renderer, context, view)) = setup(policy) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [1.0, 0.2, 0.2], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot,
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let first_surface = SurfaceId::test_id(1);
+    let second_surface = SurfaceId::test_id(2);
+    viewport.prepare_custom_render(&active_metrics(1, 96, 72, 1.0));
+    let first_texture = viewport
+        .target_texture_id_for_test(first_surface)
+        .expect("the first surface must retain its published front");
+    let accounting_before = context.dynamic_state_accounting_for_test().unwrap();
+    let audit_before = viewport_audit::snapshot();
+
+    let outcome = viewport.prepare_custom_render(&active_metrics(2, 96, 72, 1.0));
+
+    assert!(!outcome.front_publication_changed);
+    assert_eq!(
+        viewport.target_texture_id_for_test(first_surface),
+        Some(first_texture)
+    );
+    assert!(
+        viewport
+            .target_texture_id_for_test(second_surface)
+            .is_none()
+    );
+    let second_status = viewport.status_for(second_surface).unwrap();
+    assert!(second_status.committed().is_none());
+    assert_eq!(
+        second_status.failure().unwrap().error(),
+        &Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::TotalDynamicObjectCapacity,
+            requested: 2,
+            maximum: 1,
+        })
+    );
+    assert_eq!(
+        context.dynamic_state_accounting_for_test().unwrap(),
+        accounting_before
+    );
+    let audit_after = viewport_audit::snapshot();
+    assert_eq!(
+        audit_after.structural_preparations,
+        audit_before.structural_preparations
+    );
+    assert_eq!(audit_after.dynamic_buffers, audit_before.dynamic_buffers);
+    assert_eq!(
+        audit_after.dynamic_bind_groups,
+        audit_before.dynamic_bind_groups
+    );
+    assert_eq!(audit_after.dynamic_writes, audit_before.dynamic_writes);
+
+    assert!(
+        viewport
+            .prepare_custom_render(&inactive_metrics(1, 96, 72))
+            .front_publication_changed
+    );
+    let _ = renderer.gpu_resources().device.poll(wgpu::PollType::Wait);
+    assert!(
+        viewport
+            .prepare_custom_render(&active_metrics(2, 96, 72, 1.0))
+            .front_publication_changed
+    );
+    assert!(viewport.target_texture_id_for_test(first_surface).is_none());
+    assert!(
+        viewport
+            .target_texture_id_for_test(second_surface)
+            .is_some()
+    );
+    let recovered = viewport.status_for(second_surface).unwrap();
+    assert_eq!(recovered.state(), Viewport3DLifecycleState::Committed);
+    assert!(recovered.failure().is_none());
+}
+
+#[test]
+fn viewport_slot_budget_failure_preserves_compatible_last_good_state() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_dynamic_storage_slots = 1;
+    let Some((_renderer, context, view)) = setup(policy) else {
+        return;
+    };
+    let first_snapshot = snapshot(&context, 1, [1.0, 0.2, 0.2], RasterMode::SingleSided, false);
+    let first_model = model_at(&context, &first_snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        first_snapshot,
+        first_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    viewport.prepare_custom_render(&active_metrics(1, 96, 72, 1.0));
+    let first_texture = viewport
+        .target_texture_id_for_test(surface)
+        .expect("the first structural state must publish a front");
+
+    let next_snapshot = snapshot(&context, 2, [0.2, 1.0, 0.2], RasterMode::SingleSided, false);
+    let next_model = model_at(&context, &next_snapshot, 2, 0.25);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            view,
+            next_snapshot,
+            next_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    let accounting_before = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(accounting_before.dynamic_storage_slots, 1);
+    assert_eq!(accounting_before.retained_model_states, 2);
+    let audit_before = viewport_audit::snapshot();
+
+    let outcome = viewport.prepare_custom_render(&active_metrics(1, 96, 72, 1.0));
+
+    assert!(!outcome.front_publication_changed);
+    assert_eq!(
+        viewport.target_texture_id_for_test(surface),
+        Some(first_texture)
+    );
+    let status = viewport.status_for(surface).unwrap();
+    assert_eq!(
+        status.committed().unwrap().model_revision(),
+        ModelRevision::new(1)
+    );
+    assert_eq!(
+        status.requested().unwrap().model_revision(),
+        ModelRevision::new(2)
+    );
+    assert_eq!(
+        status.failure().unwrap().error(),
+        &Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::DynamicStorageSlots,
+            requested: 2,
+            maximum: 1,
+        })
+    );
+    assert_eq!(
+        context.dynamic_state_accounting_for_test().unwrap(),
+        accounting_before
+    );
+    let audit_after = viewport_audit::snapshot();
+    assert_eq!(
+        audit_after.structural_preparations,
+        audit_before.structural_preparations
+    );
+    assert_eq!(audit_after.dynamic_buffers, audit_before.dynamic_buffers);
+    assert_eq!(
+        audit_after.dynamic_bind_groups,
+        audit_before.dynamic_bind_groups
+    );
+    assert_eq!(audit_after.dynamic_writes, audit_before.dynamic_writes);
+}
+
+fn assert_initial_dynamic_accounting_budget_failure(
+    policy: PolicyLimits3D,
+    expected_budget: PolicyBudget3D,
+) {
+    let Some((_renderer, context, view)) = setup(policy) else {
+        return;
+    };
+    let snapshot = snapshot(&context, 1, [1.0, 0.2, 0.2], RasterMode::SingleSided, false);
+    let initial_model = model_at(&context, &snapshot, 1, 0.0);
+    let mut viewport = Viewport3D::new(
+        context.clone(),
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot,
+        initial_model,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    let surface = SurfaceId::test_id(1);
+    let audit_before = viewport_audit::snapshot();
+
+    let outcome = viewport.prepare_custom_render(&active_metrics(1, 96, 72, 1.0));
+
+    assert!(!outcome.front_publication_changed);
+    let status = viewport.status_for(surface).unwrap();
+    let Viewport3DError::Context(Context3DError::PolicyBudgetExceeded {
+        budget,
+        requested,
+        maximum,
+    }) = status.failure().unwrap().error()
+    else {
+        panic!("expected a typed dynamic-state policy failure");
+    };
+    assert_eq!(*budget, expected_budget);
+    assert!(*requested > *maximum);
+    assert_eq!(*maximum, 1);
+    assert!(status.committed().is_none());
+    assert!(viewport.target_texture_id_for_test(surface).is_none());
+    let accounting = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(accounting.dynamic_storage_bytes, 0);
+    assert_eq!(accounting.dynamic_object_capacity, 0);
+    assert_eq!(accounting.dynamic_storage_slots, 0);
+    assert_eq!(accounting.retained_cpu_bytes, 0);
+    let audit_after = viewport_audit::snapshot();
+    assert_eq!(
+        audit_after.structural_preparations,
+        audit_before.structural_preparations
+    );
+    assert_eq!(audit_after.dynamic_buffers, audit_before.dynamic_buffers);
+    assert_eq!(
+        audit_after.dynamic_bind_groups,
+        audit_before.dynamic_bind_groups
+    );
+    assert_eq!(audit_after.dynamic_writes, audit_before.dynamic_writes);
+}
+
+#[test]
+fn viewport_aggregate_dynamic_bytes_fail_before_gpu_dynamic_resources() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_total_dynamic_storage_bytes = 1;
+    assert_initial_dynamic_accounting_budget_failure(
+        policy,
+        PolicyBudget3D::TotalDynamicStorageBytes,
+    );
+}
+
+#[test]
+fn viewport_retained_cpu_staging_fails_before_gpu_dynamic_resources() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_retained_dynamic_cpu_bytes = 1;
+    assert_initial_dynamic_accounting_budget_failure(
+        policy,
+        PolicyBudget3D::RetainedDynamicCpuBytes,
+    );
 }

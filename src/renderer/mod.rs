@@ -20,6 +20,55 @@ pub mod text_vertex;
 pub mod vertex;
 pub mod wgpu_renderer;
 
+#[cfg(feature = "render-audit")]
+mod cadence_audit {
+    use std::cell::Cell;
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct RenderCadenceSnapshot {
+        pub surface_submissions: u64,
+        pub surface_presentations: u64,
+        pub renderer_frame_advances: u64,
+    }
+
+    thread_local! {
+        static SNAPSHOT: Cell<RenderCadenceSnapshot> = const {
+            Cell::new(RenderCadenceSnapshot {
+                surface_submissions: 0,
+                surface_presentations: 0,
+                renderer_frame_advances: 0,
+            })
+        };
+    }
+
+    fn update(update: impl FnOnce(&mut RenderCadenceSnapshot)) {
+        SNAPSHOT.with(|snapshot| {
+            let mut next = snapshot.get();
+            update(&mut next);
+            snapshot.set(next);
+        });
+    }
+
+    pub fn snapshot() -> RenderCadenceSnapshot {
+        SNAPSHOT.get()
+    }
+
+    pub(crate) fn record_surface_submission() {
+        update(|snapshot| snapshot.surface_submissions += 1);
+    }
+
+    pub(crate) fn record_surface_presentation() {
+        update(|snapshot| snapshot.surface_presentations += 1);
+    }
+
+    pub(crate) fn record_renderer_frame_advance() {
+        update(|snapshot| snapshot.renderer_frame_advances += 1);
+    }
+}
+
+#[cfg(feature = "render-audit")]
+pub use cadence_audit::{RenderCadenceSnapshot, snapshot as render_cadence_snapshot};
+
 pub use compiled_draw_plan::{CompiledDrawPlan, MultiTargetDrawPlan, MultiTargetRenderOutput};
 pub use custom_render_pass::{
     CustomRenderAdmission, CustomRenderFrame, CustomRenderLifecycle, CustomRenderPass,

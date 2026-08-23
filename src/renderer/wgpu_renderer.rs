@@ -2606,6 +2606,8 @@ impl WgpuRenderer {
         // Paths with changing data (sparklines, animated shapes) generate new
         // cache keys every frame. Without eviction, the cache grows unboundedly.
         self.frame_counter += 1;
+        #[cfg(feature = "render-audit")]
+        super::cadence_audit::record_renderer_frame_advance();
         self.mesh_cache.evict_stale(self.frame_counter, 120, 64);
     }
 
@@ -2626,7 +2628,11 @@ impl WgpuRenderer {
     /// This replaces direct queue access — the renderer owns all GPU handle interactions.
     pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
         self.queue.submit(std::iter::once(output.command_buffer));
+        #[cfg(feature = "render-audit")]
+        super::cadence_audit::record_surface_submission();
         output.surface_output.present();
+        #[cfg(feature = "render-audit")]
+        super::cadence_audit::record_surface_presentation();
     }
 
     fn align_buffer_upload_size(value: u64, alignment: u64) -> u64 {

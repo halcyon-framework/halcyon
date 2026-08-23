@@ -1,40 +1,11 @@
-// ============================================================================
-// SPEC-HAL-021: Animation Engine Skeleton
-// ============================================================================
+// SPEC-HAL-021: engine-owned, absolute-time value interpolation.
 //
-// Core animation runtime for time-driven value interpolation.
-//
-// BINDING INVARIANTS (Constitution-grade):
-//
-// ANIM-INV-1: Non-Ownership of Authoritative State
-//   Animation MUST NOT own or mutate authoritative engine state.
-//
-// ANIM-INV-2: No Gesture / No Physics
-//   Animation MUST NOT implement inertia, momentum, velocity, friction, decay.
-//
-// ANIM-INV-3: Single Time Authority
-//   Animation MUST use only the engine's monotonic time source.
-//
-// ANIM-INV-4: Phase-Safe Snapshot Consumption
-//   Timeline update occurs pre-layout. After layout begins, animation state is read-only.
-//
-// ANIM-INV-5: Identity Through IDs, Not References
-//   Animation handles MUST be ID-based, not references.
-//
-// ANIM-INV-6: No Structural Effects
-//   Animations MUST NOT cause structural changes (insert/remove/reparent).
-//
-// ANIM-INV-7: Determinism
-//   Given identical inputs, output MUST be identical. No frame-rate dependence.
-//
-// ANIM-INV-8: Opt-In Only
-//   No implicit or global animation is permitted.
-//
-// ANIM-INV-9: Allocation Discipline
-//   Per-frame timeline update MUST NOT allocate.
-// ============================================================================
+// Timeline advances once from the captured engine timestamp. Starts and cancels
+// bind to that timestamp, sampling is read-only for the rest of the frame, and
+// terminal observations retire at the next frame boundary. Timeline owns no
+// gesture, layout, application, renderer, or scheduling authority.
 
-use std::any::{Any, TypeId};
+use std::any::{Any, type_name};
 
 #[cfg(debug_assertions)]
 use std::cell::Cell;
@@ -42,14 +13,19 @@ use std::cell::Cell;
 use crate::core::math::Point;
 use crate::core::paint::Color;
 
+/// Default finite storage policy for one engine-owned Timeline.
+pub const DEFAULT_TIMELINE_CAPACITY: usize = 4096;
+
+const MAX_EXACT_LEG_COUNT: u64 = 1 << 53;
+
 // ============================================================================
-// Debug Phase Tracking (ANIM-INV-4)
+// Debug Phase Tracking (ANIM-INV-2)
 // ============================================================================
 
 #[cfg(debug_assertions)]
 thread_local! {
     /// True after layout begins, false after timeline.update() completes.
-    /// Used to enforce ANIM-INV-4: no timeline mutation after layout begins.
+    /// Used to enforce ANIM-INV-2: no timeline mutation after layout begins.
     static LAYOUT_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -94,6 +70,89 @@ impl TransitionHandle {
     }
 }
 
+/// Opaque identity of the engine owner responsible for an animation lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct AnimationOwnerId(u64);
+
+impl AnimationOwnerId {
+    pub(crate) const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+/// Explicit repetition count for a repeating animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatCount {
+    /// A positive, finite number of cycles or legs.
+    Finite(u64),
+    /// Playback continues until its owner cancels it.
+    Infinite,
+}
+
+/// Playback policy for one animation descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Playback {
+    /// One forward leg from `from` to `to`.
+    #[default]
+    Once,
+    /// Repeated forward legs. Each exact interior boundary restarts at `from`.
+    Loop(RepeatCount),
+    /// Alternating forward and reverse legs.
+    Alternate(RepeatCount),
+}
+
+/// Read-only state observed through an animation handle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnimationSample<T> {
+    Active(T),
+    Completed(T),
+    Cancelled,
+    Missing,
+    TypeMismatch,
+}
+
+impl<T> AnimationSample<T> {
+    /// Return the sampled value for active and just-completed handles.
+    pub fn into_value(self) -> Option<T> {
+        match self {
+            Self::Active(value) | Self::Completed(value) => Some(value),
+            Self::Cancelled | Self::Missing | Self::TypeMismatch => None,
+        }
+    }
+}
+
+/// Failure to admit a descriptor into bounded Timeline storage.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AnimationStartError {
+    #[error("animation duration must be positive and finite")]
+    InvalidDuration,
+    #[error("cubic-bezier control points must be finite")]
+    InvalidEasing,
+    #[error("finite playback count must be positive")]
+    InvalidRepeatCount,
+    #[error("finite playback count cannot be represented exactly")]
+    UnrepresentableRepeatCount,
+    #[error("finite playback duration cannot be represented")]
+    UnrepresentableTotalDuration,
+    #[error("animation payload type is not admitted: {type_name}")]
+    UnsupportedPayload { type_name: &'static str },
+    #[error("animation timeline capacity exhausted ({capacity} entries)")]
+    CapacityExhausted { capacity: usize },
+    #[error("animation handle identity space exhausted")]
+    IdExhausted,
+}
+
+/// Failure to advance Timeline from the engine timestamp.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum TimelineAdvanceError {
+    #[error("animation timestamp must be finite")]
+    NonFiniteTimestamp,
+    #[error("animation timestamp regressed from {previous} to {current}")]
+    TimestampRegressed { previous: f64, current: f64 },
+    #[error("animation elapsed leg quotient cannot be represented exactly")]
+    UnrepresentableElapsed,
+}
+
 /// Easing function for animation interpolation.
 ///
 /// Easing transforms the linear progress `t` (0..1) into a curved value.
@@ -129,6 +188,15 @@ impl Easing {
                 }
             }
             Easing::CubicBezier { p1, p2 } => cubic_bezier_y(t, p1.0, p1.1, p2.0, p2.1),
+        }
+    }
+
+    fn is_finite(self) -> bool {
+        match self {
+            Self::Linear | Self::EaseIn | Self::EaseOut | Self::EaseInOut => true,
+            Self::CubicBezier { p1, p2 } => {
+                p1.0.is_finite() && p1.1.is_finite() && p2.0.is_finite() && p2.1.is_finite()
+            }
         }
     }
 }
@@ -219,7 +287,6 @@ pub struct Animation<T: Interpolatable> {
 
 impl<T: Interpolatable> Animation<T> {
     pub fn new(from: T, to: T, duration: f32, easing: Easing) -> Self {
-        debug_assert!(duration > 0.0, "Animation duration must be positive");
         Self {
             from,
             to,
@@ -227,101 +294,269 @@ impl<T: Interpolatable> Animation<T> {
             easing,
         }
     }
+
+    /// Combine this interpolation leg with an explicit playback policy.
+    pub fn with_playback(self, playback: Playback) -> AnimationDescriptor<T> {
+        AnimationDescriptor {
+            animation: self,
+            playback,
+        }
+    }
 }
 
-// ============================================================================
-// Internal Active Animation Storage
-// ============================================================================
-
-/// Type-erased animation storage for Timeline.
-///
-/// Uses Box<dyn Any> for type erasure while maintaining type safety through
-/// TypeId checks on retrieval.
-struct ActiveAnimation {
-    id: AnimationId,
-    type_id: TypeId,
-    from: Box<dyn Any + Send>,
-    to: Box<dyn Any + Send>,
-    duration: f32,
-    easing: Easing,
-    start_time: f64,
-    /// Cached current value (updated during Timeline::update)
-    current: Box<dyn Any + Send>,
-    /// True if animation has completed (will be culled)
-    finished: bool,
+/// Complete Timeline descriptor: interpolation endpoints plus playback policy.
+#[derive(Debug, Clone)]
+pub struct AnimationDescriptor<T: Interpolatable> {
+    pub animation: Animation<T>,
+    pub playback: Playback,
 }
 
-impl ActiveAnimation {
-    fn new<T: Interpolatable>(id: AnimationId, anim: Animation<T>, start_time: f64) -> Self {
-        let current = anim.from.clone();
+impl<T: Interpolatable> AnimationDescriptor<T> {
+    pub fn new(animation: Animation<T>, playback: Playback) -> Self {
         Self {
-            id,
-            type_id: TypeId::of::<T>(),
-            from: Box::new(anim.from),
-            to: Box::new(anim.to),
-            duration: anim.duration,
-            easing: anim.easing,
-            start_time,
-            current: Box::new(current),
-            finished: false,
+            animation,
+            playback,
         }
     }
 
-    /// Get the current interpolated value.
+    pub fn once(animation: Animation<T>) -> Self {
+        Self::new(animation, Playback::Once)
+    }
+}
+
+impl<T: Interpolatable> From<Animation<T>> for AnimationDescriptor<T> {
+    fn from(animation: Animation<T>) -> Self {
+        Self::once(animation)
+    }
+}
+
+// ============================================================================
+// Bounded Timeline Storage
+// ============================================================================
+
+#[derive(Clone)]
+enum AnimationValue {
+    F32(f32),
+    F64(f64),
+    Point(Point),
+    Color(Color),
+}
+
+impl AnimationValue {
+    fn admit<T: Interpolatable>(value: &T) -> Option<Self> {
+        let value = value as &dyn Any;
+        if let Some(value) = value.downcast_ref::<f32>() {
+            Some(Self::F32(*value))
+        } else if let Some(value) = value.downcast_ref::<f64>() {
+            Some(Self::F64(*value))
+        } else if let Some(value) = value.downcast_ref::<Point>() {
+            Some(Self::Point(*value))
+        } else {
+            value.downcast_ref::<Color>().copied().map(Self::Color)
+        }
+    }
+
+    fn interpolate(&self, to: &Self, progress: f32) -> Self {
+        match (self, to) {
+            (Self::F32(from), Self::F32(to)) => Self::F32(f32::lerp(from, to, progress)),
+            (Self::F64(from), Self::F64(to)) => Self::F64(f64::lerp(from, to, progress)),
+            (Self::Point(from), Self::Point(to)) => Self::Point(Point::lerp(from, to, progress)),
+            (Self::Color(from), Self::Color(to)) => {
+                Self::Color(<Color as Interpolatable>::lerp(from, to, progress))
+            }
+            _ => unreachable!("Timeline admitted mismatched endpoint types"),
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        match self {
+            Self::F32(value) => value,
+            Self::F64(value) => value,
+            Self::Point(value) => value,
+            Self::Color(value) => value,
+        }
+    }
+
     fn get<T: Interpolatable>(&self) -> Option<T> {
-        if self.type_id != TypeId::of::<T>() {
-            return None;
-        }
-        self.current.downcast_ref::<T>().cloned()
+        self.as_any().downcast_ref::<T>().cloned()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryState {
+    Active,
+    Completed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PlaybackPosition {
+    Active { progress: f32, reverse: bool },
+    Completed { terminal_is_to: bool },
+}
+
+struct TimelineEntry {
+    id: AnimationId,
+    owner: Option<AnimationOwnerId>,
+    from: AnimationValue,
+    to: AnimationValue,
+    duration: f64,
+    easing: Easing,
+    playback: Playback,
+    start_time: f64,
+    current: AnimationValue,
+    state: EntryState,
+}
+
+impl TimelineEntry {
+    fn new<T: Interpolatable>(
+        id: AnimationId,
+        owner: Option<AnimationOwnerId>,
+        descriptor: AnimationDescriptor<T>,
+        start_time: f64,
+    ) -> Result<Self, AnimationStartError> {
+        let AnimationDescriptor {
+            animation,
+            playback,
+        } = descriptor;
+        validate_descriptor(&animation, playback)?;
+
+        let from = AnimationValue::admit(&animation.from).ok_or(
+            AnimationStartError::UnsupportedPayload {
+                type_name: type_name::<T>(),
+            },
+        )?;
+        let to = AnimationValue::admit(&animation.to).ok_or(
+            AnimationStartError::UnsupportedPayload {
+                type_name: type_name::<T>(),
+            },
+        )?;
+        let current = from.clone();
+
+        Ok(Self {
+            id,
+            owner,
+            from,
+            to,
+            duration: f64::from(animation.duration),
+            easing: animation.easing,
+            playback,
+            start_time,
+            current,
+            state: EntryState::Active,
+        })
     }
 
-    /// Update animation value based on eased progress.
-    /// Handles type erasure by checking TypeId for known types.
-    fn update_value(&mut self, eased: f32) {
-        // Check each supported type and perform the lerp
-        if self.type_id == TypeId::of::<f32>() {
-            let from = self.from.downcast_ref::<f32>().unwrap();
-            let to = self.to.downcast_ref::<f32>().unwrap();
-            let value = f32::lerp(from, to, eased);
-            *self.current.downcast_mut::<f32>().unwrap() = value;
-        } else if self.type_id == TypeId::of::<f64>() {
-            let from = self.from.downcast_ref::<f64>().unwrap();
-            let to = self.to.downcast_ref::<f64>().unwrap();
-            let value = f64::lerp(from, to, eased);
-            *self.current.downcast_mut::<f64>().unwrap() = value;
-        } else if self.type_id == TypeId::of::<Point>() {
-            let from = self.from.downcast_ref::<Point>().unwrap();
-            let to = self.to.downcast_ref::<Point>().unwrap();
-            let value = Point::lerp(from, to, eased);
-            *self.current.downcast_mut::<Point>().unwrap() = value;
-        } else if self.type_id == TypeId::of::<Color>() {
-            let from = self.from.downcast_ref::<Color>().unwrap();
-            let to = self.to.downcast_ref::<Color>().unwrap();
-            let value = Color::lerp(*from, *to, eased);
-            *self.current.downcast_mut::<Color>().unwrap() = value;
+    fn position(&self, now_secs: f64) -> Result<PlaybackPosition, TimelineAdvanceError> {
+        let elapsed = (now_secs - self.start_time).max(0.0);
+        match self.playback {
+            Playback::Once => {
+                if elapsed >= self.duration {
+                    Ok(PlaybackPosition::Completed {
+                        terminal_is_to: true,
+                    })
+                } else {
+                    Ok(PlaybackPosition::Active {
+                        progress: (elapsed / self.duration) as f32,
+                        reverse: false,
+                    })
+                }
+            }
+            Playback::Loop(count) => self.repeating_position(elapsed, count, false),
+            Playback::Alternate(count) => self.repeating_position(elapsed, count, true),
         }
-        // Unknown types are silently ignored (their current value stays at from)
     }
+
+    fn repeating_position(
+        &self,
+        elapsed: f64,
+        count: RepeatCount,
+        alternate: bool,
+    ) -> Result<PlaybackPosition, TimelineAdvanceError> {
+        if let RepeatCount::Finite(count) = count {
+            let total_duration = self.duration * count as f64;
+            if elapsed >= total_duration {
+                return Ok(PlaybackPosition::Completed {
+                    terminal_is_to: !alternate || count % 2 == 1,
+                });
+            }
+        }
+
+        let quotient = elapsed / self.duration;
+        if !quotient.is_finite() || quotient > MAX_EXACT_LEG_COUNT as f64 {
+            return Err(TimelineAdvanceError::UnrepresentableElapsed);
+        }
+
+        let leg = quotient.floor() as u64;
+        let progress = (quotient - leg as f64) as f32;
+        Ok(PlaybackPosition::Active {
+            progress,
+            reverse: alternate && leg % 2 == 1,
+        })
+    }
+
+    fn apply_position(&mut self, position: PlaybackPosition) {
+        match position {
+            PlaybackPosition::Active { progress, reverse } => {
+                let eased = self.easing.apply(progress);
+                self.current = if reverse {
+                    self.to.interpolate(&self.from, eased)
+                } else {
+                    self.from.interpolate(&self.to, eased)
+                };
+            }
+            PlaybackPosition::Completed { terminal_is_to } => {
+                self.current = if terminal_is_to {
+                    self.to.clone()
+                } else {
+                    self.from.clone()
+                };
+                self.state = EntryState::Completed;
+            }
+        }
+    }
+}
+
+fn validate_descriptor<T: Interpolatable>(
+    animation: &Animation<T>,
+    playback: Playback,
+) -> Result<(), AnimationStartError> {
+    if !animation.duration.is_finite() || animation.duration <= 0.0 {
+        return Err(AnimationStartError::InvalidDuration);
+    }
+    if !animation.easing.is_finite() {
+        return Err(AnimationStartError::InvalidEasing);
+    }
+
+    let count = match playback {
+        Playback::Once => return Ok(()),
+        Playback::Loop(count) | Playback::Alternate(count) => count,
+    };
+    let RepeatCount::Finite(count) = count else {
+        return Ok(());
+    };
+    if count == 0 {
+        return Err(AnimationStartError::InvalidRepeatCount);
+    }
+    if count > MAX_EXACT_LEG_COUNT {
+        return Err(AnimationStartError::UnrepresentableRepeatCount);
+    }
+    if !(f64::from(animation.duration) * count as f64).is_finite() {
+        return Err(AnimationStartError::UnrepresentableTotalDuration);
+    }
+    Ok(())
 }
 
 // ============================================================================
 // Timeline
 // ============================================================================
 
-/// Animation timeline: engine-owned registry of active animations.
-///
-/// The Timeline:
-/// - Stores active animations
-/// - Advances them based on `now_secs`
-/// - Makes current values queryable by handle
-/// - Retires finished animations
-///
-/// ANIM-INV-9: update() is allocation-free (uses swap_remove for culling).
+/// Engine-owned, bounded registry of frame-stable animation samples.
 pub struct Timeline {
-    next_id: u64,
-    active: Vec<ActiveAnimation>,
-    /// Monotonic time of last update (for debugging)
-    last_update_time: f64,
+    next_id: Option<u64>,
+    entries: Vec<TimelineEntry>,
+    capacity: usize,
+    last_update_time: Option<f64>,
 }
 
 impl Default for Timeline {
@@ -331,127 +566,184 @@ impl Default for Timeline {
 }
 
 impl Timeline {
-    /// Create a new empty timeline.
     pub fn new() -> Self {
+        Self::with_capacity(DEFAULT_TIMELINE_CAPACITY)
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            next_id: 1,                     // Start at 1 so 0 can be "invalid"
-            active: Vec::with_capacity(64), // Pre-allocate for common case
-            last_update_time: 0.0,
+            next_id: Some(1),
+            entries: Vec::with_capacity(capacity),
+            capacity,
+            last_update_time: None,
         }
     }
 
-    /// Start a new animation and return a handle to it.
-    ///
-    /// The animation will be updated during `Timeline::update()` and can be
-    /// queried with `Timeline::get()`.
-    pub fn start<T: Interpolatable>(&mut self, anim: Animation<T>) -> TransitionHandle {
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Admit a single forward animation.
+    pub fn start<T: Interpolatable>(
+        &mut self,
+        animation: Animation<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
+        self.start_descriptor(AnimationDescriptor::once(animation))
+    }
+
+    /// Admit a complete descriptor with an explicit playback policy.
+    pub fn start_descriptor<T: Interpolatable>(
+        &mut self,
+        descriptor: AnimationDescriptor<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
+        self.start_descriptor_for_owner(None, descriptor)
+    }
+
+    fn start_descriptor_for_owner<T: Interpolatable>(
+        &mut self,
+        owner: Option<AnimationOwnerId>,
+        descriptor: AnimationDescriptor<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
         #[cfg(debug_assertions)]
-        {
-            debug_assert!(
-                !is_layout_phase_active(),
-                "ANIM-INV-4: Cannot start animation after layout begins"
-            );
+        debug_assert!(
+            !is_layout_phase_active(),
+            "ANIM-INV-2: Cannot start animation after layout begins"
+        );
+
+        if self.entries.len() >= self.capacity {
+            return Err(AnimationStartError::CapacityExhausted {
+                capacity: self.capacity,
+            });
         }
+        let raw_id = self.next_id.ok_or(AnimationStartError::IdExhausted)?;
+        let id = AnimationId(raw_id);
+        let entry =
+            TimelineEntry::new(id, owner, descriptor, self.last_update_time.unwrap_or(0.0))?;
 
-        let id = AnimationId(self.next_id);
-        self.next_id += 1;
-
-        let active = ActiveAnimation::new(id, anim, self.last_update_time);
-        self.active.push(active);
-
-        TransitionHandle::new(id)
+        self.entries.push(entry);
+        self.next_id = raw_id.checked_add(1);
+        Ok(TransitionHandle::new(id))
     }
 
-    /// Cancel an animation by handle.
-    ///
-    /// The animation will be removed and `get()` will return None.
+    /// Mark a live handle cancelled for the remainder of the current frame.
     pub fn cancel(&mut self, handle: TransitionHandle) {
         #[cfg(debug_assertions)]
-        {
-            debug_assert!(
-                !is_layout_phase_active(),
-                "ANIM-INV-4: Cannot cancel animation after layout begins"
-            );
-        }
+        debug_assert!(
+            !is_layout_phase_active(),
+            "ANIM-INV-2: Cannot cancel animation after layout begins"
+        );
 
-        if let Some(pos) = self.active.iter().position(|a| a.id == handle.id) {
-            self.active.swap_remove(pos);
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == handle.id)
+            && entry.state == EntryState::Active
+        {
+            entry.state = EntryState::Cancelled;
         }
     }
 
-    /// Update all animations to the current time.
-    ///
-    /// This must be called exactly once per frame, before layout.
-    /// ANIM-INV-9: This method is allocation-free.
-    pub fn update(&mut self, now_secs: f64) {
+    /// Cancel every live handle registered to one engine owner.
+    pub(crate) fn cancel_owner(&mut self, owner: AnimationOwnerId) {
         #[cfg(debug_assertions)]
+        debug_assert!(
+            !is_layout_phase_active(),
+            "ANIM-INV-2: Cannot cancel animation after layout begins"
+        );
+
+        for entry in &mut self.entries {
+            if entry.owner == Some(owner) && entry.state == EntryState::Active {
+                entry.state = EntryState::Cancelled;
+            }
+        }
+    }
+
+    /// Advance existing handles once from the captured engine timestamp.
+    ///
+    /// This operation performs no heap allocation. Terminal records from the
+    /// previous frame retire only after the incoming timestamp is validated.
+    pub fn update(&mut self, now_secs: f64) -> Result<(), TimelineAdvanceError> {
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !is_layout_phase_active(),
+            "ANIM-INV-2: Cannot advance Timeline after layout begins"
+        );
+
+        if !now_secs.is_finite() {
+            return Err(TimelineAdvanceError::NonFiniteTimestamp);
+        }
+        if let Some(previous) = self.last_update_time
+            && now_secs < previous
         {
-            debug_assert!(
-                !is_layout_phase_active(),
-                "ANIM-INV-4: Cannot update timeline after layout begins"
-            );
+            return Err(TimelineAdvanceError::TimestampRegressed {
+                previous,
+                current: now_secs,
+            });
         }
 
-        self.last_update_time = now_secs;
-
-        // Update all animations and mark finished ones
-        // We iterate by index to allow in-place mutation
-        for anim in &mut self.active {
-            let elapsed = (now_secs - anim.start_time) as f32;
-            let progress = (elapsed / anim.duration).clamp(0.0, 1.0);
-            let eased = anim.easing.apply(progress);
-
-            // Type-erased lerp: we stored the type_id, but for update we need to
-            // handle each type. Since we can't have a generic update without knowing
-            // the type, we use a match on common types.
-            anim.update_value(eased);
-
-            if progress >= 1.0 {
-                anim.finished = true;
+        for entry in &self.entries {
+            if entry.state == EntryState::Active {
+                entry.position(now_secs)?;
             }
         }
 
-        // Cull finished animations using swap_remove (allocation-free)
-        let mut i = 0;
-        while i < self.active.len() {
-            if self.active[i].finished {
-                self.active.swap_remove(i);
-                // Don't increment i - the swapped element needs to be checked
-            } else {
-                i += 1;
-            }
+        self.entries
+            .retain(|entry| entry.state == EntryState::Active);
+        for entry in &mut self.entries {
+            let position = entry.position(now_secs)?;
+            entry.apply_position(position);
+        }
+        self.last_update_time = Some(now_secs);
+        Ok(())
+    }
+
+    /// Sample a handle without collapsing lifecycle or type state.
+    pub fn sample<T: Interpolatable>(&self, handle: TransitionHandle) -> AnimationSample<T> {
+        let Some(entry) = self.entries.iter().find(|entry| entry.id == handle.id) else {
+            return AnimationSample::Missing;
+        };
+
+        match entry.state {
+            EntryState::Cancelled => AnimationSample::Cancelled,
+            EntryState::Active => entry
+                .current
+                .get::<T>()
+                .map(AnimationSample::Active)
+                .unwrap_or(AnimationSample::TypeMismatch),
+            EntryState::Completed => entry
+                .current
+                .get::<T>()
+                .map(AnimationSample::Completed)
+                .unwrap_or(AnimationSample::TypeMismatch),
         }
     }
 
-    /// Get the current interpolated value of an animation.
+    /// Value-only read for finite paint consumers.
     ///
-    /// Returns None if:
-    /// - The animation has completed and been culled
-    /// - The handle is invalid
-    /// - The type parameter doesn't match the animation's type
+    /// Both active and completion-frame terminal values are returned. New code
+    /// that needs lifecycle policy should use [`Timeline::sample`].
     pub fn get<T: Interpolatable>(&self, handle: TransitionHandle) -> Option<T> {
-        self.active
-            .iter()
-            .find(|a| a.id == handle.id)
-            .and_then(|a| a.get::<T>())
+        self.sample(handle).into_value()
     }
 
-    /// Check if an animation is still active.
     pub fn is_active(&self, handle: TransitionHandle) -> bool {
-        self.active.iter().any(|a| a.id == handle.id && !a.finished)
+        self.entries
+            .iter()
+            .any(|entry| entry.id == handle.id && entry.state == EntryState::Active)
     }
 
-    /// Returns true if there are any active animations.
-    ///
-    /// Used by the engine to determine if Animation frame reason should be set.
     pub fn has_active_animations(&self) -> bool {
-        !self.active.is_empty()
+        self.entries
+            .iter()
+            .any(|entry| entry.state == EntryState::Active)
     }
 
-    /// Get the count of active animations (for debugging).
-    #[allow(dead_code)]
     pub fn active_count(&self) -> usize {
-        self.active.len()
+        self.entries
+            .iter()
+            .filter(|entry| entry.state == EntryState::Active)
+            .count()
+    }
+
+    pub fn retained_entry_count(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -461,9 +753,9 @@ impl Timeline {
 
 /// Narrow capability wrapper for animation start operations.
 ///
-/// This struct encapsulates mutable access to the Timeline for starting
-/// animations. It is explicitly provisional and not part of the core routing
-/// architecture.
+/// This struct encapsulates mutable access to the engine-owned Timeline for
+/// starting, cancelling, and sampling animations without exposing registry
+/// mutation to consumers.
 ///
 /// SPEC-HAL-021: Animation is a utility, not a first-class routing primitive.
 /// This wrapper keeps animation-start capability isolated and optional.
@@ -477,17 +769,45 @@ impl<'a> AnimationContext<'a> {
         Self { timeline }
     }
 
-    /// Start an animation and return a handle.
-    ///
-    /// The handle can be used with `Timeline::get()` or `PaintContext::get_animation()`
-    /// to retrieve the current interpolated value.
-    pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> TransitionHandle {
+    /// Start a `Once` animation with explicit admission failure.
+    pub fn start<T: Interpolatable>(
+        &mut self,
+        animation: Animation<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
         self.timeline.start(animation)
+    }
+
+    pub fn start_descriptor<T: Interpolatable>(
+        &mut self,
+        descriptor: AnimationDescriptor<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
+        self.timeline.start_descriptor(descriptor)
+    }
+
+    pub(crate) fn start_descriptor_for_owner<T: Interpolatable>(
+        &mut self,
+        owner: AnimationOwnerId,
+        descriptor: AnimationDescriptor<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
+        self.timeline
+            .start_descriptor_for_owner(Some(owner), descriptor)
+    }
+
+    pub(crate) fn start_for_owner<T: Interpolatable>(
+        &mut self,
+        owner: AnimationOwnerId,
+        animation: Animation<T>,
+    ) -> Result<TransitionHandle, AnimationStartError> {
+        self.start_descriptor_for_owner(owner, AnimationDescriptor::once(animation))
     }
 
     /// Cancel an animation by handle.
     pub fn cancel(&mut self, handle: TransitionHandle) {
         self.timeline.cancel(handle);
+    }
+
+    pub fn sample<T: Interpolatable>(&self, handle: TransitionHandle) -> AnimationSample<T> {
+        self.timeline.sample(handle)
     }
 }
 
@@ -498,6 +818,80 @@ impl<'a> AnimationContext<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::app::EngineTicker;
+    use crate::core::widget::UpdateContext;
+    use crate::utils::id::TreeWidgetId;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn timeline_contract_removed_owner_cancels_its_infinite_animation() {
+        let mut timeline = Timeline::with_capacity(2);
+        timeline.update(0.0).unwrap();
+        let owner = TreeWidgetId(41);
+        let handle = {
+            let mut update = UpdateContext::new(Some(AnimationContext::new(&mut timeline)));
+            update.begin_widget_update_for_owner(owner);
+            update
+                .start_animation_descriptor(AnimationDescriptor::new(
+                    Animation::new(0.0f32, 1.0, 1.0, Easing::Linear),
+                    Playback::Loop(RepeatCount::Infinite),
+                ))
+                .unwrap()
+                .unwrap()
+        };
+
+        timeline.cancel_owner(AnimationOwnerId::new(owner.0));
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Cancelled);
+        assert!(!timeline.has_active_animations());
+        timeline.update(0.25).unwrap();
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Missing);
+    }
+
+    #[test]
+    fn timeline_contract_engine_clock_preserves_sub_millisecond_and_120_hz_time() {
+        let epoch = Instant::now();
+        let ticker = EngineTicker::new(epoch);
+        let first_instant = epoch + Duration::from_nanos(8_100_000);
+        let second_instant = epoch + Duration::from_nanos(8_900_000);
+
+        assert_eq!(
+            ticker.frame_time_ms(first_instant),
+            ticker.frame_time_ms(second_instant),
+            "the compatibility millisecond clock intentionally cannot distinguish these instants"
+        );
+
+        let mut timeline = Timeline::with_capacity(1);
+        timeline.update(ticker.timeline_time_secs(epoch)).unwrap();
+        let handle = timeline
+            .start(Animation::new(0.0f64, 1.0, 1.0, Easing::Linear))
+            .unwrap();
+        timeline
+            .update(ticker.timeline_time_secs(first_instant))
+            .unwrap();
+        let first_sample = match timeline.sample::<f64>(handle) {
+            AnimationSample::Active(value) => value,
+            sample => panic!("expected active first sample, got {sample:?}"),
+        };
+        timeline
+            .update(ticker.timeline_time_secs(second_instant))
+            .unwrap();
+        let second_sample = match timeline.sample::<f64>(handle) {
+            AnimationSample::Active(value) => value,
+            sample => panic!("expected active second sample, got {sample:?}"),
+        };
+        assert!(second_sample > first_sample);
+
+        let mut previous = ticker.timeline_time_secs(epoch);
+        for tick in 1..=120 {
+            let instant = epoch + Duration::from_secs_f64(tick as f64 / 120.0);
+            let current = ticker.timeline_time_secs(instant);
+            let step = current - previous;
+            assert!((step - 1.0 / 120.0).abs() <= 1.1e-9);
+            assert!((step - 0.008).abs() > 0.000_3);
+            assert!((step - 0.009).abs() > 0.000_3);
+            previous = current;
+        }
+    }
 
     #[test]
     fn test_easing_linear() {
@@ -521,6 +915,15 @@ mod tests {
     }
 
     #[test]
+    fn cubic_bezier_preserves_finite_overshoot() {
+        let easing = Easing::CubicBezier {
+            p1: (0.25, 2.0),
+            p2: (0.75, 2.0),
+        };
+        assert!(easing.apply(0.5) > 1.0);
+    }
+
+    #[test]
     fn test_interpolatable_f32() {
         assert!((f32::lerp(&0.0, &10.0, 0.0) - 0.0).abs() < 0.001);
         assert!((f32::lerp(&0.0, &10.0, 0.5) - 5.0).abs() < 0.001);
@@ -541,25 +944,24 @@ mod tests {
         let mut timeline = Timeline::new();
 
         let anim = Animation::new(0.0f32, 100.0f32, 1.0, Easing::Linear);
-        let handle = timeline.start(anim);
+        let handle = timeline.start(anim).unwrap();
 
         assert!(timeline.is_active(handle));
 
         // At t=0, value should be 0
-        timeline.update(0.0);
+        timeline.update(0.0).unwrap();
         let value: Option<f32> = timeline.get(handle);
         assert!(value.is_some());
         assert!((value.unwrap() - 0.0).abs() < 0.001);
 
         // At t=0.5, value should be 50
-        timeline.update(0.5);
+        timeline.update(0.5).unwrap();
         let value: Option<f32> = timeline.get(handle);
         assert!((value.unwrap() - 50.0).abs() < 0.001);
 
         // At t=1.0, animation should complete
-        timeline.update(1.0);
-        // Value should be 100 at completion
-        // But after update, finished animations are culled
+        timeline.update(1.0).unwrap();
+        // Completion no longer requests another animation frame.
         assert!(!timeline.is_active(handle));
     }
 
@@ -568,7 +970,7 @@ mod tests {
         let mut timeline = Timeline::new();
 
         let anim = Animation::new(0.0f32, 100.0f32, 1.0, Easing::Linear);
-        let handle = timeline.start(anim);
+        let handle = timeline.start(anim).unwrap();
 
         assert!(timeline.is_active(handle));
         timeline.cancel(handle);
@@ -582,10 +984,10 @@ mod tests {
         let anim1 = Animation::new(0.0f32, 100.0f32, 1.0, Easing::Linear);
         let anim2 = Animation::new(0.0f32, 200.0f32, 2.0, Easing::Linear);
 
-        let h1 = timeline.start(anim1);
-        let h2 = timeline.start(anim2);
+        let h1 = timeline.start(anim1).unwrap();
+        let h2 = timeline.start(anim2).unwrap();
 
-        timeline.update(0.5);
+        timeline.update(0.5).unwrap();
 
         // anim1: 50% of 100 = 50
         let v1: f32 = timeline.get(h1).unwrap();
@@ -596,7 +998,7 @@ mod tests {
         assert!((v2 - 50.0).abs() < 0.001);
 
         // At t=1.0, anim1 should complete but anim2 continues
-        timeline.update(1.0);
+        timeline.update(1.0).unwrap();
         assert!(!timeline.is_active(h1));
         assert!(timeline.is_active(h2));
 

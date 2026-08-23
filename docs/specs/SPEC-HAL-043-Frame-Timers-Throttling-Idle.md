@@ -3,6 +3,9 @@
 **Status:** Draft
 **Author:** JC
 **Depends on:** SPEC-HAL-042 (Frame Loop & Engine Ticker)
+**Constrained by:** SPEC-HAL-021 (Generic Animation Timeline). Frame timers own
+callback scheduling only; they cannot emulate `Loop`/`Alternate` playback by
+restarting `Once`, advance Timeline, or create animation-owned frame cadence.
 **Planned follow-ups:** SPEC-HAL-044/045/046
 
 ---
@@ -168,6 +171,11 @@ pub struct FrameLimits {
 * If last frame was too recent → **skip** frame.
 * If last frame was too old → **force** frame (idle wake).
 * OS events always override throttling (input forces a frame).
+* Continuous visual/update demand uses the current display refresh interval when the platform reports it; the fallback is
+  120 Hz.
+* A due deadline advances from its prior scheduled phase by the required whole number of intervals. Ordinary wake latency
+  never becomes part of the cadence, and a multi-period stall skips elapsed intervals without emitting catch-up frames.
+* Moving a window to a display with a different reported refresh rate resets the active deadline against the new interval.
 
 ### **8.2 Purpose**
 

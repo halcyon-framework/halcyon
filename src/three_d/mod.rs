@@ -27,6 +27,11 @@ pub(crate) mod audit {
         pub multisample_targets: u64,
         pub encodes: u64,
         pub publications: u64,
+        pub structural_preparations: u64,
+        pub dynamic_buffers: u64,
+        pub dynamic_bind_groups: u64,
+        pub dynamic_writes: u64,
+        pub dynamic_bytes_written: u64,
     }
 
     thread_local! {
@@ -46,6 +51,11 @@ pub(crate) mod audit {
                 multisample_targets: 0,
                 encodes: 0,
                 publications: 0,
+                structural_preparations: 0,
+                dynamic_buffers: 0,
+                dynamic_bind_groups: 0,
+                dynamic_writes: 0,
+                dynamic_bytes_written: 0,
             })
         };
     }
@@ -115,7 +125,103 @@ pub(crate) mod audit {
     pub(crate) fn record_publication() {
         update(|snapshot| snapshot.publications += 1);
     }
+
+    pub(crate) fn record_structural_preparation() {
+        update(|snapshot| snapshot.structural_preparations += 1);
+    }
+
+    pub(crate) fn record_dynamic_resources(buffers: u64, bind_groups: u64) {
+        update(|snapshot| {
+            snapshot.dynamic_buffers += buffers;
+            snapshot.dynamic_bind_groups += bind_groups;
+        });
+    }
+
+    pub(crate) fn record_dynamic_write(bytes: u64) {
+        update(|snapshot| {
+            snapshot.dynamic_writes += 1;
+            snapshot.dynamic_bytes_written += bytes;
+        });
+    }
 }
+
+#[cfg(feature = "render-audit")]
+mod cadence_audit {
+    use std::cell::Cell;
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Viewport3DCadenceSnapshot {
+        pub custom_preparations: u64,
+        pub unchanged_preparations: u64,
+        pub inactive_preparations: u64,
+        pub failed_preparations: u64,
+        pub encodes: u64,
+        pub submissions: u64,
+        pub swaps: u64,
+        pub publications: u64,
+    }
+
+    thread_local! {
+        static SNAPSHOT: Cell<Viewport3DCadenceSnapshot> = const {
+            Cell::new(Viewport3DCadenceSnapshot {
+                custom_preparations: 0,
+                unchanged_preparations: 0,
+                inactive_preparations: 0,
+                failed_preparations: 0,
+                encodes: 0,
+                submissions: 0,
+                swaps: 0,
+                publications: 0,
+            })
+        };
+    }
+
+    fn update(update: impl FnOnce(&mut Viewport3DCadenceSnapshot)) {
+        SNAPSHOT.with(|snapshot| {
+            let mut next = snapshot.get();
+            update(&mut next);
+            snapshot.set(next);
+        });
+    }
+
+    pub fn snapshot() -> Viewport3DCadenceSnapshot {
+        SNAPSHOT.get()
+    }
+
+    pub(crate) fn record_custom_preparation() {
+        update(|snapshot| snapshot.custom_preparations += 1);
+    }
+
+    pub(crate) fn record_unchanged_preparation() {
+        update(|snapshot| snapshot.unchanged_preparations += 1);
+    }
+
+    pub(crate) fn record_inactive_preparation() {
+        update(|snapshot| snapshot.inactive_preparations += 1);
+    }
+
+    pub(crate) fn record_failed_preparation() {
+        update(|snapshot| snapshot.failed_preparations += 1);
+    }
+
+    pub(crate) fn record_encode() {
+        update(|snapshot| snapshot.encodes += 1);
+    }
+
+    pub(crate) fn record_submission_and_swap() {
+        update(|snapshot| {
+            snapshot.submissions += 1;
+            snapshot.swaps += 1;
+        });
+    }
+
+    pub(crate) fn record_publication() {
+        update(|snapshot| snapshot.publications += 1);
+    }
+}
+
+#[cfg(feature = "render-audit")]
+pub use cadence_audit::{Viewport3DCadenceSnapshot, snapshot as viewport_cadence_snapshot};
 
 pub use appearance::{
     APPEARANCE_BLOCK_SIZE, AbiLayout3D, Appearance3DAdmissionError, AppearanceAdmissionBudget,
@@ -149,8 +255,9 @@ pub use math::{
 #[cfg(test)]
 pub(crate) use raster::{HeadlessRaster3DError, HeadlessRasterOutput};
 pub use snapshot::{
-    DrawPacketDescriptor, ModelRevision, RasterMode, RenderSnapshot, RenderSnapshot3DError,
-    RenderSnapshotChange, RenderSnapshotDescriptor,
+    DrawPacketDescriptor, ModelRevision, ModelState, ModelStateChange, ModelStateDescriptor,
+    ModelStateError, RasterMode, RenderSnapshot, RenderSnapshot3DError, RenderSnapshotChange,
+    RenderSnapshotDescriptor, StructuralRevision,
 };
 pub use viewport::{
     SampleCount3D, Viewport3D, Viewport3DError, Viewport3DFailure, Viewport3DLifecycleState,

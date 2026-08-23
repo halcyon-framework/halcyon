@@ -1,8 +1,8 @@
-# SPEC-HAL-147: Animation as Authorized State Interpolation
+# SPEC-HAL-147: Animation as Authorized Geometry-State Interpolation
 
 **Status:** Satisfied by Enforcement
-**Layer:** Animation, Geometry Projection
-**Scope:** Animation constrained to authorized geometry states only
+**Layer:** Post-layout geometry-transition projection
+**Scope:** Visual interpolation between authorized layout geometry states only; generic value sampling/playback remains owned by SPEC-HAL-021
 **Depends on:** SPEC-HAL-021, SPEC-HAL-078, SPEC-HAL-145, SPEC-HAL-146
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
@@ -10,7 +10,8 @@
 
 ## SECTION A — Problem Statement
 
-Traditional UI animation systems treat animation as a **free-form pixel driver**:
+Traditional UI geometry-animation systems treat transition projection as a
+**free-form pixel driver**:
 
 * animations push rects directly
 * geometry drifts from layout truth
@@ -18,7 +19,9 @@ Traditional UI animation systems treat animation as a **free-form pixel driver**
 * transitions fight reflow
 * bugs appear only under motion
 
-Halcyon explicitly rejects this model.
+Halcyon explicitly rejects this model for layout geometry. This SPEC does not
+constrain generic non-geometry value interpolation, handle lifecycle, or playback;
+SPEC-HAL-021 owns those contracts.
 
 In Halcyon:
 
@@ -31,17 +34,19 @@ This SPEC makes that rule binding and mechanically enforceable.
 
 ## SECTION B — Design Principles
 
-**PRINCIPLE-1: Animation is not authority**
-Animation never owns canonical geometry.
+**PRINCIPLE-1: Geometry animation is not authority**
+Geometry-transition projection never owns canonical geometry.
 
-**PRINCIPLE-2: State, not pixels**
-Animations interpolate between declared states, not arbitrary values.
+**PRINCIPLE-2: Authorized geometry states, not free pixels**
+Geometry transitions interpolate between declared geometry states, not
+independently authored pixel rects.
 
 **PRINCIPLE-3: Authorization first**
 Only geometry states produced by authorized owners may be animated.
 
 **PRINCIPLE-4: Visual-only projection**
-Animation affects rendering, never layout, hit-testing, or state truth.
+Geometry-transition projection affects rendering, never layout, hit-testing, or
+state truth.
 
 **PRINCIPLE-5: Determinism over expressiveness**
 Predictable systems outrank flashy motion.
@@ -64,7 +69,7 @@ Animation endpoints MUST be authorized geometry states.
 
 ## SECTION D — Animation Model
 
-Animation is defined as:
+Geometry-transition projection is defined as:
 
 ```
 AnimatedRect(t) = interpolate( State_A, State_B, t )
@@ -77,7 +82,7 @@ Where:
 * interpolation is pure and side-effect-free
 
 **INV-ANIM-PURE**
-Animation interpolation MUST NOT mutate state.
+Geometry-transition interpolation MUST NOT mutate state.
 
 ---
 
@@ -85,20 +90,20 @@ Animation interpolation MUST NOT mutate state.
 
 Per SPEC-HAL-146:
 
-* Animation owns **no time slice** of canonical geometry
-* Animation operates strictly after ownership resolution
+* Geometry-transition projection owns **no time slice** of canonical geometry
+* Geometry-transition projection operates strictly after ownership resolution
 
 **INV-ANIM-TEMPORAL-SECONDARY**
-Animation MUST run after layout and transition resolution.
+Geometry-transition projection MUST run after layout and transition resolution.
 
 ---
 
 ## SECTION F — Interaction with Reflow
 
-Reflow terminates animation immediately.
+Reflow terminates active geometry-transition projection immediately.
 
 **INV-ANIM-REFLOW-CANCEL**
-Any reflow cancels active animations.
+Any reflow cancels active geometry transitions.
 
 No blending, no catch-up, no continuity preservation.
 
@@ -124,7 +129,7 @@ The following are categorically forbidden:
 
 * animating layout-owned rects
 * animating during reflow
-* writing back animated values to state
+* writing projected geometry values back to canonical state
 * interpolating from non-authorized states
 * animation-driven hit-testing
 
@@ -132,12 +137,14 @@ The following are categorically forbidden:
 
 ## SECTION I — Interaction with Existing SPECs
 
-* SPEC-HAL-021 defines animation timing
+* SPEC-HAL-021 defines generic Timeline timing, playback, lifecycle, and sampling
 * SPEC-HAL-078 defines layout transitions
 * SPEC-HAL-145 defines geometry authority
 * SPEC-HAL-146 defines temporal ownership
 
-SPEC-HAL-147 constrains **how animation is allowed to exist**.
+SPEC-HAL-147 constrains only how animation may project layout-authorized geometry
+after layout. It neither narrows nor duplicates SPEC-HAL-021 generic value
+sampling.
 
 ---
 
@@ -155,18 +162,19 @@ Given the same inputs and time, animation output is deterministic.
 
 SPEC-HAL-147 is satisfied when:
 
-* [ ] Animations interpolate only between authorized states
-* [ ] Canonical geometry is never mutated by animation
-* [ ] Reflow cancels animation immediately
+* [ ] Geometry transitions interpolate only between authorized states
+* [ ] Canonical geometry is never mutated by transition projection
+* [ ] Reflow cancels geometry transition immediately
 * [ ] Hit-testing ignores animated geometry
-* [ ] Animation output is deterministic and inspectable
+* [ ] Geometry-transition output is deterministic and inspectable
 
 ---
 
 ## SECTION L — Authoritative Statements
 
-**AUTH-147-1:** "Animation is a lens, not a force."
-**AUTH-147-2:** "If animation writes state, the system is already broken."
+**AUTH-147-1:** "Geometry animation is a lens, not a force."
+**AUTH-147-2:** "If geometry-transition projection writes canonical state, the
+system is already broken."
 **AUTH-147-3:** "Geometry is decided once; animation only explains it visually."
 
 ---

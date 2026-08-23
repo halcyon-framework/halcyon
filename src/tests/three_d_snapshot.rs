@@ -3,8 +3,9 @@ use std::sync::Arc;
 use crate::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, Context3D, Context3DError, DrawPacketDescriptor,
     GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, LocalPoint3, ModelPlacement3,
-    ModelRevision, Orientation3, PolicyBudget3D, PolicyLimits3D, PositiveScale3, RasterMode,
-    RenderSnapshot3DError, RenderSnapshotChange, RenderSnapshotDescriptor, ResourceKind3D,
+    ModelRevision, ModelStateChange, ModelStateDescriptor, ModelStateError, Orientation3,
+    PolicyBudget3D, PolicyLimits3D, PositiveScale3, RasterMode, RenderSnapshot3DError,
+    RenderSnapshotChange, RenderSnapshotDescriptor, ResourceKind3D, StructuralRevision,
     WorldPoint3,
 };
 
@@ -45,14 +46,12 @@ fn placement(x: f64) -> ModelPlacement3 {
 fn packet(
     geometry: &crate::three_d::GeometryHandle,
     appearance: &crate::three_d::AppearanceHandle,
-    placement_x: f64,
     raster_mode: RasterMode,
     stable_ordinal: u64,
 ) -> DrawPacketDescriptor {
     DrawPacketDescriptor::new(
         geometry.clone(),
         appearance.clone(),
-        placement(placement_x),
         raster_mode,
         stable_ordinal,
     )
@@ -75,32 +74,29 @@ fn snapshot_admission_is_cpu_only_immutable_and_preserves_packet_order() {
         packet(
             geometry.handle(),
             opaque.handle(),
-            3.0,
             RasterMode::SingleSided,
             9,
         ),
         packet(
             geometry.handle(),
             masked.handle(),
-            1.0,
             RasterMode::DoubleSided,
             2,
         ),
         packet(
             geometry.handle(),
             opaque.handle(),
-            2.0,
             RasterMode::SingleSided,
             7,
         ),
     ]
     .into();
     let descriptor =
-        RenderSnapshotDescriptor::from_shared(ModelRevision::new(41), shared_packets.clone());
+        RenderSnapshotDescriptor::from_shared(StructuralRevision::new(41), shared_packets.clone());
 
     let snapshot = context.admit_render_snapshot(descriptor).unwrap();
 
-    assert_eq!(snapshot.model_revision(), ModelRevision::new(41));
+    assert_eq!(snapshot.structural_revision(), StructuralRevision::new(41));
     assert_eq!(
         snapshot
             .draw_packets()
@@ -131,11 +127,10 @@ fn snapshot_leases_keep_exact_generations_stable_through_replacement_and_retirem
     let appearance_handle = appearance_lease.handle().clone();
     let snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(1),
+            StructuralRevision::new(1),
             vec![packet(
                 &geometry_handle,
                 &appearance_handle,
-                0.0,
                 RasterMode::SingleSided,
                 0,
             )],
@@ -195,11 +190,10 @@ fn snapshot_rejects_cross_context_wrong_kind_and_stale_handles_before_gpu_work()
 
     let cross_context = second
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(1),
+            StructuralRevision::new(1),
             vec![packet(
                 geometry.handle(),
                 appearance.handle(),
-                0.0,
                 RasterMode::SingleSided,
                 0,
             )],
@@ -217,11 +211,10 @@ fn snapshot_rejects_cross_context_wrong_kind_and_stale_handles_before_gpu_work()
     assert_eq!(
         first
             .admit_render_snapshot(RenderSnapshotDescriptor::new(
-                ModelRevision::new(2),
+                StructuralRevision::new(2),
                 vec![packet(
                     &wrong_kind,
                     appearance.handle(),
-                    0.0,
                     RasterMode::SingleSided,
                     0,
                 )],
@@ -244,11 +237,10 @@ fn snapshot_rejects_cross_context_wrong_kind_and_stale_handles_before_gpu_work()
     assert_eq!(
         first
             .admit_render_snapshot(RenderSnapshotDescriptor::new(
-                ModelRevision::new(3),
+                StructuralRevision::new(3),
                 vec![packet(
                     &stale_handle,
                     appearance.handle(),
-                    0.0,
                     RasterMode::SingleSided,
                     0,
                 )],
@@ -282,11 +274,10 @@ fn snapshot_rejects_missing_semantics_and_derives_appearance_mode_from_lease() {
     assert_eq!(
         context
             .admit_render_snapshot(RenderSnapshotDescriptor::new(
-                ModelRevision::new(1),
+                StructuralRevision::new(1),
                 vec![packet(
                     plain_geometry.handle(),
                     normal_appearance.handle(),
-                    0.0,
                     RasterMode::SingleSided,
                     0,
                 )],
@@ -310,11 +301,10 @@ fn snapshot_rejects_missing_semantics_and_derives_appearance_mode_from_lease() {
         .unwrap();
     let masked_snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(2),
+            StructuralRevision::new(2),
             vec![packet(
                 normal_geometry.handle(),
                 masked.handle(),
-                0.0,
                 RasterMode::DoubleSided,
                 0,
             )],
@@ -338,19 +328,17 @@ fn snapshot_packet_budget_is_checked_before_resource_admission() {
         .register_appearance(appearance(GeometrySemantics::NONE, AppearanceMode::Opaque))
         .unwrap();
     let descriptor = RenderSnapshotDescriptor::new(
-        ModelRevision::new(1),
+        StructuralRevision::new(1),
         vec![
             packet(
                 geometry.handle(),
                 appearance.handle(),
-                0.0,
                 RasterMode::SingleSided,
                 0,
             ),
             packet(
                 geometry.handle(),
                 appearance.handle(),
-                1.0,
                 RasterMode::SingleSided,
                 1,
             ),
@@ -376,24 +364,22 @@ fn snapshot_revision_transitions_require_monotonic_identity_and_never_wrap() {
     let appearance = context
         .register_appearance(appearance(GeometrySemantics::NONE, AppearanceMode::Opaque))
         .unwrap();
-    let descriptor = |revision, placement_x| {
+    let descriptor = |revision| {
         RenderSnapshotDescriptor::new(
-            ModelRevision::new(revision),
+            StructuralRevision::new(revision),
             vec![packet(
                 geometry.handle(),
                 appearance.handle(),
-                placement_x,
                 RasterMode::SingleSided,
                 0,
             )],
         )
     };
-    let current = context.admit_render_snapshot(descriptor(7, 0.0)).unwrap();
+    let current = context.admit_render_snapshot(descriptor(7)).unwrap();
     let same_identity = current.clone();
-    let same_content_new_identity = context.admit_render_snapshot(descriptor(7, 0.0)).unwrap();
-    let changed_content_same_revision = context.admit_render_snapshot(descriptor(7, 1.0)).unwrap();
-    let stale = context.admit_render_snapshot(descriptor(6, 0.0)).unwrap();
-    let advanced = context.admit_render_snapshot(descriptor(8, 1.0)).unwrap();
+    let same_content_new_identity = context.admit_render_snapshot(descriptor(7)).unwrap();
+    let stale = context.admit_render_snapshot(descriptor(6)).unwrap();
+    let advanced = context.admit_render_snapshot(descriptor(8)).unwrap();
 
     assert!(current.same_identity(&same_identity));
     assert_eq!(
@@ -402,39 +388,36 @@ fn snapshot_revision_transitions_require_monotonic_identity_and_never_wrap() {
     );
     assert_eq!(
         current.validate_successor(&same_content_new_identity),
-        Err(RenderSnapshot3DError::ReusedModelRevision {
-            revision: ModelRevision::new(7),
-        })
-    );
-    assert_eq!(
-        current.validate_successor(&changed_content_same_revision),
-        Err(RenderSnapshot3DError::ReusedModelRevision {
-            revision: ModelRevision::new(7),
+        Err(RenderSnapshot3DError::ReusedStructuralRevision {
+            revision: StructuralRevision::new(7),
         })
     );
     assert_eq!(
         current.validate_successor(&stale),
-        Err(RenderSnapshot3DError::StaleModelRevision {
-            current: ModelRevision::new(7),
-            requested: ModelRevision::new(6),
+        Err(RenderSnapshot3DError::StaleStructuralRevision {
+            current: StructuralRevision::new(7),
+            requested: StructuralRevision::new(6),
         })
     );
     assert_eq!(
         current.validate_successor(&advanced),
         Ok(RenderSnapshotChange::Advanced)
     );
-    assert_eq!(ModelRevision::new(7).checked_next().unwrap().value(), 8);
     assert_eq!(
-        ModelRevision::new(u64::MAX).checked_next(),
-        Err(RenderSnapshot3DError::ModelRevisionExhausted {
-            revision: ModelRevision::new(u64::MAX),
+        StructuralRevision::new(7).checked_next().unwrap().value(),
+        8
+    );
+    assert_eq!(
+        StructuralRevision::new(u64::MAX).checked_next(),
+        Err(RenderSnapshot3DError::StructuralRevisionExhausted {
+            revision: StructuralRevision::new(u64::MAX),
         })
     );
 
     let other_context = context_with_policy(PolicyLimits3D::conservative());
     let empty_other = other_context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(8),
+            StructuralRevision::new(8),
             Vec::new(),
         ))
         .unwrap();
@@ -443,5 +426,165 @@ fn snapshot_revision_transitions_require_monotonic_identity_and_never_wrap() {
         Err(RenderSnapshot3DError::Context(
             Context3DError::ContextMismatch
         ))
+    );
+}
+
+#[test]
+fn model_state_is_complete_structure_bound_monotonic_and_never_wraps() {
+    let context = context_with_policy(PolicyLimits3D::conservative());
+    let geometry = context.register_geometry(triangle(0.0, false)).unwrap();
+    let appearance = context
+        .register_appearance(appearance(GeometrySemantics::NONE, AppearanceMode::Opaque))
+        .unwrap();
+    let snapshot = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            StructuralRevision::new(1),
+            vec![packet(
+                geometry.handle(),
+                appearance.handle(),
+                RasterMode::SingleSided,
+                0,
+            )],
+        ))
+        .unwrap();
+
+    let state = |revision, x| {
+        context
+            .admit_model_state(
+                &snapshot,
+                ModelStateDescriptor::new(ModelRevision::new(revision), vec![placement(x)]),
+            )
+            .unwrap()
+    };
+    let current = state(7, 0.0);
+    let same_identity = current.clone();
+    let reused = state(7, 1.0);
+    let stale = state(6, 0.0);
+    let advanced = state(8, 1.0);
+
+    assert!(current.matches_snapshot(&snapshot));
+    assert_eq!(current.placements(), &[placement(0.0)]);
+    assert_eq!(
+        current.validate_successor(&same_identity),
+        Ok(ModelStateChange::Unchanged)
+    );
+    assert_eq!(
+        current.validate_successor(&reused),
+        Err(ModelStateError::ReusedRevision {
+            revision: ModelRevision::new(7),
+        })
+    );
+    assert_eq!(
+        current.validate_successor(&stale),
+        Err(ModelStateError::StaleRevision {
+            current: ModelRevision::new(7),
+            requested: ModelRevision::new(6),
+        })
+    );
+    assert_eq!(
+        current.validate_successor(&advanced),
+        Ok(ModelStateChange::Advanced)
+    );
+    assert_eq!(ModelRevision::new(7).checked_next().unwrap().value(), 8);
+    assert_eq!(
+        ModelRevision::new(u64::MAX).checked_next(),
+        Err(ModelStateError::RevisionExhausted {
+            revision: ModelRevision::new(u64::MAX),
+        })
+    );
+    assert_eq!(
+        context
+            .admit_model_state(
+                &snapshot,
+                ModelStateDescriptor::new(ModelRevision::new(9), Vec::new()),
+            )
+            .unwrap_err(),
+        ModelStateError::PlacementCountMismatch {
+            expected: 1,
+            actual: 0,
+        }
+    );
+
+    let other_snapshot = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            StructuralRevision::new(2),
+            Vec::new(),
+        ))
+        .unwrap();
+    let other_model = context
+        .admit_model_state(
+            &other_snapshot,
+            ModelStateDescriptor::new(ModelRevision::new(9), Vec::new()),
+        )
+        .unwrap();
+    assert!(!other_model.matches_snapshot(&snapshot));
+}
+
+#[test]
+fn model_state_retention_budget_is_transactional_and_released_with_last_identity() {
+    let mut policy = PolicyLimits3D::conservative();
+    policy.max_retained_model_states = 1;
+    let context = context_with_policy(policy);
+    let snapshot = context
+        .admit_render_snapshot(RenderSnapshotDescriptor::new(
+            StructuralRevision::new(1),
+            Vec::new(),
+        ))
+        .unwrap();
+    let first = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(ModelRevision::new(1), Vec::new()),
+        )
+        .unwrap();
+    let after_first = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(after_first.retained_model_states, 1);
+    assert_eq!(after_first.retained_model_states_high_water, 1);
+
+    assert_eq!(
+        context
+            .admit_model_state(
+                &snapshot,
+                ModelStateDescriptor::new(ModelRevision::new(2), Vec::new()),
+            )
+            .unwrap_err(),
+        ModelStateError::Context(Context3DError::PolicyBudgetExceeded {
+            budget: PolicyBudget3D::RetainedModelStates,
+            requested: 2,
+            maximum: 1,
+        })
+    );
+    assert_eq!(
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_model_states,
+        1
+    );
+
+    drop(first);
+    assert_eq!(
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_model_states,
+        0
+    );
+    let replacement = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(ModelRevision::new(2), Vec::new()),
+        )
+        .unwrap();
+    let after_replacement = context.dynamic_state_accounting_for_test().unwrap();
+    assert_eq!(after_replacement.retained_model_states, 1);
+    assert_eq!(after_replacement.retained_model_states_high_water, 1);
+    drop(replacement);
+    assert_eq!(
+        context
+            .dynamic_state_accounting_for_test()
+            .unwrap()
+            .retained_model_states,
+        0
     );
 }

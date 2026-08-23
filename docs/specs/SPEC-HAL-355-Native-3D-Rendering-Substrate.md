@@ -2,19 +2,20 @@
 
 ## Pre-Flight
 
-- SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, and SPEC-HAL-354 read before writing this task: YES
+- SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, and SPEC-HAL-354 read before writing/amending this task: YES
 - Policy: N/A — rendering substrate, resource lifecycle, immutable render descriptions, and mechanical ray construction
 - Interaction added: NO — existing routing, focus, capture, gestures, and widget policy remain authoritative; this SPEC adds no event handler or semantic action
-- Forbidden behaviors checked: FORBID-355-2D-CONTAMINATION, FORBID-355-HIDDEN-CONTEXT, FORBID-355-ADMISSION-AUTH, FORBID-355-RAW-GPU-ESCAPE, FORBID-355-MIXED-PRECISION, FORBID-355-DEPTH-DRIFT, FORBID-355-UNBOUNDED-GEOMETRY, FORBID-355-ARBITRARY-SHADER, FORBID-355-FRACTIONAL-TRANSPARENCY, FORBID-355-FALSE-PUBLICATION, FORBID-355-TARGET-MISMATCH, FORBID-355-SEMANTIC-GPU-AUTHORITY, FORBID-355-PRIVATE-SCHEDULER, FORBID-355-UNLIMITED-BUDGET, FORBID-355-PORTABILITY-OVERCLAIM, FORBID-355-RECOVERY-OVERCLAIM
+- Forbidden behaviors checked: FORBID-355-2D-CONTAMINATION, FORBID-355-HIDDEN-CONTEXT, FORBID-355-ADMISSION-AUTH, FORBID-355-RAW-GPU-ESCAPE, FORBID-355-MIXED-PRECISION, FORBID-355-DEPTH-DRIFT, FORBID-355-UNBOUNDED-GEOMETRY, FORBID-355-ARBITRARY-SHADER, FORBID-355-FRACTIONAL-TRANSPARENCY, FORBID-355-PARTIAL-MODEL-STATE, FORBID-355-DYNAMIC-CHURN, FORBID-355-FALSE-PUBLICATION, FORBID-355-TARGET-MISMATCH, FORBID-355-SEMANTIC-GPU-AUTHORITY, FORBID-355-PRIVATE-SCHEDULER, FORBID-355-UNLIMITED-BUDGET, FORBID-355-PORTABILITY-OVERCLAIM, FORBID-355-RECOVERY-OVERCLAIM
 - Existing infrastructure: retained WidgetTree layout/paint/input ownership; `CustomRenderAdmission`; `CustomRenderParticipant`; SPEC-HAL-266A post-layout preparation; `GpuResources`; `CustomRenderPass` front/back publication; Image registration and premultiplied-linear composition; shared `Arc<Device>` / `Arc<Queue>`; Plot/Showcase explicit shared-resource construction; Halcyon animation/update scheduling; WebGPU-core `Features::empty()` / `Limits::default()` device profile
 - Reinvention risk: Extends the admitted offscreen producer and ordinary Image composition path; it does not create another WidgetTree, compositor, surface manager, input router, frame clock, scheduler, generic N-dimensional renderer, global GPU service, or second device/queue infrastructure
 
 **Status:** Adopted / Binding
 **Date:** 2026-08-21
+**Binding Amendment:** 2026-08-23 — structural render identity, complete immutable model state, and bounded reusable dynamic storage
 **Layer:** Public custom-render substrate / retained viewport integration / device-bound GPU resources
 **Owner:** 3D Substrate Architecture
 **Runtime scope:** Canonical `App::run` ownership topology only
-**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, SPEC-HAL-354
+**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, SPEC-HAL-354
 **Extends without amending:** SPEC-HAL-295A admitted offscreen production, SPEC-HAL-263A Image alpha, and SPEC-HAL-266A per-target preparation
 **Implementation status:** Not implemented by this document
 
@@ -75,13 +76,14 @@ SPEC-HAL-355 owns:
 1. the public role-based 3D math and precision contract;
 2. explicit application ownership of `Context3D`;
 3. device/context-bound immutable resource handles and generations;
-4. immutable render snapshots and draw-packet validation;
+4. immutable structural render snapshots, complete immutable flat model state,
+   and draw-packet/model-state validation;
 5. the canonical baseline vertex format and fixed vertex stage;
 6. the bounded fragment-appearance ABI and admission rules;
 7. reverse-Z depth, winding, culling, and sample-count policy;
 8. per-view depth/MSAA/color target ownership;
 9. requested-versus-committed publication truth;
-10. finite resource/work budgets;
+10. finite resource, dynamic-storage, in-flight, and work budgets;
 11. `Ray3` construction and pure mechanical intersection helpers;
 12. the native baseline and provisional browser portability claim; and
 13. the proof required before implementation can claim conformance.
@@ -101,6 +103,8 @@ It imports, without reinterpretation:
   obedience; and
 - SPEC-HAL-354 for update cadence, retained invalidation, scene reuse, and
   unchanged-frame suppression.
+- SPEC-HAL-021 for one engine-owned Timeline, same-frame read-only Update
+  sampling, explicit repetition, and the prohibition on renderer-owned time.
 
 This SPEC does not reopen or amend those boundaries. `CustomRenderAdmission`
 continues to be an opaque public opt-in marker only. It stores no Device, Queue,
@@ -182,11 +186,23 @@ The pose translation is the camera origin in world space. Its orientation maps
 camera-local axes into world axes; the derived view transform is that rigid
 pose's inverse. Callers do not supply the inverse or a raw view matrix.
 
-### 3.5 Immutable Render Snapshot
+### 3.5 Immutable Structural Render Snapshot and Model State
 
-An immutable render snapshot is a flat, versioned set of validated draw packets
-and resource leases for one model revision. It is pure render intent. It is not a
-retained 3D scene graph, ECS, document, asset database, or semantic model.
+An immutable structural `RenderSnapshot` is a flat, versioned set of validated
+draw packets and resource leases. It owns packet count/order/topology, geometry
+and appearance generations, raster classification, stable ordinals, and the
+leases that keep every referenced generation alive. It has a monotonic
+non-wrapping structural revision and stable immutable identity.
+
+A separate immutable model-state value contains exactly one final flat TRS model
+placement for every packet slot in one structural snapshot, in packet order. It
+has its own monotonic non-wrapping model revision and is valid only for the exact
+structural identity and packet count against which it was admitted.
+
+Both values are pure render intent. Neither is a retained 3D scene graph, ECS,
+document, asset database, hierarchy, partial patch stream, animation owner, or
+semantic model. A producer that owns a hierarchy or simulation flattens it into
+complete placements before publication.
 
 ### 3.6 Resource Handle and Lease
 
@@ -199,8 +215,9 @@ slot
 non-wrapping generation
 ```
 
-A lease is shared ownership that prevents retirement while a live snapshot,
-pipeline, view, or committed publication still references that generation.
+A lease is shared ownership that prevents retirement while a live structural
+snapshot, pipeline, view, or committed publication still references that
+generation.
 
 ### 3.7 Requested Tuple and Committed Tuple
 
@@ -210,9 +227,9 @@ The requested tuple is the latest complete render request:
 request serial
 target compatibility key
 view revision
-model revision
-geometry/resource generations
-appearance generations
+immutable view descriptor
+structural revision and immutable RenderSnapshot identity
+model revision and complete immutable model-state identity/value
 sample count
 ```
 
@@ -246,13 +263,13 @@ or compute entry point and not a raw pipeline.
 | Target metrics and activity | Renderer / SPEC-HAL-266A | consume immutable supplied values | query Window/OS DPR or reinterpret conversion |
 | Input target, focus, capture | EventRouter and interaction domains | receive already-routed local input | GPU-hit-test the WidgetTree or create another focus/capture authority |
 | Camera/controller semantics | Application/widget policy | consume an immutable view descriptor | own orbit/fly/pan/zoom policy or durable camera state |
-| Domain/model semantics | Application/session | consume immutable render snapshots | infer selection, document meaning, or domain transactions |
+| Domain/model semantics | Application/session | consume an immutable structural RenderSnapshot plus complete immutable flat model state | infer hierarchy, selection, document meaning, or domain transactions |
 | 3D resource identity | `Context3D` | create typed immutable generations | accept raw cross-context GPU objects |
 | 3D rasterization | `Context3D` and per-view target | encode participant-owned offscreen work | access a surface, compositor, RenderGraph attachment, or 2D private pipeline |
 | Front publication | SPEC-HAL-295A lifecycle | submit, swap, register a truthful front | publish before writes are enqueued or reuse a front as back |
 | Image alpha | SPEC-HAL-263A | produce premultiplied-linear sampled content | ask Image composition to repair straight-alpha content |
 | Placement, clip, z-order, overlays | 2D SceneGraph / compositor | emit one ordinary full-UV Image and ordinary 2D chrome | create per-geometry cross-boundary depth ordering |
-| Frame/update cadence | Halcyon frame loop / SPEC-HAL-354 | render when revisions or target state require it | own a clock, frame loop, worker scheduler, or wakeup policy |
+| Frame/update cadence | Halcyon frame loop / SPEC-HAL-021 / SPEC-HAL-354 | render when immutable owner revisions or target state require it | own a Timeline, clock, frame loop, worker scheduler, or wakeup policy |
 | Device recovery | Future SPEC-HAL-040 amendment | fail within the baseline device lifetime | claim epoch/recreation support that does not exist |
 
 ---
@@ -307,7 +324,8 @@ and admits no 3D viewport, there is:
 
 - no 3D service, registry, traversal, state processing, context allocation,
   worker, job, timer, feature request, GPU resource, depth/MSAA attachment,
-  pipeline, shader module, pass, command buffer, registration, or submission;
+  dynamic storage, pipeline, shader module, pass, command buffer, registration,
+  or submission;
 - no new 3D-specific branch in ordinary 2D scene traversal, batching, compile,
   RenderGraph execution, or presentation beyond the already-adopted generic
   SPEC-HAL-266A custom-participant seam; and
@@ -317,8 +335,8 @@ and admits no 3D viewport, there is:
 If an application explicitly constructs a context but has no active nonzero
 viewport, the context may retain only its finite CPU configuration, captured
 Arc handles, IDs, and empty registries. It creates no target, pipeline, buffer,
-texture, command encoder, command buffer, or submission until an active view
-requires one.
+texture, dynamic arena, bind group, command encoder, command buffer, or
+submission until an active view requires one.
 
 **INV-355-ABSENCE-001:** Capability availability is not runtime admission.
 Construction and work are demand-driven from explicit application ownership and
@@ -542,13 +560,14 @@ freed slot are typed consumer-data errors.
 
 Updating immutable geometry, texture, sampler, or appearance content returns a
 new handle/generation. It never mutates a resource visible through an older
-snapshot or committed front.
+structural snapshot or committed front.
 
 ### 7.3 Leases and Retirement
 
-Snapshots clone leases for every referenced resource generation. A generation
-may be removed from lookup or cache only after no live handle, snapshot, pending
-request, pipeline, or committed tuple leases it.
+Structural snapshots clone leases for every referenced resource generation. A
+model-state value contains placements only and clones no resource lease. A
+generation may be removed from lookup or cache only after no live handle,
+structural snapshot, pending request, pipeline, or committed tuple leases it.
 
 Published front textures follow SPEC-HAL-295A retirement: unregistration is
 queued before the final texture-owning lease is released, and the registered
@@ -571,7 +590,7 @@ ordering.
 
 ---
 
-## 8. Geometry and Immutable Render Snapshots
+## 8. Geometry, Structural Render Snapshots, and Model State
 
 ### 8.1 Canonical Vertex Stream
 
@@ -643,28 +662,48 @@ exactly `+Z`. The vertex stage applies `normal_to_world`; its perspective-
 interpolated fragment value is not guaranteed to remain unit length. An
 appearance that requires a unit normal normalizes that fixed input explicitly.
 
-### 8.3 Flat Immutable Snapshot
+### 8.3 Flat Immutable Structural Snapshot
 
-A render snapshot contains a monotonic non-wrapping model revision and an
-immutable ordered array of draw packets. A packet contains only:
+A structural `RenderSnapshot` contains a monotonic non-wrapping structural
+revision and an immutable ordered array of draw packets. A packet contains only:
 
 ```text
 geometry handle
 appearance handle
-TRS model placement
 single-sided | double-sided
 stable ordinal
 ```
 
 Arrays may share `Arc`-backed immutable storage between revisions. Equal
-revision means the same immutable snapshot identity and content; reusing a model
-revision for changed packets is invalid. A lower semantic revision is stale and
-cannot move requested or committed model state backward.
+structural revision means the same immutable structural identity and content;
+reusing a structural revision for changed packet count/order, resource
+generation, raster class, or ordinal is invalid. A lower structural revision is
+stale and cannot move requested or committed structural state backward.
 
-There is no incremental mutation protocol. Any semantic model change publishes
-a new immutable snapshot or new immutable resource generation.
+Resource and appearance leases are captured once by the structural snapshot and
+remain stable across model/view-only revisions. A topology, geometry,
+appearance, raster, or ordering change publishes a new structural snapshot or a
+new immutable resource generation. Placement changes do not.
 
-### 8.4 Draw Classification and Ordering
+### 8.4 Complete Immutable Model State
+
+One model-state value contains an immutable ordered placement array whose length
+equals the structural snapshot packet count. Slot `i` is the complete final TRS
+placement for structural packet `i`. Admission records the exact structural
+identity and count and rejects a missing, extra, partial, or mismatched slot
+before GPU work.
+
+Equal model revision means the same immutable model-state identity and content.
+Reusing a model revision for changed placement content is invalid; a lower model
+revision cannot move requested or committed model state backward. Model-state
+publication is atomic and complete—there is no incremental placement patch,
+dirty-object command stream, hierarchy mutation, or in-place semantic update.
+
+The producer may compute the flat array from a retained hierarchy, skeletal
+system, physics result, or procedural model, but those owners remain outside the
+substrate. The renderer observes only the complete immutable value.
+
+### 8.5 Draw Classification and Ordering
 
 Baseline draw packets are only:
 
@@ -754,6 +793,55 @@ and must provide a filterable 2D float-sample view under the baseline Device
 profile. Its declared view format owns storage decoding; the appearance function
 must return linear RGB regardless of that storage representation. The fallback
 must sample exactly as linear `(1, 1, 1, 1)`.
+
+### 9.1.1 Persistent Bindings and Bounded Dynamic Storage
+
+Structural preparation materializes and retains the geometry generations,
+appearance/texture/sampler generations, appearance uniform data, appearance bind
+groups, validated draw classification, and pipelines required by one structural
+snapshot and target pipeline class. A model- or view-only revision must not
+re-admit leases or recreate any of those values.
+
+Every active target owns or leases finite queue-safe dynamic storage for:
+
+```text
+one ViewBlock per in-flight storage slot
+one ObjectBlock per admitted structural packet slot and in-flight storage slot
+```
+
+The associated GPU buffers and bind groups are persistent objects. After the
+target and structural packet capacity have warmed up, a model/view-only frame
+writes only the changed view/object byte ranges into already-admitted storage.
+It creates no GPU buffer, bind group, pipeline, shader module, appearance
+binding, resource materialization, or packet-topology object.
+
+Appearance data is structural in the baseline ABI. The `AppearanceBlock`,
+texture, sampler, and their bind group are reused until the structural snapshot,
+appearance generation, or target pipeline class changes. An animation cannot
+turn those bindings into unnamed per-frame material parameters.
+
+Storage reuse must be correct under same-Queue ordering and in-flight work. The
+implementation may use a ring, multiple arenas, or an equivalently safe bounded
+allocator, but it must prove that a write cannot corrupt an earlier submitted
+front. The number of live/in-flight slots, total dynamic bytes, object capacity,
+and bytes written per preparation/frame are finite policy values.
+
+Capacity growth is checked and transactional. All new CPU staging and GPU
+storage, bindings, offsets, and accounting reservations succeed before the
+candidate replaces compatible storage. Failure leaves the prior compatible
+committed tuple/front/storage truthful. Old storage remains retained only until
+its in-flight use is safe to release; growth and repeated revisions cannot form
+an unbounded history.
+
+CPU packing follows the same law. Scratch bytes, offsets, packet bindings, and
+validated draw metadata are reused or retained at a finite high-water mark after
+warm-up. Publishing immutable model/view revisions does not authorize rebuilding
+per-packet structural vectors every frame.
+
+Mutable dynamic storage is target-isolated. Context-compatible immutable
+structural resources may be shared across viewports and surfaces, but one
+surface's dynamic writes, capacity, failure, or lag cannot become another
+surface's current model/view state.
 
 ### 9.2 Canonical Vertex Stage
 
@@ -944,7 +1032,9 @@ Every active nonzero viewport owns:
 - one private `Depth32Float` texture matching physical render extent and sample
   count; and
 - when sample count is 4, one private multisampled color texture resolving
-  directly into the single-sample back texture.
+  directly into the single-sample back texture; and
+- finite target-isolated persistent view/object dynamic storage and its
+  queue-safe in-flight slots.
 
 Sample count is exactly `1` or `4`. No other count is baseline.
 
@@ -966,7 +1056,8 @@ The physical render extent is consumed exactly from SPEC-HAL-266A. The viewport
 does not recalculate it from logical size or DPR.
 
 `Inactive`, an empty logical rect, or zero physical extent creates no view target
-and performs no 3D encode or submission. A change in target compatibility key
+and performs no dynamic-storage allocation/growth/write, 3D encode, or
+submission. A change in target compatibility key
 invalidates incompatible targets and fronts before paint can sample them.
 
 ### 10.3 Color and Alpha
@@ -1011,9 +1102,11 @@ For one requested tuple:
 
 ```text
 consume final immutable target metrics
-    -> validate view, snapshot, handles, appearances, limits, and budgets
-    -> create/reuse compatible per-view resources
-    -> write only validated immutable GPU data
+    -> validate view, structural snapshot, complete model state, handles,
+       appearances, target compatibility, limits, and budgets
+    -> capture/reuse structural leases and prepared packet/material state
+    -> create/grow/reuse compatible target and bounded dynamic storage
+    -> pack and write only validated immutable view/object dynamic bytes
     -> encode participant-owned offscreen pass to back/MSAA target
     -> Queue::submit on captured baseline Queue
     -> submit returns
@@ -1028,8 +1121,10 @@ Every writer command buffer for a front must be enqueued before swap,
 publication, and later Image sampling, exactly as required by
 INV-295A-008. Publication does not wait for GPU completion.
 
-All fallible validation, allocation, lease capture, and local commit-state
-reservation complete before encoding. After the per-view `CustomRenderPass`
+All fallible validation, allocation, lease capture, dynamic-capacity growth, and
+local commit-state reservation complete before dynamic writes and encoding. A
+failed candidate neither partially advances dynamic storage truth nor damages
+the prior compatible last-good storage/front. After the per-view `CustomRenderPass`
 successfully queues registration for the swapped front, tuple/front/lease/status
 commit is one non-allocating, infallible CPU state transition under exclusive
 participant ownership. No validation, channel operation, or allocation may occur
@@ -1055,6 +1150,7 @@ A view renders only when at least one of the following changes:
 
 - requested view revision;
 - requested model revision;
+- requested structural revision/identity;
 - referenced resource or appearance generation;
 - target compatibility key;
 - view activity; or
@@ -1064,9 +1160,17 @@ Unchanged requested inputs and stable target metrics reuse all compatible
 resources and the committed front. They perform no uniform write, encode,
 command-buffer creation, submission, swap, or registration.
 
-Camera or model animation occurs through ordinary Halcyon/widget update state
-that publishes a new immutable revision. The renderer owns no time source and
-never calls a private clock.
+With unchanged structural identity and target pipeline class, a changed
+view/model revision reuses all geometry, appearances, textures, samplers, leases,
+shader modules, pipelines, packet ordering, GPU buffers, and bind groups. Only
+bounded view/object dynamic bytes may be packed and written; encode, submission,
+swap, and publication then follow the ordinary transaction.
+
+Camera or model animation follows SPEC-HAL-021 and SPEC-HAL-354: Widget update
+samples Timeline read-only and publishes a complete immutable view/model value
+and revision before layout. Same-frame custom preparation consumes that exact
+revision without Timeline access. The renderer owns no time source, animation
+phase, or scheduler and never calls a private clock.
 
 ---
 
@@ -1094,19 +1198,26 @@ compatible target instance owns it.
 
 ### 11.2 Request Admission
 
-Every new request receives a non-wrapping request serial. View and model
-revisions are monotonic and non-wrapping. Request serial orders render attempts;
-view/model revisions identify semantic immutable values. Equal view revision
-requires the same immutable view descriptor, and equal model revision requires
-the same snapshot identity. A lower semantic revision cannot replace a higher
-requested or committed semantic value.
+Every new request receives a non-wrapping request serial. Structural, model, and
+view revisions are independently monotonic and non-wrapping. Request serial
+orders render attempts; the three semantic revisions identify their immutable
+values. Equal structural revision requires the same structural snapshot identity
+and content. Equal model revision requires the same complete model-state identity
+and content for that structure. Equal view revision requires the same immutable
+view descriptor. A lower semantic revision cannot replace a higher requested or
+committed value in its domain.
+
+Request admission validates the complete atomic tuple. A model-state structural
+identity/count mismatch fails before requested target state or GPU state changes.
+Model and view values cannot be published as independent partial patches whose
+interleaving is left to preparation.
 
 A changed target compatibility key, activity transition, or loss of a compatible
 front creates a new request serial and may require a rerender while retaining the
-same view and model revisions. Target/DPR/extent/sample lifecycle is not a fake
-camera or model change. A successful resize commit may therefore have a newer
-request serial and target key with semantic revisions equal to the preceding
-commit.
+same structural, view, and model revisions. Target/DPR/extent/sample lifecycle
+is not a fake structural, camera, or model change. A successful resize commit may
+therefore have a newer request serial and target key with semantic revisions
+equal to the preceding commit.
 
 Request admission records requested state but does not alter committed state.
 Validation completes before encode. Failed validation creates no partial GPU
@@ -1119,8 +1230,9 @@ back or retired under the same context before another request can observe it.
 A commit occurs only after:
 
 1. the entire tuple is validated;
-2. every referenced lease is captured;
-3. all writes to the candidate front are successfully enqueued on the captured
+2. every structural lease and required dynamic-storage slot is captured;
+3. all dynamic writes and writes to the candidate front are successfully
+   enqueued on the captured
    Queue;
 4. front/back ownership is swapped without aliasing; and
 5. the new front publication is queued with CPU happens-before ordering.
@@ -1132,7 +1244,8 @@ recoverable failure to install that local committed state.
 
 ### 11.4 Last-Good Failure Semantics
 
-If a changed camera, model, resource, or appearance request fails while the
+If a changed camera, model state, structural snapshot, resource, or appearance
+request fails while the
 committed front remains compatible with the current target and lifecycle:
 
 - the committed tuple and front remain published;
@@ -1144,6 +1257,11 @@ committed front remains compatible with the current target and lifecycle:
 
 The old image is truthful as the last committed revision. It must not be
 reported as the failed requested revision.
+
+Last-good state is target-local. Each `SurfaceId` independently owns its
+requested/committed tuple, dynamic storage, front, status, and failure. One
+surface may commit or lag while another fails; no target may overwrite, withdraw,
+or report another target's model/view revision or dynamic-storage state.
 
 ### 11.5 When the Front Must Be Withdrawn
 
@@ -1163,7 +1281,10 @@ front.
 Widget removal prunes the SPEC-HAL-266A participant entry, stops further
 preparation, queues front unregistration, and retains published textures until
 the unregistration drain makes release safe. Resource generations retire only
-after all committed, requested, and snapshot leases are released.
+after all committed, requested, and structural-snapshot leases are released.
+Target dynamic storage and immutable model/view values remain only while a live
+requested, committed, last-good, or in-flight owner requires them; no historical
+revision chain is retained.
 
 ---
 
@@ -1173,6 +1294,7 @@ Consumer-controlled invalid input produces typed, non-panicking errors before
 the corresponding wgpu operation. At minimum, typed categories distinguish:
 
 - non-finite or invalid view/projection/model values;
+- structural/model-state identity or packet-count mismatch;
 - unrepresentable render-relative conversion;
 - stale/lower/exhausted revision;
 - context, resource-kind, slot, or generation mismatch;
@@ -1180,7 +1302,7 @@ the corresponding wgpu operation. At minimum, typed categories distinguish:
 - rejected WGSL/ABI/module/pipeline descriptor;
 - target incompatibility or inactivity;
 - hard Device/format/sample-count limit; and
-- finite policy-budget exhaustion.
+- finite dynamic-storage/in-flight/upload or other policy-budget exhaustion.
 
 Errors are stored in participant-local status keyed to request serial. The
 generic SPEC-HAL-266A callback does not become a semantic error bus.
@@ -1210,13 +1332,16 @@ The configuration explicitly bounds at least:
 3. single mesh bytes, vertices, and indices;
 4. aggregate resident geometry bytes;
 5. single texture extent/bytes and aggregate texture bytes;
-6. draw packets per snapshot;
-7. upload bytes per preparation/frame;
-8. live resource slots and retained generations;
-9. appearance source bytes and Naga IR/functions/nesting;
-10. registered appearances, shader modules, and pipeline variants;
-11. pending requests/publications; and
-12. cache residency.
+6. draw packets per structural snapshot and placements per complete model state;
+7. target and aggregate dynamic-storage bytes and object capacity;
+8. live/in-flight dynamic-storage slots and retained CPU staging high-water;
+9. total and dynamic upload bytes per preparation/frame;
+10. simultaneously retained requested/committed/last-good model-state values;
+11. live resource slots and retained generations;
+12. appearance source bytes and Naga IR/functions/nesting;
+13. registered appearances, shader modules, and pipeline variants;
+14. pending requests/publications; and
+15. cache residency.
 
 All size/count products use checked arithmetic. Exceeding a limit is a typed
 error and performs no partial commit.
@@ -1367,6 +1492,16 @@ sample-mask output, or validation bypass because source is trusted.
 correctness, enabling fractional fragment alpha, or using draw sorting as a
 false solution for intersecting/self-transparent geometry.
 
+**FORBID-355-PARTIAL-MODEL-STATE:** Sending placement patches, dirty-object
+commands, hierarchy mutations, or an array not bound to the exact structural
+identity/count; applying model/view pieces independently so preparation may
+observe a mixed semantic tuple; or mutating committed model state in place.
+
+**FORBID-355-DYNAMIC-CHURN:** Re-admitting structural leases or recreating
+geometry/appearance materialization, textures, samplers, shader modules,
+pipelines, GPU buffers, bind groups, packet metadata, or per-packet CPU vectors
+for a model/view-only revision after compatible capacity is warm.
+
 **FORBID-355-FALSE-PUBLICATION:** Reporting requested revisions as committed,
 publishing before all writes are enqueued, withdrawing a compatible last-good
 front merely because a newer semantic request failed, allowing registration
@@ -1384,7 +1519,8 @@ worker pool, frame loop, time-window submission scheduler, or hidden wakeup
 mechanism for 3D.
 
 **FORBID-355-UNLIMITED-BUDGET:** Any unbounded context configuration, unchecked
-size product, or reliance on Device maxima as aggregate memory/work policy.
+size product, dynamic arena, in-flight slot count, staging retention, revision
+history, or reliance on Device maxima as aggregate memory/work policy.
 
 **FORBID-355-PORTABILITY-OVERCLAIM:** Requiring an optional feature for baseline,
 creating backend-specific semantics, or calling browser execution supported
@@ -1419,9 +1555,12 @@ for every item below.
    without creating a pipeline variant.
 6. Context/kind/slot/generation mismatch and generation exhaustion fail before
    wgpu.
-7. Snapshot/resource leases prevent stale reuse and stabilize under repeated
-   replacement/retirement.
-8. Requested and committed tuples remain separately observable through success,
+7. Structural-snapshot/resource leases prevent stale reuse and stabilize under
+   repeated replacement/retirement; model/view-only revisions retain the exact
+   same structural identity and leases.
+8. Structural/model/view identity and revision rules reject reuse, regression,
+   packet-count mismatch, and partial model state before GPU work. Requested and
+   committed complete tuples remain separately observable through success,
    failure, resize, inactivity, removal, and terminal device state.
 
 ### 16.2 Shader and ABI Proof
@@ -1474,7 +1613,8 @@ for every item below.
     non-allocating tuple/front/lease commit cannot split.
 19. No registered or pending front becomes writable back; resize/removal retains
     texture storage until unregistration drains.
-20. A failed newer camera, model, handle, budget, or shader request keeps a
+20. A failed newer camera, model state, structural snapshot, handle, dynamic
+    storage, budget, or shader request keeps a
     compatible committed image and exposes requested/committed/error truth;
     incompatible resize or lifecycle withdraws it. A changed target key also
     rerenders under a new request serial with equal semantic revisions, while
@@ -1486,6 +1626,61 @@ for every item below.
     SPEC-HAL-266A physical render extent and invalidate only affected target
     state.
 
+### 16.3A Dynamic-State and Animation Proof
+
+**DYN-PROOF-355-001 — Structural/Model Split:** A fixed structural snapshot is
+paired with multiple complete model-state revisions. Every revision changes
+only placements, preserves exact packet-slot correspondence and structural
+leases, and rejects missing/extra/mismatched placements before any write.
+
+**DYN-PROOF-355-002 — Same-Frame Timeline Feed:** The production frame path uses
+SPEC-HAL-021 `Once`, `Loop`, and `Alternate` samples during Widget update. An
+event-started handle publishes exact `from`; existing handles publish the current
+frame value; and custom preparation consumes the exact new model/view revision
+in that frame before paint with no one-frame lag or Timeline access. Shared
+timestamps produce equal semantic values at 60 Hz and 120 Hz. Revision numbers
+remain monotonic within each run and identify that run's immutable values; they
+need not equal a different cadence history that published additional intermediate
+samples.
+
+**DYN-PROOF-355-003 — Warm Stable Resources:** After target, structural packet
+capacity, pipeline class, and dynamic storage are warm, sustained 60 Hz and
+120 Hz model animation keeps structural identity, geometry/appearance leases,
+geometry/texture/sampler materializations, shader modules, pipelines, target
+attachments, GPU buffers, and bind groups constant. Bounded dynamic view/object
+writes, encodes, submissions, swaps, and publications advance as expected.
+
+**DYN-PROOF-355-004 — Bounded Allocation and Counters:** Instrumentation reports
+separate counters/high-water values for structural admissions and
+materializations; GPU buffer/bind-group creation; dynamic capacity, live/in-flight
+slots, CPU staging, and bytes written; and encode/submission/publication. A long
+steady run performs no post-warm-up structural or GPU-object allocation and does
+not retain revision history. Current resource-usage counters that omit transient
+uniform/bind-group churn are not sufficient evidence.
+
+**DYN-PROOF-355-005 — Atomic Camera and Model:** Concurrent camera pan/zoom input
+and repeating model animation publish complete view and model revisions. Every
+requested/committed record is one atomic structural/model/view tuple; no frame
+loses one update, mixes revisions, or prepares a partial pair.
+
+**DYN-PROOF-355-006 — Multi-Surface Isolation:** Two surfaces sharing immutable
+structural resources may prepare in either order and at different cadence. Each
+retains its own dynamic storage, requested/committed tuple, front, last-good, and
+failure. One surface may lag or fail without changing the other's truth or
+resource counters beyond legitimate shared immutable residency.
+
+**DYN-PROOF-355-007 — Transactional Failure:** Injected dynamic-capacity,
+per-frame-upload, pending-request/publication, encode/publication, and compatible
+semantic failures preserve the prior target-local committed tuple, storage,
+front, and leases. Incompatible target change withdraws the front; terminal
+device loss follows the existing baseline without claiming recovery.
+
+**DYN-PROOF-355-008 — Zero Work:** Equal structural/model/view/target input
+performs zero dynamic writes, encodes, command-buffer creation, submissions,
+swaps, or publications. Inactive or zero-area targets perform no dynamic-storage
+allocation/growth/write. Removing the final 3D view releases bounded target-local
+dynamic state through the declared in-flight lifetime.
+
 ### 16.4 Zero-View and 2D-Preservation Proof
 
 23. Test-only or explicit audit-feature instrumentation is compiled out of the
@@ -1494,8 +1689,9 @@ for every item below.
     traversal.
 24. With capability compiled and no 3D context/view, every specialized counter
     is exactly zero: contexts, registered views, workers, jobs, resources,
-    depth/MSAA attachments, pipelines, shader modules, passes, command buffers,
-    registrations, and submissions.
+    depth/MSAA attachments, dynamic storage/slots/writes, buffers, bind groups,
+    pipelines, shader modules, passes, command buffers, registrations, and
+    submissions.
 25. Relative to the adopted 295A/263A/266A foundation with no `Context3D` or
     3D viewport, the existing generic custom-participant branch behavior, 2D
     RenderGraph topology hash, pass count, queue-submit and command-buffer count,
@@ -1543,7 +1739,7 @@ requires the live path.
 | General fractional transparency | Opaque and alpha-mask content is depth-correct and compositable now. Draw sorting cannot generally solve intersecting or self-transparent geometry; correct OIT/translucency requires separate algorithms, budgets, and proof. |
 | Lighting engine, PBR, shadows, environment system | The fixed appearance function can express bounded unlit/procedural color. Light storage, shadow passes, multi-texture materials, and environment semantics are independent rendering systems, not prerequisites for geometry/depth/publication. |
 | Asset formats, loaders, streaming, compression, mip generation | The substrate consumes validated immutable resources. File/network decoding and asset policy are producer concerns and would import domain/lifecycle semantics. |
-| Skeletal animation, morphing, particles, physics | These systems generate changing geometry or placements. The immutable snapshot boundary already accepts their output without owning their simulation or authoring model. |
+| Skeletal animation, morphing, particles, physics | These systems generate changing geometry or placements. Stable topology uses the complete immutable model-state boundary for final flat placements; changed geometry publishes a new structural snapshot/resource generation. The substrate owns neither simulation nor authoring hierarchy. |
 | CPU mesh mirrors, BVH, scene picking, GPU ID picking | Mechanical `Ray3` plus pure primitives is sufficient substrate. Acceleration structures, hit keys, readback, and selection meaning depend on consumer data and update policy. |
 | Generic N-dimensional or unified 2D/3D renderer | Existing 2D SceneGraph/Batcher is mature and intrinsically 2D. Generalization would contaminate its hot path; 3D shares only real GPU/lifecycle/presentation owners. |
 | Per-geometry 2D/3D cross-depth | An embedded viewport is one retained image plane. No current Halcyon product authority requires arbitrary 2D primitives to depth-test with internal geometry; adding it would replace the proven offscreen seam. |
@@ -1569,6 +1765,7 @@ helper, convenience, or speculative generalization.
 |---|---|
 | SPEC-HAL-001 extensibility | Preserved. 3D is an embedded extension with ID ownership, phase separation, snapshots, and no WidgetTree weakening. |
 | SPEC-HAL-002 Constitution | Preserved. WidgetTree remains sole widget owner; semantic state is upstream; GPU work consumes immutable inputs; no hidden global or cross-phase UI mutation is introduced. |
+| SPEC-HAL-021 generic animation | Preserved. For 3D inputs, Timeline advances once and sampling occurs only during Update; 3D consumes immutable owner revisions and has no animation clock, playback mode, or Timeline access. |
 | SPEC-HAL-024 coordinate model | Preserved. The viewport boundary remains ordinary logical/physical/NDC ownership. World/local/view names are private render-description spaces and never become Widget layout or event spaces. |
 | SPEC-HAL-040 GPU lifetime | Preserved as narrowed by SPEC-HAL-295A. Context resources are the admitted rebuildable exception; this SPEC explicitly rejects a false device-recovery claim. |
 | SPEC-HAL-084 RenderGraph | Preserved as amended by SPEC-HAL-295A. 3D commands operate only on participant-owned offscreen resources; renderer-visible work is the ordinary Image composition node. |
@@ -1578,7 +1775,7 @@ helper, convenience, or speculative generalization.
 | SPEC-HAL-266 / 266A DPR/preparation | Imported exactly. Allocation follows supplied physical render extent after layout; paint only emits Image; no global scale metadata is authority. |
 | SPEC-HAL-295 / 295A custom render | Specialized by a new admitted producer without broadening renderer access, admission meaning, device lifetime, or publication ordering. |
 | SPEC-HAL-343 spatial reconciliation | Preserved. Its 2D spatial subsystem remains bounded and is not generalized into matrix/perspective/3D authority. |
-| SPEC-HAL-354 retained frames | Preserved. Revisions enter through update, unchanged views do no work, and changed fronts use the explicit SPEC-HAL-266A presentation result. |
+| SPEC-HAL-354 retained frames | Preserved. Complete structural/model/view revisions enter through update, unchanged views do no work, and changed fronts use the explicit SPEC-HAL-266A presentation result. |
 
 Audit findings:
 
@@ -1624,6 +1821,10 @@ Audit findings:
     texture/sampler helper parameters are legal. This supports retaining the
     bounded programmable appearance ABI. It does not authorize a general linker
     or exempt future compiler upgrades from the retained adapter proof.
+14. Structural resource truth and high-frequency presentation truth are now
+    separate immutable domains. This preserves flat render intent and leases
+    while preventing model/view animation from rebuilding persistent resources,
+    GPU buffers/bind groups, or per-packet structural state each frame.
 
 ---
 
@@ -1640,21 +1841,24 @@ The recommended dependency order is:
    ContextId, effective budgets, typed errors, resource slots, generations, and
    leases, with zero GPU allocation at context creation.
 3. **Immutable content:** canonical vertex packing/validation, index buffers,
-   semantic presence, appearances, flat render snapshots, monotonic revisions,
-   and deterministic packet ordering.
+   semantic presence, appearances, flat structural render snapshots, complete
+   immutable model-state values, independent monotonic revisions, exact
+   structural/model identity checks, and deterministic packet ordering.
 4. **Appearance admission:** standalone WGSL library parsing, a version-locked
    public-API Naga adapter with retained upgrade probe, handle-based IR
    composition, exact allowlist, 80/112/16 host layouts, fallback
    texture/sampler, pipeline keys, and negative tests.
-5. **Per-view GPU target:** sample-1/sample-4 color/depth creation, reverse-Z
-   pipeline, fixed vertex stage, direct resolve, and actual-target raster/depth
-   oracles.
+5. **Per-view GPU target and dynamic storage:** sample-1/sample-4 color/depth
+   creation, reverse-Z pipeline, fixed vertex stage, direct resolve, persistent
+   structural bindings, finite queue-safe reusable view/object storage, and
+   actual-target raster/depth oracles.
 6. **Retained viewport:** explicit context injection, SPEC-HAL-295A admission,
    SPEC-HAL-266A preparation, requested/committed state, last-good publication,
    Image-only paint, and removal/retirement.
-7. **Proof closure:** multi-view/context isolation, alpha/Image proof, DPR and
-   resize, zero-view structural audit, native backend matrix, and release A/B
-   measurement.
+7. **Proof closure:** same-frame 60/120 Hz animation feed, warm stable resources
+   and bounded allocation, concurrent camera/model atomicity, multi-view/context
+   isolation, last-good/failure/device loss, alpha/Image proof, DPR and resize,
+   zero-view structural audit, native backend matrix, and release A/B measurement.
 8. **Browser vertical:** only after native authority is implemented and verified.
 
 An internal math dependency may be considered separately during implementation,
@@ -1691,3 +1895,23 @@ No Rust implementation, dependency addition, or backend support claim is part of
 this adoption. Implementation must proceed as independently verified units under
 this document, which remains the single baseline substrate authority until an
 independently justified amendment splits a section.
+
+### 20.1 2026-08-23 Binding Amendment
+
+The 2026-08-23 amendment:
+
+1. separated immutable structural `RenderSnapshot` identity/topology/resources/
+   leases from complete immutable flat model-state value/revision;
+2. made structural/model/view/target state one atomic requested/committed tuple;
+3. required finite queue-safe reusable per-target view/object dynamic storage and
+   post-warm-up reuse of GPU buffers, bind groups, materializations, pipelines,
+   and packet metadata;
+4. extended transactionality, last-good, multi-surface isolation, zero-work,
+   finite budgets, and counters to the dynamic path;
+5. added same-frame SPEC-HAL-021/354/266A and sustained 60/120 Hz proof without
+   creating a 3D-specific animation system; and
+6. left §16.4 item 26 unchanged and open as the predeclared release A/B
+   measurement policy rather than inventing a threshold.
+
+This amendment changes binding authority only. It contains no Rust implementation,
+dependency, backend support claim, or conformance claim.

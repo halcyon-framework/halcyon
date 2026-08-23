@@ -39,7 +39,7 @@
 //
 // ============================================================================
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
+use crate::core::animation::{Animation, AnimationStartError, Easing, TransitionHandle};
 use crate::core::math::RectF;
 use crate::core::transition::TransitionLayer;
 use crate::core::widget_tree::WidgetTree;
@@ -2324,6 +2324,8 @@ impl ActiveLayoutTransitions {
     /// - If a transition already exists for that widget, cancel and replace.
     /// - Create a new animation (0.0 → 1.0 representing progress).
     /// - Store the handle + geometry for Stage 3+ interpolation.
+    /// - On bounded Timeline rejection, remove stale visual state and return the
+    ///   first typed error while authoritative layout remains visible.
     ///
     /// LT-INV-21: Must be called outside layout/paint phases.
     /// LT-INV-22: Timeline is the only time authority.
@@ -2332,24 +2334,35 @@ impl ActiveLayoutTransitions {
         &mut self,
         candidates: &[LayoutTransitionCandidate],
         transition_layer: &mut TransitionLayer,
-    ) {
+    ) -> Result<(), AnimationStartError> {
         debug_assert!(
             !candidates.is_empty() || self.active.is_empty() || true,
             "LT-INV-21: bind_candidates called"
         );
 
+        let mut first_error = None;
         for candidate in candidates {
-            // If transition already exists for this widget, cancel it first (no blending)
-            if let Some(existing) = self.active.get(&candidate.id) {
+            // If transition already exists for this widget, cancel it first (no blending).
+            // A rejected replacement must expose authoritative layout, not a stale endpoint.
+            if let Some(existing) = self.active.remove(&candidate.id) {
                 transition_layer.cancel_animation(existing.handle);
+            }
+            if first_error.is_some() {
+                continue;
             }
 
             // Create new transition animation (progress from 0.0 to 1.0)
             let animation =
                 Animation::new(0.0f32, 1.0f32, LAYOUT_TRANSITION_DURATION, Easing::EaseOut);
-            let handle = {
+            let handle = match {
                 let mut ctx = transition_layer.animation_context();
                 ctx.start(animation)
+            } {
+                Ok(handle) => handle,
+                Err(error) => {
+                    first_error = Some(error);
+                    continue;
+                }
             };
 
             // Store the transition state
@@ -2361,6 +2374,11 @@ impl ActiveLayoutTransitions {
             };
 
             self.active.insert(candidate.id, state);
+        }
+
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
     }
 
@@ -2608,7 +2626,9 @@ mod tests {
         ];
 
         // Bind candidates
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         // Should have 2 active transitions
         assert!(active.has_active());
@@ -2645,7 +2665,9 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active.bind_candidates(&candidates1, &mut transition_layer);
+        active
+            .bind_candidates(&candidates1, &mut transition_layer)
+            .unwrap();
 
         let handle1 = active.get(id).unwrap().handle;
 
@@ -2655,7 +2677,9 @@ mod tests {
             from: RectF::new(10.0, 10.0, 100.0, 50.0),
             to: RectF::new(20.0, 20.0, 100.0, 50.0),
         }];
-        active.bind_candidates(&candidates2, &mut transition_layer);
+        active
+            .bind_candidates(&candidates2, &mut transition_layer)
+            .unwrap();
 
         // Still only one active transition for that ID
         assert_eq!(active.active_count(), 1);
@@ -2678,6 +2702,53 @@ mod tests {
     }
 
     #[test]
+    fn bind_capacity_exhaustion_falls_back_to_authoritative_layout() {
+        let mut transition_layer = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+        let id = TreeWidgetId(42);
+        let first = LayoutTransitionCandidate {
+            id,
+            from: RectF::new(0.0, 0.0, 100.0, 50.0),
+            to: RectF::new(10.0, 10.0, 100.0, 50.0),
+        };
+        active
+            .bind_candidates(&[first], &mut transition_layer)
+            .unwrap();
+        let first_handle = active.get(id).unwrap().handle;
+
+        let remaining = transition_layer
+            .timeline()
+            .capacity()
+            .checked_sub(transition_layer.timeline().retained_entry_count())
+            .unwrap();
+        {
+            let mut context = transition_layer.animation_context();
+            for _ in 0..remaining {
+                context
+                    .start(Animation::new(0.0_f32, 1.0, 1.0, Easing::Linear))
+                    .unwrap();
+            }
+        }
+
+        let replacement = LayoutTransitionCandidate {
+            id,
+            from: first.to,
+            to: RectF::new(20.0, 20.0, 100.0, 50.0),
+        };
+        let error = active
+            .bind_candidates(&[replacement], &mut transition_layer)
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            AnimationStartError::CapacityExhausted { capacity }
+                if capacity == transition_layer.timeline().capacity()
+        ));
+        assert!(!active.has_active());
+        assert!(!transition_layer.timeline().is_active(first_handle));
+    }
+
+    #[test]
     fn cleanup_removes_completed_transitions() {
         let mut transition_layer = TransitionLayer::new();
         let mut active = ActiveLayoutTransitions::new();
@@ -2688,7 +2759,9 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         assert_eq!(active.active_count(), 1);
 
@@ -2720,7 +2793,9 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         // LT-INV-24: One transition per TreeWidgetId
         assert_eq!(active.active_count(), 1);
@@ -3267,7 +3342,9 @@ mod tests {
                 to: RectF::new(100.0, 100.0, 200.0, 100.0),
             },
         ];
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         // Advance timeline a bit to get partial progress
         transition_layer.advance(0.0);
@@ -3319,7 +3396,9 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         // Advance timeline past animation duration (0.3s)
         transition_layer.advance(0.0);
@@ -3359,7 +3438,9 @@ mod tests {
             from: RectF::new(0.0, 0.0, 100.0, 50.0),
             to: RectF::new(10.0, 10.0, 100.0, 50.0),
         }];
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         // Advance timeline
         transition_layer.advance(0.0);
@@ -3826,7 +3907,9 @@ mod tests {
         // Now try to bind - should have nothing to bind
         let mut transition_layer = TransitionLayer::new();
         let mut active = ActiveLayoutTransitions::new();
-        active.bind_candidates(&candidates, &mut transition_layer);
+        active
+            .bind_candidates(&candidates, &mut transition_layer)
+            .unwrap();
 
         assert!(!active.has_active(), "No transitions should be bound");
 

@@ -1,475 +1,512 @@
-# SPEC-HAL-021: Animations & Transitions Engine
+# SPEC-HAL-021: Generic Animation Timeline
 
 **Author:** JC
-**Date:** 2025-12-27
-**Status:** Draft (Proposed rewrite)
-**Layer:** Core runtime utility (time-driven value interpolation)
-**Scope:** Value interpolation, easing, transition helpers, screen transition layer integration
-**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-042, SPEC-HAL-043
-**Explicitly does NOT depend on:** SPEC-HAL-131A/B (scroll/virtualization), input fusion, gesture arbitration
-**Non-goals:** gesture physics, inertia, momentum, scroll behavior, structural tree mutation, layout policy, final animation storage strategy (typed timelines, enum storage, or monomorphized registries)
+**Original Date:** 2025-12-27
+**Binding Amendment:** 2026-08-23
+**Status:** Binding
+**Layer:** Core runtime utility / engine-owned time-driven value interpolation
+**Scope:** Timeline identity, easing, finite and repeating playback, same-frame read-only sampling, lifecycle, and frame-loop integration
+**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-042, SPEC-HAL-043, SPEC-HAL-147, SPEC-HAL-354
+**Explicitly does NOT depend on:** SPEC-HAL-131A/B scroll/virtualization, input-fusion policy, gesture arbitration, or any renderer-specific subsystem
+**Non-goals:** gesture physics, inertia, momentum, scroll behavior, structural tree mutation, layout policy, post-layout geometry-transition authority, renderer-owned sampling, a private scheduler, cross-widget animation sharing, large semantic payload storage, pause/resume, or a universal keyframe/graph system
 
 ---
 
-## 1. Purpose
+## 1. Purpose and Authority Decision
 
-Halcyon needs subtle, deterministic motion for readability and UI clarity:
+Halcyon needs deterministic values that change over engine time without creating
+another state owner, clock, or frame scheduler. The same mechanism must serve
+ordinary retained paint, update-owned presentation state, and custom-render
+consumers without creating a renderer-specific or 3D-specific animation path.
 
-* hover fades
-* small scale/alpha transitions
-* panel expand/collapse visuals
-* screen push/pop transitions
-* transient highlights (blink/fade)
+The authority chain is:
 
-This SPEC defines a minimal animation subsystem that:
-
-* is trading-safe
-* never owns authoritative state
-* never introduces a second scheduler/timebase
-* is pure utility: “value over time”
-
----
-
-## 2. Architectural Positioning
-
-**Animation is a consumer of time, not a producer of frames.**
-
-* Time authority: engine ticker / frame timing (SPEC-HAL-043)
-* Phase authority: frame phases in the Constitution (SPEC-HAL-002)
-* Ownership authority: App/WidgetTree ownership model (SPEC-HAL-001)
-
-The animation system is an engine-owned runtime component. Widgets may start/stop animations, but animations never “run the engine”.
-
----
-
-## 3. Binding Invariants (Constitution-grade)
-
-These invariants are the contract. Any future feature that violates them requires a new SPEC (or constitutional amendment if it crosses SPEC-HAL-002 boundaries).
-
-### ANIM-INV-1: Non-Ownership of Authoritative State
-
-The animation system MUST NOT own or mutate authoritative engine state, including:
-
-* scroll state (offset/anchor/content extent)
-* focus state
-* selection state
-* navigation stack
-* widget tree structure
-* layout constraints, layout cache ownership, or layout policy
-
-Animation outputs are values; ownership remains with the caller’s state.
-
-### ANIM-INV-2: No Gesture / No Physics
-
-The animation system MUST NOT implement, emulate, or encode gesture lifetimes or physics:
-
-* inertia, momentum, velocity, friction, decay
-* gesture start/update/end lifetimes
-* input arbitration or priority
-
-Gestures and scroll are handled elsewhere. Animation is not a gesture engine.
-
-### ANIM-INV-3: Single Time Authority
-
-The animation system MUST use only the engine’s monotonic time source (ticker time from SPEC-HAL-043).
-It MUST NOT:
-
-* spawn threads
-* sleep
-* create OS timers
-* schedule frames
-* create a competing clock
-
-### ANIM-INV-4: Phase-Safe Snapshot Consumption
-
-Timeline update occurs at a phase boundary chosen by the engine (pre-layout for the frame).
-After layout begins, animation state is read-only for the remainder of the frame.
-Renderer MUST NOT query or mutate animation state.
-
-### ANIM-INV-5: Identity Through IDs, Not References
-
-Animation handles MUST be ID-based.
-They MUST NOT store references to widgets, nodes, or tree structures across frames.
-
-### ANIM-INV-6: No Structural Effects
-
-Animations MUST NOT cause structural changes:
-
-* no insert/remove/reparent
-* no realization/virtualization side-effects
-* no triggering extra layout passes directly
-
-Animations may only affect visual properties that are already legal to vary per frame.
-
-### ANIM-INV-7: Determinism
-
-Given identical:
-
-* start value
-* end value
-* easing
-* duration
-* start timestamp
-* query timestamp
-  the output MUST be identical.
-  No frame-rate dependence, no accumulated drift.
-
-### ANIM-INV-8: Opt-In Only
-
-No implicit or global animation is permitted.
-Animations occur only when explicitly started by code.
-
-### ANIM-INV-9: Allocation Discipline
-
-Per-frame timeline update MUST NOT allocate.
-Starting/stopping animations MAY allocate depending on implementation, but the intended path is: no allocations after warm-up.
-
-### ANIM-INV-10: Neutral Visual State at Mount
-
-All animation-backed visual state MUST be initialized to neutral values at widget mount time.
-
-Specifically:
-* Cached animation values (hover_t, pressed_t, etc.) MUST be zeroed
-* Animation handles MUST be cleared (set to None)
-* No widget may render non-neutral visuals before first input event
-
-This invariant:
-* Forbids relying on paint or first input to "correct" initial state
-* Prevents startup visual contamination (e.g., white buttons appearing hovered)
-* Applies to all widgets with animation-backed visuals
-
-Enforcement: Widgets with animation state MUST implement `on_mount()` to reset all animation caches to neutral.
-
----
-
-## 4. Concepts
-
-### 4.1 Animation = value interpolation over time
-
-An animation is defined by:
-
-* start value `from`
-* end value `to`
-* duration
-* easing curve
-* start timestamp
-
-### 4.2 Timeline = engine-owned registry of active animations
-
-The Timeline:
-
-* stores active animations
-* advances them based on `now`
-* makes current values queryable by handle
-* retires finished animations
-
-Timeline is not exposed as a global singleton. It is owned by the engine runtime.
-
-### 4.3 Handles = ID references to active animations
-
-Widgets retain handles in their own internal state (WidgetTree state) if they want to keep querying.
-
----
-
-## 5. Data Model
-
-### 5.1 AnimationId / Handle
-
-```rust
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AnimationId(pub u64);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TransitionHandle {
-    pub id: AnimationId,
-}
+```text
+EngineTicker captures one monotonic frame time
+    -> SPEC-HAL-042 completes its preceding pre-routing scroll/input phases
+    -> Timeline advances exactly once for that admitted frame
+    -> events may start or cancel handles at that same frame time
+    -> Widget update samples values needed before paint and publishes immutable
+       owner state
+    -> layout / post-layout projection / custom preparation consume only that
+       already-authorized immutable owner state
+    -> a paint-only finite consumer may instead read the same frame-stable sample
+       without mutating widget/application state
+    -> Halcyon alone decides whether another frame is admitted
 ```
 
-### 5.2 Easing
+Animation is a consumer of engine time. It is not application authority, a
+simulation, an interaction policy, or a producer of frames.
 
-```rust
-#[derive(Clone, Copy, Debug)]
-pub enum Easing {
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-    CubicBezier { p1: (f32, f32), p2: (f32, f32) },
-}
+**AUTH-021-001 — Generic Timeline Authority:** SPEC-HAL-021 is the sole generic
+authority for engine-time value interpolation, playback, handle state, and
+same-frame sampling. A renderer, viewport, widget family, or consumer subsystem
+must not create a parallel animation clock or playback implementation.
+
+---
+
+## 2. Ownership Boundaries
+
+### 2.1 Timeline ownership
+
+The Timeline is an engine-owned registry. Widgets and engine components retain
+opaque ID-based handles and their own cached or immutable presentation values.
+They do not own Timeline instances, store references into Timeline storage, or
+retain WidgetTree references through a handle.
+
+### 2.2 Caller-owned state
+
+Animation output is a value sample only. The caller remains the sole owner of:
+
+- application and domain state;
+- focus, selection, navigation, capture, and interaction state;
+- scroll targets and gesture lifetimes;
+- WidgetTree structure and layout inputs;
+- camera/controller policy;
+- custom-render model/view revisions; and
+- every irreversible or semantic action.
+
+Sampling may update the owning widget's cached presentation value during the
+update phase. It must not write application meaning back from paint, layout,
+custom preparation, GPU state, or readback.
+
+### 2.3 Geometry-transition boundary
+
+SPEC-HAL-147 remains the separate post-layout authority for pure interpolation
+between layout-authorized geometry states. Its projection occurs after layout
+and does not make generic Timeline sampling a geometry owner. Generic Timeline
+values do not authorize mutation of layout rects, hit-test geometry, constraints,
+or canonical transition endpoints.
+
+---
+
+## 3. Binding Invariants
+
+### ANIM-INV-1 — Single Time Authority and One Advance
+
+Every admitted frame captures one monotonic engine timestamp. Timeline advances
+exactly once with that timestamp. No animation evaluator may call a private
+clock, accumulate its own frame delta, spawn a thread, sleep, create an OS timer,
+or advance from a renderer callback.
+
+### ANIM-INV-2 — Frame-Stable Read-Only Sampling
+
+After the single Timeline advance, sampling existing handles is read-only. Event
+routing and Widget update may only start or cancel handles through explicit
+registry operations that bind to the already-captured frame timestamp. Neither
+phase may invoke a second Timeline advance, re-evaluate elapsed time, or mutate
+the sampled value of an existing handle except by explicit cancellation. Layout,
+post-layout projection, custom-render preparation, paint, renderer preparation,
+and GPU submission cannot advance or otherwise mutate Timeline.
+
+All reads of one handle after Widget update begins and for the remainder of that
+frame observe one coherent state unless that same update explicitly starts or
+cancels the handle before reading it.
+
+### ANIM-INV-3 — Same-Frame Start Semantics
+
+An animation started during event routing or Widget update binds to the current
+captured frame timestamp. Its sample in that frame is exactly `from`; it must not
+jump by the previous frame delta. An existing handle samples the value derived
+from the current captured frame timestamp.
+
+### ANIM-INV-4 — Exact Terminal Observation
+
+A finite animation that completes on a frame exposes `Completed` with its exact
+terminal value for the remainder of that frame. Timeline retirement happens only
+after that observation window. Completion must not collapse into a missing
+handle or leave a caller with the last pre-terminal sample.
+
+### ANIM-INV-5 — Distinct Handle States
+
+Read-only sampling distinguishes at least:
+
+```text
+Active(value)
+Completed(exact_terminal_value)
+Cancelled
+Missing
+TypeMismatch
 ```
 
-### 5.3 Interpolatable
+`Cancelled` is observable for the remainder of the frame in which cancellation
+occurs. `Missing` means the ID is unknown or its terminal observation window has
+already retired. `TypeMismatch` neither cancels nor mutates the animation. These
+states must not be represented by one ambiguous `None` result.
 
-```rust
-pub trait Interpolatable: Clone {
-    fn lerp(a: &Self, b: &Self, t: f32) -> Self;
-}
+### ANIM-INV-6 — Determinism Across Cadence
+
+Given identical descriptor, start timestamp, query timestamp, and handle state,
+the sample is identical. A 60 Hz and 120 Hz run therefore produce equal values at
+equal timestamps; cadence changes only the density of intermediate observations.
+No playback mode may derive phase from accumulated `dt`.
+
+### ANIM-INV-7 — No Structural or Semantic Effects
+
+Timeline evaluation cannot insert, remove, replace, reparent, realize, or
+virtualize widgets; mutate authoritative layout or hit-test geometry; dispatch
+actions; perform GPU work; or choose application policy. A sampled owner reports
+the narrowest valid invalidation through the normal update contract.
+
+### ANIM-INV-8 — No Gesture or Physics Substitution
+
+Timeline does not encode velocity, friction, momentum, input arbitration,
+gesture start/update/end, scrolling, or controller policy. A consumer may animate
+a presentation parameter after its own policy chooses endpoints, but Timeline
+does not choose those endpoints or interpret input.
+
+### ANIM-INV-9 — Explicit Playback and Lifetime
+
+`Once` is the default. Repetition occurs only through an explicit `Loop` or
+`Alternate`/`PingPong` descriptor with an explicit finite count or explicit
+infinite lifetime. Infinite playback has an identifiable owner responsible for
+cancellation on unmount, replacement, or the end of the intended effect.
+
+Timers must not restart a sequence to emulate repetition. Presence of an active
+handle may be reported as animation demand to Halcyon's existing scheduler, but
+Timeline itself never wakes the platform or admits a frame.
+
+### ANIM-INV-10 — Bounded Identity and Storage
+
+Handles use non-wrapping IDs. Timeline storage is finite and queryable or bounded
+by a finite engine policy. Exhaustion fails explicitly; it cannot wrap, alias a
+live handle, or silently drop another animation. Advance and sample perform no
+heap allocation after admitted storage exists. Completed/cancelled observation
+records retire at the next legal frame boundary and do not become history.
+
+### ANIM-INV-11 — Explicit Payload Admission
+
+An interpolation trait does not by itself promise that arbitrary payload storage
+is supported. Every payload type must be explicitly admitted by the Timeline
+implementation and have deterministic interpolation. Starting an unsupported
+type fails explicitly; it must not create a handle whose value remains frozen.
+
+Type erasure is an implementation choice, not permission to hide unsupported
+types or ambiguous retrieval. Large semantic snapshots, cross-widget shared
+values, and application models are not Timeline payloads; owners animate bounded
+parameters and derive their complete immutable state during Widget update.
+
+### ANIM-INV-12 — Explicit Initial State
+
+An owner initializes every cached value and optional handle before its first
+frame. There is no implicit mount animation and no universal assumption that the
+neutral value is numeric zero. Mount, replacement, and unmount clear or cancel
+owned handles according to their explicit lifetime.
+
+---
+
+## 4. Animation Descriptor
+
+One animation descriptor contains:
+
+```text
+admitted payload type
+from
+to
+positive finite leg duration
+deterministic easing
+playback mode
 ```
 
-Required implementations (minimum):
+Start time is assigned by the engine from the current captured frame timestamp;
+it is not caller-supplied wall time. Descriptors with zero, negative, non-finite,
+or unrepresentable duration/count products fail before handle admission.
 
-* `f32`
-* `f64`
-* `Vec2` (Halcyon’s vector type)
-* `Color` (linear-space interpolation)
+### 4.1 Interpolation
 
----
+Interpolation is pure:
 
-## 6. Timeline API (Minimal)
-
-```rust
-pub struct Animation<T> {
-    pub from: T,
-    pub to: T,
-    pub duration: f32, // seconds, > 0
-    pub easing: Easing,
-    pub start_time: f64, // monotonic seconds
-}
-
-pub struct Timeline {
-    next_id: u64,
-    active: Vec<ActiveAnimation>, // internal typed storage
-}
-
-impl Timeline {
-    pub fn start<T: Interpolatable + 'static>(&mut self, anim: Animation<T>) -> TransitionHandle;
-
-    pub fn cancel(&mut self, handle: TransitionHandle);
-
-    pub fn update(&mut self, now: f64);
-
-    pub fn get<T: Interpolatable + 'static>(&self, handle: TransitionHandle) -> Option<T>;
-
-    pub fn is_active(&self, handle: TransitionHandle) -> bool;
-}
+```text
+value = interpolate(leg_start, leg_end, eased_phase)
 ```
 
-Notes:
+`phase` is in `[0, 1]`. Easing is deterministic, finite for every admitted phase,
+and constant-time. Color interpolation uses the color space declared by the
+admitted color type; the Timeline does not reinterpret storage encoding.
 
-* `update(now)` is called by the engine once per frame at the designated phase boundary.
-* `get(handle)` is read-only and returns a value snapshot.
-* Finished animations are removed during `update`.
-* If a handle is queried after completion, `get` returns `None`.
+The baseline admitted payload set must be explicit and tested. Existing small
+value roles such as `f32`, `f64`, `Point`, and `Color` are suitable; adding a type
+requires its interpolation and storage admission to be part of the same verified
+change.
 
----
+### 4.2 Playback modes
 
-## 7. Engine Integration
+The generic modes are:
 
-### 7.1 Frame ordering
+- **Once:** one forward leg from `from` to `to`;
+- **Loop:** repeated forward legs from `from` to `to`, with a positive finite
+  cycle count or explicit infinite count; and
+- **Alternate / PingPong:** legs alternate `from -> to`, then `to -> from`, with
+  a positive finite leg count or explicit infinite count.
 
-The engine already owns time and frame loop (SPEC-HAL-043). The animation engine plugs in as a passive step:
+No implicit repetition, auto-reverse, pause, resume, delay, keyframe graph, or
+timer-driven restart is part of this contract.
 
-```
-tick(now):
-    run_due_timers(now)            // SPEC-HAL-043
-    decide_frame(now)              // SPEC-HAL-043
-    (if frame allowed)
-        timeline.update(now_secs)  // SPEC-HAL-021
-        apply_deferred_mutations() // SPEC-HAL-002 Phase 2
-        rebuild()                  // Phase 3
-        layout()                   // Phase 4
-        scene_build()              // Phase 5
-        render()                   // Phase 6
-```
+### 4.3 Absolute-time evaluation
 
-Key rule: timeline update happens before layout so that layout/paint see stable values for the frame (ANIM-INV-4).
+Let `D` be one positive finite leg duration and `E = max(0, now - start_time)`.
+Evaluation derives the cycle/leg quotient and local remainder directly from
+`E / D`. It never increments phase by frame delta.
 
-### 7.2 Where Timeline lives
+For `Once`:
 
-Timeline is stored in the engine runtime (AppRunner / runtime object).
-Widgets do not own a Timeline instance. They only store handles and cached values.
+- `E = 0` samples `from`;
+- `0 < E < D` samples the eased forward leg; and
+- `E >= D` samples `Completed(to)`.
 
----
+For `Loop`:
 
-## 8. Widget Usage Pattern
+- each nonterminal cycle is a forward leg;
+- at an exact interior boundary `E = kD`, the new cycle starts at `from`;
+- a finite count of `N` completes at `E >= ND` with exact terminal `to`; and
+- an infinite count never completes without explicit cancellation.
 
-### 8.1 Widget stores only values and handles
+For `Alternate` / `PingPong`:
 
-Example state:
+- leg zero is `from -> to`, leg one is `to -> from`, and direction continues by
+  leg parity;
+- at an exact interior boundary `E = kD`, the sample is the shared endpoint:
+  `to` for odd `k`, `from` for even `k`;
+- a reverse leg applies the same easing to interpolation from `to` to `from`;
+- a finite count of `N` legs completes at `E >= ND`, with terminal `to` for odd
+  `N` and `from` for even `N`; and
+- an infinite count never completes without explicit cancellation.
 
-```rust
-struct ButtonState {
-    hover_t: f32, // 0..1 cached value for rendering
-    hover_anim: Option<TransitionHandle>,
-}
-```
-
-### 8.2 Start / replace animation (hover)
-
-On pointer enter:
-
-* start animation from current cached value to 1.0
-* store handle
-* request redraw (normal invalidation path)
-
-On pointer leave:
-
-* start animation from current cached value to 0.0
-* store new handle
-
-### 8.3 Value refresh during frame
-
-During rebuild or paint prep (where widget reads runtime services), the widget may do:
-
-* if it has a handle and Timeline returns a value, update cached `hover_t`
-* otherwise clear handle
-
-**The widget never computes time.**
-It simply consumes the interpolated value snapshot.
+Cycle/leg arithmetic is checked and non-wrapping. A finite count whose total
+duration is not representable fails admission. An infinite elapsed quotient that
+cannot be represented fails explicitly rather than wrapping parity or producing
+an unspecified value.
 
 ---
 
-## 9. Screen Transitions
+## 5. Handle Lifecycle and Sampling
 
-### 9.1 TransitionLayer widget
+### 5.1 Start and replacement
 
-A TransitionLayer wraps another widget tree (screen root) and applies:
+Starting allocates a fresh non-wrapping handle and records the current engine
+frame time. Replacing an effect is an owner operation: the owner samples or uses
+its current cached value as the new `from`, cancels the previous handle, starts a
+new descriptor, and stores the new handle. Timeline does not infer replacement
+from matching endpoints or owners.
 
-* alpha fade
-* translation
-* scale
-  based on a single `progress` value `0..1`.
+### 5.2 Cancellation and retirement
 
-```rust
-struct TransitionLayer {
-    progress: f32, // derived from Timeline handle
-    // child widget
-}
-```
+Cancellation is idempotent for the same live handle and produces the observable
+`Cancelled` state for the current frame. It does not synthesize a terminal value.
+Completion and cancellation retire only after their frame-wide observation
+window; subsequent reads are `Missing`.
 
-### 9.2 Navigation integration
+An unmounted or replaced owner cannot leave an infinite animation as anonymous
+permanent frame demand. The owner or engine lifecycle boundary cancels and
+releases every owned handle.
 
-Navigation remains event-driven and applied via deferred mutation (SPEC-HAL-002).
-Transitions do not change navigation semantics. They only change visuals.
+### 5.3 Read capabilities
 
-A push/pop sequence:
+Event and update contexts may receive explicit start/cancel capability. Update
+context additionally exposes generic read-only same-frame sampling. Paint may
+retain read-only sampling for paint-owned finite consumers, but a non-paint
+consumer cannot wait until paint to publish state required earlier in the frame.
 
-* engine initiates transition progress animation
-* screen stack mutation remains constitutionally correct
-* visual layer blends old/new screen during the transition window
-
-This SPEC only defines the motion tool; navigation policy remains elsewhere.
-
----
-
-## 10. What This SPEC Explicitly Does NOT Do
-
-### 10.1 No scroll inertia
-
-Scroll inertia is not desired and not implemented here.
-Any smoothness for scrolling comes from:
-
-* the OS delivering scroll deltas smoothly (trackpad, touchpad)
-* Halcyon applying deltas deterministically per event/tick
-* optional stable per-frame integration inside the scroll subsystem (not here)
-
-This SPEC will not create conflicting scroll behavior.
-
-### 10.2 No implicit animations
-
-No “animate all layout changes”.
-No “auto tween between states”.
-No theme-driven motion defaults.
-
-### 10.3 No scheduler
-
-Timeline does not wake the engine. It does not request frames directly.
-Frame emission is governed by SPEC-HAL-043.
+The Timeline and its handles are never exposed to custom-render preparation,
+renderer preparation, RenderGraph execution, shaders, or GPU submission.
 
 ---
 
-## 11. Performance Requirements
+## 6. Canonical Frame Integration
 
-* Timeline update is O(active animations).
-* No allocations during `update`.
-* Typical active animations count should remain small (<100).
-* Easing evaluation must be constant time.
-* Cubic bezier evaluation should be efficient and deterministic.
+SPEC-HAL-042 is the sole authority for the complete frame order, including
+engine-owned pre-routing scroll visual advance and raw/input-fusion completion.
+SPEC-HAL-021 adds only these Timeline-relative constraints to that order:
 
----
+1. EngineTicker captures the frame timestamp once.
+2. After the preceding phases owned by SPEC-HAL-042, Timeline advances existing
+   handles exactly once at that timestamp and before event routing.
+3. Fused events route; handlers may start/cancel handles at the same timestamp
+   but cannot advance Timeline.
+4. Widget update runs after routing, samples Timeline read-only, updates owner
+   state, and emits the narrowest invalidation without a second advance.
+5. SPEC-HAL-266A custom preparation runs only after that owner publication and
+   consumes immutable widget-owned state without Timeline access.
 
-## 12. Implementation Checklist
+Layout, SPEC-HAL-147 post-layout geometry-transition projection, retained paint,
+renderer preparation, GPU submission, and all unrelated phases retain their
+literal placement and authority from SPEC-HAL-042 and their owning SPECs.
 
-### Core
+The advance-before-routing order is deliberate. If routing preceded advance,
+an event-started handle whose start time came from the previous Timeline update
+could jump by one frame delta. Binding to the already-captured current frame time
+instead makes the first same-frame sample exactly `from`.
 
-* Add `Timeline`, `AnimationId`, `TransitionHandle`
-* Add `Interpolatable` implementations: `f32`, `f64`, `Vec2`, `Color`
-* Implement `Easing` evaluation
-
-### Engine wiring
-
-* Store Timeline in runtime
-* Call `timeline.update(now)` at the defined frame phase boundary (pre-layout)
-* Ensure no renderer access to Timeline
-
-### Minimal demo / proof
-
-* Hover fade button (alpha)
-* Panel expand/collapse (height or scale)
-* Screen push transition (fade + slide)
-
----
-
-## 13. Deferred Design Constraints (Binding)
-
-This section documents **known, deferred design concerns** that are explicitly accepted for the current implementation scope but are **non-final**. These constraints are binding—they cannot be silently bypassed or "grown into" without explicit SPEC amendment.
-
-### 13.1 Current Storage Strategy: Type-Erased (Any + TypeId)
-
-The current Timeline implementation uses **type-erased storage** via `Box<dyn Any>` with `TypeId` discrimination. This approach:
-
-* **Is accepted** for the current scope (visual, per-widget value interpolation)
-* **Is explicitly non-final** and known to have limitations
-* Requires runtime type checks on every `get<T>()` call
-* Prevents compile-time type safety for animation retrieval
-* May have performance implications at scale
-
-### 13.2 Hard Triggers Requiring Storage Redesign
-
-The following scenarios **REQUIRE** revisiting the storage design via an SPEC-HAL-021 amendment **before implementation**:
-
-1. **Layout-affecting animations** — Animations that influence widget size, position, or constraints
-2. **Scale beyond O(100) concurrent animations** — Performance-critical scenarios requiring more than ~100 simultaneous animations
-3. **Cross-widget animation reuse or sharing** — Animations consumed by multiple widgets or shared animation state
-4. **Public animation APIs** — Exposing animation types or Timeline access to external crates
-5. **Large payload types** — Animations carrying types larger than typical primitives (f32, Color, Point)
-6. **Lifecycle/ownership-affecting animations** — Animations that influence widget mount/unmount, realization, or ownership transfer
-
-### 13.3 Forbidden Extension Pattern
-
-**Extending animation behavior beyond visual, per-widget value interpolation without addressing storage strategy is FORBIDDEN.**
-
-Any expansion must:
-
-1. Identify which trigger(s) from §13.2 apply
-2. Propose a storage strategy (typed timelines, enum storage, monomorphized registries, or other)
-3. Amend SPEC-HAL-021 with the chosen approach
-4. Implement only after amendment approval
-
-This constraint ensures the type-erased approach does not silently become load-bearing for use cases it was never designed to support.
+After Widget update completes, the state consumed by layout, custom preparation,
+paint, and rendering is immutable for that frame. Custom preparation does not
+sample Timeline directly because SPEC-HAL-354 forbids it from mutating
+WidgetTree/application state and SPEC-HAL-266A grants only GPU cache/lifecycle
+mutation from already-authorized inputs.
 
 ---
 
-## 14. Acceptance Criteria
+## 7. Invalidation and Scheduling
 
-SPEC-HAL-021 is satisfied when all are true:
+A sampled owner compares the new presentation value/status with its previous
+state and reports the narrowest legal effect:
 
-1. Timeline exists and is engine-owned.
-2. Widgets can start an animation and receive interpolated values by handle.
-3. No gesture concepts exist in the animation module.
-4. Timeline update is phase-safe and allocation-free per frame.
-5. Screen transitions can be expressed as a wrapper layer consuming a `progress` value.
-6. No scroll inertia, no physics, no hidden scheduler.
+- identical sample: no invalidation;
+- visual value with stable geometry: paint-only or the consumer's explicit
+  custom-presentation path;
+- geometry projection: only through the separate SPEC-HAL-147 transition
+  authority; and
+- semantic or structural change: not authorized by Timeline output.
 
-### 14.1 Mandatory Amendment Gate
+`needs_animation` is reserved for an actually unsettled visual effect under
+SPEC-HAL-354. Active Timeline state may keep the engine's existing animation
+demand active, including at 120 Hz where the platform/display path admits it.
+The engine may throttle or skip frames under its own policy. On the next admitted
+frame, absolute-time evaluation catches up without accumulated-delta drift.
 
-Any expansion of animation scope beyond visual, per-widget value interpolation **requires an explicit amendment to SPEC-HAL-021 addressing storage strategy** (see §13). This gate is automatic—reviewers must reject changes that trigger §13.2 conditions without a corresponding SPEC amendment.
+An infinite animation is therefore intentionally continuous engine demand until
+its owner cancels it. Merely keeping a receiver, timer, context, viewport, or
+inactive widget alive is not animation demand.
 
 ---
 
-## 15. Authoritative Statement
+## 8. Consumer Patterns
 
-**AUTH-021:**
-Halcyon animations are a deterministic value interpolation utility, driven by the engine’s monotonic time, consuming no ownership of authoritative state, and producing only frame-stable value snapshots for visual presentation.
+### 8.1 Paint-owned finite transition
+
+The widget stores a current presentation value and optional handle. An event
+starts or replaces `Once`. A read-only sample applies `Active(value)` or the exact
+`Completed(value)`; completion then clears the handle. Cancelled, missing, and
+type mismatch follow distinct owner policy rather than preserving an accidental
+last pre-terminal sample.
+
+### 8.2 Update-owned continuous value
+
+The widget stores a repeating handle plus its own complete immutable state and
+revision. Each admitted frame, Widget update samples the bounded animation value,
+derives the complete owner state, advances its semantic revision only when the
+derived value changed, and publishes the narrowest invalidation. Custom-render
+preparation later in that same frame consumes the immutable owner state and
+revision without Timeline access.
+
+### 8.3 Screen transitions
+
+An engine transition layer may use one or more Timeline handles for fade,
+translation, or scale while navigation and screen-stack mutation remain owned by
+their existing deferred mutation authority. Timeline changes only the visual
+projection; it does not decide push/pop policy or retain navigation state.
 
 ---
+
+## 9. Forbidden Behaviors
+
+**FORBID-021-PRIVATE-TIME:** Calling a private clock, accumulating independent
+phase, sleeping, creating timers, or scheduling frames from animation code.
+
+**FORBID-021-AMBIGUOUS-TERMINAL:** Removing a completed handle before its exact
+terminal value/status can be observed for that frame, or representing completion,
+cancellation, missing identity, and type mismatch as one undifferentiated result.
+
+**FORBID-021-DT-PLAYBACK:** Implementing `Loop` or `Alternate` by adding frame
+delta to stored phase or by restarting finite animations from a timer.
+
+**FORBID-021-RENDERER-SAMPLING:** Giving Timeline access to custom-render
+preparation, renderer preparation, RenderGraph, shader, encoder, or submission
+code.
+
+**FORBID-021-SEMANTIC-AUTHORITY:** Using an interpolated value as permission to
+mutate application meaning, WidgetTree structure, canonical layout/hit-test
+geometry, focus, selection, navigation, or interaction policy.
+
+**FORBID-021-UNADMITTED-PAYLOAD:** Accepting an arbitrary interpolation type that
+the Timeline evaluator cannot actually update and then returning a frozen or
+silently missing value.
+
+**FORBID-021-ORPHANED-INFINITE:** Leaving explicit infinite playback alive after
+its owner is unmounted, replaced, retired, or no longer intends the effect.
+
+**FORBID-021-PARALLEL-SYSTEM:** Creating a widget-, viewport-, renderer-, or
+3D-specific animation timeline, playback mode, clock, or scheduling loop.
+
+---
+
+## 10. Performance and Storage Requirements
+
+- Advance is `O(active + current-frame terminal records)`.
+- Sample is bounded and does not allocate.
+- Easing and interpolation are constant-time per sampled value.
+- No history of prior values, cycles, or completed frames is retained.
+- Start may consume pre-admitted storage; exhaustion is explicit and atomic.
+- Repeated finite start/complete and infinite start/cancel cycles stabilize at a
+  finite storage high-water mark.
+- Payload storage is private and may be typed, enum-backed, or type-erased only
+  if ANIM-INV-5, ANIM-INV-10, and ANIM-INV-11 remain mechanically true.
+
+This SPEC does not prescribe one Rust container. It prescribes observable type,
+lifetime, allocation, and failure behavior.
+
+---
+
+## 11. Required Proof
+
+Conformance requires all of:
+
+1. one engine timestamp and exactly one Timeline advance per admitted frame;
+2. a handle started by an event samples exact `from` during same-frame Widget
+   update, while an older handle samples the current frame time;
+3. `Once` exposes exact `Completed(to)` for the completion frame before
+   retirement;
+4. active, completed, cancelled, missing, and type-mismatch observations are
+   distinct and do not mutate one another;
+5. table-driven `Once`, finite/infinite `Loop`, and finite/infinite
+   `Alternate` tests cover start, interior, exact boundaries, terminal parity,
+   large elapsed time, invalid duration/count, and cancellation;
+6. 60 Hz and 120 Hz evaluations are exactly equal at every shared timestamp;
+7. an update-owned sample publishes immutable state consumed by same-frame
+   custom preparation with no one-frame lag and no Timeline access in that
+   preparation or renderer path;
+8. existing paint-owned finite consumers receive the exact terminal value rather
+   than retaining a last pre-terminal approximation;
+9. unmount/replacement cancels owned infinite playback and frame demand stops;
+10. unsupported payload admission and mismatched retrieval fail explicitly;
+11. repeated lifecycle and sustained playback keep update/sample allocation-free
+    after warm-up and storage bounded; and
+12. SPEC-HAL-147 post-layout geometry projection remains separate and preserves
+    canonical layout/hit-test authority.
+
+---
+
+## 12. Relationship to Other Animation Documents
+
+- SPEC-HAL-042 owns literal frame order and the EngineTicker.
+- SPEC-HAL-043 owns frame admission, timers, throttling, and idle policy; timers
+  do not emulate Timeline repetition.
+- SPEC-HAL-147 owns post-layout authorized geometry interpolation only.
+- SPEC-HAL-354 owns update cadence, invalidation, retained reuse, and the ban on
+  cross-phase WidgetTree/application mutation.
+- SPEC-HAL-070 remains a Draft design exploration. Its keyframe graph, direct
+  renderer writes, and universal system are not promoted or imported. Only the
+  generic need for explicit repeating playback is resolved here.
+
+---
+
+## 13. Implementation Status and Gate
+
+This binding amendment ratifies the generic contract; it does not claim the live
+implementation already conforms. At amendment time, the live Timeline provides
+engine-owned finite interpolation and paint-time lookup, but it does not yet
+provide same-frame UpdateContext sampling, distinct terminal/cancel/missing/type
+status, exact completion-frame retention, or generic Loop/Alternate playback.
+
+Implementation may proceed only as one coherent generic Timeline change with the
+proof in §11. It must not first add a 3D-only animation path, timer restart loop,
+or renderer-side sampling workaround.
+
+---
+
+## 14. Authoritative Statement
+
+**AUTH-021-002:** Halcyon animation is deterministic, bounded value
+interpolation over one engine-owned monotonic frame time. It produces frame-stable
+read-only samples for owner-controlled presentation state, preserves exact finite
+completion, admits repetition explicitly, and owns no semantic state, renderer
+state, interaction policy, clock, or scheduler.

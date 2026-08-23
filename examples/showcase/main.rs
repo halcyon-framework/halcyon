@@ -604,8 +604,14 @@ impl LiveStat {
         }
     }
 
-    fn set_text(&mut self, text: impl Into<String>) {
-        self.inner.set_text(text);
+    fn set_text(&mut self, text: impl Into<String>) -> bool {
+        let text = text.into();
+        if self.inner.text == text {
+            false
+        } else {
+            self.inner.set_text(text);
+            true
+        }
     }
 }
 
@@ -659,9 +665,9 @@ struct ShowcaseScreen {
     /// Form bindings — currently the header theme toggle's "dark_mode" key.
     binder: FormBinder,
     engine: DataEngine,
-    frame_count: u64,
-    last_fps_update: Instant,
-    fps: f64,
+    update_count: u64,
+    last_update_rate_sample: Instant,
+    updates_per_second: f64,
     needs_rebuild: bool,
     /// Retained TabBar node + its last-known horizontal scroll, persisted across
     /// the rebuild a tab selection triggers (the strip is recreated each build()).
@@ -688,7 +694,7 @@ struct ShowcaseScreen {
     live_data_tree_id: Option<NodeId>,
     live_data_tree_body_id: Option<NodeId>,
     live_data_tree_revision: Rc<Cell<u64>>,
-    fps_label_id: Option<NodeId>,
+    update_rate_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
@@ -722,6 +728,9 @@ struct ShowcaseScreen {
     viewport_3d_target_label_id: Option<NodeId>,
     viewport_3d_revision_label_id: Option<NodeId>,
     viewport_3d_lifecycle_label_id: Option<NodeId>,
+    #[cfg(feature = "render-audit")]
+    viewport_3d_cadence_label_ids: [Option<NodeId>; 3],
+    viewport_3d_last_diagnostics: Option<Instant>,
     viewport_3d_orthographic: bool,
     viewport_3d_msaa_4x: bool,
     viewport_3d_double_sided: bool,
@@ -738,9 +747,9 @@ impl ShowcaseScreen {
             breadcrumb_sink: breadcrumbs_sink(),
             binder: FormBinder::new(),
             engine: DataEngine::new(),
-            frame_count: 0,
-            last_fps_update: Instant::now(),
-            fps: 0.0,
+            update_count: 0,
+            last_update_rate_sample: Instant::now(),
+            updates_per_second: 0.0,
             needs_rebuild: true,
             tab_bar_id: None,
             tab_scroll_x: 0.0,
@@ -763,7 +772,7 @@ impl ShowcaseScreen {
             live_data_tree_id: None,
             live_data_tree_body_id: None,
             live_data_tree_revision: Rc::new(Cell::new(0)),
-            fps_label_id: None,
+            update_rate_label_id: None,
             uptime_label_id: None,
             proc_label_id: None,
             proc_metrics,
@@ -788,6 +797,9 @@ impl ShowcaseScreen {
             viewport_3d_target_label_id: None,
             viewport_3d_revision_label_id: None,
             viewport_3d_lifecycle_label_id: None,
+            #[cfg(feature = "render-audit")]
+            viewport_3d_cadence_label_ids: [None; 3],
+            viewport_3d_last_diagnostics: None,
             viewport_3d_orthographic: false,
             viewport_3d_msaa_4x: true,
             viewport_3d_double_sided: false,
@@ -925,17 +937,24 @@ impl ShowcaseScreen {
         }
     }
 
-    /// Refresh the status-bar FPS + uptime labels. Both live in the persistent
+    /// Refresh the status-bar update-rate + uptime labels. Both live in the persistent
     /// status bar (present on every tab), so — unlike `update_values`, which is
     /// Display-only (gated on `gauge_ids`) — this MUST run every frame on every
     /// tab, the same way `refresh_proc_label` does.
     fn refresh_clock_labels(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
-        if let Some(node_id) = self.fps_label_id {
+        if let Some(node_id) = self.update_rate_label_id {
+            let text = format!("{:>3.0} screen updates/s", self.updates_per_second);
             let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
-                    label.set_text(format!("{:>3.0} fps", self.fps));
+                    if label.text == text {
+                        false
+                    } else {
+                        label.set_text(text);
+                        true
+                    }
+                } else {
+                    false
                 }
-                true
             } else {
                 false
             };
@@ -946,16 +965,23 @@ impl ShowcaseScreen {
 
         if let Some(node_id) = self.uptime_label_id {
             let uptime = self.engine.uptime();
+            let text = format!(
+                "uptime: {:02}:{:02}:{:02}",
+                uptime.as_secs() / 3600,
+                (uptime.as_secs() % 3600) / 60,
+                uptime.as_secs() % 60,
+            );
             let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
-                    label.set_text(format!(
-                        "uptime: {:02}:{:02}:{:02}",
-                        uptime.as_secs() / 3600,
-                        (uptime.as_secs() % 3600) / 60,
-                        uptime.as_secs() % 60,
-                    ));
+                    if label.text == text {
+                        false
+                    } else {
+                        label.set_text(text);
+                        true
+                    }
+                } else {
+                    false
                 }
-                true
             } else {
                 false
             };
@@ -970,9 +996,10 @@ impl ShowcaseScreen {
             let text = proc_status_text(&self.proc_metrics);
             let updated = if let Some(node) = tree.node_mut(node_id) {
                 if let Some(stat) = node.widget.as_any_mut().downcast_mut::<LiveStat>() {
-                    stat.set_text(text);
+                    stat.set_text(text)
+                } else {
+                    false
                 }
-                true
             } else {
                 false
             };
@@ -1002,7 +1029,7 @@ impl Screen for ShowcaseScreen {
         self.live_data_body_id = None;
         self.live_data_tree_id = None;
         self.live_data_tree_body_id = None;
-        self.fps_label_id = None;
+        self.update_rate_label_id = None;
         self.uptime_label_id = None;
         self.proc_label_id = None;
         self.overlay_status_grid_id = None;
@@ -1138,7 +1165,7 @@ impl Screen for ShowcaseScreen {
             (uptime.as_secs() % 3600) / 60,
             uptime.as_secs() % 60,
         );
-        let fps_str = format!("{:.0} fps", self.fps);
+        let update_rate = format!("{:.0} screen updates/s", self.updates_per_second);
 
         let status_row = cx.tree.add_child(
             outer,
@@ -1158,14 +1185,14 @@ impl Screen for ShowcaseScreen {
             .tree
             .add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
         cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
-        let fps_id = cx
-            .tree
-            .add_child(status_row, Box::new(Label::new(&fps_str)), None, 1);
-        self.fps_label_id = Some(fps_id);
+        let update_rate_id =
+            cx.tree
+                .add_child(status_row, Box::new(Label::new(&update_rate)), None, 1);
+        self.update_rate_label_id = Some(update_rate_id);
         // Fixed-width status slots: values update in place, so the cluster never
         // reflows/slides and never clips. Widths are generous for worst-case text
         // at the 13px UI font.
-        cx.tree.set_flex(fps_id, FlexParams::fixed(72.0));
+        cx.tree.set_flex(update_rate_id, FlexParams::fixed(136.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
         let uptime_id = cx
@@ -1450,13 +1477,15 @@ impl Screen for ShowcaseScreen {
             self.update_viewport_3d(tree);
         }
 
-        self.frame_count += 1;
+        self.update_count += 1;
         let now = Instant::now();
-        let elapsed = now.duration_since(self.last_fps_update).as_secs_f64();
+        let elapsed = now
+            .duration_since(self.last_update_rate_sample)
+            .as_secs_f64();
         if elapsed >= 0.5 {
-            self.fps = self.frame_count as f64 / elapsed;
-            self.frame_count = 0;
-            self.last_fps_update = now;
+            self.updates_per_second = self.update_count as f64 / elapsed;
+            self.update_count = 0;
+            self.last_update_rate_sample = now;
         }
     }
 

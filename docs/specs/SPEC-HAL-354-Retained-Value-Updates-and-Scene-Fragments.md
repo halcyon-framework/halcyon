@@ -2,7 +2,7 @@
 
 ## Pre-Flight
 
-- SPEC: SPEC-HAL-002, SPEC-HAL-015, SPEC-HAL-026, SPEC-HAL-035, SPEC-HAL-042, SPEC-HAL-083, and SPEC-HAL-083A read before writing this task: YES
+- SPEC: SPEC-HAL-002, SPEC-HAL-015, SPEC-HAL-021, SPEC-HAL-026, SPEC-HAL-035, SPEC-HAL-042, SPEC-HAL-083, and SPEC-HAL-083A read before writing/amending this task: YES
 - Policy: N/A — core frame, invalidation, scene, and renderer machinery
 - Interaction added: NO
 - Forbidden behaviors checked: FORBID-354-DATA-DRIVEN-FRAME, FORBID-354-PAINT-AS-LAYOUT, FORBID-354-FRESH-WORLD, FORBID-354-STALE-FRAGMENT, FORBID-354-REFERENCE-CACHE, FORBID-354-CROSS-PHASE-MUTATION, FORBID-354-UNBOUNDED-RETENTION
@@ -12,9 +12,9 @@
 **Status:** Binding
 **Layer:** Core frame loop / WidgetTree invalidation / retained scene composition / renderer preparation
 **Owner:** Core Architecture
-**Applies To:** `App`, `WidgetTree`, `EventContext`, `UpdateContext`, scene construction, draw-plan preparation, renderer compilation, and data-backed widgets
+**Applies To:** `App`, `WidgetTree`, `EventContext`, `UpdateContext`, read-only animation sampling, scene construction, custom-render preparation, draw-plan preparation, renderer compilation, and data-backed widgets
 **Extends:** SPEC-HAL-015, SPEC-HAL-026, SPEC-HAL-035, SPEC-HAL-042, SPEC-HAL-083A
-**Depends on:** SPEC-HAL-002, SPEC-HAL-024, SPEC-HAL-026, SPEC-HAL-083, SPEC-HAL-083A, SPEC-HAL-141, SPEC-HAL-146, SPEC-HAL-163
+**Depends on:** SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-026, SPEC-HAL-042, SPEC-HAL-083, SPEC-HAL-083A, SPEC-HAL-141, SPEC-HAL-146, SPEC-HAL-163
 **Non-Goals:** Changing application data authority, allowing asynchronous WidgetTree mutation, changing widget interaction policy, partial OS damage presentation, introducing a second renderer, or weakening scene identity and cache-dispatch invariants
 
 ---
@@ -199,6 +199,22 @@ state during Halcyon's update authority. An attached receiver uses `needs_update
 an actually unsettled visual effect. Update code reports the narrowest correct invalidation class and emits no paint
 invalidation when the final drained state is visually identical.
 
+SPEC-HAL-021 Timeline advance is an engine operation before event routing. After
+routing, `UpdateContext` exposes read-only sampling of that same frame's Timeline
+state. A widget may use the sample to update its own cached presentation value or
+publish a complete immutable model/view state and revision. It must compare the
+derived result with its prior state and report only the narrowest actual
+invalidation.
+
+The sampled Timeline value is not custom-render or renderer authority. When an
+animated value is required by layout or custom-render preparation, Widget update
+publishes the complete immutable owner result before those phases. Layout,
+post-layout projection, custom-render preparation, renderer preparation, and GPU
+work cannot sample or mutate Timeline or revise WidgetTree/application state. A
+purely paint-owned finite consumer may retain SPEC-HAL-021 read-only Paint
+sampling only when no earlier phase depends on that value and Paint performs no
+state mutation.
+
 ### 4.2 Layout phase
 
 If the root is layout-clean and root constraints are unchanged, layout is a no-op that reuses the last completed geometry
@@ -239,6 +255,11 @@ layout, scene replacement, draw-plan rebuild, GPU compilation, or presentation.
 
 **INV-354-FRAME-4:** A paint-only frame preserves the last completed geometry generation.
 
+**INV-354-FRAME-5:** An animation sample consumed by Widget update and needed by
+same-frame custom preparation is published as immutable widget-owned state before
+layout. Custom preparation observes that exact state/revision in the same frame;
+it cannot defer the observation to paint or pull it from Timeline itself.
+
 ---
 
 ## 5. Required Dependency Invalidation
@@ -262,6 +283,12 @@ completed layout geometry is unchanged.
 `Widget::needs_animation()` opts that widget into per-frame local paint invalidation while true. It does not authorize
 unrelated subtree repaint or layout.
 
+Generic finite or repeating Timeline playback follows SPEC-HAL-021. Active
+playback may keep the existing engine animation demand alive, but repeated
+sampling of an unchanged derived value emits no new invalidation. An infinite
+handle is explicit owner-held work; an idle receiver, context, or custom-render
+participant is not animation demand.
+
 `Widget::needs_update()` keeps Halcyon's update phase scheduled without implying visual change. It is the correct
 contract for synchronized data-channel polling and asynchronous completion. An update-only widget must explicitly call
 `UpdateContext::invalidate_paint()` or `UpdateContext::invalidate_layout()` when consumed work changes its projection.
@@ -270,10 +297,13 @@ contract for synchronized data-channel polling and asynchronous completion. An u
 **INV-354-CADENCE-1:** Update cadence and paint cadence are distinct. Polling an empty channel or incomplete asynchronous
 producer may keep update ticks alive while every visual phase remains a no-op.
 
-**INV-354-CADENCE-2:** Continuous update-only demand is admitted through a stable engine-owned deadline. Repeated
-platform wakeups or `AboutToWait` callbacks before that deadline do not invoke another update phase. A no-change
-`needs_update` widget therefore remains bounded by Halcyon's active engine cadence and cannot spin the platform event
-loop merely because retained presentation suppresses visual work.
+**INV-354-CADENCE-2:** Continuous engine demand is admitted through a stable engine-owned deadline. Its interval follows
+the current display refresh rate when the platform reports one and otherwise falls back to 120 Hz. Repeated platform
+wakeups or `AboutToWait` callbacks before that deadline do not invoke another update phase. An ordinary late wake advances
+from the prior deadline phase; it must not redefine the next deadline as `observed now + interval` and thereby accumulate
+scheduler latency. A real stall skips every elapsed period in one step and emits no catch-up burst. A no-change
+`needs_update` widget therefore remains bounded by Halcyon's active engine cadence and cannot spin the platform event loop
+merely because retained presentation suppresses visual work.
 
 Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
 text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
@@ -306,6 +336,9 @@ Specific owner examples:
 - Standalone `OrderBook`: same-topology values invalidate the shared-state row paint subtree; row-count/scroll-extent
   changes are layout-and-paint; row flash animation is owned by `OrderBookBody`, which paints it.
 - Internal GPU texture/render generations do not by themselves dirty surrounding layout.
+- An animated custom-render owner samples Timeline during Widget update, publishes
+  one complete immutable state/revision, and lets the existing participant-local
+  preparation consume it later in that frame without Timeline access.
 
 ---
 
@@ -325,6 +358,9 @@ renderer borrows across frames.
 
 **FORBID-354-CROSS-PHASE-MUTATION:** Layout, scene construction, renderer preparation, or GPU submission mutates
 WidgetTree or application data.
+
+This includes custom-render preparation sampling or advancing Timeline, deriving
+a new semantic model/view value, or writing that value back into the WidgetTree.
 
 **FORBID-354-UNBOUNDED-RETENTION:** Removed widget lifetimes, old fragment generations, draw plans, or staging resources
 accumulate without a live bounded owner.
@@ -350,10 +386,17 @@ Completion requires focused public-path proof:
 11. Plot and order-book widgets with attached idle receivers declare update work but no animation, a drained burst
     produces one narrow invalidation, and an identical final snapshot produces none.
 12. Under arbitrarily frequent platform scheduling opportunities, an unchanged update-only widget receives no more than
-    the configured active engine cadence and produces no scene or presentation work.
+    the configured active engine cadence and produces no scene or presentation work. Repeated bounded late wakeups retain
+    the configured display-rate phase, while a multi-period stall admits one frame and advances directly to a future
+    deadline.
 13. A closed composite whose reducer state is painted by a retained child invalidates that exact child fragment for
     pointer, keyboard, focus, hover, and selection changes without using layout as a repaint mechanism; an unchanged
     reducer result remains paint-clean.
+14. A Timeline handle started by an event samples exact `from` in same-frame
+    Widget update; the resulting immutable owner revision is consumed by
+    same-frame custom preparation before paint, while an unchanged derived sample
+    produces no extra invalidation and custom preparation/renderer phases cannot
+    access Timeline.
 
 Performance proof reports separate counts or timings for update, widget layout, local paint, scene recomposition,
 draw-plan preparation, renderer compilation, GPU render, and presentation. A lower FPS or consumer-side throttle is not
@@ -371,6 +414,10 @@ scene suppression, bounded topology eviction, retained-node renderer flattening,
 channel polling without unconditional animation paint. Non-Linux platform redraw scheduling retains one stable 120 Hz
 deadline across event-loop callbacks, so empty update-only polling cannot bypass `WaitUntil` and spin `Screen::update`.
 
+Halcyon 0.195.0-beta derives that non-Linux active interval from the current monitor when available, retains the scheduled
+phase across ordinary `WaitUntil` latency, skips whole missed periods without a redraw burst, and falls back to 120 Hz only
+when the platform cannot report a refresh rate.
+
 Halcyon 0.189.3-beta closes the retained ListView selection dependency: pointer, keyboard, focus, and hover changes
 invalidate the exact `ListViewBody` paint fragment, while unchanged selection remains paint-clean and the completed
 layout epoch is reused.
@@ -378,3 +425,8 @@ layout epoch is reused.
 The remaining completion proof is consumer integration and measurement of the real StatusGrid/ListView/Plot workload
 under §8.10. A visually changed surface still traverses the full composed scene during draw-plan construction; existing
 renderer caches retain resources, but fragment-granular prepared draw-plan reuse is not claimed by this version.
+
+The 2026-08-23 same-frame Timeline-sampling additions are binding but are not
+claimed implemented by the versions above. At amendment time, live
+`UpdateContext` does not yet expose the SPEC-HAL-021 read-only sampling capability
+or the §8.14 same-frame custom-preparation proof.

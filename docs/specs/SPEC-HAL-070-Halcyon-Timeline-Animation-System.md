@@ -3,11 +3,16 @@
 **SPEC-HAL-070**
 **Timeline Animation System**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Draft / Non-authoritative exploration
 **Version:** 1.0
+**Controlling authority:** SPEC-HAL-021 is the sole generic animation Timeline
+authority. This Draft does not authorize a second Timeline type, accumulated-`dt`
+playback, keyframe/graph runtime, direct node/renderer writes, or a universal
+replacement animation subsystem.
 
 **Depends On:**
 
+* SPEC-HAL-021 Generic Animation Timeline
 * SPEC-HAL-024 Absolute Logical Space
 * SPEC-HAL-034 Rendering Pass Graph
 * SPEC-HAL-048 Text Layout Engine
@@ -15,8 +20,8 @@
 * SPEC-HAL-068 Text Compositing Effects
 * SPEC-HAL-069 Animated Text Effects
 
-**Implements:**
-A **fully general animation engine** for Halcyon, powering all:
+**Explores only:**
+A historical fully general animation-engine proposal for:
 
 * widget transitions
 * opacity fades
@@ -37,7 +42,8 @@ Core features:
 7. Zero-GC, stable-frame runtime
 8. GPU-friendly parameter extraction
 
-This is a universal subsystem, replacing all ad-hoc animation logic.
+This proposal is not an implementation plan and does not replace the binding
+SPEC-HAL-021 contract. Every sketch below is non-authoritative evidence only.
 
 ---
 
@@ -53,9 +59,9 @@ Animated UIs require a unified engine:
 * tab panels sliding
 * keyboard focus rings
 
-Halcyon currently has animation fragments (069), but no **global engine**.
-
-070 defines that engine.
+This Draft predates the binding generic Timeline decision. SPEC-HAL-021 now
+defines that engine boundary; 070 records an unadopted broader design and owns no
+runtime or renderer authority.
 
 ---
 

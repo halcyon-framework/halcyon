@@ -4,10 +4,11 @@ use crate::renderer::wgpu_renderer::{GpuResources, WgpuRenderer};
 use crate::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, Context3D, DrawPacketDescriptor, GeometryIndices,
     GeometrySemantics, GeometrySourceDescriptor, HeadlessRaster3DError, LocalPoint3, LocalVector3,
-    ModelPlacement3, ModelRevision, Orientation3, OrthographicProjection, PerspectiveProjection,
-    PolicyBudget3D, PolicyLimits3D, PositiveScale3, RasterMode, RenderSnapshot,
-    RenderSnapshotDescriptor, RigidPose3, Sampler3D, Texture3D, TextureCoordinate2,
-    TextureFormat3D, ViewDescriptor3, WorldPoint3,
+    ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
+    OrthographicProjection, PerspectiveProjection, PolicyBudget3D, PolicyLimits3D, PositiveScale3,
+    RasterMode, RenderSnapshot, RenderSnapshotDescriptor, RigidPose3, Sampler3D,
+    StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D, ViewDescriptor3,
+    WorldPoint3,
 };
 
 const EXTENT: [u32; 2] = [64, 64];
@@ -171,6 +172,12 @@ fn finite_view() -> ViewDescriptor3 {
     view(PerspectiveProjection::try_finite(std::f32::consts::FRAC_PI_2, 0.1, 10.0).unwrap())
 }
 
+#[derive(Clone)]
+struct Scene {
+    snapshot: RenderSnapshot,
+    model: ModelState,
+}
+
 fn snapshot(
     context: &Context3D,
     geometry: GeometrySourceDescriptor,
@@ -178,7 +185,7 @@ fn snapshot(
     placements: &[[f64; 3]],
     raster_mode: RasterMode,
     revision: u64,
-) -> RenderSnapshot {
+) -> Scene {
     let geometry = context.register_geometry(geometry).unwrap();
     let appearance = context.register_appearance(appearance).unwrap();
     let packets = placements
@@ -188,18 +195,30 @@ fn snapshot(
             DrawPacketDescriptor::new(
                 geometry.handle().clone(),
                 appearance.handle().clone(),
-                placement(*x, *y, *z),
                 raster_mode,
                 index as u64,
             )
         })
         .collect();
-    context
+    let snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(revision),
+            StructuralRevision::new(revision),
             packets,
         ))
-        .unwrap()
+        .unwrap();
+    let model = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(
+                ModelRevision::new(revision),
+                placements
+                    .iter()
+                    .map(|[x, y, z]| placement(*x, *y, *z))
+                    .collect(),
+            ),
+        )
+        .unwrap();
+    Scene { snapshot, model }
 }
 
 fn center(pixels: &[[u8; 4]]) -> [u8; 4] {
@@ -261,14 +280,28 @@ fn gpu_layout_fallback_uniform_offsets_and_pipeline_cache_identity_are_exact() {
     assert_eq!(admitted_usage.resident_pipeline_variants, 0);
     let render_origin = WorldPoint3::try_new(-10.0, -20.0, -30.0).unwrap();
     assert!(matches!(
-        context.render_headless_snapshot_for_test(&first, finite_view(), render_origin, EXTENT, 2,),
+        context.render_headless_snapshot_for_test(
+            &first.snapshot,
+            &first.model,
+            finite_view(),
+            render_origin,
+            EXTENT,
+            2,
+        ),
         Err(HeadlessRaster3DError::UnsupportedSampleCount { requested: 2 })
     ));
     let rejected_usage = context.resource_usage().unwrap();
     assert_eq!(rejected_usage.resident_texture_bytes, 0);
     assert_eq!(rejected_usage.resident_pipeline_variants, 0);
     let output = context
-        .render_headless_snapshot_for_test(&first, finite_view(), render_origin, EXTENT, 1)
+        .render_headless_snapshot_for_test(
+            &first.snapshot,
+            &first.model,
+            finite_view(),
+            render_origin,
+            EXTENT,
+            1,
+        )
         .unwrap();
     let pixel = linear_rgba(
         output.format(),
@@ -328,7 +361,14 @@ fn gpu_layout_fallback_uniform_offsets_and_pipeline_cache_identity_are_exact() {
     assert_eq!(usage.resident_pipeline_variants, 1);
 
     context
-        .render_headless_snapshot_for_test(&first, finite_view(), render_origin, EXTENT, 1)
+        .render_headless_snapshot_for_test(
+            &first.snapshot,
+            &first.model,
+            finite_view(),
+            render_origin,
+            EXTENT,
+            1,
+        )
         .unwrap();
     assert_eq!(context.resident_pipeline_count_for_test().unwrap(), 1);
 
@@ -342,11 +382,25 @@ fn gpu_layout_fallback_uniform_offsets_and_pipeline_cache_identity_are_exact() {
         2,
     );
     context
-        .render_headless_snapshot_for_test(&second, finite_view(), WorldPoint3::origin(), EXTENT, 1)
+        .render_headless_snapshot_for_test(
+            &second.snapshot,
+            &second.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            1,
+        )
         .unwrap();
     assert_eq!(context.resident_pipeline_count_for_test().unwrap(), 1);
     context
-        .render_headless_snapshot_for_test(&second, finite_view(), WorldPoint3::origin(), EXTENT, 4)
+        .render_headless_snapshot_for_test(
+            &second.snapshot,
+            &second.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            4,
+        )
         .unwrap();
     assert_eq!(context.resident_pipeline_count_for_test().unwrap(), 2);
 
@@ -360,7 +414,8 @@ fn gpu_layout_fallback_uniform_offsets_and_pipeline_cache_identity_are_exact() {
     );
     context
         .render_headless_snapshot_for_test(
-            &masked_classification,
+            &masked_classification.snapshot,
+            &masked_classification.model,
             finite_view(),
             WorldPoint3::origin(),
             EXTENT,
@@ -387,7 +442,14 @@ fn gpu_layout_fallback_uniform_offsets_and_pipeline_cache_identity_are_exact() {
         1,
     );
     bounded
-        .render_headless_snapshot_for_test(&single, finite_view(), WorldPoint3::origin(), EXTENT, 1)
+        .render_headless_snapshot_for_test(
+            &single.snapshot,
+            &single.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            1,
+        )
         .unwrap();
     let double = snapshot(
         &bounded,
@@ -402,7 +464,8 @@ fn gpu_layout_fallback_uniform_offsets_and_pipeline_cache_identity_are_exact() {
         2,
     );
     let error = match bounded.render_headless_snapshot_for_test(
-        &double,
+        &double.snapshot,
+        &double.model,
         finite_view(),
         WorldPoint3::origin(),
         EXTENT,
@@ -449,7 +512,8 @@ fn concurrent_pipeline_reservations_publish_once_and_keep_the_budget_exact() {
             start.wait();
             context
                 .render_headless_snapshot_for_test(
-                    &snapshot,
+                    &snapshot.snapshot,
+                    &snapshot.model,
                     finite_view(),
                     WorldPoint3::origin(),
                     EXTENT,
@@ -502,7 +566,8 @@ fn concurrent_pipeline_reservations_publish_once_and_keep_the_budget_exact() {
             start.wait();
             context
                 .render_headless_snapshot_for_test(
-                    &snapshot,
+                    &snapshot.snapshot,
+                    &snapshot.model,
                     finite_view(),
                     WorldPoint3::origin(),
                     EXTENT,
@@ -577,10 +642,11 @@ fn actual_gpu_winding_oracle_accepts_ccw_and_culls_cw() {
         3,
     );
 
-    let render = |snapshot: &RenderSnapshot| {
+    let render = |scene: &Scene| {
         context
             .render_headless_snapshot_for_test(
-                snapshot,
+                &scene.snapshot,
+                &scene.model,
                 finite_view(),
                 WorldPoint3::origin(),
                 EXTENT,
@@ -627,15 +693,20 @@ fn headless_raster_materializes_the_snapshot_exact_generations_after_replacement
     let appearance_handle = appearance_lease.handle().clone();
     let snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(1),
+            StructuralRevision::new(1),
             vec![DrawPacketDescriptor::new(
                 geometry_handle.clone(),
                 appearance_handle.clone(),
-                placement(0.0, 0.0, -1.0),
                 RasterMode::SingleSided,
                 0,
             )],
         ))
+        .unwrap();
+    let model = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(ModelRevision::new(1), vec![placement(0.0, 0.0, -1.0)]),
+        )
         .unwrap();
     drop(geometry);
     drop(appearance_lease);
@@ -665,6 +736,7 @@ fn headless_raster_materializes_the_snapshot_exact_generations_after_replacement
     let output = context
         .render_headless_snapshot_for_test(
             &snapshot,
+            &model,
             finite_view(),
             WorldPoint3::origin(),
             EXTENT,
@@ -706,15 +778,20 @@ fn textured_snapshots_bind_exact_texture_and_sampler_generations_after_replaceme
     let appearance_handle = first_appearance.handle().clone();
     let first_snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(1),
+            StructuralRevision::new(1),
             vec![DrawPacketDescriptor::new(
                 geometry.handle().clone(),
                 appearance_handle.clone(),
-                placement(0.0, 0.0, -1.0),
                 RasterMode::SingleSided,
                 0,
             )],
         ))
+        .unwrap();
+    let first_model = context
+        .admit_model_state(
+            &first_snapshot,
+            ModelStateDescriptor::new(ModelRevision::new(1), vec![placement(0.0, 0.0, -1.0)]),
+        )
         .unwrap();
     drop(first_texture);
     drop(first_appearance);
@@ -745,15 +822,20 @@ fn textured_snapshots_bind_exact_texture_and_sampler_generations_after_replaceme
         .unwrap();
     let second_snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(2),
+            StructuralRevision::new(2),
             vec![DrawPacketDescriptor::new(
                 geometry.handle().clone(),
                 second_appearance.handle().clone(),
-                placement(0.0, 0.0, -1.0),
                 RasterMode::SingleSided,
                 0,
             )],
         ))
+        .unwrap();
+    let second_model = context
+        .admit_model_state(
+            &second_snapshot,
+            ModelStateDescriptor::new(ModelRevision::new(2), vec![placement(0.0, 0.0, -1.0)]),
+        )
         .unwrap();
     context.retire_texture(second_texture.handle()).unwrap();
     context.retire_sampler(second_sampler.handle()).unwrap();
@@ -764,10 +846,11 @@ fn textured_snapshots_bind_exact_texture_and_sampler_generations_after_replaceme
     drop(second_sampler);
     drop(second_appearance);
 
-    let render_center = |snapshot: &RenderSnapshot| {
+    let render_center = |snapshot: &RenderSnapshot, model: &ModelState| {
         let output = context
             .render_headless_snapshot_for_test(
                 snapshot,
+                model,
                 finite_view(),
                 WorldPoint3::origin(),
                 EXTENT,
@@ -779,8 +862,8 @@ fn textured_snapshots_bind_exact_texture_and_sampler_generations_after_replaceme
             center(&output.readback_rgba8(&gpu).unwrap()),
         )
     };
-    let first_pixel = render_center(&first_snapshot);
-    let second_pixel = render_center(&second_snapshot);
+    let first_pixel = render_center(&first_snapshot, &first_model);
+    let second_pixel = render_center(&second_snapshot, &second_model);
     assert!(
         first_pixel[0] > 0.98 && first_pixel[2] < 0.02,
         "old snapshot did not retain its red texture generation: {first_pixel:?}"
@@ -818,23 +901,30 @@ fn actual_gpu_reverse_z_near_over_far_holds_for_all_baseline_projections() {
         DrawPacketDescriptor::new(
             geometry.handle().clone(),
             near.handle().clone(),
-            placement(0.0, 0.0, -1.0),
             RasterMode::SingleSided,
             0,
         ),
         DrawPacketDescriptor::new(
             geometry.handle().clone(),
             far.handle().clone(),
-            placement(0.0, 0.0, -3.0),
             RasterMode::SingleSided,
             1,
         ),
     ];
     let snapshot = context
         .admit_render_snapshot(RenderSnapshotDescriptor::new(
-            ModelRevision::new(1),
+            StructuralRevision::new(1),
             packets,
         ))
+        .unwrap();
+    let model = context
+        .admit_model_state(
+            &snapshot,
+            ModelStateDescriptor::new(
+                ModelRevision::new(1),
+                vec![placement(0.0, 0.0, -1.0), placement(0.0, 0.0, -3.0)],
+            ),
+        )
         .unwrap();
     let views = [
         finite_view(),
@@ -843,7 +933,14 @@ fn actual_gpu_reverse_z_near_over_far_holds_for_all_baseline_projections() {
     ];
     for view in views {
         let output = context
-            .render_headless_snapshot_for_test(&snapshot, view, WorldPoint3::origin(), EXTENT, 1)
+            .render_headless_snapshot_for_test(
+                &snapshot,
+                &model,
+                view,
+                WorldPoint3::origin(),
+                EXTENT,
+                1,
+            )
             .unwrap();
         let pixel = linear_rgba(
             output.format(),
@@ -875,10 +972,24 @@ fn actual_gpu_sample1_and_sample4_resolve_premultiplied_edges_and_mask_discard()
         1,
     );
     let sample1 = context
-        .render_headless_snapshot_for_test(&edge, finite_view(), WorldPoint3::origin(), EXTENT, 1)
+        .render_headless_snapshot_for_test(
+            &edge.snapshot,
+            &edge.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            1,
+        )
         .unwrap();
     let sample4 = context
-        .render_headless_snapshot_for_test(&edge, finite_view(), WorldPoint3::origin(), EXTENT, 4)
+        .render_headless_snapshot_for_test(
+            &edge.snapshot,
+            &edge.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            4,
+        )
         .unwrap();
     assert_eq!(sample1.extent(), EXTENT);
     assert_eq!(sample1.sample_count(), 1);
@@ -924,10 +1035,24 @@ fn actual_gpu_sample1_and_sample4_resolve_premultiplied_edges_and_mask_discard()
         2,
     );
     let masked_sample1 = context
-        .render_headless_snapshot_for_test(&mask, finite_view(), WorldPoint3::origin(), EXTENT, 1)
+        .render_headless_snapshot_for_test(
+            &mask.snapshot,
+            &mask.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            1,
+        )
         .unwrap();
     let masked_sample4 = context
-        .render_headless_snapshot_for_test(&mask, finite_view(), WorldPoint3::origin(), EXTENT, 4)
+        .render_headless_snapshot_for_test(
+            &mask.snapshot,
+            &mask.model,
+            finite_view(),
+            WorldPoint3::origin(),
+            EXTENT,
+            4,
+        )
         .unwrap();
     let masked1 = masked_sample1.readback_rgba8(&gpu).unwrap();
     let masked4 = masked_sample4.readback_rgba8(&gpu).unwrap();

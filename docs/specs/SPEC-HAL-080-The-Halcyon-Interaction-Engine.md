@@ -3,27 +3,34 @@
 **SPEC-HAL-080**
 **Halcyon Interaction Engine (HIE v1)**
 **Author:** Halcyon Architect
-**Status:** Draft
+**Status:** Draft / Non-authoritative exploration
 **Version:** 1.0
+**Controlling authority:** SPEC-HAL-021 owns generic animation semantics and
+SPEC-HAL-042 owns literal frame order. HIE may coordinate already-authorized
+owners only; it cannot replace, advance, sample for, or redefine Timeline.
 
 **Depends On:**
 
 * SPEC-HAL-009 Event Routing v2
+* SPEC-HAL-021 Generic Animation Timeline
 * SPEC-HAL-033 Input Fusion Layer
 * SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-042 Frame Loop & Engine Ticker
 * SPEC-HAL-074 Style Runtime
 * SPEC-HAL-075 Layout Stability Guarantees
 * SPEC-HAL-076 StyleCache v2
 * SPEC-HAL-077 Style Animations
 * SPEC-HAL-078 Layout Transitions
 * SPEC-HAL-079 Unified Event Flow v3
-* SPEC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-147 Authorized Geometry-State Interpolation
 
-**Implements:**
-A new internal system that unifies **events → widgets → style → animations → state → updates** under a single deterministic subsystem:
+**Explores:**
+A proposed internal coordinator for **events → widgets → style → animations → state → updates** without transferring the named owners into one authority:
 **The Halcyon Interaction Engine (HIE v1).**
 
-HIE replaces scattered logic with a fully centralized flow from user input to visual output.
+HIE may centralize orchestration only. It does not own generic animation timing,
+playback, sampling, or renderer mutation.
 
 ---
 
@@ -264,10 +271,14 @@ HIE coordinates animation systems:
 
 Rules:
 
-1. Animations update style & layout **only at animation tick**
-2. Animation ticks run **before layout**
-3. Animation updates cannot “fight” layout changes
-4. All animations run under a unified timebase
+1. Engine-owned scroll visual state and existing generic Timeline handles advance
+   before event routing under SPEC-HAL-042.
+2. Event routing may set targets and start/cancel handles; Widget update samples
+   SPEC-HAL-021 Timeline state read-only and publishes owner state before layout.
+3. Layout remains canonical geometry authority; SPEC-HAL-147 geometry-transition
+   projection runs after layout and cannot write canonical state.
+4. Gesture/scroll physics remain separate from generic Timeline playback while
+   consuming the same captured engine timebase.
 
 This avoids tearing, gaps, and drift.
 

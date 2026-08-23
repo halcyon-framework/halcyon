@@ -1,12 +1,13 @@
 [package]
 name = "halcyon"
-version = "0.194.0-beta"
+version = "0.195.0-beta"
 edition = "2024"
 
 [features]
 default = []
 test-harness = []           # Enables test-only APIs for widget testing
 trace-listview = []         # Enables ListView/TabularSubstrate hit-test tracing
+render-audit = []           # Enables owner-local render cadence counters
 
 [dependencies]
 winit = "0.30.12"

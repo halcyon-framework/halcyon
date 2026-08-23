@@ -11,12 +11,14 @@ use super::appearance::{
     APPEARANCE_BLOCK_SIZE, AppearanceBlockBytes, FRAGMENT_ENTRY_POINT_NAME, OBJECT_BLOCK_SIZE,
     ObjectBlockBytes, VERTEX_ENTRY_POINT_NAME, VIEW_BLOCK_SIZE, ViewBlockBytes,
 };
-use super::context::{AppearanceGpuLease, AppearanceTextureGpuLease, GeometryGpuLease};
+use super::context::{
+    AppearanceGpuLease, AppearanceTextureGpuLease, DynamicStorageLease3D, GeometryGpuLease,
+};
 use super::{
     AbiLayout3D, AppearanceMode, CANONICAL_COLOR_OFFSET, CANONICAL_NORMAL_OFFSET,
     CANONICAL_POSITION_OFFSET, CANONICAL_UV_OFFSET, CANONICAL_VERTEX_STRIDE, CanonicalIndexFormat,
-    Context3D, Context3DError, Math3DError, PolicyBudget3D, PolicyLimits3D, RasterMode,
-    RenderSnapshot, ViewDescriptor3, WorldPoint3,
+    Context3D, Context3DError, Math3DError, ModelState, ModelStateError, PolicyBudget3D,
+    PolicyLimits3D, RasterMode, RenderSnapshot, ViewDescriptor3, WorldPoint3,
 };
 
 const ABI_VERSION: u32 = 1;
@@ -53,6 +55,8 @@ pub(crate) enum HeadlessRaster3DError {
     Context(#[from] Context3DError),
     #[error(transparent)]
     Math(#[from] Math3DError),
+    #[error(transparent)]
+    Model(#[from] ModelStateError),
     #[error("headless 3D target extent must be nonzero, got {width}x{height}")]
     InactiveExtent { width: u32, height: u32 },
     #[error("unsupported baseline 3D sample count {requested}; expected 1 or 4")]
@@ -737,10 +741,10 @@ fn validate_budget(
 #[allow(dead_code)]
 struct UniformPackingProof {
     view: ViewBlockBytes,
-    objects: Arc<[ObjectBlockBytes]>,
-    appearances: Arc<[AppearanceBlockBytes]>,
-    object_offsets: Arc<[u32]>,
-    appearance_offsets: Arc<[u32]>,
+    objects: Vec<ObjectBlockBytes>,
+    appearances: Vec<AppearanceBlockBytes>,
+    object_offsets: Vec<u32>,
+    appearance_offsets: Vec<u32>,
 }
 
 struct PackedUniforms {
@@ -749,6 +753,9 @@ struct PackedUniforms {
     appearance_bytes: Vec<u8>,
     object_offsets: Vec<u32>,
     appearance_offsets: Vec<u32>,
+    object_scratch: Vec<ObjectBlockBytes>,
+    object_changed: Vec<bool>,
+    view_changed: bool,
     proof: UniformPackingProof,
 }
 
@@ -756,21 +763,14 @@ impl PackedUniforms {
     fn new(
         context: &Context3D,
         snapshot: &RenderSnapshot,
+        model: &ModelState,
         view: ViewDescriptor3,
         render_origin: WorldPoint3,
         width: u32,
         height: u32,
     ) -> Result<Self, HeadlessRaster3DError> {
         let abi = context.abi_layout();
-        let matrices = view.prepared_matrices(render_origin, width, height)?;
-        let camera = view
-            .pose()
-            .translation()
-            .render_relative_to(render_origin)?;
-        let view_block = ViewBlockBytes::new(
-            matrices.view_projection().columns(),
-            [camera.x(), camera.y(), camera.z()],
-        );
+        validate_model(snapshot, model)?;
         let packet_count = snapshot.draw_packets().len();
         let object_allocation_count = packet_count.max(1);
         let appearance_allocation_count = packet_count.max(1);
@@ -789,6 +789,21 @@ impl PackedUniforms {
             appearance_allocation_count,
             context.limits().hard.max_buffer_size,
         )?;
+        let dynamic_storage_bytes = abi.view_dynamic_stride().checked_add(object_size).ok_or(
+            Context3DError::ArithmeticOverflow {
+                operation: "sizing retained 3D dynamic uniform storage",
+            },
+        )?;
+        validate_budget(
+            PolicyBudget3D::DynamicStorageBytesPerTarget,
+            dynamic_storage_bytes,
+            context.limits().policy.max_dynamic_storage_bytes_per_target,
+        )?;
+        validate_budget(
+            PolicyBudget3D::DynamicUploadBytesPerFrame,
+            dynamic_storage_bytes,
+            context.limits().policy.max_dynamic_upload_bytes_per_frame,
+        )?;
         let mut object_bytes =
             zeroed_uniform_bytes(object_size, "object", context.limits().hard.max_buffer_size)?;
         let mut appearance_bytes = zeroed_uniform_bytes(
@@ -796,11 +811,11 @@ impl PackedUniforms {
             "appearance",
             context.limits().hard.max_buffer_size,
         )?;
-        view_bytes[..VIEW_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&view_block));
-
         let mut object_offsets = Vec::new();
         let mut appearance_offsets = Vec::new();
         let mut object_blocks = Vec::new();
+        let mut object_scratch = Vec::new();
+        let mut object_changed = Vec::new();
         let mut appearance_blocks = Vec::new();
         object_offsets
             .try_reserve_exact(packet_count)
@@ -820,6 +835,18 @@ impl PackedUniforms {
                 bytes: object_size,
             }
         })?;
+        object_scratch
+            .try_reserve_exact(packet_count)
+            .map_err(|_| HeadlessRaster3DError::UniformStorageUnavailable {
+                block: "object scratch",
+                bytes: object_size,
+            })?;
+        object_changed
+            .try_reserve_exact(packet_count)
+            .map_err(|_| HeadlessRaster3DError::UniformStorageUnavailable {
+                block: "object change flags",
+                bytes: object_size,
+            })?;
         appearance_blocks
             .try_reserve_exact(packet_count)
             .map_err(|_| HeadlessRaster3DError::UniformStorageUnavailable {
@@ -827,8 +854,19 @@ impl PackedUniforms {
                 bytes: appearance_size,
             })?;
 
-        for (index, packet) in snapshot.draw_packets().iter().enumerate() {
-            let transform = packet.placement().checked_transform(render_origin)?;
+        let matrices = view.prepared_matrices(render_origin, width, height)?;
+        let camera = view
+            .pose()
+            .translation()
+            .render_relative_to(render_origin)?;
+        let view_block = ViewBlockBytes::new(
+            matrices.view_projection().columns(),
+            [camera.x(), camera.y(), camera.z()],
+        );
+        view_bytes[..VIEW_BLOCK_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&view_block));
+
+        for (index, placement) in model.placements().iter().copied().enumerate() {
+            let transform = placement.checked_transform(render_origin)?;
             let normal = transform.normal_to_world().columns();
             let object_block = ObjectBlockBytes::new(
                 transform.model_to_render().columns(),
@@ -850,15 +888,17 @@ impl PackedUniforms {
             object_offsets.push(object_offset);
             appearance_offsets.push(appearance_offset);
             object_blocks.push(object_block);
+            object_scratch.push(object_block);
+            object_changed.push(false);
             appearance_blocks.push(appearance_block);
         }
 
         let proof = UniformPackingProof {
             view: view_block,
-            objects: object_blocks.into(),
-            appearances: appearance_blocks.into(),
-            object_offsets: object_offsets.clone().into(),
-            appearance_offsets: appearance_offsets.clone().into(),
+            objects: object_blocks,
+            appearances: appearance_blocks,
+            object_offsets: object_offsets.clone(),
+            appearance_offsets: appearance_offsets.clone(),
         };
         Ok(Self {
             view_bytes,
@@ -866,11 +906,85 @@ impl PackedUniforms {
             appearance_bytes,
             object_offsets,
             appearance_offsets,
+            object_scratch,
+            object_changed,
+            view_changed: false,
             proof,
         })
     }
 
-    fn upload_bytes(&self) -> Result<u64, Context3DError> {
+    fn rewrite_dynamic(
+        &mut self,
+        context: &Context3D,
+        snapshot: &RenderSnapshot,
+        model: &ModelState,
+        view: ViewDescriptor3,
+        render_origin: WorldPoint3,
+        width: u32,
+        height: u32,
+    ) -> Result<u64, HeadlessRaster3DError> {
+        validate_model(snapshot, model)?;
+        let matrices = view.prepared_matrices(render_origin, width, height)?;
+        let camera = view
+            .pose()
+            .translation()
+            .render_relative_to(render_origin)?;
+        let view_block = ViewBlockBytes::new(
+            matrices.view_projection().columns(),
+            [camera.x(), camera.y(), camera.z()],
+        );
+        for (index, placement) in model.placements().iter().copied().enumerate() {
+            let transform = placement.checked_transform(render_origin)?;
+            let normal = transform.normal_to_world().columns();
+            let object_block = ObjectBlockBytes::new(
+                transform.model_to_render().columns(),
+                [
+                    [normal[0][0], normal[0][1], normal[0][2], 0.0],
+                    [normal[1][0], normal[1][1], normal[1][2], 0.0],
+                    [normal[2][0], normal[2][1], normal[2][2], 0.0],
+                ],
+            );
+            self.object_scratch[index] = object_block;
+            self.object_changed[index] =
+                bytemuck::bytes_of(&object_block) != bytemuck::bytes_of(&self.proof.objects[index]);
+        }
+
+        let view_changed = bytemuck::bytes_of(&view_block) != bytemuck::bytes_of(&self.proof.view);
+        let mut upload_bytes = if view_changed { VIEW_BLOCK_SIZE } else { 0 };
+        for changed in &self.object_changed {
+            if *changed {
+                upload_bytes = upload_bytes.checked_add(OBJECT_BLOCK_SIZE).ok_or(
+                    Context3DError::ArithmeticOverflow {
+                        operation: "counting changed 3D dynamic uniform upload bytes",
+                    },
+                )?;
+            }
+        }
+        validate_budget(
+            PolicyBudget3D::DynamicUploadBytesPerFrame,
+            upload_bytes,
+            context.limits().policy.max_dynamic_upload_bytes_per_frame,
+        )?;
+
+        self.view_changed = view_changed;
+        if view_changed {
+            self.view_bytes[..VIEW_BLOCK_SIZE as usize]
+                .copy_from_slice(bytemuck::bytes_of(&view_block));
+            self.proof.view = view_block;
+        }
+        for (index, object_block) in self.object_scratch.iter().copied().enumerate() {
+            if !self.object_changed[index] {
+                continue;
+            }
+            let object_start = self.object_offsets[index] as usize;
+            self.object_bytes[object_start..object_start + OBJECT_BLOCK_SIZE as usize]
+                .copy_from_slice(bytemuck::bytes_of(&object_block));
+            self.proof.objects[index] = object_block;
+        }
+        Ok(upload_bytes)
+    }
+
+    fn dynamic_storage_bytes(&self) -> Result<u64, Context3DError> {
         u64::try_from(self.view_bytes.len())
             .ok()
             .and_then(|view| {
@@ -878,15 +992,127 @@ impl PackedUniforms {
                     .ok()
                     .and_then(|object| view.checked_add(object))
             })
-            .and_then(|bytes| {
-                u64::try_from(self.appearance_bytes.len())
-                    .ok()
-                    .and_then(|appearance| bytes.checked_add(appearance))
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "counting retained 3D dynamic uniform storage bytes",
             })
+    }
+
+    fn upload_bytes(&self) -> Result<u64, Context3DError> {
+        self.dynamic_storage_bytes()?
+            .checked_add(u64::try_from(self.appearance_bytes.len()).map_err(|_| {
+                Context3DError::ArithmeticOverflow {
+                    operation: "counting 3D appearance uniform upload bytes",
+                }
+            })?)
             .ok_or(Context3DError::ArithmeticOverflow {
                 operation: "counting 3D uniform upload bytes",
             })
     }
+
+    fn retained_cpu_staging_bytes(&self) -> Result<u64, Context3DError> {
+        let mut bytes = 0_u64;
+        for (count, element_size) in [
+            (self.view_bytes.len(), std::mem::size_of::<u8>()),
+            (self.object_bytes.len(), std::mem::size_of::<u8>()),
+            (self.appearance_bytes.len(), std::mem::size_of::<u8>()),
+            (self.object_offsets.len(), std::mem::size_of::<u32>()),
+            (self.appearance_offsets.len(), std::mem::size_of::<u32>()),
+            (
+                self.object_scratch.len(),
+                std::mem::size_of::<ObjectBlockBytes>(),
+            ),
+            (
+                self.proof.objects.len(),
+                std::mem::size_of::<ObjectBlockBytes>(),
+            ),
+            (
+                self.proof.appearances.len(),
+                std::mem::size_of::<AppearanceBlockBytes>(),
+            ),
+            (self.proof.object_offsets.len(), std::mem::size_of::<u32>()),
+            (
+                self.proof.appearance_offsets.len(),
+                std::mem::size_of::<u32>(),
+            ),
+        ] {
+            bytes = checked_accumulate_payload_bytes(bytes, count, element_size)?;
+        }
+        let changed_flag_bytes =
+            self.object_changed
+                .len()
+                .checked_add(7)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "sizing retained 3D object change flags",
+                })?
+                / 8;
+        bytes = checked_accumulate_payload_bytes(bytes, changed_flag_bytes, 1)?;
+        bytes = bytes
+            .checked_add(
+                u64::try_from(std::mem::size_of::<ViewBlockBytes>()).map_err(|_| {
+                    Context3DError::ArithmeticOverflow {
+                        operation: "representing retained 3D view proof bytes",
+                    }
+                })?,
+            )
+            .ok_or(Context3DError::ArithmeticOverflow {
+                operation: "counting retained 3D CPU staging bytes",
+            })?;
+        Ok(bytes)
+    }
+}
+
+fn retained_prepared_cpu_bytes(
+    packed: &PackedUniforms,
+    packet_count: usize,
+) -> Result<u64, Context3DError> {
+    let mut bytes = packed.retained_cpu_staging_bytes()?;
+    for element_size in [
+        std::mem::size_of::<wgpu::BindGroup>(),
+        std::mem::size_of::<Option<AppearanceTextureGpuLease>>(),
+        std::mem::size_of::<Arc<wgpu::RenderPipeline>>(),
+        std::mem::size_of::<GeometryGpuLease>(),
+        std::mem::size_of::<ValidatedDraw>(),
+    ] {
+        bytes = checked_accumulate_payload_bytes(bytes, packet_count, element_size)?;
+    }
+    Ok(bytes)
+}
+
+fn checked_accumulate_payload_bytes(
+    current: u64,
+    count: usize,
+    element_size: usize,
+) -> Result<u64, Context3DError> {
+    let count = u64::try_from(count).map_err(|_| Context3DError::ArithmeticOverflow {
+        operation: "representing retained 3D CPU staging element count",
+    })?;
+    let element_size =
+        u64::try_from(element_size).map_err(|_| Context3DError::ArithmeticOverflow {
+            operation: "representing retained 3D CPU staging element size",
+        })?;
+    let added = count
+        .checked_mul(element_size)
+        .ok_or(Context3DError::ArithmeticOverflow {
+            operation: "sizing retained 3D CPU staging payload",
+        })?;
+    current
+        .checked_add(added)
+        .ok_or(Context3DError::ArithmeticOverflow {
+            operation: "counting retained 3D CPU staging bytes",
+        })
+}
+
+fn validate_model(
+    snapshot: &RenderSnapshot,
+    model: &ModelState,
+) -> Result<(), HeadlessRaster3DError> {
+    if !model.matches_snapshot(snapshot) {
+        return Err(ModelStateError::StructuralIdentityMismatch.into());
+    }
+    if snapshot.draw_packets().len() != model.placements().len() {
+        return Err(HeadlessRaster3DError::SnapshotInvariant);
+    }
+    Ok(())
 }
 
 fn checked_uniform_arena_size(
@@ -1131,8 +1357,8 @@ struct UniformBindings {
     view: wgpu::BindGroup,
     object: wgpu::BindGroup,
     appearances: Vec<wgpu::BindGroup>,
-    _view_buffer: wgpu::Buffer,
-    _object_buffer: wgpu::Buffer,
+    view_buffer: wgpu::Buffer,
+    object_buffer: wgpu::Buffer,
     _appearance_buffer: wgpu::Buffer,
 }
 
@@ -1147,14 +1373,14 @@ impl UniformBindings {
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Halcyon 3D View Uniform Arena"),
                 contents: &packed.view_bytes,
-                usage: wgpu::BufferUsages::UNIFORM,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let object_buffer = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Halcyon 3D Object Uniform Arena"),
                 contents: &packed.object_bytes,
-                usage: wgpu::BufferUsages::UNIFORM,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let appearance_buffer = gpu
             .device
@@ -1220,20 +1446,49 @@ impl UniformBindings {
             }));
         }
         #[cfg(test)]
-        super::audit::record_gpu_buffers(3);
+        {
+            super::audit::record_gpu_buffers(3);
+            super::audit::record_dynamic_resources(2, 2);
+        }
         Ok(Self {
             view,
             object,
             appearances,
-            _view_buffer: view_buffer,
-            _object_buffer: object_buffer,
+            view_buffer,
+            object_buffer,
             _appearance_buffer: appearance_buffer,
         })
+    }
+
+    fn write_dynamic(&self, gpu: &GpuState3D, packed: &PackedUniforms) {
+        // wgpu copies each write into staging and prepends its transfer to the next submission.
+        // One Queue executes submissions in order, so prior draws finish before this transfer and
+        // the following draw observes it. One retained dynamic slot per target is therefore safe.
+        if packed.view_changed {
+            gpu.queue.write_buffer(
+                &self.view_buffer,
+                0,
+                &packed.view_bytes[..VIEW_BLOCK_SIZE as usize],
+            );
+        }
+        for (index, changed) in packed.object_changed.iter().copied().enumerate() {
+            if !changed {
+                continue;
+            }
+            let object_start = packed.object_offsets[index] as usize;
+            gpu.queue.write_buffer(
+                &self.object_buffer,
+                u64::from(packed.object_offsets[index]),
+                &packed.object_bytes[object_start..object_start + OBJECT_BLOCK_SIZE as usize],
+            );
+        }
     }
 }
 
 pub(super) struct PreparedRaster3D {
     _raster_gpu: Arc<GpuState3D>,
+    dynamic_storage: Option<DynamicStorageLease3D>,
+    snapshot: RenderSnapshot,
     target: ValidatedTarget,
     packed: PackedUniforms,
     uniform_bindings: UniformBindings,
@@ -1244,6 +1499,60 @@ pub(super) struct PreparedRaster3D {
 }
 
 impl PreparedRaster3D {
+    pub(super) fn matches_structure(&self, snapshot: &RenderSnapshot) -> bool {
+        self.snapshot.same_identity(snapshot)
+    }
+
+    pub(super) fn retire_after_submitted_work(mut self) {
+        let Some(dynamic_storage) = self.dynamic_storage.take() else {
+            return;
+        };
+        // The buffers may outlive their Rust handles while submitted work is in flight.
+        // Keep their aggregate budget charged until the queue confirms completion.
+        let queue = self._raster_gpu.queue.clone();
+        queue.on_submitted_work_done(move || drop(dynamic_storage));
+    }
+
+    pub(super) fn update_dynamic(
+        &mut self,
+        context: &Context3D,
+        model: &ModelState,
+        view: ViewDescriptor3,
+        render_origin: WorldPoint3,
+    ) -> Result<(), HeadlessRaster3DError> {
+        let bytes_written = self.packed.rewrite_dynamic(
+            context,
+            &self.snapshot,
+            model,
+            view,
+            render_origin,
+            self.target.extent.width,
+            self.target.extent.height,
+        )?;
+        self.uniform_bindings
+            .write_dynamic(&self._raster_gpu, &self.packed);
+        #[cfg(test)]
+        if bytes_written != 0 {
+            super::audit::record_dynamic_write(bytes_written);
+        }
+        #[cfg(not(test))]
+        let _ = bytes_written;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn dynamic_storage_bytes_for_test(&self) -> u64 {
+        self.packed.dynamic_storage_bytes().unwrap_or(u64::MAX)
+    }
+
+    #[cfg(test)]
+    pub(super) fn dynamic_bytes_for_test(&self) -> (Vec<u8>, Vec<u8>) {
+        (
+            self.packed.view_bytes.clone(),
+            self.packed.object_bytes.clone(),
+        )
+    }
+
     pub(super) fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1313,16 +1622,25 @@ impl PreparedRaster3D {
 pub(super) fn prepare_viewport_snapshot_raster(
     context: &Context3D,
     snapshot: &RenderSnapshot,
+    model: &ModelState,
     view: ViewDescriptor3,
     render_origin: WorldPoint3,
     target: Viewport3DRasterTarget,
 ) -> Result<PreparedRaster3D, HeadlessRaster3DError> {
-    prepare_snapshot_raster(context, snapshot, view, render_origin, target.validated)
+    prepare_snapshot_raster(
+        context,
+        snapshot,
+        model,
+        view,
+        render_origin,
+        target.validated,
+    )
 }
 
 fn prepare_snapshot_raster(
     context: &Context3D,
     snapshot: &RenderSnapshot,
+    model: &ModelState,
     view: ViewDescriptor3,
     render_origin: WorldPoint3,
     target: ValidatedTarget,
@@ -1333,13 +1651,29 @@ fn prepare_snapshot_raster(
     if snapshot.draw_packets().len() != snapshot.committed_packets().len() {
         return Err(HeadlessRaster3DError::SnapshotInvariant);
     }
+    validate_model(snapshot, model)?;
     let packed = PackedUniforms::new(
         context,
         snapshot,
+        model,
         view,
         render_origin,
         target.extent.width,
         target.extent.height,
+    )?;
+    let dynamic_storage_bytes = packed.dynamic_storage_bytes()?;
+    let dynamic_object_capacity =
+        u64::try_from(snapshot.draw_packets().len().max(1)).map_err(|_| {
+            Context3DError::ArithmeticOverflow {
+                operation: "representing retained 3D dynamic object capacity",
+            }
+        })?;
+    let retained_cpu_bytes = retained_prepared_cpu_bytes(&packed, snapshot.draw_packets().len())?;
+    let dynamic_storage = context.reserve_dynamic_storage(
+        dynamic_storage_bytes,
+        dynamic_object_capacity,
+        1,
+        retained_cpu_bytes,
     )?;
     let mut upload_budget = context.begin_preparation_upload_budget();
     upload_budget.consume(packed.upload_bytes()?)?;
@@ -1412,8 +1746,15 @@ fn prepare_snapshot_raster(
     }
 
     let uniform_bindings = UniformBindings::new(&raster_gpu, &packed, &appearance_resources)?;
+    #[cfg(test)]
+    {
+        super::audit::record_structural_preparation();
+        super::audit::record_dynamic_write(packed.dynamic_storage_bytes()?);
+    }
     Ok(PreparedRaster3D {
         _raster_gpu: raster_gpu,
+        dynamic_storage: Some(dynamic_storage),
+        snapshot: snapshot.clone(),
         target,
         packed,
         uniform_bindings,
@@ -1606,13 +1947,14 @@ impl HeadlessRasterOutput {
 pub(crate) fn render_headless_snapshot(
     context: &Context3D,
     snapshot: &RenderSnapshot,
+    model: &ModelState,
     view: ViewDescriptor3,
     render_origin: WorldPoint3,
     extent: [u32; 2],
     sample_count: u32,
 ) -> Result<HeadlessRasterOutput, HeadlessRaster3DError> {
     let target = validate_target(context, extent[0], extent[1], sample_count, 1)?;
-    let prepared = prepare_snapshot_raster(context, snapshot, view, render_origin, target)?;
+    let prepared = prepare_snapshot_raster(context, snapshot, model, view, render_origin, target)?;
     let raster_gpu = &prepared._raster_gpu;
     let back_texture = raster_gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Halcyon 3D Headless Single-Sample Color"),
@@ -1666,13 +2008,16 @@ pub(crate) fn render_headless_snapshot(
     );
     raster_gpu.queue.submit(std::iter::once(encoder.finish()));
 
+    let uniform_proof = prepared.packed.proof.clone();
+    let layout_contract = raster_gpu.layout_contract;
+    prepared.retire_after_submitted_work();
     Ok(HeadlessRasterOutput {
         texture: back_texture,
         extent,
         format: target.format,
         sample_count: target.sample_count,
-        layout_contract: raster_gpu.layout_contract,
-        uniform_proof: prepared.packed.proof.clone(),
+        layout_contract,
+        uniform_proof,
     })
 }
 
@@ -1681,12 +2026,21 @@ impl Context3D {
     pub(crate) fn render_headless_snapshot_for_test(
         &self,
         snapshot: &RenderSnapshot,
+        model: &ModelState,
         view: ViewDescriptor3,
         render_origin: WorldPoint3,
         extent: [u32; 2],
         sample_count: u32,
     ) -> Result<HeadlessRasterOutput, HeadlessRaster3DError> {
-        render_headless_snapshot(self, snapshot, view, render_origin, extent, sample_count)
+        render_headless_snapshot(
+            self,
+            snapshot,
+            model,
+            view,
+            render_origin,
+            extent,
+            sample_count,
+        )
     }
 
     #[cfg(test)]

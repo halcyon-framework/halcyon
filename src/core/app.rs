@@ -683,27 +683,58 @@ pub enum EngineActivity {
 /// Render is throttled to this rate when engine is idle to save CPU/GPU.
 const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
-/// SPEC-HAL-354: Target admission interval for continuous update/animation work (~120 Hz).
-const ACTIVE_FRAME_INTERVAL: Duration = Duration::from_micros(8_333);
+/// SPEC-HAL-354: Fallback cadence when the platform cannot report a display rate.
+const DEFAULT_ACTIVE_REFRESH_RATE_MILLIHERTZ: u32 = 120_000;
+
+fn frame_interval_for_refresh_rate(refresh_rate_millihertz: Option<u32>) -> Duration {
+    let refresh_rate_millihertz = refresh_rate_millihertz
+        .filter(|rate| *rate > 0)
+        .unwrap_or(DEFAULT_ACTIVE_REFRESH_RATE_MILLIHERTZ);
+    let rate = u64::from(refresh_rate_millihertz);
+    let nanos = (1_000_000_000_000_u64 + rate / 2) / rate;
+    Duration::from_nanos(nanos.max(1))
+}
 
 /// Owns the stable platform deadline for continuous engine work.
 ///
 /// A deadline persists across event-loop callbacks. Recomputing `now + interval`
 /// at callback entry and then immediately requesting redraw from `AboutToWait`
 /// bypasses `WaitUntil` and permits an update-only widget to spin the loop.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ContinuousFramePacer {
     next_tick: Option<Instant>,
+    frame_interval: Duration,
+}
+
+impl Default for ContinuousFramePacer {
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 impl ContinuousFramePacer {
+    pub(crate) fn new(refresh_rate_millihertz: Option<u32>) -> Self {
+        Self {
+            next_tick: None,
+            frame_interval: frame_interval_for_refresh_rate(refresh_rate_millihertz),
+        }
+    }
+
+    pub(crate) fn set_refresh_rate_millihertz(&mut self, refresh_rate_millihertz: Option<u32>) {
+        let frame_interval = frame_interval_for_refresh_rate(refresh_rate_millihertz);
+        if self.frame_interval != frame_interval {
+            self.frame_interval = frame_interval;
+            self.next_tick = None;
+        }
+    }
+
     pub(crate) fn deadline(&mut self, now: Instant, needed: bool) -> Option<Instant> {
         if !needed {
             self.next_tick = None;
             return None;
         }
 
-        Some(*self.next_tick.get_or_insert(now + ACTIVE_FRAME_INTERVAL))
+        Some(*self.next_tick.get_or_insert(now + self.frame_interval))
     }
 
     pub(crate) fn take_due(&mut self, now: Instant, needed: bool) -> bool {
@@ -714,9 +745,20 @@ impl ContinuousFramePacer {
             return false;
         }
 
-        // Advance from the observed time so a stalled event loop never emits
-        // catch-up redraw bursts.
-        self.next_tick = Some(now + ACTIVE_FRAME_INTERVAL);
+        // Preserve the display-rate phase so ordinary WaitUntil wake latency does
+        // not accumulate into a slower cadence. A real stall skips every elapsed
+        // period in one step, so no catch-up redraw burst is emitted.
+        let elapsed = now.saturating_duration_since(deadline);
+        let periods = elapsed
+            .as_nanos()
+            .checked_div(self.frame_interval.as_nanos())
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.next_tick = u32::try_from(periods)
+            .ok()
+            .and_then(|periods| self.frame_interval.checked_mul(periods))
+            .and_then(|advance| deadline.checked_add(advance))
+            .or_else(|| now.checked_add(self.frame_interval));
         true
     }
 }
@@ -773,6 +815,11 @@ impl EngineTicker {
     /// Used for caret blinking and other time-based widget state.
     pub fn frame_time_ms(&self, now: Instant) -> u64 {
         now.duration_since(self.start_time).as_millis() as u64
+    }
+
+    /// Full-precision monotonic time for Timeline evaluation.
+    pub(crate) fn timeline_time_secs(&self, now: Instant) -> f64 {
+        now.duration_since(self.start_time).as_secs_f64()
     }
 
     /// SPEC-HAL-043: Notify the ticker of why the next frame should run.
@@ -1287,7 +1334,12 @@ fn update_widget_recursive(
     let children: Vec<NodeId> = tree.children(node_id);
 
     // Update this widget
-    cx.begin_widget_update();
+    let animation_owner = tree.node(node_id).map(|node| node.id);
+    if let Some(owner) = animation_owner {
+        cx.begin_widget_update_for_owner(owner);
+    } else {
+        cx.begin_widget_update();
+    }
     if let Some(node) = tree.node_mut(node_id) {
         node.widget.update(dt, cx);
     }
@@ -1871,7 +1923,14 @@ fn build_scene_reusing(
             .collect();
 
         // Bind candidates to TransitionLayer (creates real animations)
-        active_layout_transitions.bind_candidates(&safe_candidates, transition_layer);
+        if let Err(error) =
+            active_layout_transitions.bind_candidates(&safe_candidates, transition_layer)
+        {
+            tracing::error!(
+                %error,
+                "layout transition admission rejected; authoritative layout remains active"
+            );
+        }
     }
     // =========================================================================
     // SPEC-HAL-145: Transition Interpolation Phase
@@ -3891,7 +3950,7 @@ pub fn run_ui_loop<F>(
         // 4.55 SPEC-HAL-021 Stage 3: Advance TransitionLayer BEFORE layout.
         //      INV-TL-3: Timeline does not request frames; caller decides when to call.
         //      ANIM-INV-4: Must complete before layout begins.
-        let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
+        let now_secs = ticker.timeline_time_secs(frame_time.now);
         transition_layer.advance(now_secs);
 
         // SPEC-HAL-078 Stage 2: Clean up completed layout transitions
@@ -4139,6 +4198,11 @@ pub fn run_ui_loop<F>(
         );
         let removed_widget_ids = widget_tree.drain_pending_removals();
         if !removed_widget_ids.is_empty() {
+            for widget_id in &removed_widget_ids {
+                transition_layer.cancel_animation_owner(
+                    crate::core::animation::AnimationOwnerId::new(widget_id.0),
+                );
+            }
             let domain_state = interaction_domains.primary_state_mut();
             event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
 
@@ -9520,7 +9584,11 @@ impl App {
         #[cfg(target_os = "linux")]
         let mut linux_frame_cost_ema_ms: Option<f64> = None;
         #[cfg(not(target_os = "linux"))]
-        let mut continuous_frame_pacer = ContinuousFramePacer::default();
+        let mut continuous_frame_pacer = ContinuousFramePacer::new(
+            window
+                .current_monitor()
+                .and_then(|monitor| monitor.refresh_rate_millihertz()),
+        );
 
         #[allow(deprecated)]
         event_loop
@@ -9774,6 +9842,20 @@ impl App {
                             if *focused {
                                 window.request_redraw();
                             }
+                        }
+
+                        #[cfg(not(target_os = "linux"))]
+                        if matches!(
+                            &win_event,
+                            WinitWindowEvent::Moved(_)
+                                | WinitWindowEvent::ScaleFactorChanged { .. }
+                                | WinitWindowEvent::Focused(true)
+                        ) {
+                            continuous_frame_pacer.set_refresh_rate_millihertz(
+                                window
+                                    .current_monitor()
+                                    .and_then(|monitor| monitor.refresh_rate_millihertz()),
+                            );
                         }
 
                         if let WinitWindowEvent::ScaleFactorChanged {
@@ -10343,7 +10425,7 @@ impl App {
                                 // so that animations started during this frame's events
                                 // get start_time = current now (not stale last_update_time).
                                 // ANIM-INV-4: Still before layout (events → advance → layout).
-                                let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
+                                let now_secs = ticker.timeline_time_secs(frame_time.now);
                                 transition_layer.advance(now_secs);
 
                                 // Route events through AppRoot first
@@ -10765,6 +10847,13 @@ impl App {
                                 );
                                 let removed_widget_ids = widget_tree.drain_pending_removals();
                                 if !removed_widget_ids.is_empty() {
+                                    for widget_id in &removed_widget_ids {
+                                        transition_layer.cancel_animation_owner(
+                                            crate::core::animation::AnimationOwnerId::new(
+                                                widget_id.0,
+                                            ),
+                                        );
+                                    }
                                     let domain_state = interaction_domains.primary_state_mut();
                                     event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
 
@@ -11671,8 +11760,8 @@ impl App {
                         }
 
                         // Non-Linux: continuous update/animation work is admitted only
-                        // when its stable 120 Hz deadline is due. Input-driven continuous
-                        // frames remain immediate and coalesce through winit.
+                        // when its stable display-rate deadline is due. Input-driven
+                        // continuous frames remain immediate and coalesce through winit.
                         #[cfg(not(target_os = "linux"))]
                         if event_router.continuous_frames_requested()
                             || continuous_frame_pacer.take_due(Instant::now(), animation_needed)

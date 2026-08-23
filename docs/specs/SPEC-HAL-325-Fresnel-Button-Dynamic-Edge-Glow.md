@@ -4,7 +4,7 @@
 
 **Author:** JC
 **Status:** Draft
-**Depends on:** SPEC-HAL-011 (Button), SPEC-HAL-021 (Hover Animation), SPEC-HAL-093 (Pixel Stability)
+**Depends on:** SPEC-HAL-011 (Button), SPEC-HAL-021 (Generic Animation Timeline), SPEC-HAL-093 (Pixel Stability)
 
 ---
 

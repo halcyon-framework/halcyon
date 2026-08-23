@@ -1,5 +1,11 @@
+use halcyon::core::animation::{
+    Animation, AnimationDescriptor, AnimationSample, Easing, Playback, RepeatCount,
+    TransitionHandle,
+};
 use halcyon::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
-use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use halcyon::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use halcyon::renderer::wgpu_renderer::GpuResources;
 use halcyon::renderer::{
     CustomRenderActivity, CustomRenderAdmission, CustomRenderParticipant,
@@ -8,13 +14,16 @@ use halcyon::renderer::{
 use halcyon::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, Context3D, DrawPacketDescriptor, GeometryIndices,
     GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3,
-    ModelPlacement3, ModelRevision, Orientation3, OrthographicProjection, PerspectiveProjection,
-    PositiveScale3, RasterMode, RenderSnapshot, RenderSnapshotDescriptor, RigidPose3,
-    SampleCount3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, Texture3D, TextureCoordinate2,
-    TextureFormat3D, ViewDescriptor3, Viewport3D, Viewport3DViewRevision, WorldPoint3,
+    ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
+    OrthographicProjection, PerspectiveProjection, PositiveScale3, RasterMode, RenderSnapshot,
+    RenderSnapshotDescriptor, RigidPose3, SampleCount3D, Sampler3D, SamplerAddressMode,
+    SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
+    ViewDescriptor3, Viewport3D, Viewport3DViewRevision, WorldPoint3,
 };
 
 use super::*;
+
+const VIEWPORT_DIAGNOSTIC_INTERVAL: Duration = Duration::from_millis(250);
 
 const FAR_UNLIT_SOURCE: &str = r#"
 fn halcyon_appearance(
@@ -87,6 +96,8 @@ fn halcyon_appearance(
 }
 "#;
 
+const MODEL_SPIN_DURATION: f32 = 4.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Viewport3DControlState {
     orthographic: bool,
@@ -109,17 +120,43 @@ pub(super) struct Viewport3DDemo {
     viewport: Viewport3D,
     context: Arc<Context3D>,
     packet_templates: Vec<DrawPacketDescriptor>,
+    placements: Vec<ModelPlacement3>,
     snapshot: RenderSnapshot,
+    model: ModelState,
     _retained_texture_generation: RenderSnapshot,
     view_revision: Viewport3DViewRevision,
     observed_controls: Viewport3DControlState,
     active_controls: Viewport3DControlState,
     controller_error: Option<String>,
+    spin_animation: Option<TransitionHandle>,
+    spin_enabled: bool,
+    last_spin_angle: Option<f32>,
     yaw: f32,
     pitch: f32,
     radius: f64,
     dragging: bool,
     last_pointer: Option<(f32, f32)>,
+    #[cfg(feature = "render-audit")]
+    cadence: Viewport3DDemoCadence,
+    #[cfg(feature = "render-audit")]
+    last_cadence_sample: Option<Viewport3DDemoCadenceSample>,
+}
+
+#[cfg(feature = "render-audit")]
+#[derive(Debug, Clone, Copy, Default)]
+struct Viewport3DDemoCadence {
+    admitted_updates: u64,
+    model_revisions: u64,
+    unchanged_model_samples: u64,
+}
+
+#[cfg(feature = "render-audit")]
+#[derive(Debug, Clone, Copy)]
+struct Viewport3DDemoCadenceSample {
+    captured_at: Instant,
+    demo: Viewport3DDemoCadence,
+    viewport: halcyon::three_d::Viewport3DCadenceSnapshot,
+    renderer: halcyon::renderer::RenderCadenceSnapshot,
 }
 
 impl Viewport3DDemo {
@@ -127,11 +164,18 @@ impl Viewport3DDemo {
         let context = Arc::new(Context3D::new(gpu).map_err(|error| error.to_string())?);
         let scene = build_scene_packets(&context, controls.double_sided)?;
         let packet_templates = scene.packet_templates;
+        let placements = scene.placements;
         let snapshot = admit_snapshot(
             &context,
             &packet_templates,
             controls.double_sided,
-            ModelRevision::new(2),
+            StructuralRevision::new(2),
+        )?;
+        let model = admit_model(
+            &context,
+            &snapshot,
+            Arc::from(placements.as_slice()),
+            ModelRevision::new(1),
         )?;
         let view_revision = Viewport3DViewRevision::new(1);
         let yaw = 0.0;
@@ -143,6 +187,7 @@ impl Viewport3DDemo {
             view_revision,
             view,
             snapshot.clone(),
+            model.clone(),
             controls.sample_count(),
         )
         .map_err(|error| error.to_string())?;
@@ -152,17 +197,26 @@ impl Viewport3DDemo {
             viewport,
             context,
             packet_templates,
+            placements,
             snapshot,
+            model,
             _retained_texture_generation: scene.retained_texture_generation,
             view_revision,
             observed_controls: controls,
             active_controls: controls,
             controller_error: None,
+            spin_animation: None,
+            spin_enabled: true,
+            last_spin_angle: None,
             yaw,
             pitch,
             radius,
             dragging: false,
             last_pointer: None,
+            #[cfg(feature = "render-audit")]
+            cadence: Viewport3DDemoCadence::default(),
+            #[cfg(feature = "render-audit")]
+            last_cadence_sample: None,
         })
     }
 
@@ -180,10 +234,11 @@ impl Viewport3DDemo {
     }
 
     fn apply_controls(&mut self, controls: Viewport3DControlState) -> Result<(), String> {
-        let snapshot = if controls.double_sided != self.active_controls.double_sided {
+        let structure_changed = controls.double_sided != self.active_controls.double_sided;
+        let snapshot = if structure_changed {
             let revision = self
                 .snapshot
-                .model_revision()
+                .structural_revision()
                 .checked_next()
                 .map_err(|error| error.to_string())?;
             admit_snapshot(
@@ -194,6 +249,21 @@ impl Viewport3DDemo {
             )?
         } else {
             self.snapshot.clone()
+        };
+        let model = if structure_changed {
+            let revision = self
+                .model
+                .revision()
+                .checked_next()
+                .map_err(|error| error.to_string())?;
+            admit_model(
+                &self.context,
+                &snapshot,
+                Arc::from(self.model.placements()),
+                revision,
+            )?
+        } else {
+            self.model.clone()
         };
 
         let view_revision = if controls.orthographic != self.active_controls.orthographic {
@@ -210,11 +280,13 @@ impl Viewport3DDemo {
                 view_revision,
                 view,
                 snapshot.clone(),
+                model.clone(),
                 controls.sample_count(),
             )
             .map_err(|error| error.to_string())?;
 
         self.snapshot = snapshot;
+        self.model = model;
         self.view_revision = view_revision;
         self.active_controls = controls;
         Ok(())
@@ -237,6 +309,7 @@ impl Viewport3DDemo {
                     revision,
                     view,
                     self.snapshot.clone(),
+                    self.model.clone(),
                     self.active_controls.sample_count(),
                 )
                 .map_err(|error| error.to_string())?;
@@ -248,6 +321,64 @@ impl Viewport3DDemo {
             Ok(()) => self.controller_error = None,
             Err(error) => self.controller_error = Some(error),
         }
+    }
+
+    fn start_spin(&mut self, cx: &mut UpdateContext) -> Result<(), String> {
+        let descriptor = AnimationDescriptor::new(
+            Animation::new(
+                0.0_f32,
+                std::f32::consts::TAU,
+                MODEL_SPIN_DURATION,
+                Easing::Linear,
+            ),
+            Playback::Loop(RepeatCount::Infinite),
+        );
+        self.spin_animation = cx
+            .start_animation_descriptor(descriptor)
+            .map_err(|error| error.to_string())?;
+        if self.spin_animation.is_none() {
+            self.spin_enabled = false;
+        }
+        Ok(())
+    }
+
+    fn apply_spin(&mut self, angle: f32) -> Result<bool, String> {
+        if self.last_spin_angle == Some(angle) {
+            #[cfg(feature = "render-audit")]
+            {
+                self.cadence.unchanged_model_samples += 1;
+            }
+            return Ok(false);
+        }
+        let placements = animated_placements(&self.placements, angle)?;
+        let revision = self
+            .model
+            .revision()
+            .checked_next()
+            .map_err(|error| error.to_string())?;
+        let model = admit_model(&self.context, &self.snapshot, placements, revision)?;
+        let view = orbit_view(
+            self.yaw,
+            self.pitch,
+            self.radius,
+            self.active_controls.orthographic,
+        )?;
+        self.viewport
+            .set_request(
+                self.view_revision,
+                view,
+                self.snapshot.clone(),
+                model.clone(),
+                self.active_controls.sample_count(),
+            )
+            .map_err(|error| error.to_string())?;
+        self.model = model;
+        self.last_spin_angle = Some(angle);
+        #[cfg(feature = "render-audit")]
+        {
+            self.cadence.model_revisions += 1;
+        }
+        Ok(true)
     }
 
     fn reset_camera(&mut self) {
@@ -327,6 +458,85 @@ impl Viewport3DDemo {
             None => format!("{lifecycle} · controller: ok"),
         }
     }
+
+    #[cfg(feature = "render-audit")]
+    fn cadence_diagnostics(&mut self, now: Instant) -> Option<[String; 3]> {
+        let current = Viewport3DDemoCadenceSample {
+            captured_at: now,
+            demo: self.cadence,
+            viewport: halcyon::three_d::viewport_cadence_snapshot(),
+            renderer: halcyon::renderer::render_cadence_snapshot(),
+        };
+        let previous = self.last_cadence_sample.replace(current);
+        let Some(previous) = previous else {
+            return Some([
+                "cadence/s: admitted update — · model revision — · custom prepare — · encode —"
+                    .to_string(),
+                "cadence/s: submit — · swap — · front publish — · surface present call — · renderer advance —"
+                    .to_string(),
+                "audit window: warming up".to_string(),
+            ]);
+        };
+
+        let elapsed = current
+            .captured_at
+            .duration_since(previous.captured_at)
+            .as_secs_f64();
+        let rate = |current: u64, previous: u64| {
+            current.saturating_sub(previous) as f64 / elapsed.max(f64::EPSILON)
+        };
+        let viewport = current.viewport;
+        let previous_viewport = previous.viewport;
+        let renderer = current.renderer;
+        let previous_renderer = previous.renderer;
+
+        Some([
+            format!(
+                "cadence/s: admitted update {:>6.1} · model revision {:>6.1} · custom prepare {:>6.1} · encode {:>6.1}",
+                rate(
+                    current.demo.admitted_updates,
+                    previous.demo.admitted_updates
+                ),
+                rate(current.demo.model_revisions, previous.demo.model_revisions),
+                rate(
+                    viewport.custom_preparations,
+                    previous_viewport.custom_preparations,
+                ),
+                rate(viewport.encodes, previous_viewport.encodes),
+            ),
+            format!(
+                "cadence/s: submit {:>6.1} · swap {:>6.1} · front publish {:>6.1} · surface present call {:>6.1} · renderer advance {:>6.1}",
+                rate(viewport.submissions, previous_viewport.submissions),
+                rate(viewport.swaps, previous_viewport.swaps),
+                rate(viewport.publications, previous_viewport.publications),
+                rate(
+                    renderer.surface_presentations,
+                    previous_renderer.surface_presentations,
+                ),
+                rate(
+                    renderer.renderer_frame_advances,
+                    previous_renderer.renderer_frame_advances,
+                ),
+            ),
+            format!(
+                "audit window: {:.0} ms · unchanged {} · inactive {} · failed {} · equal model samples {}",
+                elapsed * 1_000.0,
+                viewport
+                    .unchanged_preparations
+                    .saturating_sub(previous_viewport.unchanged_preparations),
+                viewport
+                    .inactive_preparations
+                    .saturating_sub(previous_viewport.inactive_preparations),
+                viewport
+                    .failed_preparations
+                    .saturating_sub(previous_viewport.failed_preparations),
+                current
+                    .demo
+                    .unchanged_model_samples
+                    .saturating_sub(previous.demo.unchanged_model_samples),
+            ),
+        ])
+    }
 }
 
 impl WidgetDowncast for Viewport3DDemo {
@@ -349,6 +559,61 @@ impl CustomRenderParticipant for Viewport3DDemo {
 }
 
 impl Widget for Viewport3DDemo {
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        #[cfg(feature = "render-audit")]
+        {
+            self.cadence.admitted_updates += 1;
+        }
+        if !self.spin_enabled {
+            return;
+        }
+        if self.spin_animation.is_none() {
+            if let Err(error) = self.start_spin(cx) {
+                self.controller_error = Some(error);
+                self.spin_enabled = false;
+                return;
+            }
+        }
+        let Some(handle) = self.spin_animation else {
+            return;
+        };
+        let sample = cx.sample_animation::<f32>(handle);
+        let angle = match sample {
+            Some(AnimationSample::Active(angle)) => angle,
+            Some(
+                AnimationSample::Completed(_)
+                | AnimationSample::Cancelled
+                | AnimationSample::Missing
+                | AnimationSample::TypeMismatch,
+            )
+            | None => {
+                cx.cancel_animation(handle);
+                self.spin_animation = None;
+                self.spin_enabled = false;
+                return;
+            }
+        };
+        match self.apply_spin(angle) {
+            Ok(changed) => {
+                self.controller_error = None;
+                if changed {
+                    cx.invalidate_paint();
+                }
+            }
+            Err(error) => {
+                cx.cancel_animation(handle);
+                self.controller_error = Some(error);
+                self.spin_enabled = false;
+                self.spin_animation = None;
+                return;
+            }
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.spin_enabled
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -384,7 +649,7 @@ impl Widget for Viewport3DDemo {
                     let dx = pointer.local_pos.0 - previous.0;
                     let dy = pointer.local_pos.1 - previous.1;
                     self.yaw -= dx * 0.008;
-                    self.pitch = (self.pitch - dy * 0.008).clamp(-1.2, 1.2);
+                    self.pitch = (self.pitch + dy * 0.008).clamp(-1.2, 1.2);
                     self.apply_camera();
                     cx.invalidate_paint();
                 }
@@ -459,6 +724,11 @@ impl Widget for Viewport3DDemo {
 
 impl ShowcaseScreen {
     pub(super) fn build_viewport_3d(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        self.viewport_3d_last_diagnostics = None;
+        #[cfg(feature = "render-audit")]
+        {
+            self.viewport_3d_cadence_label_ids = [None; 3];
+        }
         let outer = cx.tree.add_child(
             parent,
             Box::new(
@@ -590,6 +860,22 @@ impl ShowcaseScreen {
             None,
             7,
         ));
+        #[cfg(feature = "render-audit")]
+        {
+            let initial = [
+                "cadence/s: admitted update 99999.9 · model revision 99999.9 · custom prepare 99999.9 · encode 99999.9",
+                "cadence/s: submit 99999.9 · swap 99999.9 · front publish 99999.9 · surface present call 99999.9 · renderer advance 99999.9",
+                "audit window: 9999 ms · unchanged 999999 · inactive 999999 · failed 999999 · equal model samples 999999",
+            ];
+            for (index, text) in initial.into_iter().enumerate() {
+                self.viewport_3d_cadence_label_ids[index] = Some(cx.tree.add_child(
+                    outer,
+                    Box::new(Label::new(text).with_size(11.0)),
+                    None,
+                    8 + index as i16,
+                ));
+            }
+        }
     }
 
     pub(super) fn update_viewport_3d(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
@@ -598,15 +884,38 @@ impl ShowcaseScreen {
             return;
         };
 
+        let now = Instant::now();
+        let diagnostics_due = self
+            .viewport_3d_last_diagnostics
+            .is_none_or(|last| now.duration_since(last) >= VIEWPORT_DIAGNOSTIC_INTERVAL);
+
         let result = tree.node_mut(viewport_id).and_then(|node| {
             node.widget
                 .as_any_mut()
                 .downcast_mut::<Viewport3DDemo>()
                 .map(|viewport| {
                     let request_changed = viewport.sync_controls(controls);
-                    (request_changed, viewport.diagnostics())
+                    let diagnostics =
+                        (request_changed || diagnostics_due).then(|| viewport.diagnostics());
+                    #[cfg(feature = "render-audit")]
+                    let cadence = diagnostics_due
+                        .then(|| viewport.cadence_diagnostics(now))
+                        .flatten();
+                    #[cfg(feature = "render-audit")]
+                    {
+                        (request_changed, diagnostics, cadence)
+                    }
+                    #[cfg(not(feature = "render-audit"))]
+                    {
+                        (request_changed, diagnostics)
+                    }
                 })
         });
+        #[cfg(feature = "render-audit")]
+        let Some((request_changed, diagnostics, cadence)) = result else {
+            return;
+        };
+        #[cfg(not(feature = "render-audit"))]
         let Some((request_changed, diagnostics)) = result else {
             return;
         };
@@ -614,21 +923,36 @@ impl ShowcaseScreen {
         if request_changed {
             tree.mark_paint_dirty(viewport_id);
         }
-        update_label(
-            tree,
-            self.viewport_3d_target_label_id,
-            diagnostics[0].as_str(),
-        );
-        update_label(
-            tree,
-            self.viewport_3d_revision_label_id,
-            diagnostics[1].as_str(),
-        );
-        update_label(
-            tree,
-            self.viewport_3d_lifecycle_label_id,
-            diagnostics[2].as_str(),
-        );
+        if diagnostics_due {
+            self.viewport_3d_last_diagnostics = Some(now);
+        }
+        if let Some(diagnostics) = diagnostics {
+            update_label(
+                tree,
+                self.viewport_3d_target_label_id,
+                diagnostics[0].as_str(),
+            );
+            update_label(
+                tree,
+                self.viewport_3d_revision_label_id,
+                diagnostics[1].as_str(),
+            );
+            update_label(
+                tree,
+                self.viewport_3d_lifecycle_label_id,
+                diagnostics[2].as_str(),
+            );
+        }
+        #[cfg(feature = "render-audit")]
+        if let Some(cadence) = cadence {
+            for (id, text) in self
+                .viewport_3d_cadence_label_ids
+                .into_iter()
+                .zip(cadence.iter())
+            {
+                update_label(tree, id, text);
+            }
+        }
     }
 
     fn viewport_3d_controls(&self) -> Viewport3DControlState {
@@ -664,9 +988,10 @@ fn update_label(tree: &mut halcyon::core::widget_tree::WidgetTree, id: Option<No
 
 fn tuple_diagnostic(tuple: &halcyon::three_d::Viewport3DTuple) -> String {
     format!(
-        "#{} v{} m{} {}x",
+        "#{} v{} s{} m{} {}x",
         tuple.request_serial().value(),
         tuple.view_revision().value(),
+        tuple.structural_revision().value(),
         tuple.model_revision().value(),
         tuple.sample_count().value(),
     )
@@ -676,7 +1001,7 @@ fn admit_snapshot(
     context: &Context3D,
     packet_templates: &[DrawPacketDescriptor],
     double_sided: bool,
-    revision: ModelRevision,
+    revision: StructuralRevision,
 ) -> Result<RenderSnapshot, String> {
     let packets = packet_templates
         .iter()
@@ -693,7 +1018,6 @@ fn admit_snapshot(
             DrawPacketDescriptor::new(
                 packet.geometry().clone(),
                 packet.appearance().clone(),
-                packet.placement(),
                 raster_mode,
                 packet.stable_ordinal(),
             )
@@ -704,8 +1028,23 @@ fn admit_snapshot(
         .map_err(|error| error.to_string())
 }
 
+fn admit_model(
+    context: &Context3D,
+    snapshot: &RenderSnapshot,
+    placements: Arc<[ModelPlacement3]>,
+    revision: ModelRevision,
+) -> Result<ModelState, String> {
+    context
+        .admit_model_state(
+            snapshot,
+            ModelStateDescriptor::from_shared(revision, placements),
+        )
+        .map_err(|error| error.to_string())
+}
+
 struct SceneBuild {
     packet_templates: Vec<DrawPacketDescriptor>,
+    placements: Vec<ModelPlacement3>,
     retained_texture_generation: RenderSnapshot,
 }
 
@@ -766,37 +1105,39 @@ fn build_scene_packets(context: &Context3D, double_sided: bool) -> Result<SceneB
         DrawPacketDescriptor::new(
             quad.handle().clone(),
             far_unlit.handle().clone(),
-            placement(-0.15, 0.0, -4.3, 0.0, (1.8, 1.15))?,
             RasterMode::SingleSided,
             0,
         ),
         DrawPacketDescriptor::new(
             triangle.handle().clone(),
             textured_vertex_color.handle().clone(),
-            placement(-0.35, -0.08, -2.85, -0.12, (1.25, 1.25))?,
             RasterMode::SingleSided,
             1,
         ),
         DrawPacketDescriptor::new(
             quad.handle().clone(),
             alpha_mask.handle().clone(),
-            placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78))?,
             RasterMode::DoubleSided,
             2,
         ),
         DrawPacketDescriptor::new(
             backface.handle().clone(),
             backface_probe.handle().clone(),
-            placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54))?,
             RasterMode::SingleSided,
             3,
         ),
+    ];
+    let placements = vec![
+        placement(-0.15, 0.0, -4.3, 0.0, (1.8, 1.15))?,
+        placement(-0.35, -0.08, -2.85, -0.12, (1.25, 1.25))?,
+        placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78))?,
+        placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54))?,
     ];
     let retained_texture_generation = admit_snapshot(
         context,
         &packet_templates,
         double_sided,
-        ModelRevision::new(1),
+        StructuralRevision::new(1),
     )?;
 
     let replacement_texture = context
@@ -831,13 +1172,13 @@ fn build_scene_packets(context: &Context3D, double_sided: bool) -> Result<SceneB
     packet_templates[1] = DrawPacketDescriptor::new(
         textured_packet.geometry().clone(),
         replacement_appearance.handle().clone(),
-        textured_packet.placement(),
         textured_packet.raster_mode(),
         textured_packet.stable_ordinal(),
     );
 
     Ok(SceneBuild {
         packet_templates,
+        placements,
         retained_texture_generation,
     })
 }
@@ -943,6 +1284,23 @@ fn placement(
         PositiveScale3::try_new(scale.0, scale.1, 1.0).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
+}
+
+fn animated_placements(
+    base: &[ModelPlacement3],
+    angle: f32,
+) -> Result<Arc<[ModelPlacement3]>, String> {
+    let mut placements = Arc::<[ModelPlacement3]>::from(base);
+    let Some(probe) = Arc::get_mut(&mut placements).and_then(|placements| placements.get_mut(3))
+    else {
+        return Err("animated model is missing the backface probe packet".to_string());
+    };
+    let half = angle * 0.5;
+    let orientation = Orientation3::try_from_xyzw(0.0, 0.0, half.sin(), half.cos())
+        .map_err(|error| error.to_string())?;
+    *probe = ModelPlacement3::try_new(probe.translation(), orientation, probe.scale())
+        .map_err(|error| error.to_string())?;
+    Ok(placements)
 }
 
 fn orbit_view(

@@ -5,6 +5,7 @@
 **Date:** 2026-01-10
 **Scope:** Core Layout System, Widget Tree, Text Measurement
 **Purpose:** Define non-negotiable invariants for layout correctness.
+**Frame-order authority:** Read subject to binding SPEC-HAL-021 and SPEC-HAL-042.
 
 ---
 
@@ -271,10 +272,15 @@ Measurement-render mismatch. No widget may measure one string and render another
 ### INV-PHASE-1: Animation-Layout-Paint Ordering
 
 **REQUIRED:**
-Frame phases MUST execute in strict order:
+SPEC-HAL-042 owns the complete frame order. Within its layout-relevant suffix,
+after captured time, pre-routing scroll visual state, and input fusion:
 1. Animation value advancement (Timeline.advance)
-2. Layout pass (layout_tree)
-3. Paint pass (paint_tree)
+2. Event routing may start/cancel handles at the captured frame time
+3. Widget update samples Timeline read-only and publishes owner state
+4. Layout pass (layout_tree)
+5. Authorized post-layout geometry-transition projection
+6. Custom-render preparation from immutable owner state
+7. Paint pass (paint_tree)
 
 **FORBIDDEN:**
 Phase interleaving. No animation advancement during layout or paint.

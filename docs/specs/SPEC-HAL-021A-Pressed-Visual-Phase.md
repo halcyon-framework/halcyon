@@ -1,7 +1,7 @@
 # SPEC-HAL-021-A: Pressed Visual Phase (Button Only)
 
 **Status:** Draft / Binding Amendment
-**Applies to:** SPEC-HAL-021 (Animation & Transition System)
+**Applies to:** SPEC-HAL-021 (Generic Animation Timeline)
 **Scope:** Visual feedback only
 **Initial Target Widget:** Button
 **Non-goals:** Input semantics, gesture arbitration, state transitions

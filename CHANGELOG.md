@@ -4,6 +4,22 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.195.0-beta] — 2026-08-23
+
+### Added
+- **Generic engine-owned Timeline** (`SPEC-HAL-021`) — added bounded owner-scoped handles, explicit `Once`, `Loop`, and `Alternate` playback, frame-stable typed lifecycle samples, exact finite terminal observation, owner cancellation, and full-precision monotonic frame-time evaluation without a second scheduler or clock.
+- **Feature-gated render cadence audit** (`render-audit`) — added owner-local counters for admitted 3D updates, model revisions, custom preparation, encoding, submission, swap, publication, surface presentation, and renderer advance, with a decimated Showcase readout that stays absent from normal builds.
+- **Aggregate dynamic 3D budgets** (`SPEC-HAL-355`) — added finite context-wide limits and high-water accounting for GPU dynamic-storage bytes, object capacity, live and in-flight storage slots, retained CPU staging, and simultaneously retained model-state identities.
+
+### Changed
+- **Retained dynamic 3D model updates** — split structural snapshot identity from model placement state, retained compatible raster resources across revisions, wrote only changed uniform blocks, and kept requested, committed, and last-good tuples transactional across target-local and aggregate budget failures.
+- **Showcase 3D motion and controls** — moved continuous scene rotation onto the shared Timeline, kept unmodified-wheel zoom and direct pointer orbit controls, corrected vertical orbit direction, and expanded the scene so winding, back-face culling, double-sided policy, depth, alpha mask, texture replacement, and dynamic model updates remain visibly distinguishable.
+
+### Fixed
+- **Bounded layout-transition admission** — propagated Timeline capacity exhaustion as a typed rejection, cancelled the superseded visual transition, and fell back to authoritative layout instead of panicking or retaining a stale interpolation endpoint.
+- **Display-phase continuous pacing** — replaced the hard-coded drifting 120 Hz deadline with the current monitor's reported refresh interval, retained the scheduled phase across ordinary event-loop wake latency, skipped whole missed periods without catch-up redraw bursts, and kept 120 Hz as the unknown-display fallback.
+- **3D submission and retirement truth** — preserved same-Queue write/encode/submit ordering, retired replaced dynamic storage only after submitted work completes, retried aggregate-budget failures only after a real release, and prevented failed preparation from changing the published front or last-good tuple.
+
 ## [0.194.0-beta] — 2026-08-22
 
 ### Added
