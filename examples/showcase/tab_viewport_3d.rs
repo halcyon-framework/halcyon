@@ -2,7 +2,7 @@ use halcyon::core::animation::{
     Animation, AnimationDescriptor, AnimationSample, Easing, Playback, RepeatCount,
     TransitionHandle,
 };
-use halcyon::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use halcyon::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind};
 use halcyon::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -135,6 +135,7 @@ pub(super) struct Viewport3DDemo {
     last_spin_angle: Option<f32>,
     navigation: CameraNavigationController3,
     navigation_button: Option<PointerButton>,
+    navigation_cursor_hidden: bool,
     #[cfg(feature = "render-audit")]
     cadence: Viewport3DDemoCadence,
     #[cfg(feature = "render-audit")]
@@ -211,6 +212,7 @@ impl Viewport3DDemo {
             last_spin_angle: None,
             navigation,
             navigation_button: None,
+            navigation_cursor_hidden: false,
             #[cfg(feature = "render-audit")]
             cadence: Viewport3DDemoCadence::default(),
             #[cfg(feature = "render-audit")]
@@ -386,6 +388,19 @@ impl Viewport3DDemo {
             Ok(false) => self.controller_error = None,
             Err(error) => self.controller_error = Some(error),
         }
+    }
+
+    fn restore_navigation_cursor(&mut self, cx: &mut EventContext) {
+        if std::mem::take(&mut self.navigation_cursor_hidden) {
+            cx.request_cursor(CursorIcon::Default);
+        }
+    }
+
+    fn cancel_navigation_input(&mut self, cx: &mut EventContext) {
+        self.navigation.cancel_input();
+        self.navigation_button = None;
+        self.restore_navigation_cursor(cx);
+        cx.release_pointer();
     }
 
     fn diagnostics(&self) -> [String; 3] {
@@ -585,7 +600,9 @@ impl Widget for Viewport3DDemo {
             Ok(false) => {}
             Err(error) => {
                 self.controller_error = Some(error.to_string());
-                self.navigation.cancel_input();
+                if self.navigation.active_pointer_gesture().is_none() {
+                    self.navigation.cancel_input();
+                }
             }
         }
 
@@ -682,9 +699,15 @@ impl Widget for Viewport3DDemo {
                     Ok(true) => {
                         self.controller_error = None;
                         self.navigation_button = Some(button);
+                        self.navigation_cursor_hidden = self.navigation.mode()
+                            == CameraNavigationMode3::Fly
+                            && button == self.navigation.policy().pointer_bindings().fly_look();
                         cx.request_focus();
                         cx.request_keyboard_capture();
                         cx.capture_pointer(button);
+                        if self.navigation_cursor_hidden {
+                            cx.request_cursor(CursorIcon::Hidden);
+                        }
                         true
                     }
                     Ok(false) => false,
@@ -707,9 +730,7 @@ impl Widget for Viewport3DDemo {
                     Ok(false) => {}
                     Err(error) => {
                         self.controller_error = Some(error.to_string());
-                        self.navigation.cancel_input();
-                        self.navigation_button = None;
-                        cx.release_pointer();
+                        self.cancel_navigation_input(cx);
                     }
                 }
                 true
@@ -717,6 +738,7 @@ impl Widget for Viewport3DDemo {
             PointerEventKind::Up if pointer.button == self.navigation_button => {
                 self.navigation.end_pointer_gesture();
                 self.navigation_button = None;
+                self.restore_navigation_cursor(cx);
                 cx.release_pointer();
                 true
             }
@@ -756,19 +778,16 @@ impl Widget for Viewport3DDemo {
     fn on_unmount(&mut self) {
         self.navigation.cancel_input();
         self.navigation_button = None;
+        self.navigation_cursor_hidden = false;
         self.viewport.on_unmount();
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
-        self.navigation.cancel_input();
-        self.navigation_button = None;
-        cx.release_pointer();
+        self.cancel_navigation_input(cx);
     }
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
-        self.navigation.cancel_input();
-        self.navigation_button = None;
-        cx.release_pointer();
+        self.cancel_navigation_input(cx);
     }
 
     fn id(&self) -> WidgetInternalId {

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.196.2-beta] — 2026-08-24
+
+### Fixed
+- **Capture-owned 3D drag cursor lifecycle** (`SPEC-HAL-356`) — bound cursor hiding to the active pointer-capture owner, added idempotent visibility restoration across normal completion, capture denial/cancellation, Escape/Tab, focus loss, invalid targets, destruction, rebuild, and shutdown, and made Showcase Fly look hide only for admitted secondary-button drag while leaving primary scene input and target-relative wheel/dolly behavior unchanged.
+
 ## [0.196.1-beta] — 2026-08-24
 
 ### Fixed

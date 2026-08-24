@@ -174,6 +174,31 @@ fn frame_critical_section_exit() {
     IN_FRAME_CRITICAL_SECTION.with(|c| c.set(false));
 }
 
+fn apply_event_router_cursor(
+    window: &winit::window::Window,
+    event_router: &mut EventRouter,
+    apply_default: bool,
+) {
+    let explicit_request = event_router.take_requested_cursor();
+
+    if let Some(crate::core::event::CursorIcon::Hidden) = explicit_request {
+        if !event_router.cursor_hidden_sticky {
+            window.set_cursor_visible(false);
+            event_router.cursor_hidden_sticky = true;
+        }
+    } else if let Some(cursor) = explicit_request {
+        if event_router.cursor_hidden_sticky {
+            window.set_cursor_visible(true);
+            event_router.cursor_hidden_sticky = false;
+        }
+        window.set_cursor(crate::core::event::cursor_to_winit(cursor));
+    } else if apply_default && !event_router.cursor_hidden_sticky {
+        window.set_cursor(crate::core::event::cursor_to_winit(
+            crate::core::event::CursorIcon::Default,
+        ));
+    }
+}
+
 struct FrameCriticalSectionGuard;
 
 impl FrameCriticalSectionGuard {
@@ -9973,6 +9998,8 @@ impl App {
 
                         match win_event {
                             WinitWindowEvent::CloseRequested => {
+                                window.set_cursor_visible(true);
+                                event_router.cursor_hidden_sticky = false;
                                 elwt.exit();
                             }
                             WinitWindowEvent::Resized(size) => {
@@ -10771,40 +10798,19 @@ impl App {
                                 // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
                                 // SPEC-HAL-268: Sticky cursor-hidden state — Hidden persists across
                                 // events that don't explicitly request a cursor.
-                                let explicit_request = event_router.take_requested_cursor();
-
-                                if let Some(crate::core::event::CursorIcon::Hidden) = explicit_request {
-                                    // Widget explicitly requested hidden — set sticky
-                                    if !event_router.cursor_hidden_sticky {
-                                        window.set_cursor_visible(false);
-                                        event_router.cursor_hidden_sticky = true;
-                                    }
-                                } else if let Some(cursor) = explicit_request {
-                                    // Widget explicitly requested a visible cursor — clear sticky
-                                    if event_router.cursor_hidden_sticky {
-                                        window.set_cursor_visible(true);
-                                        event_router.cursor_hidden_sticky = false;
-                                    }
-                                    window.set_cursor(crate::core::event::cursor_to_winit(cursor));
-                                } else {
-                                    // No explicit request this event. Keyboard and text input do not
-                                    // own pointer hover state, so they must not force cursor defaulting.
-                                    if !event_router.cursor_hidden_sticky {
-                                        // Normal: apply default cursor
-                                        if default_cursor_event {
-                                            window.set_cursor(crate::core::event::cursor_to_winit(
-                                                crate::core::event::CursorIcon::Default,
-                                            ));
-                                        }
-                                    }
-                                    // If sticky hidden: do nothing, cursor stays hidden
-                                }
+                                apply_event_router_cursor(
+                                    window.as_ref(),
+                                    &mut event_router,
+                                    default_cursor_event,
+                                );
 
                                 // Process navigation commands
                                 app_root.process_nav_queue();
 
                                 // Check for exit request
                                 if app_root.context.exit_requested() {
+                                    window.set_cursor_visible(true);
+                                    event_router.cursor_hidden_sticky = false;
                                     elwt.exit();
                                     return;
                                 }
@@ -10910,6 +10916,11 @@ impl App {
                                         domain_state,
                                     );
                                 }
+
+                                // SPEC-HAL-356: Rebuild lifecycle can destroy the active cursor
+                                // owner after the routed-event cursor pass. Apply that restoration
+                                // immediately instead of waiting for another input event.
+                                apply_event_router_cursor(window.as_ref(), &mut event_router, false);
 
                                 // SPEC-HAL-226A: Keep engine active while tooltip timer runs.
                                 // notify_reason prevents throttle-skipping the frame.

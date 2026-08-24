@@ -5,8 +5,8 @@
 - SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, and SPEC-HAL-355 read before writing this task: YES
 - Policy: Interactive — optional application/widget camera policy over an ordinary retained `Viewport3D`
 - Interaction added: YES — explicit pointer gestures and keyboard-capture-gated camera navigation are authorized by this SPEC
-- Forbidden behaviors checked: FORBID-356-RENDERER-CONTROLLER, FORBID-356-MODEL-MUTATION, FORBID-356-SECOND-CLOCK, FORBID-356-REPEAT-MOTION, FORBID-356-IMPLICIT-CAPTURE, FORBID-356-NAVIGATION-LEAKAGE, FORBID-356-FLY-POINTER-MONOPOLY, FORBID-356-PLATFORM-SHORTCUT, FORBID-356-FALSE-RELATIVE-POINTER, FORBID-356-UNNORMALIZED-WHEEL, FORBID-356-UNBOUNDED-MOTION, FORBID-356-2D-CONTAMINATION
-- Existing infrastructure: immutable `ViewDescriptor3`; checked `RigidPose3`, `Projection3`, and world-space math; mechanical `Viewport3D::set_request`; retained widget event/update lifecycle; EventRouter focus and independent pointer/keyboard capture; `KeyboardAuthorityMode`; canonical key/pointer events; InputFusion line/pixel normalization into additive logical-pixel scroll deltas; `EngineTicker` frame `dt`; ordinary invalidation; Timeline interpolation; Showcase 3D orbit demo
+- Forbidden behaviors checked: FORBID-356-RENDERER-CONTROLLER, FORBID-356-MODEL-MUTATION, FORBID-356-SECOND-CLOCK, FORBID-356-REPEAT-MOTION, FORBID-356-IMPLICIT-CAPTURE, FORBID-356-NAVIGATION-LEAKAGE, FORBID-356-FLY-POINTER-MONOPOLY, FORBID-356-CURSOR-LEAK, FORBID-356-PLATFORM-SHORTCUT, FORBID-356-FALSE-RELATIVE-POINTER, FORBID-356-UNNORMALIZED-WHEEL, FORBID-356-UNBOUNDED-MOTION, FORBID-356-2D-CONTAMINATION
+- Existing infrastructure: immutable `ViewDescriptor3`; checked `RigidPose3`, `Projection3`, and world-space math; mechanical `Viewport3D::set_request`; retained widget event/update lifecycle; EventRouter focus and independent pointer/keyboard capture; owner-addressable `EventContext` cursor requests, sticky `CursorIcon::Hidden` application, and platform cursor visibility; `KeyboardAuthorityMode`; canonical key/pointer events; InputFusion line/pixel normalization into additive logical-pixel scroll deltas; `EngineTicker` frame `dt`; ordinary invalidation; Timeline interpolation; Showcase 3D orbit demo
 - Reinvention risk: Adds one optional pure camera state/controller policy and reuses the existing router, capture domains, widget update phase, frame clock, 3D math, immutable view request, and Showcase. It does not add a renderer camera, second input system, second scheduler, 3D scene graph, platform event path, or generic 2D/3D spatial framework.
 
 **Status:** Adopted / Binding
@@ -63,6 +63,7 @@ active, including while movement keys are held where EventRouter routing permits
 | Camera key, pointer, sensitivity, and bounds policy | `CameraNavigationPolicy3` supplied by the application/widget | Defines checked defaults and configurable mappings/scales |
 | Keyboard focus and capture | Existing EventRouter interaction domain | Controller consumes routed keys only while authority mode is `Capture` |
 | Pointer capture | Existing EventRouter interaction domain | Widget requests/releases capture only around the camera gesture selected by policy |
+| Cursor visibility during a captured drag | Active retained gesture owner, mechanically enforced by EventRouter and platform cursor application | Camera consumer owns only its active camera gesture; a scene/object layer owns only its own active drag |
 | Ordinary scene pointer interaction | Retained scene/application consumer | Receives every pointer button the active camera policy does not claim; default Fly leaves primary input unclaimed |
 | Window-focus teardown | Existing interaction-domain lifecycle | Controller clears transient input when capture/focus is released |
 | Canonical key/pointer normalization | Existing platform ingress and input fusion | Controller consumes canonical events only |
@@ -223,10 +224,19 @@ interactive consumer:
 3. requests pointer capture for that gesture's button; and
 4. begins the matching controller gesture only after the routed target event.
 
+For the default Fly secondary-button look, the consumer also requests
+`CursorIcon::Hidden` in the same routed entry transaction. EventRouter may admit
+that hidden request only after the same widget owns the pointer capture for the
+active gesture. A hidden request does not grant capture, and a denied capture
+must not produce even a transient hidden cursor.
+
 Scroll over the viewport may adjust the camera without stealing keyboard focus
 or capture. In default Fly, primary pointer input is not a camera gesture and the
 consumer must return it to the ordinary scene interaction path. Secondary drag
-is camera look only for that gesture's pointer-capture lifetime.
+is camera look only for that gesture's pointer-capture lifetime. Its hidden
+cursor has exactly the same lifetime. Fly selection, hover, focus, keyboard
+capture, held motion, secondary down without admitted pointer capture, and
+primary input are not cursor-hide authority.
 
 ### 6.2 Keyboard Authority
 
@@ -255,6 +265,24 @@ Pointer up ends the active gesture and releases pointer capture. It does not
 clear held Fly keys or implicitly release keyboard capture; the user may continue
 keyboard navigation and ordinary primary-button scene interaction until Escape
 or an existing focus/capture transition.
+
+Cursor visibility restoration is mandatory and idempotent on every path that
+ends or prevents the hidden camera gesture:
+
+1. matching secondary-button up or normal drag completion;
+2. controller rejection, pointer-processing failure, or explicit gesture cancel;
+3. pointer-capture denial, release, replacement, router cancellation, invalid
+   target, or cancelled drag completion;
+4. keyboard-capture leave, including Escape and Tab transitions;
+5. focus transfer, widget blur, or window focus loss;
+6. widget unmount or destruction; and
+7. application shutdown of the owning window.
+
+The active gesture owner requests visible cursor restoration on callback-bearing
+exits. EventRouter must mechanically restore visibility when capture or owner
+teardown bypasses such a callback. Restoration releases only the hidden-cursor
+lease; ordinary cursor routing then chooses the visible icon. No stale hidden
+state may survive after the owning capture is gone.
 
 ### 6.4 Accessibility and Text Input
 
@@ -289,14 +317,26 @@ Fly   + Primary    -> none (ordinary scene path)
 Only a resolved camera gesture may request camera-owned pointer capture. Fly
 activation, hover, focus, held keys, and ordinary primary input request none.
 
-Current native ingress exposes neither raw relative mouse motion nor cursor
-confinement/pointer lock. Therefore:
+Current native ingress exposes no raw relative mouse motion and no cursor
+confinement/pointer lock. It does expose canonical widget cursor requests and
+platform cursor visibility. Therefore:
 
 - Fly look is pointer-captured drag, not unbounded mouse-look;
-- the controller does not hide, warp, recenter, confine, or lock the cursor;
+- the pure controller does not access cursor or platform state;
+- the Showcase consumer hides the cursor only for its admitted default Fly
+  secondary-button look capture and restores it under §6.3;
+- cursor hiding does not warp, recenter, confine, lock, or synthesize relative
+  motion;
 - reaching a platform/window edge may end available absolute motion; and
 - no support claim may describe the baseline as relative-pointer or FPS mouse
   lock.
+
+In default Fly, primary input remains outside camera navigation. If a retained
+scene/object layer begins its own primary-button drag, that layer may use the same
+capture-owner-bound hide/restore lifecycle for only that active drag. The camera
+consumer must neither request cursor hiding for that primary input nor retain or
+restore the scene layer's cursor lease. If no scene/object drag becomes active,
+primary down, move, up, and click produce no hidden cursor from this vertical.
 
 A later relative-pointer vertical belongs in platform ingress, canonical input
 normalization, interaction-domain capture semantics, and accessibility review.
@@ -428,6 +468,11 @@ Framework requests such as focus, capture, invalidation, and continuous frames
 remain in the consuming widget because only the widget's routed `EventContext`
 and `UpdateContext` have that authority.
 
+Cursor visibility remains outside the pure controller API. The consumer uses
+`EventContext::request_cursor`; EventRouter binds hidden persistence to the
+captured widget and the platform layer applies visibility. No controller method,
+OS handle, or `Viewport3D` cursor API is added.
+
 ---
 
 ## 11. Showcase Contract
@@ -441,6 +486,8 @@ It must:
 - use primary drag for Orbit rotate;
 - leave primary pointer input unclaimed by camera navigation in Fly;
 - use secondary drag for Fly look and release its pointer capture on secondary up;
+- hide the cursor only for the admitted secondary-look capture and restore it on
+  every §6.3 exit;
 - use auxiliary drag for true camera pan in either mode;
 - use wheel for perspective dolly or orthographic zoom;
 - enter keyboard capture explicitly on camera-gesture activation;
@@ -475,6 +522,16 @@ the focused controller consumer in keyboard `Capture` mode.
 input unclaimed. Held-key integration may continue while ordinary scene pointer
 interaction is routed, and camera pointer capture exists only for the resolved
 secondary-look or auxiliary-pan gesture lifetime.
+
+**INV-356-CURSOR-OWNER:** A hidden cursor is owned by exactly the retained layer
+that owns the active captured drag. Default Fly camera look may own the
+secondary-button lease; a scene/object drag may separately own a primary-button
+lease. Neither layer may hide, restore, or prolong the other's cursor state.
+
+**INV-356-CURSOR-LIFETIME:** The default Fly look cursor is hidden only while the
+same widget owns its active secondary-button capture. Every normal, error,
+capture, focus, destruction, window-loss, and shutdown exit in §6.3
+restores cursor visibility before hidden state can outlive the capture owner.
 
 **INV-356-RELEASE:** Capture leave, focus loss, unmount, and explicit cancel clear
 all held keys and pointer gesture state before another update can move the camera.
@@ -536,6 +593,12 @@ interaction domain.
 motion must not claim primary pointer input, require Fly to be disabled for scene
 interaction, or retain look pointer capture after the bound button is released.
 
+**FORBID-356-CURSOR-LEAK:** No hover, focus, held key, unclaimed input, failed
+capture, inactive scene path, ended gesture, lost focus, cancelled interaction,
+unmount, destruction, or window shutdown may leave the cursor hidden. Camera
+navigation may not acquire or release a scene/object layer's primary-drag cursor
+ownership.
+
 **FORBID-356-PLATFORM-SHORTCUT:** No direct `winit`, OS, raw device-event, cursor,
 or window call from the controller to bypass canonical ingress or engine capture.
 
@@ -581,8 +644,15 @@ A conforming implementation includes executable proof for:
    exactly at finite perspective and orthographic bounds without crossing;
 13. bounds and pose remain coherent through Orbit/Fly and projection transitions;
 14. existing Orbit behavior remains available after Fly integration;
-15. Showcase exercises both modes and reports decimated diagnostics; and
-16. no-controller and ordinary 2D paths remain structurally isolated.
+15. default Fly secondary look hides the cursor only after camera pointer capture
+    is admitted and restores visibility on normal pointer up;
+16. movement failure, explicit cancel, capture cancellation/denial, Escape/Tab
+    capture leave, blur/focus loss, unmount/destruction,
+    and window loss cannot leave a stale hidden cursor;
+17. Fly primary input produces no camera cursor request, while an active
+    scene/object primary drag retains independent ownership of the same lifecycle;
+18. Showcase exercises both modes and reports decimated diagnostics; and
+19. no-controller and ordinary 2D paths remain structurally isolated.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -599,6 +669,7 @@ consumer lifecycle hooks.
 | Engine pointer capture | Required now |
 | Engine keyboard capture and Escape release | Required now |
 | Fly primary-button scene coexistence | Required now |
+| Capture-owner-bound cursor hide/restore | Required now for default Fly secondary look; available to an independently owned scene drag |
 | Logical character bindings | Required now, configurable |
 | Canonical logical-pixel scroll response | Required now, configurable and bounded |
 | Engine-`dt` held motion | Required now |
@@ -621,6 +692,7 @@ This SPEC preserves:
 - SPEC-HAL-355 immutable rendering and `Viewport3D` mechanical ownership;
 - existing Viewport3D consumers that supply `ViewDescriptor3` directly;
 - existing Orbit/dolly behavior in the Showcase;
+- existing target-relative bounded perspective dolly and orthographic zoom semantics;
 - ordinary EventRouter focus/capture semantics;
 - ordinary primary-button scene interaction while Fly navigation is active;
 - Timeline as generic interpolation rather than input timing;
@@ -664,8 +736,10 @@ exactly these implementation units:
 4. bounded logical-pixel dolly/zoom with scale-relative finite limits;
 5. engine-`dt` Fly held motion without a second clock;
 6. pose-preserving Orbit/Fly switching;
-7. Showcase controls and decimated diagnostics; and
-8. the conformance proof in §14.
+7. Showcase controls and decimated diagnostics;
+8. capture-owner-bound cursor hide/restore for default Fly secondary look without
+   acquiring primary scene authority; and
+9. the conformance proof in §14.
 
 Adoption does not mark any implementation complete and does not alter
 SPEC-HAL-355 rendering conformance. Implementation claims require live source and

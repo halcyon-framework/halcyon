@@ -562,10 +562,16 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
 fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
     let viewport = include_str!("../examples/showcase/tab_viewport_3d.rs");
     let screen = include_str!("../examples/showcase/main.rs");
+    let app = include_str!("../src/core/app.rs");
     for required in [
         "cx.request_keyboard_capture()",
         "cx.capture_pointer(button)",
+        "cx.request_cursor(CursorIcon::Hidden)",
+        "cx.request_cursor(CursorIcon::Default)",
         "self.navigation.pointer_gesture_for_button(button)",
+        ".fly_look()",
+        "self.navigation_cursor_hidden",
+        "self.restore_navigation_cursor(cx)",
         "cx.keyboard_mode",
         "cx.request_continuous_frames()",
         "self.navigation.advance(dt)",
@@ -585,4 +591,33 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
     assert!(viewport.contains("LMB remains scene input in Fly"));
     assert!(viewport.contains("Space/X"));
     assert!(screen.contains("viewport_3d_fly: false"));
+
+    let capture = viewport
+        .find("cx.capture_pointer(button)")
+        .expect("Showcase must request camera pointer capture");
+    let hide = viewport
+        .find("cx.request_cursor(CursorIcon::Hidden)")
+        .expect("Showcase must request cursor hiding for Fly look");
+    assert!(capture < hide, "cursor hiding must follow capture request");
+
+    let close = app
+        .rfind("WinitWindowEvent::CloseRequested => {")
+        .expect("primary window close path must exist");
+    let close_path = app[close..].lines().take(8).collect::<String>();
+    assert!(
+        close_path.contains("window.set_cursor_visible(true);"),
+        "primary window close must restore platform cursor visibility"
+    );
+    let requested_exit = app
+        .find("if app_root.context.exit_requested() {")
+        .expect("requested application exit path must exist");
+    let requested_exit_path = app[requested_exit..].lines().take(8).collect::<String>();
+    assert!(
+        requested_exit_path.contains("window.set_cursor_visible(true);"),
+        "requested application exit must restore platform cursor visibility"
+    );
+    assert!(
+        app.contains("apply_event_router_cursor(window.as_ref(), &mut event_router, false);"),
+        "post-rebuild lifecycle must apply cursor restoration immediately"
+    );
 }

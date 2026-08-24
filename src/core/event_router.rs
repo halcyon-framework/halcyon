@@ -94,6 +94,10 @@ pub struct EventRouter {
     /// INV-CURSOR-EPHEMERAL: Reset at start of each frame, last request wins.
     /// Checked by app after event dispatch to update window cursor.
     requested_cursor: Option<CursorIcon>,
+    /// SPEC-HAL-356: Widget whose active pointer capture owns sticky hidden cursor state.
+    cursor_hidden_owner: Option<TreeWidgetId>,
+    /// SPEC-HAL-356: Visibility restoration that must survive a frame-boundary reset.
+    cursor_restore_pending: bool,
     /// SPEC-HAL-079: Current input pipeline phase.
     ///
     /// Tracks which phase the router is currently in for phase guards.
@@ -131,6 +135,9 @@ impl EventRouter {
             continuous_frames_requested: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
             requested_cursor: None,
+            // SPEC-HAL-356: No captured drag owns hidden cursor state initially
+            cursor_hidden_owner: None,
+            cursor_restore_pending: false,
             // SPEC-HAL-079: No phase active initially
             current_phase: Cell::new(None),
             // SPEC-HAL-268: No double-tap activity
@@ -340,7 +347,13 @@ impl EventRouter {
     ///
     /// Called by app after event dispatch to update window cursor.
     pub fn take_requested_cursor(&mut self) -> Option<CursorIcon> {
-        self.requested_cursor.take()
+        if self.cursor_restore_pending {
+            self.cursor_restore_pending = false;
+            self.requested_cursor = None;
+            Some(CursorIcon::Default)
+        } else {
+            self.requested_cursor.take()
+        }
     }
 
     /// Reset cursor request at start of frame.
@@ -349,6 +362,83 @@ impl EventRouter {
     /// Called at start of each frame alongside reset_continuous_frames_request.
     pub fn reset_cursor_request(&mut self) {
         self.requested_cursor = None;
+    }
+
+    fn record_cursor_request(
+        &mut self,
+        widget_id: TreeWidgetId,
+        cursor: CursorIcon,
+        domain_state: &InteractionDomainState,
+    ) {
+        if cursor == CursorIcon::Hidden {
+            if domain_state
+                .pointer_capture_manager
+                .is_captured_by(PointerId::MOUSE, widget_id)
+            {
+                self.cursor_hidden_owner = Some(widget_id);
+                self.cursor_restore_pending = false;
+                self.requested_cursor = Some(CursorIcon::Hidden);
+            }
+            return;
+        }
+
+        if self
+            .cursor_hidden_owner
+            .is_some_and(|owner| owner != widget_id)
+        {
+            return;
+        }
+
+        self.cursor_hidden_owner = None;
+        self.cursor_restore_pending = false;
+        self.requested_cursor = Some(cursor);
+    }
+
+    fn restore_hidden_cursor_for_widget(&mut self, widget_id: TreeWidgetId) {
+        if self.cursor_hidden_owner == Some(widget_id) {
+            self.cursor_hidden_owner = None;
+            self.cursor_restore_pending = true;
+            self.requested_cursor = Some(CursorIcon::Default);
+        }
+    }
+
+    fn restore_hidden_cursor_for_capture(
+        &mut self,
+        pointer_id: PointerId,
+        domain_state: &InteractionDomainState,
+    ) {
+        if pointer_id != PointerId::MOUSE {
+            return;
+        }
+        if let Some(widget_id) = domain_state
+            .pointer_capture_manager
+            .current_capture(pointer_id)
+        {
+            self.restore_hidden_cursor_for_widget(widget_id);
+        }
+    }
+
+    fn process_lifecycle_requests(
+        &mut self,
+        widget_id: TreeWidgetId,
+        cx: &crate::core::widget::EventContext<'_>,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        if cx.is_release_requested() {
+            domain_state
+                .pointer_capture_manager
+                .release_capture(PointerId::MOUSE, widget_id);
+            if domain_state.pointer_capture.captured_widget == Some(widget_id) {
+                domain_state.pointer_capture.release();
+            }
+            self.restore_hidden_cursor_for_widget(widget_id);
+        }
+        if cx.continuous_frames_requested() {
+            self.continuous_frames_requested = true;
+        }
+        if let Some(cursor) = cx.cursor_requested() {
+            self.record_cursor_request(widget_id, cursor, domain_state);
+        }
     }
 
     /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
@@ -402,6 +492,8 @@ impl EventRouter {
         event: PointerEvent,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.validate_capture_target(tree, PointerId::MOUSE, domain_state);
+
         // SPEC-HAL-128 Stage 3.H: Track if this is an Up event for session teardown
         let is_up = matches!(event.kind, PointerEventKind::Up);
 
@@ -632,6 +724,7 @@ impl EventRouter {
             tracing::info!(
                 "SPEC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
             );
+            self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
             domain_state
                 .pointer_capture_manager
                 .cancel_capture(PointerId::MOUSE);
@@ -1187,6 +1280,7 @@ impl EventRouter {
                         .pointer_capture_manager
                         .release_capture(PointerId::MOUSE, widget_id);
                     domain_state.pointer_capture.release();
+                    self.restore_hidden_cursor_for_widget(widget_id);
                 }
                 if let Some(redirect_id) = cx.focus_redirect() {
                     // Cross-widget focus transfer with proper lifecycle.
@@ -1302,6 +1396,7 @@ impl EventRouter {
                                 domain_state.keyboard_mode,
                             );
                             node.widget.on_capture_leave(&mut cx2);
+                            self.process_lifecycle_requests(widget_id, &cx2, domain_state);
                             tree.mark_paint_dirty(node_id);
                         }
                         // SPEC-HAL-328 §15: framework guarantees a continuous
@@ -1339,7 +1434,7 @@ impl EventRouter {
                 // INV-CURSOR-EPHEMERAL: Propagate cursor request to event router.
                 // Last widget to request wins.
                 if let Some(cursor) = cx.cursor_requested() {
-                    self.requested_cursor = Some(cursor);
+                    self.record_cursor_request(widget_id, cursor, domain_state);
                 }
 
                 if handled {
@@ -1688,6 +1783,7 @@ impl EventRouter {
         domain_state.gesture_registry.clear_candidates(pointer_id);
 
         // INV-PC4/PC5: Release pointer capture
+        self.restore_hidden_cursor_for_capture(pointer_id, domain_state);
         domain_state
             .pointer_capture_manager
             .cancel_capture(pointer_id);
@@ -1724,6 +1820,7 @@ impl EventRouter {
             .gesture_registry
             .take_commit_requests(pointer_id);
         domain_state.gesture_registry.clear_candidates(pointer_id);
+        self.restore_hidden_cursor_for_capture(pointer_id, domain_state);
         domain_state
             .pointer_capture_manager
             .cancel_capture(pointer_id);
@@ -1824,6 +1921,8 @@ impl EventRouter {
                 "SPEC-HAL-128 Stage 6: Processing destruction of widget {:?}",
                 widget_id.0
             );
+
+            self.restore_hidden_cursor_for_widget(widget_id);
 
             // INV-WL1: Release any pointer captures held by this widget (iterates ALL pointers internally)
             domain_state
@@ -2160,6 +2259,7 @@ impl EventRouter {
                             domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_leave(&mut cx);
+                        self.process_lifecycle_requests(old_id, &cx, domain_state);
                         tree.mark_paint_dirty(node_id);
                     }
                 }
@@ -2182,6 +2282,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     node.widget.on_blur(&mut cx);
+                    self.process_lifecycle_requests(old_id, &cx, domain_state);
                     tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-038: on_blur called for TreeWidgetId({:?})",
@@ -2354,6 +2455,7 @@ impl EventRouter {
                             domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_leave(&mut cx);
+                        self.process_lifecycle_requests(old_id, &cx, domain_state);
                         tree.mark_paint_dirty(node_id);
                     }
                 }
@@ -2373,6 +2475,7 @@ impl EventRouter {
                         domain_state.keyboard_mode,
                     );
                     node.widget.on_blur(&mut cx);
+                    self.process_lifecycle_requests(old_id, &cx, domain_state);
                     tree.mark_paint_dirty(node_id);
                     tracing::debug!(
                         "SPEC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
@@ -2461,6 +2564,7 @@ impl EventRouter {
                 domain_state.keyboard_mode,
             );
             node.widget.on_capture_leave(&mut cx);
+            self.process_lifecycle_requests(focused_id, &cx, domain_state);
             tree.mark_paint_dirty(node_id);
         }
     }
@@ -3709,6 +3813,8 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
+        self.validate_capture_target(tree, PointerId::MOUSE, domain_state);
+
         // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
         // We use a raw pointer here because Rust's borrow checker cannot track that we only
         // use one mutable borrow at a time across the various match arms and sequential calls.
@@ -3752,10 +3858,16 @@ impl EventRouter {
                 // SPEC-HAL-079: Check soft capture exit during Routing phase.
                 // CRITICAL: Queries CURRENT layout rect from tree (not cached).
                 // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations in Routing only.
+                let soft_capture_owner = domain_state
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE);
                 if domain_state
                     .pointer_capture_manager
                     .check_soft_capture_exit(PointerId::MOUSE, (pos.x, pos.y), tree)
                 {
+                    if let Some(widget_id) = soft_capture_owner {
+                        self.restore_hidden_cursor_for_widget(widget_id);
+                    }
                     tracing::debug!("SPEC-HAL-079: Soft capture auto-released on pointer exit");
                 }
 
@@ -4177,6 +4289,7 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: PointerUp teardown outside PostProcess"
                 );
+                self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
                 domain_state
                     .pointer_capture_manager
                     .cancel_capture(PointerId::MOUSE);
@@ -4481,6 +4594,7 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: DragEnd teardown outside PostProcess"
                 );
+                self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
                 domain_state
                     .pointer_capture_manager
                     .cancel_capture(PointerId::MOUSE);
