@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.196.1-beta] — 2026-08-24
+
+### Fixed
+- **Concurrent Fly interaction authority** (`SPEC-HAL-356`) — changed the configurable default pointer policy to secondary-button Fly look and auxiliary-button pan while leaving primary input on the ordinary scene path, preserved held keyboard movement independently of the look-capture lifetime, and changed vertical Fly defaults to Space/X with optional Shift speed modification.
+- **Bounded logical-pixel 3D dolly/zoom** — replaced abstract-unit wheel response with checked sensitivity per canonical logical scroll pixel, a finite fused-event admission cap, scale-relative derived perspective/orthographic bounds, deterministic saturation at both limits, and target-relative Fly dolly that cannot cross the target or translate without bound.
+
 ## [0.196.0-beta] — 2026-08-24
 
 ### Added

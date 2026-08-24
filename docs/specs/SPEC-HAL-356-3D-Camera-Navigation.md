@@ -2,18 +2,18 @@
 
 ## Pre-Flight
 
-- SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, and SPEC-HAL-355 read before writing this task: YES
+- SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, and SPEC-HAL-355 read before writing this task: YES
 - Policy: Interactive — optional application/widget camera policy over an ordinary retained `Viewport3D`
 - Interaction added: YES — explicit pointer gestures and keyboard-capture-gated camera navigation are authorized by this SPEC
-- Forbidden behaviors checked: FORBID-356-RENDERER-CONTROLLER, FORBID-356-MODEL-MUTATION, FORBID-356-SECOND-CLOCK, FORBID-356-REPEAT-MOTION, FORBID-356-IMPLICIT-CAPTURE, FORBID-356-NAVIGATION-LEAKAGE, FORBID-356-PLATFORM-SHORTCUT, FORBID-356-FALSE-RELATIVE-POINTER, FORBID-356-UNBOUNDED-MOTION, FORBID-356-2D-CONTAMINATION
-- Existing infrastructure: immutable `ViewDescriptor3`; checked `RigidPose3`, `Projection3`, and world-space math; mechanical `Viewport3D::set_request`; retained widget event/update lifecycle; EventRouter focus and pointer/keyboard capture; `KeyboardAuthorityMode`; canonical key/pointer events; `EngineTicker` frame `dt`; ordinary invalidation; Timeline interpolation; Showcase 3D orbit demo
+- Forbidden behaviors checked: FORBID-356-RENDERER-CONTROLLER, FORBID-356-MODEL-MUTATION, FORBID-356-SECOND-CLOCK, FORBID-356-REPEAT-MOTION, FORBID-356-IMPLICIT-CAPTURE, FORBID-356-NAVIGATION-LEAKAGE, FORBID-356-FLY-POINTER-MONOPOLY, FORBID-356-PLATFORM-SHORTCUT, FORBID-356-FALSE-RELATIVE-POINTER, FORBID-356-UNNORMALIZED-WHEEL, FORBID-356-UNBOUNDED-MOTION, FORBID-356-2D-CONTAMINATION
+- Existing infrastructure: immutable `ViewDescriptor3`; checked `RigidPose3`, `Projection3`, and world-space math; mechanical `Viewport3D::set_request`; retained widget event/update lifecycle; EventRouter focus and independent pointer/keyboard capture; `KeyboardAuthorityMode`; canonical key/pointer events; InputFusion line/pixel normalization into additive logical-pixel scroll deltas; `EngineTicker` frame `dt`; ordinary invalidation; Timeline interpolation; Showcase 3D orbit demo
 - Reinvention risk: Adds one optional pure camera state/controller policy and reuses the existing router, capture domains, widget update phase, frame clock, 3D math, immutable view request, and Showcase. It does not add a renderer camera, second input system, second scheduler, 3D scene graph, platform event path, or generic 2D/3D spatial framework.
 
 **Status:** Adopted / Binding
 **Date:** 2026-08-24
 **Layer:** Public 3D presentation state / optional widget interaction policy
 **Owner:** 3D Camera Navigation Architecture
-**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
+**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
 **Extends without amending:** SPEC-HAL-355 durable camera/controller non-goal by supplying the separately authorized application/widget policy
 **Implementation status:** Not implemented by this document
 
@@ -45,6 +45,14 @@ its own checked camera state and transient navigation state. It never mutates
 `ModelState`, `RenderSnapshot`, geometry, model placements, the WidgetTree, or
 renderer-owned resources.
 
+Fly navigation is concurrent with ordinary scene interaction. Keyboard capture
+authorizes held Fly motion independently of the short-lived pointer capture used
+for a camera gesture. The default Fly pointer policy claims secondary-button
+drag for look and auxiliary-button drag for pan; it does not claim primary-button
+input. Primary down, drag, up, and click therefore remain available to the
+consumer's scene hit-test, selection, and manipulation policy while Fly remains
+active, including while movement keys are held where EventRouter routing permits.
+
 ---
 
 ## 2. Ownership Matrix
@@ -52,9 +60,10 @@ renderer-owned resources.
 | Concern | Sole owner | Camera navigation role |
 |---|---|---|
 | Camera pose, projection, orbit anchor, mode | Retained application/widget controller state | Mutates checked camera state and emits an immutable view |
-| Camera binding and gesture policy | `CameraNavigationPolicy3` supplied by the application/widget | Defines defaults and configurable mappings |
+| Camera key, pointer, sensitivity, and bounds policy | `CameraNavigationPolicy3` supplied by the application/widget | Defines checked defaults and configurable mappings/scales |
 | Keyboard focus and capture | Existing EventRouter interaction domain | Controller consumes routed keys only while authority mode is `Capture` |
-| Pointer capture | Existing EventRouter interaction domain | Widget requests/releases capture around an active gesture |
+| Pointer capture | Existing EventRouter interaction domain | Widget requests/releases capture only around the camera gesture selected by policy |
+| Ordinary scene pointer interaction | Retained scene/application consumer | Receives every pointer button the active camera policy does not claim; default Fly leaves primary input unclaimed |
 | Window-focus teardown | Existing interaction-domain lifecycle | Controller clears transient input when capture/focus is released |
 | Canonical key/pointer normalization | Existing platform ingress and input fusion | Controller consumes canonical events only |
 | Held-motion time and cadence | Existing frame loop / `EngineTicker` / widget `update(dt)` | Integrates movement from supplied `dt`; may request continued frames |
@@ -134,6 +143,12 @@ Orbit supports rotate-about-target, true camera pan, dolly/zoom, and reset.
 Fly supports yaw/pitch look, forward/back, strafe left/right, world-vertical
 up/down, true camera pan, dolly/zoom, and reset.
 
+Fly mode is not a mutually exclusive viewport interaction mode. Held Fly keys,
+camera-look pointer capture, and an ordinary scene pointer gesture are separate
+interaction concerns. The camera controller may integrate held motion while no
+camera pointer gesture exists, and switching Fly on never claims primary pointer
+input by itself.
+
 Mode switching:
 
 1. preserves current camera pose and projection;
@@ -159,24 +174,37 @@ The default policy is:
 
 | Input | Orbit | Fly |
 |---|---|---|
-| Primary drag | yaw/pitch orbit | yaw/pitch look |
+| Primary drag | yaw/pitch orbit | unclaimed by camera navigation |
+| Secondary drag | unclaimed by camera navigation | yaw/pitch look |
 | Auxiliary drag | true camera pan | true camera pan |
 | Wheel | perspective dolly or orthographic zoom | perspective forward dolly or orthographic zoom |
 | `W` / `S` | no camera mutation | forward / back |
 | `A` / `D` | no camera mutation | strafe left / right |
-| `E` / `Q` | no camera mutation | world-vertical up / down |
+| Space / `X` | no camera mutation | world-vertical up / down |
 | Shift | no camera mutation | speed modifier while held |
 | Escape | EventRouter releases keyboard capture; controller cancels transient input in capture-leave lifecycle |
 
-The fly keys are configuration, not renderer constants. The current canonical
+The pointer buttons and Fly keys are configuration, not renderer or Showcase
+constants. Within each mode, the rotate/look and pan buttons must be distinct.
+The default Orbit and Fly look buttons may differ without changing camera state
+or requiring the user to disable Fly before interacting with scene objects.
+
+The current canonical
 `KeyCode::Character` ingress is logical-layout-first. This SPEC does not claim
 physical-key-layout portability. A future physical-key binding surface must be
 added at canonical input ingress and then consumed through the same policy; it
 must not be read directly from a platform event by this controller.
 
 Policy parameters are finite and checked, including look sensitivity, pan scale,
-fly speed, speed multiplier, pitch limit, dolly/zoom response, orbit/zoom bounds,
-maximum pointer/scroll delta, and maximum admitted frame `dt`.
+fly speed, speed multiplier, pitch limit, dolly/zoom response per canonical
+logical scroll pixel, relative minimum/maximum orbit-distance and orthographic-
+span factors, maximum pointer delta, maximum logical-pixel scroll delta per fused
+event, and maximum admitted frame `dt`.
+
+Distance/span factors are relative to the checked camera or projection admitted
+by the controller. The controller derives and exposes finite absolute bounds from
+that reference value. This keeps the default policy scale-independent while
+letting a consumer choose narrower or wider finite bounds explicitly.
 
 ---
 
@@ -187,7 +215,8 @@ maximum pointer/scroll delta, and maximum admitted frame `dt`.
 The controller never enters focus or capture itself. A consuming widget uses the
 existing `EventContext` API.
 
-On an authorized primary or auxiliary pointer down, an interactive consumer:
+On a pointer down mapped to a camera gesture by the active checked policy, an
+interactive consumer:
 
 1. requests focus;
 2. requests keyboard capture;
@@ -195,8 +224,9 @@ On an authorized primary or auxiliary pointer down, an interactive consumer:
 4. begins the matching controller gesture only after the routed target event.
 
 Scroll over the viewport may adjust the camera without stealing keyboard focus
-or capture. Secondary pointer input remains unclaimed by the default policy so
-application context-menu conventions can coexist.
+or capture. In default Fly, primary pointer input is not a camera gesture and the
+consumer must return it to the ordinary scene interaction path. Secondary drag
+is camera look only for that gesture's pointer-capture lifetime.
 
 ### 6.2 Keyboard Authority
 
@@ -222,8 +252,9 @@ controller's complete transient input state and release any active pointer
 capture. A later frame cannot continue motion from a stale key or gesture.
 
 Pointer up ends the active gesture and releases pointer capture. It does not
-implicitly release keyboard capture; the user may continue keyboard navigation
-until Escape or an existing focus/capture transition.
+clear held Fly keys or implicitly release keyboard capture; the user may continue
+keyboard navigation and ordinary primary-button scene interaction until Escape
+or an existing focus/capture transition.
 
 ### 6.4 Accessibility and Text Input
 
@@ -243,6 +274,20 @@ pointer capability. Those require their owning authorities.
 The portable baseline uses Halcyon's existing routed pointer events and pointer
 capture. Pointer motion is computed from successive finite widget-local absolute
 positions while a gesture is active.
+
+The checked pointer binding policy resolves `(mode, button)` to at most one
+camera gesture. Default resolution is:
+
+```text
+Orbit + Primary    -> RotateOrLook
+Orbit + Auxiliary  -> Pan
+Fly   + Secondary  -> RotateOrLook
+Fly   + Auxiliary  -> Pan
+Fly   + Primary    -> none (ordinary scene path)
+```
+
+Only a resolved camera gesture may request camera-owned pointer capture. Fly
+activation, hover, focus, held keys, and ordinary primary input request none.
 
 Current native ingress exposes neither raw relative mouse motion nor cursor
 confinement/pointer lock. Therefore:
@@ -311,13 +356,34 @@ distance so interaction remains usable across scale.
 
 ### 9.3 Perspective Dolly
 
-In Orbit, dolly changes bounded positive orbit distance and recomputes position.
-In Fly, dolly translates position and target together along camera forward.
+In both modes, dolly changes the positive camera-to-target distance within the
+controller's derived absolute bounds, keeps the target fixed, and recomputes
+position along camera forward. It never crosses the target. Fly translation still
+translates position and target together, but wheel dolly does not create an
+unbounded second translation lane.
 
 ### 9.4 Orthographic Zoom
 
 Orthographic zoom changes bounded positive vertical span while preserving pose,
 near distance, and far distance.
+
+Canonical routed scroll deltas are already additive logical pixels under
+SPEC-HAL-033/036: line input is converted by InputFusion (currently a mouse line
+uses a 56-pixel base before any configured fusion scale factor), pixel input
+passes through, and bursts may be coalesced. The controller therefore applies no
+line/pixel/device guess. It:
+
+1. rejects non-finite input transactionally;
+2. clamps the fused logical-pixel delta to the policy's finite per-event bound;
+3. computes a multiplicative response with the policy's finite positive
+   exponent per logical pixel; and
+4. saturates distance or span deterministically at the derived absolute bound.
+
+The default exponent makes one current mouse line a modest multiplicative step,
+while pixel deltas retain proportional touchpad precision. The default per-event
+cap admits at most a small bounded multi-line burst. Consumer policy may change
+both values, but their worst-case exponential product must remain finite and
+non-zero when checked.
 
 ### 9.5 Fly Translation
 
@@ -339,6 +405,7 @@ The public navigation module provides the following conceptual units:
 
 ```text
 CameraNavigationMode3
+CameraPointerBindings3
 CameraNavigationPolicyDescriptor3
 CameraNavigationPolicy3
 FlyKeyBindings3
@@ -348,8 +415,9 @@ CameraNavigationError
 ```
 
 The checked policy type is constructed from a descriptor. The controller accepts
-canonical `KeyEvent` plus `KeyboardAuthorityMode`, explicit pointer gesture
-operations, explicit mode/projection/reset operations, and frame `dt`.
+canonical `KeyEvent` plus `KeyboardAuthorityMode`, policy-resolved pointer
+gesture operations, canonical logical-pixel scroll, explicit
+mode/projection/reset operations, and frame `dt`.
 
 The controller exposes read-only state, mode, active-motion state, and immutable
 `ViewDescriptor3` output. It does not depend on `Viewport3D`, `ModelState`,
@@ -370,11 +438,14 @@ It must:
 - provide an Orbit/Fly control;
 - preserve existing projection, MSAA, double-sided, model-spin, and renderer
   lifecycle controls;
-- use primary drag for Orbit rotate or Fly look;
-- use auxiliary drag for true camera pan;
+- use primary drag for Orbit rotate;
+- leave primary pointer input unclaimed by camera navigation in Fly;
+- use secondary drag for Fly look and release its pointer capture on secondary up;
+- use auxiliary drag for true camera pan in either mode;
 - use wheel for perspective dolly or orthographic zoom;
 - enter keyboard capture explicitly on camera-gesture activation;
-- document the configurable default Fly bindings and Escape release;
+- document the configurable default Fly pointer/key bindings, primary scene-path
+  coexistence, and Escape release;
 - generate every camera view through `CameraNavigationController3`;
 - leave the existing `ModelState` unchanged for camera-only input; and
 - add mode/pose/held-state information to the existing decimated diagnostics
@@ -400,6 +471,11 @@ geometry, and placements byte-for-byte/identity unchanged.
 **INV-356-CAPTURE:** Character bindings mutate camera state only when routed to
 the focused controller consumer in keyboard `Capture` mode.
 
+**INV-356-CONCURRENT:** Default Fly camera navigation leaves primary pointer
+input unclaimed. Held-key integration may continue while ordinary scene pointer
+interaction is routed, and camera pointer capture exists only for the resolved
+secondary-look or auxiliary-pan gesture lifetime.
+
 **INV-356-RELEASE:** Capture leave, focus loss, unmount, and explicit cancel clear
 all held keys and pointer gesture state before another update can move the camera.
 
@@ -413,6 +489,11 @@ floating-point tolerance, independent of update cadence.
 **INV-356-BOUNDED:** State, policy, pointer/scroll input, `dt`, orientation, orbit
 distance, orthographic span, speed, and resulting pose remain finite and within
 declared bounds. Failure is transactional.
+
+**INV-356-SCROLL-UNITS:** Dolly/zoom sensitivity consumes canonical additive
+logical-pixel scroll deltas. InputFusion owns line/pixel normalization; the
+camera controller owns finite per-event admission, multiplicative response, and
+deterministic distance/span saturation.
 
 **INV-356-MODE:** Mode switching clears transient input and preserves camera pose
 and projection until subsequent explicit input.
@@ -451,12 +532,20 @@ selection, or a global key must not silently enter keyboard capture.
 unfocused routing, text input, unbound keys, stale held state, or another window's
 interaction domain.
 
+**FORBID-356-FLY-POINTER-MONOPOLY:** Fly selection, keyboard capture, or held
+motion must not claim primary pointer input, require Fly to be disabled for scene
+interaction, or retain look pointer capture after the bound button is released.
+
 **FORBID-356-PLATFORM-SHORTCUT:** No direct `winit`, OS, raw device-event, cursor,
 or window call from the controller to bypass canonical ingress or engine capture.
 
 **FORBID-356-FALSE-RELATIVE-POINTER:** No pointer-lock, relative-mouse,
 unbounded-look, or cross-platform physical-key claim without the corresponding
 implemented and verified input authority.
+
+**FORBID-356-UNNORMALIZED-WHEEL:** No treating canonical logical-pixel scroll as
+lines, applying platform/device constants after InputFusion, or unbounded
+exponential response to a coalesced or extreme delta.
 
 **FORBID-356-UNBOUNDED-MOTION:** No unchecked non-finite input, unbounded pitch,
 zero/negative distance or zoom span, unbounded stall `dt`, or arithmetic overflow
@@ -483,9 +572,17 @@ A conforming implementation includes executable proof for:
 6. capture leave/cancel/unmount lifecycle clears held and gesture state;
 7. Navigation mode and unbound/text input do not leak into camera state;
 8. Orbit/Fly switching is pose-preserving and clears transient input;
-9. existing Orbit behavior remains available after Fly integration;
-10. Showcase exercises both modes and reports decimated diagnostics; and
-11. no-controller and ordinary 2D paths remain structurally isolated.
+9. default Fly maps secondary drag to look, auxiliary drag to pan, and primary
+   input to no camera gesture while held movement remains independently active;
+10. default keys are W/S, A/D, Space/X, and optional Shift, and alternate checked
+   pointer/key bindings remain configurable;
+11. one current mouse-line equivalent produces a modest logical-pixel response;
+12. repeated wheel input, extreme finite deltas, and both directions saturate
+   exactly at finite perspective and orthographic bounds without crossing;
+13. bounds and pose remain coherent through Orbit/Fly and projection transitions;
+14. existing Orbit behavior remains available after Fly integration;
+15. Showcase exercises both modes and reports decimated diagnostics; and
+16. no-controller and ordinary 2D paths remain structurally isolated.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -501,7 +598,9 @@ consumer lifecycle hooks.
 | Routed absolute pointer drag | Required now |
 | Engine pointer capture | Required now |
 | Engine keyboard capture and Escape release | Required now |
+| Fly primary-button scene coexistence | Required now |
 | Logical character bindings | Required now, configurable |
+| Canonical logical-pixel scroll response | Required now, configurable and bounded |
 | Engine-`dt` held motion | Required now |
 | Relative raw mouse motion | Not implemented / not claimed |
 | Cursor confinement or pointer lock | Not implemented / not claimed |
@@ -523,6 +622,7 @@ This SPEC preserves:
 - existing Viewport3D consumers that supply `ViewDescriptor3` directly;
 - existing Orbit/dolly behavior in the Showcase;
 - ordinary EventRouter focus/capture semantics;
+- ordinary primary-button scene interaction while Fly navigation is active;
 - Timeline as generic interpolation rather than input timing;
 - SPEC-HAL-343's 2D affine spatial substrate without extending it into a
   perspective/3D transform framework; and
@@ -559,10 +659,13 @@ exactly these implementation units:
 
 1. checked public camera state, policy, and pure controller operations;
 2. existing-router capture integration in a consuming widget;
-3. engine-`dt` Fly held motion without a second clock;
-4. pose-preserving Orbit/Fly switching;
-5. Showcase controls and decimated diagnostics; and
-6. the conformance proof in §14.
+3. concurrent Fly keyboard motion, short-lived camera gestures, and unclaimed
+   primary scene input;
+4. bounded logical-pixel dolly/zoom with scale-relative finite limits;
+5. engine-`dt` Fly held motion without a second clock;
+6. pose-preserving Orbit/Fly switching;
+7. Showcase controls and decimated diagnostics; and
+8. the conformance proof in §14.
 
 Adoption does not mark any implementation complete and does not alter
 SPEC-HAL-355 rendering conformance. Implementation claims require live source and

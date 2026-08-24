@@ -255,8 +255,8 @@ pub use math::{
 };
 pub use navigation::{
     CameraNavigationController3, CameraNavigationError, CameraNavigationMode3,
-    CameraNavigationPolicy3, CameraNavigationPolicyDescriptor3, CameraPointerGesture3,
-    CameraState3, FlyKeyBindings3,
+    CameraNavigationPolicy3, CameraNavigationPolicyDescriptor3, CameraPointerBindings3,
+    CameraPointerGesture3, CameraState3, FlyKeyBindings3,
 };
 #[cfg(test)]
 pub(crate) use raster::{HeadlessRaster3DError, HeadlessRasterOutput};

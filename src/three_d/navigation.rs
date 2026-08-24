@@ -7,7 +7,7 @@
 use glam::{DVec3, Quat, Vec3};
 use thiserror::Error;
 
-use crate::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode};
+use crate::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton};
 
 use super::math::{
     Math3DError, Orientation3, OrthographicProjection, Projection3, RigidPose3, ViewDescriptor3,
@@ -29,6 +29,8 @@ pub enum CameraNavigationError {
     InvalidPolicy,
     #[error("fly key bindings must be pairwise distinct")]
     DuplicateFlyKeyBinding,
+    #[error("camera rotate/look and pan buttons must be distinct within each mode")]
+    DuplicatePointerBinding,
     #[error("pointer position or delta must be finite")]
     InvalidPointerInput,
     #[error("frame delta must be finite and non-negative")]
@@ -49,6 +51,73 @@ pub enum CameraNavigationMode3 {
 pub enum CameraPointerGesture3 {
     RotateOrLook,
     Pan,
+}
+
+/// Configurable camera gesture buttons for Orbit and Fly modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CameraPointerBindings3 {
+    orbit_rotate: PointerButton,
+    fly_look: PointerButton,
+    pan: PointerButton,
+}
+
+impl CameraPointerBindings3 {
+    pub fn try_new(
+        orbit_rotate: PointerButton,
+        fly_look: PointerButton,
+        pan: PointerButton,
+    ) -> Result<Self, CameraNavigationError> {
+        if orbit_rotate == pan || fly_look == pan {
+            return Err(CameraNavigationError::DuplicatePointerBinding);
+        }
+        Ok(Self {
+            orbit_rotate,
+            fly_look,
+            pan,
+        })
+    }
+
+    pub const fn orbit_rotate(self) -> PointerButton {
+        self.orbit_rotate
+    }
+
+    pub const fn fly_look(self) -> PointerButton {
+        self.fly_look
+    }
+
+    pub const fn pan(self) -> PointerButton {
+        self.pan
+    }
+
+    pub fn gesture_for(
+        self,
+        mode: CameraNavigationMode3,
+        button: PointerButton,
+    ) -> Option<CameraPointerGesture3> {
+        if button == self.pan {
+            Some(CameraPointerGesture3::Pan)
+        } else {
+            match mode {
+                CameraNavigationMode3::Orbit if button == self.orbit_rotate => {
+                    Some(CameraPointerGesture3::RotateOrLook)
+                }
+                CameraNavigationMode3::Fly if button == self.fly_look => {
+                    Some(CameraPointerGesture3::RotateOrLook)
+                }
+                CameraNavigationMode3::Orbit | CameraNavigationMode3::Fly => None,
+            }
+        }
+    }
+}
+
+impl Default for CameraPointerBindings3 {
+    fn default() -> Self {
+        Self {
+            orbit_rotate: PointerButton::Primary,
+            fly_look: PointerButton::Secondary,
+            pan: PointerButton::Auxiliary,
+        }
+    }
 }
 
 /// Configurable logical key bindings for held Fly motion.
@@ -126,8 +195,8 @@ impl Default for FlyKeyBindings3 {
             back: KeyCode::Character('s'),
             left: KeyCode::Character('a'),
             right: KeyCode::Character('d'),
-            up: KeyCode::Character('e'),
-            down: KeyCode::Character('q'),
+            up: KeyCode::Space,
+            down: KeyCode::Character('x'),
             speed_modifier: KeyCode::Shift,
         }
     }
@@ -139,18 +208,19 @@ impl Default for FlyKeyBindings3 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraNavigationPolicyDescriptor3 {
     pub fly_keys: FlyKeyBindings3,
+    pub pointer_bindings: CameraPointerBindings3,
     pub look_radians_per_pixel: f32,
     pub pan_units_per_pixel_at_unit_distance: f64,
     pub fly_units_per_second: f64,
     pub speed_modifier_multiplier: f64,
-    pub zoom_exponent_per_unit: f64,
+    pub zoom_exponent_per_logical_pixel: f64,
     pub pitch_limit_radians: f32,
-    pub minimum_orbit_distance: f64,
-    pub maximum_orbit_distance: f64,
-    pub minimum_orthographic_span: f32,
-    pub maximum_orthographic_span: f32,
+    pub minimum_orbit_distance_factor: f64,
+    pub maximum_orbit_distance_factor: f64,
+    pub minimum_orthographic_span_factor: f32,
+    pub maximum_orthographic_span_factor: f32,
     pub maximum_pointer_delta: f32,
-    pub maximum_scroll_delta: f32,
+    pub maximum_scroll_delta_logical_pixels: f32,
     pub maximum_frame_delta: f32,
 }
 
@@ -158,18 +228,19 @@ impl Default for CameraNavigationPolicyDescriptor3 {
     fn default() -> Self {
         Self {
             fly_keys: FlyKeyBindings3::default(),
+            pointer_bindings: CameraPointerBindings3::default(),
             look_radians_per_pixel: 0.008,
             pan_units_per_pixel_at_unit_distance: 0.002,
             fly_units_per_second: 2.5,
             speed_modifier_multiplier: 4.0,
-            zoom_exponent_per_unit: 0.14,
+            zoom_exponent_per_logical_pixel: 0.002,
             pitch_limit_radians: 89.0_f32.to_radians(),
-            minimum_orbit_distance: 0.05,
-            maximum_orbit_distance: 1_000_000.0,
-            minimum_orthographic_span: 0.01,
-            maximum_orthographic_span: 1_000_000.0,
+            minimum_orbit_distance_factor: 0.25,
+            maximum_orbit_distance_factor: 4.0,
+            minimum_orthographic_span_factor: 0.25,
+            maximum_orthographic_span_factor: 4.0,
             maximum_pointer_delta: 4096.0,
-            maximum_scroll_delta: 16.0,
+            maximum_scroll_delta_logical_pixels: 112.0,
             maximum_frame_delta: 0.1,
         }
     }
@@ -187,22 +258,29 @@ impl CameraNavigationPolicy3 {
     ) -> Result<Self, CameraNavigationError> {
         let finite_positive_f32 = |value: f32| value.is_finite() && value > 0.0;
         let finite_positive_f64 = |value: f64| value.is_finite() && value > 0.0;
+        let maximum_scroll_exponent = descriptor.zoom_exponent_per_logical_pixel
+            * descriptor.maximum_scroll_delta_logical_pixels as f64;
         if !finite_positive_f32(descriptor.look_radians_per_pixel)
             || !finite_positive_f64(descriptor.pan_units_per_pixel_at_unit_distance)
             || !finite_positive_f64(descriptor.fly_units_per_second)
             || !descriptor.speed_modifier_multiplier.is_finite()
             || descriptor.speed_modifier_multiplier < 1.0
-            || !finite_positive_f64(descriptor.zoom_exponent_per_unit)
+            || !finite_positive_f64(descriptor.zoom_exponent_per_logical_pixel)
             || !finite_positive_f32(descriptor.pitch_limit_radians)
             || descriptor.pitch_limit_radians > MAX_ABSOLUTE_PITCH
-            || !finite_positive_f64(descriptor.minimum_orbit_distance)
-            || !finite_positive_f64(descriptor.maximum_orbit_distance)
-            || descriptor.maximum_orbit_distance < descriptor.minimum_orbit_distance
-            || !finite_positive_f32(descriptor.minimum_orthographic_span)
-            || !finite_positive_f32(descriptor.maximum_orthographic_span)
-            || descriptor.maximum_orthographic_span < descriptor.minimum_orthographic_span
+            || !finite_positive_f64(descriptor.minimum_orbit_distance_factor)
+            || descriptor.minimum_orbit_distance_factor > 1.0
+            || !finite_positive_f64(descriptor.maximum_orbit_distance_factor)
+            || descriptor.maximum_orbit_distance_factor < 1.0
+            || !finite_positive_f32(descriptor.minimum_orthographic_span_factor)
+            || descriptor.minimum_orthographic_span_factor > 1.0
+            || !finite_positive_f32(descriptor.maximum_orthographic_span_factor)
+            || descriptor.maximum_orthographic_span_factor < 1.0
             || !finite_positive_f32(descriptor.maximum_pointer_delta)
-            || !finite_positive_f32(descriptor.maximum_scroll_delta)
+            || !finite_positive_f32(descriptor.maximum_scroll_delta_logical_pixels)
+            || !maximum_scroll_exponent.is_finite()
+            || !maximum_scroll_exponent.exp().is_finite()
+            || (-maximum_scroll_exponent).exp() == 0.0
             || !finite_positive_f32(descriptor.maximum_frame_delta)
         {
             return Err(CameraNavigationError::InvalidPolicy);
@@ -217,6 +295,11 @@ impl CameraNavigationPolicy3 {
             descriptor.fly_keys.down(),
             descriptor.fly_keys.speed_modifier(),
         )?;
+        CameraPointerBindings3::try_new(
+            descriptor.pointer_bindings.orbit_rotate(),
+            descriptor.pointer_bindings.fly_look(),
+            descriptor.pointer_bindings.pan(),
+        )?;
 
         Ok(Self { descriptor })
     }
@@ -227,6 +310,10 @@ impl CameraNavigationPolicy3 {
 
     pub const fn fly_keys(self) -> FlyKeyBindings3 {
         self.descriptor.fly_keys
+    }
+
+    pub const fn pointer_bindings(self) -> CameraPointerBindings3 {
+        self.descriptor.pointer_bindings
     }
 }
 
@@ -404,6 +491,8 @@ pub struct CameraNavigationController3 {
     state: CameraState3,
     policy: CameraNavigationPolicy3,
     mode: CameraNavigationMode3,
+    orbit_distance_bounds: (f64, f64),
+    orthographic_span_bounds: Option<(f32, f32)>,
     held: HeldFlyKeys,
     active_gesture: Option<CameraPointerGesture3>,
     last_pointer: Option<(f32, f32)>,
@@ -415,23 +504,22 @@ impl CameraNavigationController3 {
         policy: CameraNavigationPolicy3,
         mode: CameraNavigationMode3,
     ) -> Result<Self, CameraNavigationError> {
-        if state.pitch.abs() > policy.descriptor.pitch_limit_radians
-            || state.orbit_distance < policy.descriptor.minimum_orbit_distance
-            || state.orbit_distance > policy.descriptor.maximum_orbit_distance
-        {
+        if state.pitch.abs() > policy.descriptor.pitch_limit_radians {
             return Err(CameraNavigationError::InvalidPolicy);
         }
-        if let Projection3::Orthographic(projection) = state.projection {
-            if projection.vertical_span() < policy.descriptor.minimum_orthographic_span
-                || projection.vertical_span() > policy.descriptor.maximum_orthographic_span
-            {
-                return Err(CameraNavigationError::InvalidPolicy);
+        let orbit_distance_bounds = distance_bounds(state.orbit_distance, policy.descriptor)?;
+        let orthographic_span_bounds = match state.projection {
+            Projection3::Orthographic(projection) => {
+                Some(span_bounds(projection.vertical_span(), policy.descriptor)?)
             }
-        }
+            Projection3::Perspective(_) => None,
+        };
         Ok(Self {
             state,
             policy,
             mode,
+            orbit_distance_bounds,
+            orthographic_span_bounds,
             held: HeldFlyKeys::default(),
             active_gesture: None,
             last_pointer: None,
@@ -448,6 +536,23 @@ impl CameraNavigationController3 {
 
     pub const fn mode(&self) -> CameraNavigationMode3 {
         self.mode
+    }
+
+    pub const fn orbit_distance_bounds(&self) -> (f64, f64) {
+        self.orbit_distance_bounds
+    }
+
+    pub const fn orthographic_span_bounds(&self) -> Option<(f32, f32)> {
+        self.orthographic_span_bounds
+    }
+
+    pub fn pointer_gesture_for_button(
+        &self,
+        button: PointerButton,
+    ) -> Option<CameraPointerGesture3> {
+        self.policy
+            .pointer_bindings()
+            .gesture_for(self.mode, button)
     }
 
     pub const fn view_descriptor(&self) -> ViewDescriptor3 {
@@ -471,24 +576,27 @@ impl CameraNavigationController3 {
         if self.state.projection == projection {
             return Ok(false);
         }
-        if let Projection3::Orthographic(orthographic) = projection {
-            if orthographic.vertical_span() < self.policy.descriptor.minimum_orthographic_span
-                || orthographic.vertical_span() > self.policy.descriptor.maximum_orthographic_span
-            {
-                return Err(CameraNavigationError::InvalidPolicy);
-            }
-        }
+        let orthographic_span_bounds = match projection {
+            Projection3::Orthographic(orthographic) => Some(span_bounds(
+                orthographic.vertical_span(),
+                self.policy.descriptor,
+            )?),
+            Projection3::Perspective(_) => None,
+        };
         self.state.projection = projection;
+        self.orthographic_span_bounds = orthographic_span_bounds;
         Ok(true)
     }
 
     pub fn reset(&mut self, state: CameraState3) -> Result<bool, CameraNavigationError> {
-        Self::try_new(state, self.policy, self.mode)?;
+        let replacement = Self::try_new(state, self.policy, self.mode)?;
         let changed = self.state != state
             || self.held != HeldFlyKeys::default()
             || self.active_gesture.is_some();
         self.cancel_input();
         self.state = state;
+        self.orbit_distance_bounds = replacement.orbit_distance_bounds;
+        self.orthographic_span_bounds = replacement.orthographic_span_bounds;
         Ok(changed)
     }
 
@@ -612,7 +720,8 @@ impl CameraNavigationController3 {
         Ok(true)
     }
 
-    /// Applies perspective dolly or orthographic zoom from routed wheel input.
+    /// Applies bounded perspective dolly or orthographic zoom from a canonical
+    /// routed logical-pixel scroll delta.
     pub fn scroll(&mut self, delta_y: f32) -> Result<bool, CameraNavigationError> {
         if !delta_y.is_finite() {
             return Err(CameraNavigationError::InvalidPointerInput);
@@ -622,17 +731,19 @@ impl CameraNavigationController3 {
         }
         let descriptor = self.policy.descriptor;
         let delta = delta_y.clamp(
-            -descriptor.maximum_scroll_delta,
-            descriptor.maximum_scroll_delta,
+            -descriptor.maximum_scroll_delta_logical_pixels,
+            descriptor.maximum_scroll_delta_logical_pixels,
         ) as f64;
-        let scale = (-delta * descriptor.zoom_exponent_per_unit).exp();
+        let scale = (-delta * descriptor.zoom_exponent_per_logical_pixel).exp();
 
         match self.state.projection {
             Projection3::Orthographic(projection) => {
-                let span = (projection.vertical_span() as f64 * scale).clamp(
-                    descriptor.minimum_orthographic_span as f64,
-                    descriptor.maximum_orthographic_span as f64,
-                ) as f32;
+                let (minimum_span, maximum_span) = self
+                    .orthographic_span_bounds
+                    .expect("orthographic camera has derived zoom bounds");
+                let span = (projection.vertical_span() as f64 * scale)
+                    .clamp(minimum_span as f64, maximum_span as f64)
+                    as f32;
                 if span == projection.vertical_span() {
                     return Ok(false);
                 }
@@ -641,11 +752,9 @@ impl CameraNavigationController3 {
                         .into();
                 Ok(true)
             }
-            Projection3::Perspective(_) if self.mode == CameraNavigationMode3::Orbit => {
-                let distance = (self.state.orbit_distance * scale).clamp(
-                    descriptor.minimum_orbit_distance,
-                    descriptor.maximum_orbit_distance,
-                );
+            Projection3::Perspective(_) => {
+                let distance = (self.state.orbit_distance * scale)
+                    .clamp(self.orbit_distance_bounds.0, self.orbit_distance_bounds.1);
                 if distance == self.state.orbit_distance {
                     return Ok(false);
                 }
@@ -655,13 +764,6 @@ impl CameraNavigationController3 {
                 )?;
                 self.state.position = position;
                 self.state.orbit_distance = distance;
-                Ok(true)
-            }
-            Projection3::Perspective(_) => {
-                let translation = forward_axis(self.state.orientation)
-                    * self.state.orbit_distance
-                    * (1.0 - scale);
-                self.translate_camera_and_target(translation)?;
                 Ok(true)
             }
         }
@@ -746,6 +848,42 @@ fn validate_orbit_distance(distance: f64) -> Result<(), CameraNavigationError> {
         return Err(CameraNavigationError::InvalidOrbitDistance);
     }
     Ok(())
+}
+
+fn distance_bounds(
+    reference: f64,
+    descriptor: CameraNavigationPolicyDescriptor3,
+) -> Result<(f64, f64), CameraNavigationError> {
+    let minimum = reference * descriptor.minimum_orbit_distance_factor;
+    let maximum = reference * descriptor.maximum_orbit_distance_factor;
+    if minimum.is_finite()
+        && maximum.is_finite()
+        && minimum > 0.0
+        && minimum <= reference
+        && maximum >= reference
+    {
+        Ok((minimum, maximum))
+    } else {
+        Err(CameraNavigationError::InvalidPolicy)
+    }
+}
+
+fn span_bounds(
+    reference: f32,
+    descriptor: CameraNavigationPolicyDescriptor3,
+) -> Result<(f32, f32), CameraNavigationError> {
+    let minimum = reference * descriptor.minimum_orthographic_span_factor;
+    let maximum = reference * descriptor.maximum_orthographic_span_factor;
+    if minimum.is_finite()
+        && maximum.is_finite()
+        && minimum > 0.0
+        && minimum <= reference
+        && maximum >= reference
+    {
+        Ok((minimum, maximum))
+    } else {
+        Err(CameraNavigationError::InvalidPolicy)
+    }
 }
 
 fn validate_pointer_position(position: (f32, f32)) -> Result<(), CameraNavigationError> {

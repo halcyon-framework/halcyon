@@ -13,13 +13,13 @@ use halcyon::renderer::{
 };
 use halcyon::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, CameraNavigationController3, CameraNavigationMode3,
-    CameraNavigationPolicy3, CameraNavigationPolicyDescriptor3, CameraPointerGesture3,
-    CameraState3, Context3D, DrawPacketDescriptor, GeometryIndices, GeometrySemantics,
-    GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3, ModelPlacement3, ModelRevision,
-    ModelState, ModelStateDescriptor, Orientation3, OrthographicProjection, PerspectiveProjection,
-    PositiveScale3, Projection3, RasterMode, RenderSnapshot, RenderSnapshotDescriptor,
-    SampleCount3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, StructuralRevision, Texture3D,
-    TextureCoordinate2, TextureFormat3D, Viewport3D, Viewport3DViewRevision, WorldPoint3,
+    CameraNavigationPolicy3, CameraState3, Context3D, DrawPacketDescriptor, GeometryIndices,
+    GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3,
+    ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
+    OrthographicProjection, PerspectiveProjection, PositiveScale3, Projection3, RasterMode,
+    RenderSnapshot, RenderSnapshotDescriptor, SampleCount3D, Sampler3D, SamplerAddressMode,
+    SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
+    Viewport3D, Viewport3DViewRevision, WorldPoint3,
 };
 
 use super::*;
@@ -178,7 +178,7 @@ impl Viewport3DDemo {
         )?;
         let view_revision = Viewport3DViewRevision::new(1);
         let camera = initial_camera(controls.orthographic)?;
-        let policy = showcase_camera_policy()?;
+        let policy = CameraNavigationPolicy3::default();
         let navigation =
             CameraNavigationController3::try_new(camera, policy, navigation_mode(controls.fly))
                 .map_err(|error| error.to_string())?;
@@ -672,10 +672,8 @@ impl Widget for Viewport3DDemo {
                 let Some(button) = pointer.button else {
                     return false;
                 };
-                let gesture = match button {
-                    PointerButton::Primary => CameraPointerGesture3::RotateOrLook,
-                    PointerButton::Auxiliary => CameraPointerGesture3::Pan,
-                    PointerButton::Secondary => return false,
+                let Some(gesture) = self.navigation.pointer_gesture_for_button(button) else {
+                    return false;
                 };
                 match self
                     .navigation
@@ -734,7 +732,11 @@ impl Widget for Viewport3DDemo {
                 }
                 delta_y != 0.0
             }
-            PointerEventKind::DoubleClick => {
+            PointerEventKind::DoubleClick
+                if self.navigation.mode() == CameraNavigationMode3::Orbit
+                    && pointer.button
+                        == Some(self.navigation.policy().pointer_bindings().orbit_rotate()) =>
+            {
                 self.reset_camera();
                 cx.invalidate_paint();
                 true
@@ -825,7 +827,7 @@ impl ShowcaseScreen {
             outer,
             Box::new(
                 Label::new(
-                    "Primary drag: orbit/look · middle drag: pan · wheel: dolly/zoom · Fly: WASD + Q/E + Shift · Escape releases",
+                    "Orbit: LMB drag · Fly: RMB look + WASD + Space/X + Shift · MMB pan · LMB remains scene input in Fly · wheel: bounded dolly/zoom · Escape releases",
                 )
                 .with_size(11.0),
             ),
@@ -1389,15 +1391,6 @@ fn navigation_mode(fly: bool) -> CameraNavigationMode3 {
     } else {
         CameraNavigationMode3::Orbit
     }
-}
-
-fn showcase_camera_policy() -> Result<CameraNavigationPolicy3, String> {
-    let mut descriptor = CameraNavigationPolicyDescriptor3::default();
-    descriptor.minimum_orbit_distance = 1.8;
-    descriptor.maximum_orbit_distance = 9.0;
-    descriptor.minimum_orthographic_span = 1.5;
-    descriptor.maximum_orthographic_span = 12.0;
-    CameraNavigationPolicy3::try_new(descriptor).map_err(|error| error.to_string())
 }
 
 fn showcase_projection(orthographic: bool) -> Result<Projection3, String> {

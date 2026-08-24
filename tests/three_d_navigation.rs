@@ -1,8 +1,8 @@
-use halcyon::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers};
+use halcyon::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton};
 use halcyon::three_d::{
     CameraNavigationController3, CameraNavigationMode3, CameraNavigationPolicy3,
-    CameraNavigationPolicyDescriptor3, CameraPointerGesture3, CameraState3, FlyKeyBindings3,
-    OrthographicProjection, PerspectiveProjection, Projection3, WorldPoint3,
+    CameraNavigationPolicyDescriptor3, CameraPointerBindings3, CameraPointerGesture3, CameraState3,
+    FlyKeyBindings3, OrthographicProjection, PerspectiveProjection, Projection3, WorldPoint3,
 };
 
 fn perspective() -> Projection3 {
@@ -55,6 +55,88 @@ fn assert_point_close(actual: WorldPoint3, expected: WorldPoint3, tolerance: f64
     assert!((actual.x() - expected.x()).abs() <= tolerance);
     assert!((actual.y() - expected.y()).abs() <= tolerance);
     assert!((actual.z() - expected.z()).abs() <= tolerance);
+}
+
+#[test]
+fn three_d_navigation_default_bindings_keep_fly_primary_input_unclaimed() {
+    let policy = CameraNavigationPolicy3::default();
+    let keys = policy.fly_keys();
+    assert_eq!(keys.forward(), KeyCode::Character('w'));
+    assert_eq!(keys.back(), KeyCode::Character('s'));
+    assert_eq!(keys.left(), KeyCode::Character('a'));
+    assert_eq!(keys.right(), KeyCode::Character('d'));
+    assert_eq!(keys.up(), KeyCode::Space);
+    assert_eq!(keys.down(), KeyCode::Character('x'));
+    assert_eq!(keys.speed_modifier(), KeyCode::Shift);
+
+    let pointers = policy.pointer_bindings();
+    assert_eq!(
+        pointers.gesture_for(CameraNavigationMode3::Orbit, PointerButton::Primary),
+        Some(CameraPointerGesture3::RotateOrLook)
+    );
+    assert_eq!(
+        pointers.gesture_for(CameraNavigationMode3::Orbit, PointerButton::Auxiliary),
+        Some(CameraPointerGesture3::Pan)
+    );
+    assert_eq!(
+        pointers.gesture_for(CameraNavigationMode3::Fly, PointerButton::Secondary),
+        Some(CameraPointerGesture3::RotateOrLook)
+    );
+    assert_eq!(
+        pointers.gesture_for(CameraNavigationMode3::Fly, PointerButton::Auxiliary),
+        Some(CameraPointerGesture3::Pan)
+    );
+    assert_eq!(
+        pointers.gesture_for(CameraNavigationMode3::Fly, PointerButton::Primary),
+        None
+    );
+
+    assert!(
+        CameraPointerBindings3::try_new(
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Primary,
+        )
+        .is_err()
+    );
+    let custom = CameraPointerBindings3::try_new(
+        PointerButton::Secondary,
+        PointerButton::Primary,
+        PointerButton::Auxiliary,
+    )
+    .unwrap();
+    assert_eq!(
+        custom.gesture_for(CameraNavigationMode3::Fly, PointerButton::Primary),
+        Some(CameraPointerGesture3::RotateOrLook)
+    );
+}
+
+#[test]
+fn three_d_navigation_fly_look_capture_is_independent_from_held_motion() {
+    let mut navigation = controller(CameraNavigationMode3::Fly);
+    assert_eq!(
+        navigation.pointer_gesture_for_button(PointerButton::Primary),
+        None
+    );
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Character('w'), true, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    assert!(navigation.needs_update());
+
+    let gesture = navigation
+        .pointer_gesture_for_button(PointerButton::Secondary)
+        .unwrap();
+    assert!(
+        navigation
+            .begin_pointer_gesture(gesture, (40.0, 40.0))
+            .unwrap()
+    );
+    assert!(navigation.pointer_moved((52.0, 34.0)).unwrap());
+    assert!(navigation.end_pointer_gesture());
+    assert!(navigation.needs_update());
+    assert_eq!(navigation.held_key_count(), 1);
+    assert!(navigation.advance(0.05).unwrap());
 }
 
 #[test]
@@ -127,6 +209,115 @@ fn three_d_navigation_orthographic_wheel_changes_zoom_span_without_moving_pose()
     assert!(after_projection.vertical_span() < before_projection.vertical_span());
     assert_eq!(after_projection.near(), before_projection.near());
     assert_eq!(after_projection.far(), before_projection.far());
+}
+
+#[test]
+fn three_d_navigation_logical_pixel_wheel_response_is_modest_and_proportional() {
+    let mut one_line = controller(CameraNavigationMode3::Orbit);
+    let mut two_half_lines = one_line.clone();
+    let initial_distance = one_line.state().orbit_distance();
+    let descriptor = one_line.policy().descriptor();
+
+    assert!(one_line.scroll(56.0).unwrap());
+    assert!(two_half_lines.scroll(28.0).unwrap());
+    assert!(two_half_lines.scroll(28.0).unwrap());
+    let expected_ratio = (-56.0 * descriptor.zoom_exponent_per_logical_pixel).exp();
+    let actual_ratio = one_line.state().orbit_distance() / initial_distance;
+    assert!((actual_ratio - expected_ratio).abs() < 0.000_001);
+    assert!((0.88..=0.92).contains(&actual_ratio));
+    assert!(
+        (one_line.state().orbit_distance() - two_half_lines.state().orbit_distance()).abs()
+            < 0.000_001
+    );
+
+    let mut extreme = controller(CameraNavigationMode3::Orbit);
+    let mut admitted = extreme.clone();
+    assert!(extreme.scroll(f32::MAX).unwrap());
+    assert!(
+        admitted
+            .scroll(descriptor.maximum_scroll_delta_logical_pixels)
+            .unwrap()
+    );
+    assert_eq!(extreme.state(), admitted.state());
+}
+
+#[test]
+fn three_d_navigation_perspective_dolly_saturates_at_both_derived_bounds() {
+    let mut descriptor = CameraNavigationPolicyDescriptor3::default();
+    descriptor.minimum_orbit_distance_factor = 0.5;
+    descriptor.maximum_orbit_distance_factor = 2.0;
+    let policy = CameraNavigationPolicy3::try_new(descriptor).unwrap();
+    let mut navigation = CameraNavigationController3::try_new(
+        state(perspective()),
+        policy,
+        CameraNavigationMode3::Fly,
+    )
+    .unwrap();
+    let target = navigation.state().orbit_target();
+    let (minimum, maximum) = navigation.orbit_distance_bounds();
+    assert!((minimum - 1.9).abs() < 0.000_001);
+    assert!((maximum - 7.6).abs() < 0.000_001);
+
+    for _ in 0..32 {
+        let _ = navigation.scroll(f32::MAX).unwrap();
+    }
+    assert_eq!(navigation.state().orbit_distance(), minimum);
+    assert_eq!(navigation.state().orbit_target(), target);
+    assert!(!navigation.scroll(f32::MAX).unwrap());
+
+    assert!(navigation.set_mode(CameraNavigationMode3::Orbit));
+    assert_eq!(navigation.orbit_distance_bounds(), (minimum, maximum));
+    for _ in 0..32 {
+        let _ = navigation.scroll(-f32::MAX).unwrap();
+    }
+    assert_eq!(navigation.state().orbit_distance(), maximum);
+    assert_eq!(navigation.state().orbit_target(), target);
+    assert!(!navigation.scroll(-f32::MAX).unwrap());
+    assert!(navigation.state().position().x().is_finite());
+    assert!(navigation.state().position().y().is_finite());
+    assert!(navigation.state().position().z().is_finite());
+}
+
+#[test]
+fn three_d_navigation_orthographic_zoom_saturates_and_rebases_on_projection_change() {
+    let mut descriptor = CameraNavigationPolicyDescriptor3::default();
+    descriptor.minimum_orthographic_span_factor = 0.5;
+    descriptor.maximum_orthographic_span_factor = 2.0;
+    let policy = CameraNavigationPolicy3::try_new(descriptor).unwrap();
+    let mut navigation = CameraNavigationController3::try_new(
+        state(orthographic()),
+        policy,
+        CameraNavigationMode3::Orbit,
+    )
+    .unwrap();
+    assert_eq!(navigation.orthographic_span_bounds(), Some((2.5, 10.0)));
+    let pose = navigation.state().pose();
+
+    for _ in 0..32 {
+        let _ = navigation.scroll(f32::MAX).unwrap();
+    }
+    let Projection3::Orthographic(minimum) = navigation.state().projection() else {
+        unreachable!();
+    };
+    assert_eq!(minimum.vertical_span(), 2.5);
+    assert!(!navigation.scroll(f32::MAX).unwrap());
+
+    for _ in 0..32 {
+        let _ = navigation.scroll(-f32::MAX).unwrap();
+    }
+    let Projection3::Orthographic(maximum) = navigation.state().projection() else {
+        unreachable!();
+    };
+    assert_eq!(maximum.vertical_span(), 10.0);
+    assert!(!navigation.scroll(-f32::MAX).unwrap());
+    assert_eq!(navigation.state().pose(), pose);
+
+    assert!(navigation.set_projection(perspective()).unwrap());
+    assert_eq!(navigation.orthographic_span_bounds(), None);
+    assert!(navigation.set_mode(CameraNavigationMode3::Fly));
+    assert!(navigation.set_projection(orthographic()).unwrap());
+    assert_eq!(navigation.orthographic_span_bounds(), Some((2.5, 10.0)));
+    assert_eq!(navigation.state().pose(), pose);
 }
 
 #[test]
@@ -248,7 +439,7 @@ fn three_d_navigation_mode_unbound_keys_and_orbit_mode_do_not_leak() {
         KeyboardAuthorityMode::Navigation,
     ));
     assert!(!navigation.handle_key_event(
-        &key(KeyCode::Character('x'), true, false),
+        &key(KeyCode::Character('z'), true, false),
         KeyboardAuthorityMode::Capture,
     ));
     assert_eq!(navigation.state(), initial);
@@ -334,14 +525,23 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
     let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
     invalid_policy.fly_units_per_second = f64::NAN;
     assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
+    let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
+    invalid_policy.minimum_orbit_distance_factor = 1.01;
+    assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
+    let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
+    invalid_policy.maximum_orthographic_span_factor = 0.99;
+    assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
+    let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
+    invalid_policy.zoom_exponent_per_logical_pixel = f64::MAX;
+    assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
     assert!(
         FlyKeyBindings3::try_new(
             KeyCode::Character('w'),
             KeyCode::Character('w'),
             KeyCode::Character('a'),
             KeyCode::Character('d'),
-            KeyCode::Character('e'),
-            KeyCode::Character('q'),
+            KeyCode::Space,
+            KeyCode::Character('x'),
             KeyCode::Shift,
         )
         .is_err()
@@ -365,6 +565,7 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
     for required in [
         "cx.request_keyboard_capture()",
         "cx.capture_pointer(button)",
+        "self.navigation.pointer_gesture_for_button(button)",
         "cx.keyboard_mode",
         "cx.request_continuous_frames()",
         "self.navigation.advance(dt)",
@@ -381,5 +582,7 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
     }
     assert!(viewport.contains("CameraNavigationMode3::Orbit"));
     assert!(viewport.contains("CameraNavigationMode3::Fly"));
+    assert!(viewport.contains("LMB remains scene input in Fly"));
+    assert!(viewport.contains("Space/X"));
     assert!(screen.contains("viewport_3d_fly: false"));
 }
