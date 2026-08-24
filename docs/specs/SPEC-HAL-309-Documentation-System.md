@@ -342,7 +342,7 @@ with one integrator owning `index.md`.
 - JC is sole owner and final authority; SPEC authorship is attributed to JC
   (DAEDALUS.md §Role).
 - Documentation writer sessions operate as implementers under
-  AGENTS.md/CLAUDE.md. The Daedalus role is read-only and never writes
+  AGENTS.md. The Daedalus role is read-only and never writes
   files (DAEDALUS.md §Laws); a writing session must not claim it.
 - Generated documents are produced mechanically; the producing command is
   recorded in the file (§6).
@@ -460,3 +460,7 @@ Reconciled the original Draft against live repository state at revision
 
 Status: Draft → Adopted. The guide corpus itself is under construction per
 §11; per-document state is recorded in the `docs/guide/index.md` registry.
+
+**2026-08-24 — Agent authority consolidation** (owner decision, JC).
+Updated §12 to name `AGENTS.md` as the sole implementing-agent operating authority after removal of the duplicate
+`CLAUDE.md` file.

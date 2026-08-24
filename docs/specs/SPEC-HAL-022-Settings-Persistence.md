@@ -454,7 +454,7 @@ Everything must be instantly restorable.
 
 # 15. Result
 
-After implementing SPEC-HAL-021:
+After implementing SPEC-HAL-022:
 
 * Halcyon becomes a *real* application framework
 * Trading dashboards restore perfectly
