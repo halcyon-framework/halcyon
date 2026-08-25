@@ -723,12 +723,30 @@ impl CameraNavigationController3 {
     /// Applies bounded perspective dolly or orthographic zoom from a canonical
     /// routed logical-pixel scroll delta.
     pub fn scroll(&mut self, delta_y: f32) -> Result<bool, CameraNavigationError> {
+        let Some(state) = self.wheel_zoom_target(self.state, delta_y)? else {
+            return Ok(false);
+        };
+        self.apply_wheel_zoom_transition(state)
+    }
+
+    /// Computes a bounded wheel-zoom target without mutating controller state.
+    ///
+    /// The supplied state must be the current camera state or a previous target
+    /// from this controller's wheel-zoom transition boundary. This keeps
+    /// temporal presentation in the retained consumer while retaining all
+    /// camera policy and bounds in the controller.
+    pub fn wheel_zoom_target(
+        &self,
+        base: CameraState3,
+        delta_y: f32,
+    ) -> Result<Option<CameraState3>, CameraNavigationError> {
         if !delta_y.is_finite() {
             return Err(CameraNavigationError::InvalidPointerInput);
         }
         if delta_y == 0.0 {
-            return Ok(false);
+            return Ok(None);
         }
+        self.validate_wheel_zoom_state(base)?;
         let descriptor = self.policy.descriptor;
         let delta = delta_y.clamp(
             -descriptor.maximum_scroll_delta_logical_pixels,
@@ -736,7 +754,7 @@ impl CameraNavigationController3 {
         ) as f64;
         let scale = (-delta * descriptor.zoom_exponent_per_logical_pixel).exp();
 
-        match self.state.projection {
+        match base.projection {
             Projection3::Orthographic(projection) => {
                 let (minimum_span, maximum_span) = self
                     .orthographic_span_bounds
@@ -745,28 +763,150 @@ impl CameraNavigationController3 {
                     .clamp(minimum_span as f64, maximum_span as f64)
                     as f32;
                 if span == projection.vertical_span() {
-                    return Ok(false);
+                    return Ok(None);
                 }
-                self.state.projection =
+                let mut target = base;
+                target.projection =
                     OrthographicProjection::try_new(span, projection.near(), projection.far())?
                         .into();
-                Ok(true)
+                Ok(Some(target))
             }
             Projection3::Perspective(_) => {
-                let distance = (self.state.orbit_distance * scale)
+                let distance = (base.orbit_distance * scale)
                     .clamp(self.orbit_distance_bounds.0, self.orbit_distance_bounds.1);
-                if distance == self.state.orbit_distance {
-                    return Ok(false);
+                if distance == base.orbit_distance {
+                    return Ok(None);
                 }
                 let position = translate_point(
-                    self.state.orbit_target,
-                    -forward_axis(self.state.orientation) * distance,
+                    base.orbit_target,
+                    -forward_axis(base.orientation) * distance,
                 )?;
-                self.state.position = position;
-                self.state.orbit_distance = distance;
-                Ok(true)
+                let mut target = base;
+                target.position = position;
+                target.orbit_distance = distance;
+                Ok(Some(target))
             }
         }
+    }
+
+    /// Produces the checked intermediate state for one wheel-zoom transition
+    /// sample. The caller owns temporal sampling; this controller owns camera
+    /// geometry, projection semantics, and finite bounds.
+    pub fn interpolate_wheel_zoom(
+        &self,
+        base: CameraState3,
+        target: CameraState3,
+        progress: f64,
+    ) -> Result<CameraState3, CameraNavigationError> {
+        if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
+            return Err(CameraNavigationError::InvalidPolicy);
+        }
+        self.validate_wheel_zoom_state(base)?;
+        self.validate_wheel_zoom_state(target)?;
+        self.validate_wheel_zoom_pair(base, target)?;
+        if progress == 0.0 {
+            return Ok(base);
+        }
+        if progress == 1.0 {
+            return Ok(target);
+        }
+
+        match base.projection {
+            Projection3::Perspective(_) => {
+                let ratio = target.orbit_distance / base.orbit_distance;
+                let distance = base.orbit_distance * ratio.powf(progress);
+                let position = translate_point(
+                    base.orbit_target,
+                    -forward_axis(base.orientation) * distance,
+                )?;
+                let mut intermediate = base;
+                intermediate.position = position;
+                intermediate.orbit_distance = distance;
+                Ok(intermediate)
+            }
+            Projection3::Orthographic(base_projection) => {
+                let Projection3::Orthographic(target_projection) = target.projection else {
+                    unreachable!("wheel zoom pair must preserve projection kind");
+                };
+                let ratio = f64::from(target_projection.vertical_span())
+                    / f64::from(base_projection.vertical_span());
+                let span =
+                    (f64::from(base_projection.vertical_span()) * ratio.powf(progress)) as f32;
+                let mut intermediate = base;
+                intermediate.projection = OrthographicProjection::try_new(
+                    span,
+                    base_projection.near(),
+                    base_projection.far(),
+                )?
+                .into();
+                Ok(intermediate)
+            }
+        }
+    }
+
+    /// Commits a state previously produced by the wheel-zoom transition
+    /// boundary without clearing held keys or pointer gesture state.
+    pub fn apply_wheel_zoom_transition(
+        &mut self,
+        state: CameraState3,
+    ) -> Result<bool, CameraNavigationError> {
+        self.validate_wheel_zoom_state(state)?;
+        if self.state == state {
+            return Ok(false);
+        }
+        self.state = state;
+        Ok(true)
+    }
+
+    fn validate_wheel_zoom_state(&self, state: CameraState3) -> Result<(), CameraNavigationError> {
+        let current = self.state;
+        if state.orientation != current.orientation
+            || state.yaw != current.yaw
+            || state.pitch != current.pitch
+            || state.orbit_target != current.orbit_target
+            || !same_projection_family_and_planes(state.projection, current.projection)
+        {
+            return Err(CameraNavigationError::InvalidPolicy);
+        }
+        match state.projection {
+            Projection3::Perspective(_) => {
+                if !(self.orbit_distance_bounds.0..=self.orbit_distance_bounds.1)
+                    .contains(&state.orbit_distance)
+                {
+                    return Err(CameraNavigationError::InvalidPolicy);
+                }
+                let expected = translate_point(
+                    state.orbit_target,
+                    -forward_axis(state.orientation) * state.orbit_distance,
+                )?;
+                if state.position != expected {
+                    return Err(CameraNavigationError::InvalidPolicy);
+                }
+            }
+            Projection3::Orthographic(projection) => {
+                let Some((minimum, maximum)) = self.orthographic_span_bounds else {
+                    return Err(CameraNavigationError::InvalidPolicy);
+                };
+                if !(minimum..=maximum).contains(&projection.vertical_span())
+                    || state.position != current.position
+                    || state.orbit_distance != current.orbit_distance
+                {
+                    return Err(CameraNavigationError::InvalidPolicy);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_wheel_zoom_pair(
+        &self,
+        base: CameraState3,
+        target: CameraState3,
+    ) -> Result<(), CameraNavigationError> {
+        if !same_projection_family_and_planes(base.projection, target.projection) {
+            return Err(CameraNavigationError::InvalidPolicy);
+        }
+        Ok(())
     }
 
     fn rotate_or_look(
@@ -830,6 +970,18 @@ impl CameraNavigationController3 {
         self.state.position = position;
         self.state.orbit_target = orbit_target;
         Ok(())
+    }
+}
+
+fn same_projection_family_and_planes(left: Projection3, right: Projection3) -> bool {
+    match (left, right) {
+        (Projection3::Perspective(left), Projection3::Perspective(right)) => {
+            left.near() == right.near() && left.far() == right.far()
+        }
+        (Projection3::Orthographic(left), Projection3::Orthographic(right)) => {
+            left.near() == right.near() && left.far() == right.far()
+        }
+        (Projection3::Perspective(_) | Projection3::Orthographic(_), _) => false,
     }
 }
 

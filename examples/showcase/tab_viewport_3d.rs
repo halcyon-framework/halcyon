@@ -98,6 +98,14 @@ fn halcyon_appearance(
 "#;
 
 const MODEL_SPIN_DURATION: f32 = 4.0;
+const WHEEL_ZOOM_TRANSITION_DURATION: f32 = 0.025;
+
+#[derive(Debug, Clone, Copy)]
+struct WheelZoomTransition3 {
+    handle: TransitionHandle,
+    base: CameraState3,
+    target: CameraState3,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Viewport3DControlState {
@@ -134,6 +142,7 @@ pub(super) struct Viewport3DDemo {
     spin_enabled: bool,
     last_spin_angle: Option<f32>,
     navigation: CameraNavigationController3,
+    wheel_zoom_transition: Option<WheelZoomTransition3>,
     navigation_button: Option<PointerButton>,
     navigation_cursor_hidden: bool,
     #[cfg(feature = "render-audit")]
@@ -211,6 +220,7 @@ impl Viewport3DDemo {
             spin_enabled: true,
             last_spin_angle: None,
             navigation,
+            wheel_zoom_transition: None,
             navigation_button: None,
             navigation_cursor_hidden: false,
             #[cfg(feature = "render-audit")]
@@ -234,6 +244,7 @@ impl Viewport3DDemo {
     }
 
     fn apply_controls(&mut self, controls: Viewport3DControlState) -> Result<(), String> {
+        self.wheel_zoom_transition = None;
         let structure_changed = controls.double_sided != self.active_controls.double_sided;
         let snapshot = if structure_changed {
             let revision = self
@@ -378,6 +389,7 @@ impl Viewport3DDemo {
     }
 
     fn reset_camera(&mut self) {
+        self.wheel_zoom_transition = None;
         let result = initial_camera(self.active_controls.orthographic).and_then(|camera| {
             self.navigation
                 .reset(camera)
@@ -397,6 +409,9 @@ impl Viewport3DDemo {
     }
 
     fn cancel_navigation_input(&mut self, cx: &mut EventContext) {
+        if let Some(transition) = self.wheel_zoom_transition.take() {
+            cx.cancel_animation(transition.handle);
+        }
         self.navigation.cancel_input();
         self.navigation_button = None;
         self.restore_navigation_cursor(cx);
@@ -606,6 +621,49 @@ impl Widget for Viewport3DDemo {
             }
         }
 
+        if let Some(transition) = self.wheel_zoom_transition {
+            match cx.sample_animation::<f64>(transition.handle) {
+                Some(AnimationSample::Active(progress)) => match self
+                    .navigation
+                    .interpolate_wheel_zoom(transition.base, transition.target, progress)
+                    .and_then(|state| self.navigation.apply_wheel_zoom_transition(state))
+                {
+                    Ok(true) => {
+                        self.controller_error = None;
+                        self.apply_camera();
+                        cx.invalidate_paint();
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        cx.cancel_animation(transition.handle);
+                        self.wheel_zoom_transition = None;
+                        self.controller_error = Some(error.to_string());
+                    }
+                },
+                Some(AnimationSample::Completed(_)) => {
+                    match self
+                        .navigation
+                        .apply_wheel_zoom_transition(transition.target)
+                    {
+                        Ok(true) => {
+                            self.controller_error = None;
+                            self.apply_camera();
+                            cx.invalidate_paint();
+                        }
+                        Ok(false) => {}
+                        Err(error) => self.controller_error = Some(error.to_string()),
+                    }
+                    self.wheel_zoom_transition = None;
+                }
+                Some(
+                    AnimationSample::Cancelled
+                    | AnimationSample::Missing
+                    | AnimationSample::TypeMismatch,
+                )
+                | None => self.wheel_zoom_transition = None,
+            }
+        }
+
         if !self.spin_enabled {
             return;
         }
@@ -653,7 +711,7 @@ impl Widget for Viewport3DDemo {
     }
 
     fn needs_update(&self) -> bool {
-        self.spin_enabled || self.navigation.needs_update()
+        self.spin_enabled || self.navigation.needs_update() || self.wheel_zoom_transition.is_some()
     }
 
     fn layout(
@@ -692,6 +750,9 @@ impl Widget for Viewport3DDemo {
                 let Some(gesture) = self.navigation.pointer_gesture_for_button(button) else {
                     return false;
                 };
+                if let Some(transition) = self.wheel_zoom_transition.take() {
+                    cx.cancel_animation(transition.handle);
+                }
                 match self
                     .navigation
                     .begin_pointer_gesture(gesture, pointer.local_pos)
@@ -743,13 +804,38 @@ impl Widget for Viewport3DDemo {
                 true
             }
             PointerEventKind::Scroll { delta_y, .. } => {
-                match self.navigation.scroll(delta_y) {
-                    Ok(true) => {
-                        self.controller_error = None;
-                        self.apply_camera();
+                let base = self
+                    .wheel_zoom_transition
+                    .map_or(self.navigation.state(), |transition| transition.target);
+                match self.navigation.wheel_zoom_target(base, delta_y) {
+                    Ok(Some(target)) => {
+                        if let Some(transition) = self.wheel_zoom_transition.take() {
+                            cx.cancel_animation(transition.handle);
+                        }
+                        let base = self.navigation.state();
+                        let animation = Animation::new(
+                            0.0_f64,
+                            1.0_f64,
+                            WHEEL_ZOOM_TRANSITION_DURATION,
+                            Easing::EaseOut,
+                        );
+                        if let Some(handle) = cx.start_animation(animation) {
+                            self.wheel_zoom_transition = Some(WheelZoomTransition3 {
+                                handle,
+                                base,
+                                target,
+                            });
+                        } else if let Err(error) =
+                            self.navigation.apply_wheel_zoom_transition(target)
+                        {
+                            self.controller_error = Some(error.to_string());
+                        } else {
+                            self.controller_error = None;
+                            self.apply_camera();
+                        }
                         cx.invalidate_paint();
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     Err(error) => self.controller_error = Some(error.to_string()),
                 }
                 delta_y != 0.0
@@ -776,6 +862,7 @@ impl Widget for Viewport3DDemo {
     }
 
     fn on_unmount(&mut self) {
+        self.wheel_zoom_transition = None;
         self.navigation.cancel_input();
         self.navigation_button = None;
         self.navigation_cursor_hidden = false;

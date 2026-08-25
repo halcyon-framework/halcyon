@@ -15,7 +15,7 @@
 **Owner:** 3D Camera Navigation Architecture
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
 **Extends without amending:** SPEC-HAL-355 durable camera/controller non-goal by supplying the separately authorized application/widget policy
-**Implementation status:** Not implemented by this document
+**Implementation status:** Implemented: checked controller wheel-transition boundary and Showcase-owned smooth wheel zoom
 
 This document is adopted and binding. It authorizes first-class reusable 3D
 camera navigation without transferring camera, input, timing, or semantic
@@ -425,6 +425,42 @@ cap admits at most a small bounded multi-line burst. Consumer policy may change
 both values, but their worst-case exponential product must remain finite and
 non-zero when checked.
 
+### 9.4A Smooth Wheel-Zoom Transition
+
+The retained consumer may smooth wheel zoom through one optional existing
+`Timeline` transition. The consumer owns only its transition handle, current
+base state, and latest checked target. `CameraNavigationController3` remains
+the sole owner of wheel response, camera geometry, projection semantics, bounds,
+and immutable view construction.
+
+For each accepted fused delta, the consumer asks the controller for a checked
+target from the active transition target, or from the current state when none is
+active. It cancels the prior handle, starts a 25 ms `EaseOut` transition from the
+currently displayed state to the composed target, and publishes at most one
+checked interpolated camera state per timeline sample. Completion publishes the
+exact target. A missing public animation handle applies that already-checked
+target immediately. A new delta rebases from the current displayed state; it
+does not restart from an obsolete base, reduce a burst to a sign, or queue
+intermediate wheel states.
+
+The controller exposes only a narrow checked boundary: compute a wheel target
+from its current state or a prior valid target, interpolate a compatible
+wheel-only pair, and apply that compatible interpolated state without clearing
+held keys or pointer gesture state. `reset` remains the only state replacement
+operation that clears transient input.
+
+Manual camera gesture entry, projection or mode change, reset, custom-render
+suspension, consumer unmount/destruction, and controller failure discard the
+pending transition before their normal operation. They retain the currently
+displayed checked state and must never apply an obsolete target later. Geometry
+does not define wheel-zoom semantics, but a consumer must similarly discard a
+transition whenever its presentation becomes unavailable.
+
+This transition deliberately adds no cursor anchor. Perspective remains
+target-relative dolly and orthographic remains pose-preserving span zoom. A
+screen-to-world, raycast, or picking contract would be separate 3D authority;
+the 2D affine cursor-anchor rule is not reused here.
+
 ### 9.5 Fly Translation
 
 Fly translation combines forward/back, right/left, and world-vertical axes,
@@ -472,6 +508,12 @@ Cursor visibility remains outside the pure controller API. The consumer uses
 `EventContext::request_cursor`; EventRouter binds hidden persistence to the
 captured widget and the platform layer applies visibility. No controller method,
 OS handle, or `Viewport3D` cursor API is added.
+
+For §9.4A, the controller additionally exposes checked wheel-target,
+wheel-interpolation, and wheel-transition-application operations. They accept
+only the controller's compatible camera/projection family and may change only
+the perspective dolly distance/derived position or orthographic span. They do
+not accept a Timeline handle or acquire lifecycle authority.
 
 ---
 
@@ -551,6 +593,13 @@ declared bounds. Failure is transactional.
 logical-pixel scroll deltas. InputFusion owns line/pixel normalization; the
 camera controller owns finite per-event admission, multiplicative response, and
 deterministic distance/span saturation.
+
+**INV-356-WHEEL-TRANSITION:** A smooth wheel transition is consumer-owned
+Timeline interpolation over controller-checked wheel-only states. New fused
+input composes onto the latest target and rebases from the displayed state;
+manual interaction, state replacement, unavailable presentation, teardown, or
+failure discard an obsolete target. Timeline never owns input, bounds, camera
+state, or held motion.
 
 **INV-356-MODE:** Mode switching clears transient input and preserves camera pose
 and projection until subsequent explicit input.
@@ -653,6 +702,12 @@ A conforming implementation includes executable proof for:
     scene/object primary drag retains independent ownership of the same lifecycle;
 18. Showcase exercises both modes and reports decimated diagnostics; and
 19. no-controller and ordinary 2D paths remain structurally isolated.
+20. smooth wheel targets compose from full fused deltas, interpolate to the same
+    exact terminal camera state across display cadences, preserve perspective
+    target-relative and orthographic pose semantics, and never clear held or
+    pointer transient input during an intermediate application;
+21. manual gesture entry, projection/mode change, reset, unavailable
+    presentation, teardown, and failure discard a pending wheel target.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture

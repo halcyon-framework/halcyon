@@ -242,6 +242,86 @@ fn three_d_navigation_logical_pixel_wheel_response_is_modest_and_proportional() 
 }
 
 #[test]
+fn three_d_navigation_wheel_targets_compose_and_apply_without_clearing_transient_input() {
+    let mut navigation = controller(CameraNavigationMode3::Fly);
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Character('w'), true, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    let gesture = navigation
+        .pointer_gesture_for_button(PointerButton::Secondary)
+        .unwrap();
+    assert!(
+        navigation
+            .begin_pointer_gesture(gesture, (20.0, 30.0))
+            .unwrap()
+    );
+
+    let base = navigation.state();
+    let first = navigation.wheel_zoom_target(base, 28.0).unwrap().unwrap();
+    let target = navigation.wheel_zoom_target(first, 28.0).unwrap().unwrap();
+    let mut immediate = navigation.clone();
+    assert!(immediate.scroll(28.0).unwrap());
+    assert!(immediate.scroll(28.0).unwrap());
+    assert_eq!(target, immediate.state());
+
+    let middle = navigation
+        .interpolate_wheel_zoom(base, target, 0.5)
+        .unwrap();
+    assert!(middle.orbit_distance() < base.orbit_distance());
+    assert!(middle.orbit_distance() > target.orbit_distance());
+    assert!(navigation.apply_wheel_zoom_transition(middle).unwrap());
+    assert_eq!(navigation.held_key_count(), 1);
+    assert_eq!(navigation.active_pointer_gesture(), Some(gesture));
+    assert!(navigation.apply_wheel_zoom_transition(target).unwrap());
+    assert_eq!(navigation.state(), target);
+}
+
+#[test]
+fn three_d_navigation_wheel_target_interpolation_preserves_orthographic_pose_and_exact_endpoint() {
+    let navigation = CameraNavigationController3::try_new(
+        state(orthographic()),
+        CameraNavigationPolicy3::default(),
+        CameraNavigationMode3::Orbit,
+    )
+    .unwrap();
+    let base = navigation.state();
+    let target = navigation.wheel_zoom_target(base, 56.0).unwrap().unwrap();
+
+    for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let sample = navigation
+            .interpolate_wheel_zoom(base, target, progress)
+            .unwrap();
+        assert_eq!(sample.pose(), base.pose());
+        let Projection3::Orthographic(projection) = sample.projection() else {
+            unreachable!();
+        };
+        let Projection3::Orthographic(base_projection) = base.projection() else {
+            unreachable!();
+        };
+        let Projection3::Orthographic(target_projection) = target.projection() else {
+            unreachable!();
+        };
+        assert_eq!(projection.near(), base_projection.near());
+        assert_eq!(projection.far(), base_projection.far());
+        assert!(projection.vertical_span() <= base_projection.vertical_span());
+        assert!(projection.vertical_span() >= target_projection.vertical_span());
+    }
+    assert_eq!(
+        navigation
+            .interpolate_wheel_zoom(base, target, 0.0)
+            .unwrap(),
+        base
+    );
+    assert_eq!(
+        navigation
+            .interpolate_wheel_zoom(base, target, 1.0)
+            .unwrap(),
+        target
+    );
+}
+
+#[test]
 fn three_d_navigation_perspective_dolly_saturates_at_both_derived_bounds() {
     let mut descriptor = CameraNavigationPolicyDescriptor3::default();
     descriptor.minimum_orbit_distance_factor = 0.5;
