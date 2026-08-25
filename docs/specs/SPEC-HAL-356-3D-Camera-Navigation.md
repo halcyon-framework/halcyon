@@ -45,6 +45,22 @@ its own checked camera state and transient navigation state. It never mutates
 `ModelState`, `RenderSnapshot`, geometry, model placements, the WidgetTree, or
 renderer-owned resources.
 
+Camera navigation is classified by its checked operation and target, never by a
+visual result. `OrbitRotate`, `FreeLook`, `CameraPan`, Fly translation,
+Perspective optical FOV zoom, and orthographic span zoom all target
+`CameraState3`. A physical camera dolly would likewise target camera state, but
+is not admitted by this baseline. None of these operations rotates, translates,
+or scales a model placement. A visible background, a skybox-like plane, or an
+apparently stationary figure is not evidence of an operation or target.
+
+Transform interaction is a distinct application policy: `TransformRotate`,
+`TransformTranslate`, and `TransformScale` require an explicit
+application-resolved transform target and publish a replacement complete
+`ModelState`. This SPEC owns neither that target source nor its bindings. It
+does not define a `rotate_scene` operation: a consumer may choose a whole-model
+root, a named figure, or one placement as its explicit target only under its own
+policy.
+
 Fly navigation is concurrent with ordinary scene interaction. Keyboard capture
 authorizes held Fly motion independently of the short-lived pointer capture used
 for a camera gesture. The default Fly pointer policy claims secondary-button
@@ -60,7 +76,7 @@ active, including while movement keys are held where EventRouter routing permits
 | Concern | Sole owner | Camera navigation role |
 |---|---|---|
 | Camera pose, projection, orbit anchor, mode | Retained application/widget controller state | Mutates checked camera state and emits an immutable view |
-| Camera key, pointer, sensitivity, and bounds policy | `CameraNavigationPolicy3` supplied by the application/widget | Defines checked defaults and configurable mappings/scales |
+| Camera key, pointer, scroll, sensitivity, and bounds policy | `CameraNavigationPolicy3` supplied by the application/widget | Maps each admitted binding to one named camera operation targeting `CameraState3` |
 | Keyboard focus and capture | Existing EventRouter interaction domain | Controller consumes routed keys only while authority mode is `Capture` |
 | Pointer capture | Existing EventRouter interaction domain | Widget requests/releases capture only around the camera gesture selected by policy |
 | Cursor visibility during a captured drag | Active retained gesture owner, mechanically enforced by EventRouter and platform cursor application | Camera consumer owns only its active camera gesture; a scene/object layer owns only its own active drag |
@@ -72,6 +88,7 @@ active, including while movement keys are held where EventRouter routing permits
 | Immutable render view | `ViewDescriptor3` | Controller constructs the next checked descriptor |
 | 3D rendering and publication | `Viewport3D` / `Context3D` / custom-render lifecycle | Mechanical consumer only; owns no navigation state or policy |
 | Model/world transforms | Application model owner | Never changed by camera navigation |
+| Transform target identity, group membership, selection, and transform bindings | Application consumer | Resolves an explicit target and publishes a replacement complete `ModelState`; never inferred from rendering |
 | Showcase diagnostics | Showcase | Reads controller state at a decimated diagnostic cadence |
 
 No owner in this table may be duplicated for convenience.
@@ -175,22 +192,30 @@ mouse gestures, speeds, or mode logic.
 
 The default policy is:
 
-| Input | Orbit | Fly |
-|---|---|---|
-| Primary drag | yaw/pitch orbit | unclaimed by camera navigation |
-| Secondary drag | unclaimed by camera navigation | yaw/pitch look |
-| Auxiliary drag | true camera pan | true camera pan |
-| Wheel | perspective optical FOV zoom or orthographic span zoom | perspective optical FOV zoom or orthographic span zoom |
-| `W` / `S` | no camera mutation | forward / back |
-| `A` / `D` | no camera mutation | strafe left / right |
-| Space / `X` | no camera mutation | world-vertical up / down |
-| Shift | no camera mutation | speed modifier while held |
-| Escape | EventRouter releases keyboard capture; controller cancels transient input in capture-leave lifecycle |
+| Input | Orbit binding | Fly binding | Named operation | Target source / policy |
+|---|---|---|---|---|
+| Primary drag | admitted | unclaimed by camera navigation | `CameraPointerOperation3::OrbitRotate` | `CameraState3` through `CameraNavigationPolicy3` |
+| Secondary drag | unclaimed by camera navigation | admitted | `CameraPointerOperation3::FreeLook` | `CameraState3` through `CameraNavigationPolicy3` |
+| Auxiliary drag | admitted | admitted | `CameraPointerOperation3::CameraPan` | `CameraState3` through `CameraNavigationPolicy3` |
+| Wheel | admitted | admitted | `CameraWheelOperation3::PerspectiveOpticalFovZoom` or `::OrthographicSpanZoom`, selected only by checked projection | `CameraState3` through `CameraNavigationPolicy3` |
+| `W` / `S` | unbound | admitted | `FlyMotionOperation3::Forward` / `::Backward` | `CameraState3` through `CameraNavigationPolicy3` |
+| `A` / `D` | unbound | admitted | `FlyMotionOperation3::StrafeLeft` / `::StrafeRight` | `CameraState3` through `CameraNavigationPolicy3` |
+| Space / `X` | unbound | admitted | `FlyMotionOperation3::MoveUp` / `::MoveDown` | `CameraState3` through `CameraNavigationPolicy3` |
+| Shift | unbound | admitted | `FlyMotionOperation3::SpeedModifier` | `CameraState3` through `CameraNavigationPolicy3` |
+| Escape | EventRouter capture-leave lifecycle | EventRouter capture-leave lifecycle | `CameraNavigationController3::cancel_input` | Controller transient-input state under EventRouter lifecycle; never a camera transform target |
 
 The pointer buttons and Fly keys are configuration, not renderer or Showcase
 constants. Within each mode, the rotate/look and pan buttons must be distinct.
 The default Orbit and Fly look buttons may differ without changing camera state
 or requiring the user to disable Fly before interacting with scene objects.
+
+Every camera binding resolves to exactly one named operation and the camera
+target above, or is unclaimed by camera navigation. A physical `CameraDolly`
+means translation of the camera position along its forward axis relative to a
+camera-owned target. It is distinct from `CameraPan`, Fly translation, optical
+FOV zoom, orthographic span zoom, and every model transform, but is not bound or
+implemented by this baseline. A consumer must not substitute it because a scene
+looks like a skybox or because a visual result resembles magnification.
 
 The current canonical
 `KeyCode::Character` ingress is logical-layout-first. This SPEC does not claim
@@ -383,18 +408,20 @@ does not own held motion and does not become a second camera authority.
 
 All baseline operations are composable checked mutations of `CameraState3`:
 
-### 9.1 Orbit Rotate / Fly Look
+### 9.1 Orbit Rotate / Free Look
 
 Finite pointer delta updates yaw and pitch under policy sensitivity and bounds.
-Orbit recomputes position around its unchanged target. Fly keeps position fixed
-and re-anchors the retained target on the new forward ray.
+`CameraPointerOperation3::OrbitRotate` recomputes position around its unchanged
+target. `CameraPointerOperation3::FreeLook` keeps position fixed and re-anchors
+the retained target on the new forward ray.
 
-### 9.2 True Camera Pan
+### 9.2 Camera Pan
 
-Pan translates both camera position and orbit target along camera right/up axes.
-It never applies an inverse transform to the scene and never changes model
-placements. Pan scale is finite, bounded, and proportional to retained orbit
-distance so interaction remains usable across scale.
+`CameraPointerOperation3::CameraPan` translates both camera position and orbit
+target along camera right/up axes. It never applies an inverse transform to the
+scene and never changes model placements. Pan scale is finite, bounded, and
+proportional to retained orbit distance so interaction remains usable across
+scale.
 
 ### 9.3 Perspective Optical FOV Zoom
 
@@ -539,9 +566,11 @@ affine cursor-anchor rule is not reused here.
 
 ### 9.5 Fly Translation
 
-Fly translation combines forward/back, right/left, and world-vertical axes,
-normalizes the result, and translates position and target together. It is inactive
-in Orbit mode.
+`FlyMotionOperation3::{Forward, Backward, StrafeLeft, StrafeRight, MoveUp,
+MoveDown}` combines its held axes, normalizes the result, and translates position
+and target together. It is inactive in Orbit mode. `SpeedModifier` changes only
+the checked multiplier while held. This is camera translation, not physical
+dolly and not a model transform.
 
 ### 9.6 Reset
 
@@ -561,6 +590,9 @@ CameraPointerBindings3
 CameraNavigationPolicyDescriptor3
 CameraNavigationPolicy3
 FlyKeyBindings3
+FlyMotionOperation3
+CameraPointerOperation3
+CameraWheelOperation3
 CameraState3
 CameraNavigationController3
 CameraNavigationError
@@ -612,6 +644,9 @@ It must:
 - hide the cursor only for the admitted secondary-look capture and restore it on
   every §6.3 exit;
 - use auxiliary drag for true camera pan in either mode;
+- route every admitted Showcase camera binding through its named operation and
+  `CameraState3` target policy; leave every transform binding unclaimed until
+  Showcase supplies an explicit target source and policy;
 - use last-committed-view/model/target data only for the §9.3A nearest-geometric
   Perspective prototype, with centre-only fallback and no rendered-visible claim;
 - use wheel for Perspective optical FOV zoom or orthographic span zoom;
@@ -636,6 +671,11 @@ application/widget controller, never `Viewport3D`, `Context3D`, renderer, or OS.
 **INV-356-CAMERA-ONLY:** Every navigation operation mutates only camera state and
 transient controller state. Camera-only input leaves `ModelState`, render snapshot,
 geometry, and placements byte-for-byte/identity unchanged.
+
+**INV-356-OPERATION-TARGET:** Every admitted camera binding resolves to one
+named camera operation and the `CameraState3` target owned by its checked
+policy. An unclaimed binding produces no camera operation. No camera operation
+may proxy a transform interaction or infer a target from visual output.
 
 **INV-356-IMMUTABLE-VIEW:** Rendering receives only an immutable checked
 `ViewDescriptor3` under a fresh view revision when camera presentation changes.
@@ -712,6 +752,10 @@ custom-render participant, renderer, or GPU resource owner.
 
 **FORBID-356-MODEL-MUTATION:** No camera operation may mutate `ModelState`,
 `RenderSnapshot`, geometry, model placement, or application world data.
+
+**FORBID-356-TRANSFORM-PROXY:** No camera binding may be named or implemented
+as `rotate_scene`, model pan, model dolly, or another transform interaction;
+camera/dolly-looking visual output does not establish a transform target.
 
 **FORBID-356-SECOND-CLOCK:** No controller-owned `Instant`, wall clock, timer,
 worker cadence, frame counter, or scheduler for navigation motion.
@@ -802,7 +846,10 @@ A conforming implementation includes executable proof for:
     through checked FOV-plus-pan interpolation, and falls back to centre-only on
     every invalid/stale/miss path; and
 23. alpha-mask and culling disagreement remains observable as a geometric-prototype
-    limitation, not a rendered-visible-picking claim.
+    limitation, not a rendered-visible-picking claim; and
+24. every default camera pointer, key, and wheel binding resolves to its named
+    camera operation and `CameraState3` target, while unclaimed Fly primary input
+    remains available to a separately owned transform/selection policy.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -844,6 +891,8 @@ This SPEC preserves:
 - existing Orbit rotation and true-pan behavior in the Showcase;
 - bounded Perspective optical FOV and orthographic span zoom semantics, including
   only the §9.3A Showcase geometric prototype;
+- camera operation/target naming that keeps physical dolly distinct and leaves
+  transform-target resolution to the consumer;
 - ordinary EventRouter focus/capture semantics;
 - ordinary primary-button scene interaction while Fly navigation is active;
 - Timeline as generic interpolation rather than input timing;
@@ -857,8 +906,10 @@ generic scene picking, generic snapshot traversal, GPU ID picking, CPU mesh
 mirrors, BVHs, collision, gravity, acceleration curves, inertia, target following,
 gizmos, selection semantics, camera persistence, key-rebinding UI, gamepad/touch
 control, relative-pointer platform ingress, and a generalized multi-dimensional
-navigation framework. Applications may build such policies above the same camera
-state only under their own authority.
+navigation framework. Transform target selection, group/root membership, transform
+binding policy, pivot/space policy, and transform manipulation belong to a
+separately authorized consumer policy. Applications may build such policies above
+the same camera state only under their own authority.
 
 ---
 

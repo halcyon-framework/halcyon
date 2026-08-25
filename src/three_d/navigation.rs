@@ -1,5 +1,7 @@
 //! Checked, renderer-independent camera presentation and interaction policy.
 //!
+//! Governing authority: SPEC-HAL-356.
+//!
 //! The consuming widget retains framework focus, capture, invalidation, and
 //! scheduling authority. This module only transforms canonical input and
 //! engine-supplied frame deltas into immutable camera view descriptions.
@@ -31,6 +33,8 @@ pub enum CameraNavigationError {
     DuplicateFlyKeyBinding,
     #[error("camera rotate/look and pan buttons must be distinct within each mode")]
     DuplicatePointerBinding,
+    #[error("pointer operation is not admitted by the current camera mode")]
+    InvalidPointerOperation,
     #[error("pointer position or delta must be finite")]
     InvalidPointerInput,
     #[error("wheel anchor must lie at a finite positive depth in front of the camera")]
@@ -48,34 +52,42 @@ pub enum CameraNavigationMode3 {
     Fly,
 }
 
-/// One pointer-captured camera gesture owned by the consuming widget.
+/// One named pointer operation targeting the controller's `CameraState3`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CameraPointerGesture3 {
-    RotateOrLook,
-    Pan,
+pub enum CameraPointerOperation3 {
+    OrbitRotate,
+    FreeLook,
+    CameraPan,
 }
 
-/// Configurable camera gesture buttons for Orbit and Fly modes.
+/// One named wheel operation selected only from checked camera projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraWheelOperation3 {
+    PerspectiveOpticalFovZoom,
+    OrthographicSpanZoom,
+}
+
+/// Configurable pointer bindings for named camera operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CameraPointerBindings3 {
     orbit_rotate: PointerButton,
-    fly_look: PointerButton,
-    pan: PointerButton,
+    free_look: PointerButton,
+    camera_pan: PointerButton,
 }
 
 impl CameraPointerBindings3 {
     pub fn try_new(
         orbit_rotate: PointerButton,
-        fly_look: PointerButton,
-        pan: PointerButton,
+        free_look: PointerButton,
+        camera_pan: PointerButton,
     ) -> Result<Self, CameraNavigationError> {
-        if orbit_rotate == pan || fly_look == pan {
+        if orbit_rotate == camera_pan || free_look == camera_pan {
             return Err(CameraNavigationError::DuplicatePointerBinding);
         }
         Ok(Self {
             orbit_rotate,
-            fly_look,
-            pan,
+            free_look,
+            camera_pan,
         })
     }
 
@@ -83,28 +95,28 @@ impl CameraPointerBindings3 {
         self.orbit_rotate
     }
 
-    pub const fn fly_look(self) -> PointerButton {
-        self.fly_look
+    pub const fn free_look(self) -> PointerButton {
+        self.free_look
     }
 
-    pub const fn pan(self) -> PointerButton {
-        self.pan
+    pub const fn camera_pan(self) -> PointerButton {
+        self.camera_pan
     }
 
-    pub fn gesture_for(
+    pub fn operation_for(
         self,
         mode: CameraNavigationMode3,
         button: PointerButton,
-    ) -> Option<CameraPointerGesture3> {
-        if button == self.pan {
-            Some(CameraPointerGesture3::Pan)
+    ) -> Option<CameraPointerOperation3> {
+        if button == self.camera_pan {
+            Some(CameraPointerOperation3::CameraPan)
         } else {
             match mode {
                 CameraNavigationMode3::Orbit if button == self.orbit_rotate => {
-                    Some(CameraPointerGesture3::RotateOrLook)
+                    Some(CameraPointerOperation3::OrbitRotate)
                 }
-                CameraNavigationMode3::Fly if button == self.fly_look => {
-                    Some(CameraPointerGesture3::RotateOrLook)
+                CameraNavigationMode3::Fly if button == self.free_look => {
+                    Some(CameraPointerOperation3::FreeLook)
                 }
                 CameraNavigationMode3::Orbit | CameraNavigationMode3::Fly => None,
             }
@@ -116,13 +128,25 @@ impl Default for CameraPointerBindings3 {
     fn default() -> Self {
         Self {
             orbit_rotate: PointerButton::Primary,
-            fly_look: PointerButton::Secondary,
-            pan: PointerButton::Auxiliary,
+            free_look: PointerButton::Secondary,
+            camera_pan: PointerButton::Auxiliary,
         }
     }
 }
 
-/// Configurable logical key bindings for held Fly motion.
+/// One named held-key operation targeting the controller's `CameraState3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlyMotionOperation3 {
+    Forward,
+    Backward,
+    StrafeLeft,
+    StrafeRight,
+    MoveUp,
+    MoveDown,
+    SpeedModifier,
+}
+
+/// Configurable logical key bindings for named held Fly operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlyKeyBindings3 {
     forward: KeyCode,
@@ -187,6 +211,26 @@ impl FlyKeyBindings3 {
 
     pub const fn speed_modifier(self) -> KeyCode {
         self.speed_modifier
+    }
+
+    pub fn operation_for(self, key_code: KeyCode) -> Option<FlyMotionOperation3> {
+        if key_code == self.forward {
+            Some(FlyMotionOperation3::Forward)
+        } else if key_code == self.back {
+            Some(FlyMotionOperation3::Backward)
+        } else if key_code == self.left {
+            Some(FlyMotionOperation3::StrafeLeft)
+        } else if key_code == self.right {
+            Some(FlyMotionOperation3::StrafeRight)
+        } else if key_code == self.up {
+            Some(FlyMotionOperation3::MoveUp)
+        } else if key_code == self.down {
+            Some(FlyMotionOperation3::MoveDown)
+        } else if key_code == self.speed_modifier {
+            Some(FlyMotionOperation3::SpeedModifier)
+        } else {
+            None
+        }
     }
 }
 
@@ -299,8 +343,8 @@ impl CameraNavigationPolicy3 {
         )?;
         CameraPointerBindings3::try_new(
             descriptor.pointer_bindings.orbit_rotate(),
-            descriptor.pointer_bindings.fly_look(),
-            descriptor.pointer_bindings.pan(),
+            descriptor.pointer_bindings.free_look(),
+            descriptor.pointer_bindings.camera_pan(),
         )?;
 
         Ok(Self { descriptor })
@@ -454,36 +498,17 @@ impl HeldFlyKeys {
         .count() as u8
     }
 
-    fn update(&mut self, key_code: KeyCode, is_down: bool, bindings: FlyKeyBindings3) -> bool {
-        let slot = if key_code == bindings.forward() {
-            &mut self.forward
-        } else if key_code == bindings.back() {
-            &mut self.back
-        } else if key_code == bindings.left() {
-            &mut self.left
-        } else if key_code == bindings.right() {
-            &mut self.right
-        } else if key_code == bindings.up() {
-            &mut self.up
-        } else if key_code == bindings.down() {
-            &mut self.down
-        } else if key_code == bindings.speed_modifier() {
-            &mut self.speed_modifier
-        } else {
-            return false;
+    fn update(&mut self, operation: FlyMotionOperation3, is_down: bool) {
+        let slot = match operation {
+            FlyMotionOperation3::Forward => &mut self.forward,
+            FlyMotionOperation3::Backward => &mut self.back,
+            FlyMotionOperation3::StrafeLeft => &mut self.left,
+            FlyMotionOperation3::StrafeRight => &mut self.right,
+            FlyMotionOperation3::MoveUp => &mut self.up,
+            FlyMotionOperation3::MoveDown => &mut self.down,
+            FlyMotionOperation3::SpeedModifier => &mut self.speed_modifier,
         };
         *slot = is_down;
-        true
-    }
-
-    fn matches(key_code: KeyCode, bindings: FlyKeyBindings3) -> bool {
-        key_code == bindings.forward()
-            || key_code == bindings.back()
-            || key_code == bindings.left()
-            || key_code == bindings.right()
-            || key_code == bindings.up()
-            || key_code == bindings.down()
-            || key_code == bindings.speed_modifier()
     }
 }
 
@@ -496,7 +521,7 @@ pub struct CameraNavigationController3 {
     perspective_fov_tangent_bounds: Option<(f64, f64)>,
     orthographic_span_bounds: Option<(f32, f32)>,
     held: HeldFlyKeys,
-    active_gesture: Option<CameraPointerGesture3>,
+    active_pointer_operation: Option<CameraPointerOperation3>,
     last_pointer: Option<(f32, f32)>,
 }
 
@@ -529,7 +554,7 @@ impl CameraNavigationController3 {
             perspective_fov_tangent_bounds,
             orthographic_span_bounds,
             held: HeldFlyKeys::default(),
-            active_gesture: None,
+            active_pointer_operation: None,
             last_pointer: None,
         })
     }
@@ -554,13 +579,20 @@ impl CameraNavigationController3 {
         self.orthographic_span_bounds
     }
 
-    pub fn pointer_gesture_for_button(
+    pub fn pointer_operation_for_button(
         &self,
         button: PointerButton,
-    ) -> Option<CameraPointerGesture3> {
+    ) -> Option<CameraPointerOperation3> {
         self.policy
             .pointer_bindings()
-            .gesture_for(self.mode, button)
+            .operation_for(self.mode, button)
+    }
+
+    pub const fn wheel_operation(&self) -> CameraWheelOperation3 {
+        match self.state.projection {
+            Projection3::Perspective(_) => CameraWheelOperation3::PerspectiveOpticalFovZoom,
+            Projection3::Orthographic(_) => CameraWheelOperation3::OrthographicSpanZoom,
+        }
     }
 
     pub const fn view_descriptor(&self) -> ViewDescriptor3 {
@@ -608,7 +640,7 @@ impl CameraNavigationController3 {
         let replacement = Self::try_new(state, self.policy, self.mode)?;
         let changed = self.state != state
             || self.held != HeldFlyKeys::default()
-            || self.active_gesture.is_some();
+            || self.active_pointer_operation.is_some();
         self.cancel_input();
         self.state = state;
         self.perspective_fov_tangent_bounds = replacement.perspective_fov_tangent_bounds;
@@ -616,19 +648,22 @@ impl CameraNavigationController3 {
         Ok(changed)
     }
 
-    /// Begins one pointer gesture from a finite widget-local position.
+    /// Begins one named pointer operation from a finite widget-local position.
     ///
-    /// Returns `false` when another gesture is already active.
-    pub fn begin_pointer_gesture(
+    /// Returns `false` when another pointer operation is already active.
+    pub fn begin_pointer_operation(
         &mut self,
-        gesture: CameraPointerGesture3,
+        operation: CameraPointerOperation3,
         local_position: (f32, f32),
     ) -> Result<bool, CameraNavigationError> {
         validate_pointer_position(local_position)?;
-        if self.active_gesture.is_some() {
+        if !self.pointer_operation_allowed(operation) {
+            return Err(CameraNavigationError::InvalidPointerOperation);
+        }
+        if self.active_pointer_operation.is_some() {
             return Ok(false);
         }
-        self.active_gesture = Some(gesture);
+        self.active_pointer_operation = Some(operation);
         self.last_pointer = Some(local_position);
         Ok(true)
     }
@@ -638,7 +673,8 @@ impl CameraNavigationController3 {
         local_position: (f32, f32),
     ) -> Result<bool, CameraNavigationError> {
         validate_pointer_position(local_position)?;
-        let (Some(gesture), Some(previous)) = (self.active_gesture, self.last_pointer) else {
+        let (Some(operation), Some(previous)) = (self.active_pointer_operation, self.last_pointer)
+        else {
             return Ok(false);
         };
         let delta_x = local_position.0 - previous.0;
@@ -649,23 +685,24 @@ impl CameraNavigationController3 {
         let limit = self.policy.descriptor.maximum_pointer_delta;
         let delta_x = delta_x.clamp(-limit, limit);
         let delta_y = delta_y.clamp(-limit, limit);
-        let changed = match gesture {
-            CameraPointerGesture3::RotateOrLook => self.rotate_or_look(delta_x, delta_y)?,
-            CameraPointerGesture3::Pan => self.pan(delta_x, delta_y)?,
+        let changed = match operation {
+            CameraPointerOperation3::OrbitRotate => self.orbit_rotate(delta_x, delta_y)?,
+            CameraPointerOperation3::FreeLook => self.free_look(delta_x, delta_y)?,
+            CameraPointerOperation3::CameraPan => self.pan(delta_x, delta_y)?,
         };
         self.last_pointer = Some(local_position);
         Ok(changed)
     }
 
-    pub fn end_pointer_gesture(&mut self) -> bool {
-        let was_active = self.active_gesture.is_some();
-        self.active_gesture = None;
+    pub fn end_pointer_operation(&mut self) -> bool {
+        let was_active = self.active_pointer_operation.is_some();
+        self.active_pointer_operation = None;
         self.last_pointer = None;
         was_active
     }
 
-    pub const fn active_pointer_gesture(&self) -> Option<CameraPointerGesture3> {
-        self.active_gesture
+    pub const fn active_pointer_operation(&self) -> Option<CameraPointerOperation3> {
+        self.active_pointer_operation
     }
 
     /// Applies a routed key transition only under explicit keyboard capture.
@@ -675,21 +712,21 @@ impl CameraNavigationController3 {
         if authority != KeyboardAuthorityMode::Capture || self.mode != CameraNavigationMode3::Fly {
             return false;
         }
-        let bindings = self.policy.fly_keys();
-        if !HeldFlyKeys::matches(event.key_code, bindings) {
+        let Some(operation) = self.policy.fly_keys().operation_for(event.key_code) else {
             return false;
-        }
+        };
         if !event.is_repeat {
-            self.held.update(event.key_code, event.is_down, bindings);
+            self.held.update(operation, event.is_down);
         }
         true
     }
 
-    /// Clears all held keys and active pointer gesture state.
+    /// Clears all held keys and active pointer operation state.
     pub fn cancel_input(&mut self) -> bool {
-        let changed = self.held != HeldFlyKeys::default() || self.active_gesture.is_some();
+        let changed =
+            self.held != HeldFlyKeys::default() || self.active_pointer_operation.is_some();
         self.held = HeldFlyKeys::default();
-        self.active_gesture = None;
+        self.active_pointer_operation = None;
         self.last_pointer = None;
         changed
     }
@@ -996,13 +1033,56 @@ impl CameraNavigationController3 {
         Ok(())
     }
 
-    fn rotate_or_look(
-        &mut self,
+    fn pointer_operation_allowed(&self, operation: CameraPointerOperation3) -> bool {
+        matches!(
+            (self.mode, operation),
+            (
+                CameraNavigationMode3::Orbit,
+                CameraPointerOperation3::OrbitRotate
+            ) | (
+                CameraNavigationMode3::Fly,
+                CameraPointerOperation3::FreeLook
+            ) | (_, CameraPointerOperation3::CameraPan)
+        )
+    }
+
+    fn orbit_rotate(&mut self, delta_x: f32, delta_y: f32) -> Result<bool, CameraNavigationError> {
+        let Some((yaw, pitch, orientation)) = self.updated_look(delta_x, delta_y)? else {
+            return Ok(false);
+        };
+        let forward = forward_axis(orientation);
+        self.state.position = translate_point(
+            self.state.orbit_target,
+            -forward * self.state.orbit_distance,
+        )?;
+        self.state.orientation = orientation;
+        self.state.yaw = yaw;
+        self.state.pitch = pitch;
+        Ok(true)
+    }
+
+    fn free_look(&mut self, delta_x: f32, delta_y: f32) -> Result<bool, CameraNavigationError> {
+        let Some((yaw, pitch, orientation)) = self.updated_look(delta_x, delta_y)? else {
+            return Ok(false);
+        };
+        let orbit_target = translate_point(
+            self.state.position,
+            forward_axis(orientation) * self.state.orbit_distance,
+        )?;
+        self.state.orientation = orientation;
+        self.state.yaw = yaw;
+        self.state.pitch = pitch;
+        self.state.orbit_target = orbit_target;
+        Ok(true)
+    }
+
+    fn updated_look(
+        &self,
         delta_x: f32,
         delta_y: f32,
-    ) -> Result<bool, CameraNavigationError> {
+    ) -> Result<Option<(f32, f32, Orientation3)>, CameraNavigationError> {
         if delta_x == 0.0 && delta_y == 0.0 {
-            return Ok(false);
+            return Ok(None);
         }
         let descriptor = self.policy.descriptor;
         let yaw = normalize_yaw(self.state.yaw - delta_x * descriptor.look_radians_per_pixel);
@@ -1011,29 +1091,9 @@ impl CameraNavigationController3 {
             descriptor.pitch_limit_radians,
         );
         if yaw == self.state.yaw && pitch == self.state.pitch {
-            return Ok(false);
+            return Ok(None);
         }
-        let orientation = orientation_from_angles(yaw, pitch)?;
-        let forward = forward_axis(orientation);
-        let (position, orbit_target) = match self.mode {
-            CameraNavigationMode3::Orbit => (
-                translate_point(
-                    self.state.orbit_target,
-                    -forward * self.state.orbit_distance,
-                )?,
-                self.state.orbit_target,
-            ),
-            CameraNavigationMode3::Fly => (
-                self.state.position,
-                translate_point(self.state.position, forward * self.state.orbit_distance)?,
-            ),
-        };
-        self.state.position = position;
-        self.state.orientation = orientation;
-        self.state.yaw = yaw;
-        self.state.pitch = pitch;
-        self.state.orbit_target = orbit_target;
-        Ok(true)
+        Ok(Some((yaw, pitch, orientation_from_angles(yaw, pitch)?)))
     }
 
     fn pan(&mut self, delta_x: f32, delta_y: f32) -> Result<bool, CameraNavigationError> {

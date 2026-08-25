@@ -1,8 +1,9 @@
 use halcyon::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton};
 use halcyon::three_d::{
     CameraNavigationController3, CameraNavigationMode3, CameraNavigationPolicy3,
-    CameraNavigationPolicyDescriptor3, CameraPointerBindings3, CameraPointerGesture3, CameraState3,
-    FlyKeyBindings3, OrthographicProjection, PerspectiveProjection, Projection3, WorldPoint3,
+    CameraNavigationPolicyDescriptor3, CameraPointerBindings3, CameraPointerOperation3,
+    CameraState3, CameraWheelOperation3, FlyKeyBindings3, FlyMotionOperation3,
+    OrthographicProjection, PerspectiveProjection, Projection3, WorldPoint3,
 };
 
 fn perspective() -> Projection3 {
@@ -77,7 +78,7 @@ fn assert_point_close(actual: WorldPoint3, expected: WorldPoint3, tolerance: f64
 }
 
 #[test]
-fn three_d_navigation_default_bindings_keep_fly_primary_input_unclaimed() {
+fn three_d_navigation_default_bindings_name_camera_operations_and_keep_fly_primary_unclaimed() {
     let policy = CameraNavigationPolicy3::default();
     let keys = policy.fly_keys();
     assert_eq!(keys.forward(), KeyCode::Character('w'));
@@ -87,26 +88,39 @@ fn three_d_navigation_default_bindings_keep_fly_primary_input_unclaimed() {
     assert_eq!(keys.up(), KeyCode::Space);
     assert_eq!(keys.down(), KeyCode::Character('x'));
     assert_eq!(keys.speed_modifier(), KeyCode::Shift);
+    assert_eq!(
+        keys.operation_for(KeyCode::Character('w')),
+        Some(FlyMotionOperation3::Forward)
+    );
+    assert_eq!(
+        keys.operation_for(KeyCode::Character('x')),
+        Some(FlyMotionOperation3::MoveDown)
+    );
+    assert_eq!(
+        keys.operation_for(KeyCode::Shift),
+        Some(FlyMotionOperation3::SpeedModifier)
+    );
+    assert_eq!(keys.operation_for(KeyCode::Enter), None);
 
     let pointers = policy.pointer_bindings();
     assert_eq!(
-        pointers.gesture_for(CameraNavigationMode3::Orbit, PointerButton::Primary),
-        Some(CameraPointerGesture3::RotateOrLook)
+        pointers.operation_for(CameraNavigationMode3::Orbit, PointerButton::Primary),
+        Some(CameraPointerOperation3::OrbitRotate)
     );
     assert_eq!(
-        pointers.gesture_for(CameraNavigationMode3::Orbit, PointerButton::Auxiliary),
-        Some(CameraPointerGesture3::Pan)
+        pointers.operation_for(CameraNavigationMode3::Orbit, PointerButton::Auxiliary),
+        Some(CameraPointerOperation3::CameraPan)
     );
     assert_eq!(
-        pointers.gesture_for(CameraNavigationMode3::Fly, PointerButton::Secondary),
-        Some(CameraPointerGesture3::RotateOrLook)
+        pointers.operation_for(CameraNavigationMode3::Fly, PointerButton::Secondary),
+        Some(CameraPointerOperation3::FreeLook)
     );
     assert_eq!(
-        pointers.gesture_for(CameraNavigationMode3::Fly, PointerButton::Auxiliary),
-        Some(CameraPointerGesture3::Pan)
+        pointers.operation_for(CameraNavigationMode3::Fly, PointerButton::Auxiliary),
+        Some(CameraPointerOperation3::CameraPan)
     );
     assert_eq!(
-        pointers.gesture_for(CameraNavigationMode3::Fly, PointerButton::Primary),
+        pointers.operation_for(CameraNavigationMode3::Fly, PointerButton::Primary),
         None
     );
 
@@ -125,8 +139,22 @@ fn three_d_navigation_default_bindings_keep_fly_primary_input_unclaimed() {
     )
     .unwrap();
     assert_eq!(
-        custom.gesture_for(CameraNavigationMode3::Fly, PointerButton::Primary),
-        Some(CameraPointerGesture3::RotateOrLook)
+        custom.operation_for(CameraNavigationMode3::Fly, PointerButton::Primary),
+        Some(CameraPointerOperation3::FreeLook)
+    );
+    assert_eq!(
+        controller(CameraNavigationMode3::Orbit).wheel_operation(),
+        CameraWheelOperation3::PerspectiveOpticalFovZoom
+    );
+    assert_eq!(
+        CameraNavigationController3::try_new(
+            state(orthographic()),
+            CameraNavigationPolicy3::default(),
+            CameraNavigationMode3::Orbit,
+        )
+        .unwrap()
+        .wheel_operation(),
+        CameraWheelOperation3::OrthographicSpanZoom
     );
 }
 
@@ -134,7 +162,7 @@ fn three_d_navigation_default_bindings_keep_fly_primary_input_unclaimed() {
 fn three_d_navigation_fly_look_capture_is_independent_from_held_motion() {
     let mut navigation = controller(CameraNavigationMode3::Fly);
     assert_eq!(
-        navigation.pointer_gesture_for_button(PointerButton::Primary),
+        navigation.pointer_operation_for_button(PointerButton::Primary),
         None
     );
     assert!(navigation.handle_key_event(
@@ -143,19 +171,49 @@ fn three_d_navigation_fly_look_capture_is_independent_from_held_motion() {
     ));
     assert!(navigation.needs_update());
 
-    let gesture = navigation
-        .pointer_gesture_for_button(PointerButton::Secondary)
+    let operation = navigation
+        .pointer_operation_for_button(PointerButton::Secondary)
         .unwrap();
     assert!(
         navigation
-            .begin_pointer_gesture(gesture, (40.0, 40.0))
+            .begin_pointer_operation(operation, (40.0, 40.0))
             .unwrap()
     );
     assert!(navigation.pointer_moved((52.0, 34.0)).unwrap());
-    assert!(navigation.end_pointer_gesture());
+    assert!(navigation.end_pointer_operation());
     assert!(navigation.needs_update());
     assert_eq!(navigation.held_key_count(), 1);
     assert!(navigation.advance(0.05).unwrap());
+}
+
+#[test]
+fn three_d_navigation_pointer_operations_are_mode_and_target_specific() {
+    let mut orbit = controller(CameraNavigationMode3::Orbit);
+    let orbit_state = orbit.state();
+    assert_eq!(
+        orbit.begin_pointer_operation(CameraPointerOperation3::FreeLook, (20.0, 20.0)),
+        Err(halcyon::three_d::CameraNavigationError::InvalidPointerOperation)
+    );
+    assert_eq!(orbit.state(), orbit_state);
+    assert_eq!(orbit.active_pointer_operation(), None);
+
+    let mut fly = controller(CameraNavigationMode3::Fly);
+    let fly_state = fly.state();
+    assert_eq!(
+        fly.begin_pointer_operation(CameraPointerOperation3::OrbitRotate, (20.0, 20.0)),
+        Err(halcyon::three_d::CameraNavigationError::InvalidPointerOperation)
+    );
+    assert_eq!(fly.state(), fly_state);
+    assert_eq!(fly.active_pointer_operation(), None);
+
+    assert!(
+        fly.begin_pointer_operation(CameraPointerOperation3::FreeLook, (20.0, 20.0))
+            .unwrap()
+    );
+    assert!(fly.pointer_moved((28.0, 12.0)).unwrap());
+    assert!(fly.end_pointer_operation());
+    assert_eq!(fly.state().position(), fly_state.position());
+    assert_ne!(fly.state().orbit_target(), fly_state.orbit_target());
 }
 
 #[test]
@@ -178,19 +236,19 @@ fn three_d_navigation_orbit_rotate_pan_and_optical_zoom_preserve_camera_only_own
     let mut navigation = controller(CameraNavigationMode3::Orbit);
     let initial = navigation.state();
     navigation
-        .begin_pointer_gesture(CameraPointerGesture3::RotateOrLook, (100.0, 100.0))
+        .begin_pointer_operation(CameraPointerOperation3::OrbitRotate, (100.0, 100.0))
         .unwrap();
     assert!(navigation.pointer_moved((124.0, 88.0)).unwrap());
-    navigation.end_pointer_gesture();
+    navigation.end_pointer_operation();
     assert_ne!(navigation.state().pose(), initial.pose());
     assert_eq!(navigation.state().orbit_target(), initial.orbit_target());
 
     let before_pan = navigation.state();
     navigation
-        .begin_pointer_gesture(CameraPointerGesture3::Pan, (50.0, 50.0))
+        .begin_pointer_operation(CameraPointerOperation3::CameraPan, (50.0, 50.0))
         .unwrap();
     assert!(navigation.pointer_moved((70.0, 63.0)).unwrap());
-    navigation.end_pointer_gesture();
+    navigation.end_pointer_operation();
     assert_ne!(navigation.state().position(), before_pan.position());
     assert_ne!(navigation.state().orbit_target(), before_pan.orbit_target());
     assert!(
@@ -281,12 +339,12 @@ fn three_d_navigation_wheel_targets_compose_and_apply_without_clearing_transient
         &key(KeyCode::Character('w'), true, false),
         KeyboardAuthorityMode::Capture,
     ));
-    let gesture = navigation
-        .pointer_gesture_for_button(PointerButton::Secondary)
+    let operation = navigation
+        .pointer_operation_for_button(PointerButton::Secondary)
         .unwrap();
     assert!(
         navigation
-            .begin_pointer_gesture(gesture, (20.0, 30.0))
+            .begin_pointer_operation(operation, (20.0, 30.0))
             .unwrap()
     );
 
@@ -308,7 +366,7 @@ fn three_d_navigation_wheel_targets_compose_and_apply_without_clearing_transient
     assert_eq!(middle.orbit_distance(), base.orbit_distance());
     assert!(navigation.apply_wheel_zoom_transition(middle).unwrap());
     assert_eq!(navigation.held_key_count(), 1);
-    assert_eq!(navigation.active_pointer_gesture(), Some(gesture));
+    assert_eq!(navigation.active_pointer_operation(), Some(operation));
     assert!(navigation.apply_wheel_zoom_transition(target).unwrap());
     assert_eq!(navigation.state(), target);
 }
@@ -599,24 +657,24 @@ fn three_d_navigation_capture_cancel_clears_held_keys_and_pointer_gesture() {
         KeyboardAuthorityMode::Capture,
     ));
     navigation
-        .begin_pointer_gesture(CameraPointerGesture3::RotateOrLook, (20.0, 20.0))
+        .begin_pointer_operation(CameraPointerOperation3::FreeLook, (20.0, 20.0))
         .unwrap();
     assert!(
         !navigation
-            .begin_pointer_gesture(CameraPointerGesture3::Pan, (21.0, 21.0))
+            .begin_pointer_operation(CameraPointerOperation3::CameraPan, (21.0, 21.0))
             .unwrap()
     );
     assert_eq!(
-        navigation.active_pointer_gesture(),
-        Some(CameraPointerGesture3::RotateOrLook)
+        navigation.active_pointer_operation(),
+        Some(CameraPointerOperation3::FreeLook)
     );
     assert!(navigation.needs_update());
-    assert!(navigation.active_pointer_gesture().is_some());
+    assert!(navigation.active_pointer_operation().is_some());
 
     assert!(navigation.cancel_input());
     assert!(!navigation.needs_update());
     assert_eq!(navigation.held_key_count(), 0);
-    assert_eq!(navigation.active_pointer_gesture(), None);
+    assert_eq!(navigation.active_pointer_operation(), None);
     let stopped = navigation.state();
     assert!(!navigation.advance(0.05).unwrap());
     assert_eq!(navigation.state(), stopped);
@@ -626,10 +684,10 @@ fn three_d_navigation_capture_cancel_clears_held_keys_and_pointer_gesture() {
 fn three_d_navigation_mode_switch_preserves_pose_and_clears_transient_input() {
     let mut navigation = controller(CameraNavigationMode3::Orbit);
     navigation
-        .begin_pointer_gesture(CameraPointerGesture3::RotateOrLook, (10.0, 10.0))
+        .begin_pointer_operation(CameraPointerOperation3::OrbitRotate, (10.0, 10.0))
         .unwrap();
     navigation.pointer_moved((30.0, 22.0)).unwrap();
-    navigation.end_pointer_gesture();
+    navigation.end_pointer_operation();
     let orbit_pose = navigation.state().pose();
     let projection = navigation.state().projection();
 
@@ -734,10 +792,10 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
     let initial = navigation.state();
     assert!(
         navigation
-            .begin_pointer_gesture(CameraPointerGesture3::RotateOrLook, (f32::NAN, 0.0))
+            .begin_pointer_operation(CameraPointerOperation3::OrbitRotate, (f32::NAN, 0.0))
             .is_err()
     );
-    assert_eq!(navigation.active_pointer_gesture(), None);
+    assert_eq!(navigation.active_pointer_operation(), None);
     assert!(navigation.advance(f32::NAN).is_err());
     assert!(navigation.scroll(f32::INFINITY).is_err());
     assert_eq!(navigation.state(), initial);
@@ -788,8 +846,9 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
         "cx.capture_pointer(button)",
         "cx.request_cursor(CursorIcon::Hidden)",
         "cx.request_cursor(CursorIcon::Default)",
-        "self.navigation.pointer_gesture_for_button(button)",
-        ".fly_look()",
+        "self.navigation.pointer_operation_for_button(button)",
+        ".free_look()",
+        "CameraWheelOperation3::PerspectiveOpticalFovZoom",
         "self.navigation_cursor_hidden",
         "self.restore_navigation_cursor(cx)",
         "cx.keyboard_mode",

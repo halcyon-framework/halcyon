@@ -200,6 +200,16 @@ placement for every packet slot in one structural snapshot, in packet order. It
 has its own monotonic non-wrapping model revision and is valid only for the exact
 structural identity and packet count against which it was admitted.
 
+`ModelPlacement3` is the reusable checked TRS render mechanism. It is not a
+semantic transform target: packet order does not name a figure, a root, a group,
+selection, or a scene. An application that supports transform interaction must
+resolve an explicit target under its own policy, replace every affected placement
+in a complete successor `ModelState`, and admit that successor normally. It may
+choose a whole-model root, a group, or one placement only from application-owned
+identity; the substrate never creates a `rotate_scene` primitive or infers a
+target from visual equivalence, a skybox-like background, geometry, or raster
+output.
+
 Both values are pure render intent. Neither is a retained 3D scene graph, ECS,
 document, asset database, hierarchy, partial patch stream, animation owner, or
 semantic model. A producer that owns a hierarchy or simulation flattens it into
@@ -265,6 +275,7 @@ or compute entry point and not a raw pipeline.
 | Input target, focus, capture | EventRouter and interaction domains | receive already-routed local input | GPU-hit-test the WidgetTree or create another focus/capture authority |
 | Camera/controller semantics | Application/widget policy | consume an immutable view descriptor | own orbit/fly/pan/zoom policy or durable camera state |
 | Domain/model semantics | Application/session | consume an immutable structural RenderSnapshot plus complete immutable flat model state | infer hierarchy, selection, document meaning, or domain transactions |
+| Transform target identity, root/group membership, and transform binding policy | Application consumer | provide checked `ModelPlacement3` and complete immutable model-state admission | infer a target from packet order, geometry, appearance, a visible scene, or GPU output |
 | 3D resource identity | `Context3D` | create typed immutable generations | accept raw cross-context GPU objects |
 | 3D rasterization | `Context3D` and per-view target | encode participant-owned offscreen work | access a surface, compositor, RenderGraph attachment, or 2D private pipeline |
 | Front publication | SPEC-HAL-295A lifecycle | submit, swap, register a truthful front | publish before writes are enqueued or reuse a front as back |
@@ -520,7 +531,9 @@ They accept explicit immutable values and return only mechanical hit data.
 
 The substrate does not retain CPU mesh mirrors, traverse render snapshots for
 hits, build a BVH, associate semantic keys, own selection, or perform GPU ID
-picking.
+picking. A mechanical ray or triangle hit is not an explicit transform target and
+does not authorize model mutation; target resolution and selection remain a
+separate application policy.
 
 ---
 
@@ -1515,6 +1528,12 @@ the current SPEC-HAL-266A target snapshot.
 **FORBID-355-SEMANTIC-GPU-AUTHORITY:** GPU state, readback, render snapshot,
 camera helper, or hit result becoming application/domain/selection authority.
 
+**FORBID-355-INFERRED-TRANSFORM-TARGET:** Treating a packet slot, model placement,
+geometry handle, appearance, ray hit, visible background, or raster result as a
+semantic figure/root/group or transform target; adding a generic `rotate_scene`
+operation; or binding input to model mutation without an application-owned
+explicit target source and policy.
+
 **FORBID-355-PRIVATE-SCHEDULER:** A renderer-owned clock, animation policy,
 worker pool, frame loop, time-window submission scheduler, or hidden wakeup
 mechanism for 3D.
@@ -1563,6 +1582,9 @@ for every item below.
    packet-count mismatch, and partial model state before GPU work. Requested and
    committed complete tuples remain separately observable through success,
    failure, resize, inactivity, removal, and terminal device state.
+9. Mechanical ray/intersection output and flat packet order never become
+   selection or transform-target authority; explicit application target changes
+   publish only a complete successor model state.
 
 ### 16.2 Shader and ABI Proof
 

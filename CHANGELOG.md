@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Explicit 3D camera operation bindings** (`SPEC-HAL-355`, `SPEC-HAL-356`, `src/three_d/navigation.rs`, `examples/showcase/tab_viewport_3d.rs`) — named each admitted Showcase camera binding as orbit rotation, Fly free look, camera pan, Fly translation, Perspective optical-FOV zoom, or orthographic-span zoom, each targeting checked camera state. Model transform operations, semantic transform targets, and selection/picking remain distinct application-owned policy; no scene/root rotation or nearest-geometry wheel anchor is promoted into a reusable transform or picking contract.
 - **Smooth Showcase 3D wheel zoom** (`SPEC-HAL-356`, `src/three_d/navigation.rs`, `src/three_d/viewport.rs`, `examples/showcase/tab_viewport_3d.rs`) — replaced target-relative perspective wheel dolly with bounded optical FOV zoom, scaling checked `tan(vertical_fov / 2)` while preserving camera pose, orbit metadata, and near/far planes; orthographic wheel remains pose-preserving span zoom. Showcase now prototypes cursor anchoring only from its active committed view/model/snapshot/target and four explicitly declared local triangle lists: the controller couples FOV to checked camera-plane compensation, retains one accepted anchor across 80 ms Timeline rebase/composition, and falls back deterministically to centre-only FOV zoom on every stale/invalid/miss path. Alpha masks and culling are intentionally not mirrored, so it is not rendered-visible or generic picking.
 
 ## [0.196.2-beta] — 2026-08-24

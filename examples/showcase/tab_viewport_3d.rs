@@ -14,9 +14,9 @@ use halcyon::renderer::{
 };
 use halcyon::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, CameraNavigationController3, CameraNavigationMode3,
-    CameraNavigationPolicy3, CameraState3, Context3D, DrawPacketDescriptor, GeometryIndices,
-    GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3,
-    ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
+    CameraNavigationPolicy3, CameraState3, CameraWheelOperation3, Context3D, DrawPacketDescriptor,
+    GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8,
+    LocalPoint3, ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
     OrthographicProjection, PerspectiveProjection, PositiveScale3, Projection3, RasterMode, Ray3,
     RenderSnapshot, RenderSnapshotDescriptor, SampleCount3D, Sampler3D, SamplerAddressMode,
     SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
@@ -669,7 +669,7 @@ impl Widget for Viewport3DDemo {
             Ok(false) => {}
             Err(error) => {
                 self.controller_error = Some(error.to_string());
-                if self.navigation.active_pointer_gesture().is_none() {
+                if self.navigation.active_pointer_operation().is_none() {
                     self.navigation.cancel_input();
                 }
             }
@@ -801,7 +801,7 @@ impl Widget for Viewport3DDemo {
                 let Some(button) = pointer.button else {
                     return false;
                 };
-                let Some(gesture) = self.navigation.pointer_gesture_for_button(button) else {
+                let Some(operation) = self.navigation.pointer_operation_for_button(button) else {
                     return false;
                 };
                 if let Some(transition) = self.wheel_zoom_transition.take() {
@@ -809,14 +809,14 @@ impl Widget for Viewport3DDemo {
                 }
                 match self
                     .navigation
-                    .begin_pointer_gesture(gesture, pointer.local_pos)
+                    .begin_pointer_operation(operation, pointer.local_pos)
                 {
                     Ok(true) => {
                         self.controller_error = None;
                         self.navigation_button = Some(button);
                         self.navigation_cursor_hidden = self.navigation.mode()
                             == CameraNavigationMode3::Fly
-                            && button == self.navigation.policy().pointer_bindings().fly_look();
+                            && button == self.navigation.policy().pointer_bindings().free_look();
                         cx.request_focus();
                         cx.request_keyboard_capture();
                         cx.capture_pointer(button);
@@ -832,10 +832,10 @@ impl Widget for Viewport3DDemo {
                     }
                 }
             }
-            PointerEventKind::DragStart if self.navigation.active_pointer_gesture().is_some() => {
+            PointerEventKind::DragStart if self.navigation.active_pointer_operation().is_some() => {
                 true
             }
-            PointerEventKind::Move if self.navigation.active_pointer_gesture().is_some() => {
+            PointerEventKind::Move if self.navigation.active_pointer_operation().is_some() => {
                 match self.navigation.pointer_moved(pointer.local_pos) {
                     Ok(true) => {
                         self.controller_error = None;
@@ -851,7 +851,7 @@ impl Widget for Viewport3DDemo {
                 true
             }
             PointerEventKind::Up if pointer.button == self.navigation_button => {
-                self.navigation.end_pointer_gesture();
+                self.navigation.end_pointer_operation();
                 self.navigation_button = None;
                 self.restore_navigation_cursor(cx);
                 cx.release_pointer();
@@ -865,11 +865,14 @@ impl Widget for Viewport3DDemo {
                         self.committed_showcase_wheel_anchor(pointer.global_pos),
                     ),
                 };
-                let target = match anchor {
-                    Some(anchor) => self
+                let target = match (self.navigation.wheel_operation(), anchor) {
+                    (CameraWheelOperation3::PerspectiveOpticalFovZoom, Some(anchor)) => self
                         .navigation
                         .wheel_zoom_target_anchored(base, delta_y, anchor),
-                    None => self.navigation.wheel_zoom_target(base, delta_y),
+                    (CameraWheelOperation3::PerspectiveOpticalFovZoom, None)
+                    | (CameraWheelOperation3::OrthographicSpanZoom, _) => {
+                        self.navigation.wheel_zoom_target(base, delta_y)
+                    }
                 };
                 match target {
                     Ok(Some(target)) => {
@@ -998,7 +1001,7 @@ impl ShowcaseScreen {
             outer,
             Box::new(
                 Label::new(
-                    "Orbit: LMB drag · Fly: RMB look + WASD + Space/X + Shift · MMB pan · LMB remains scene input in Fly · wheel: nearest-triangle anchored FOV (mask/cull may differ), else centre FOV; orthographic span · Escape releases",
+                    "Orbit: LMB orbit rotate · Fly: RMB free look + WASD + Space/X + Shift · MMB camera pan · LMB remains scene input in Fly · wheel: Perspective FOV (nearest-triangle anchor when valid; mask/cull may differ), orthographic span · Escape releases",
                 )
                 .with_size(11.0),
             ),
