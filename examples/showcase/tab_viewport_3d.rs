@@ -933,7 +933,7 @@ impl ShowcaseScreen {
             outer,
             Box::new(
                 Label::new(
-                    "Orbit: LMB drag · Fly: RMB look + WASD + Space/X + Shift · MMB pan · LMB remains scene input in Fly · wheel: bounded dolly/zoom · Escape releases",
+                    "Orbit: LMB drag · Fly: RMB look + WASD + Space/X + Shift · MMB pan · LMB remains scene input in Fly · wheel: bounded optical FOV/span zoom · Escape releases",
                 )
                 .with_size(11.0),
             ),

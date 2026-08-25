@@ -10,8 +10,8 @@ use thiserror::Error;
 use crate::core::event::{KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton};
 
 use super::math::{
-    Math3DError, Orientation3, OrthographicProjection, Projection3, RigidPose3, ViewDescriptor3,
-    WorldPoint3,
+    Math3DError, Orientation3, OrthographicProjection, PerspectiveProjection, Projection3,
+    RigidPose3, ViewDescriptor3, WorldPoint3,
 };
 
 const MAX_ABSOLUTE_PITCH: f32 = std::f32::consts::FRAC_PI_2 - 0.0001;
@@ -215,8 +215,8 @@ pub struct CameraNavigationPolicyDescriptor3 {
     pub speed_modifier_multiplier: f64,
     pub zoom_exponent_per_logical_pixel: f64,
     pub pitch_limit_radians: f32,
-    pub minimum_orbit_distance_factor: f64,
-    pub maximum_orbit_distance_factor: f64,
+    pub minimum_perspective_fov_tangent_factor: f64,
+    pub maximum_perspective_fov_tangent_factor: f64,
     pub minimum_orthographic_span_factor: f32,
     pub maximum_orthographic_span_factor: f32,
     pub maximum_pointer_delta: f32,
@@ -235,8 +235,8 @@ impl Default for CameraNavigationPolicyDescriptor3 {
             speed_modifier_multiplier: 4.0,
             zoom_exponent_per_logical_pixel: 0.002,
             pitch_limit_radians: 89.0_f32.to_radians(),
-            minimum_orbit_distance_factor: 0.25,
-            maximum_orbit_distance_factor: 4.0,
+            minimum_perspective_fov_tangent_factor: 0.25,
+            maximum_perspective_fov_tangent_factor: 4.0,
             minimum_orthographic_span_factor: 0.25,
             maximum_orthographic_span_factor: 4.0,
             maximum_pointer_delta: 4096.0,
@@ -268,10 +268,10 @@ impl CameraNavigationPolicy3 {
             || !finite_positive_f64(descriptor.zoom_exponent_per_logical_pixel)
             || !finite_positive_f32(descriptor.pitch_limit_radians)
             || descriptor.pitch_limit_radians > MAX_ABSOLUTE_PITCH
-            || !finite_positive_f64(descriptor.minimum_orbit_distance_factor)
-            || descriptor.minimum_orbit_distance_factor > 1.0
-            || !finite_positive_f64(descriptor.maximum_orbit_distance_factor)
-            || descriptor.maximum_orbit_distance_factor < 1.0
+            || !finite_positive_f64(descriptor.minimum_perspective_fov_tangent_factor)
+            || descriptor.minimum_perspective_fov_tangent_factor > 1.0
+            || !finite_positive_f64(descriptor.maximum_perspective_fov_tangent_factor)
+            || descriptor.maximum_perspective_fov_tangent_factor < 1.0
             || !finite_positive_f32(descriptor.minimum_orthographic_span_factor)
             || descriptor.minimum_orthographic_span_factor > 1.0
             || !finite_positive_f32(descriptor.maximum_orthographic_span_factor)
@@ -491,7 +491,7 @@ pub struct CameraNavigationController3 {
     state: CameraState3,
     policy: CameraNavigationPolicy3,
     mode: CameraNavigationMode3,
-    orbit_distance_bounds: (f64, f64),
+    perspective_fov_tangent_bounds: Option<(f64, f64)>,
     orthographic_span_bounds: Option<(f32, f32)>,
     held: HeldFlyKeys,
     active_gesture: Option<CameraPointerGesture3>,
@@ -507,7 +507,13 @@ impl CameraNavigationController3 {
         if state.pitch.abs() > policy.descriptor.pitch_limit_radians {
             return Err(CameraNavigationError::InvalidPolicy);
         }
-        let orbit_distance_bounds = distance_bounds(state.orbit_distance, policy.descriptor)?;
+        let perspective_fov_tangent_bounds = match state.projection {
+            Projection3::Perspective(projection) => Some(perspective_fov_tangent_bounds(
+                projection,
+                policy.descriptor,
+            )?),
+            Projection3::Orthographic(_) => None,
+        };
         let orthographic_span_bounds = match state.projection {
             Projection3::Orthographic(projection) => {
                 Some(span_bounds(projection.vertical_span(), policy.descriptor)?)
@@ -518,7 +524,7 @@ impl CameraNavigationController3 {
             state,
             policy,
             mode,
-            orbit_distance_bounds,
+            perspective_fov_tangent_bounds,
             orthographic_span_bounds,
             held: HeldFlyKeys::default(),
             active_gesture: None,
@@ -538,8 +544,8 @@ impl CameraNavigationController3 {
         self.mode
     }
 
-    pub const fn orbit_distance_bounds(&self) -> (f64, f64) {
-        self.orbit_distance_bounds
+    pub const fn perspective_fov_tangent_bounds(&self) -> Option<(f64, f64)> {
+        self.perspective_fov_tangent_bounds
     }
 
     pub const fn orthographic_span_bounds(&self) -> Option<(f32, f32)> {
@@ -576,6 +582,13 @@ impl CameraNavigationController3 {
         if self.state.projection == projection {
             return Ok(false);
         }
+        let perspective_fov_tangent_bounds = match projection {
+            Projection3::Perspective(perspective) => Some(perspective_fov_tangent_bounds(
+                perspective,
+                self.policy.descriptor,
+            )?),
+            Projection3::Orthographic(_) => None,
+        };
         let orthographic_span_bounds = match projection {
             Projection3::Orthographic(orthographic) => Some(span_bounds(
                 orthographic.vertical_span(),
@@ -584,6 +597,7 @@ impl CameraNavigationController3 {
             Projection3::Perspective(_) => None,
         };
         self.state.projection = projection;
+        self.perspective_fov_tangent_bounds = perspective_fov_tangent_bounds;
         self.orthographic_span_bounds = orthographic_span_bounds;
         Ok(true)
     }
@@ -595,7 +609,7 @@ impl CameraNavigationController3 {
             || self.active_gesture.is_some();
         self.cancel_input();
         self.state = state;
-        self.orbit_distance_bounds = replacement.orbit_distance_bounds;
+        self.perspective_fov_tangent_bounds = replacement.perspective_fov_tangent_bounds;
         self.orthographic_span_bounds = replacement.orthographic_span_bounds;
         Ok(changed)
     }
@@ -720,8 +734,8 @@ impl CameraNavigationController3 {
         Ok(true)
     }
 
-    /// Applies bounded perspective dolly or orthographic zoom from a canonical
-    /// routed logical-pixel scroll delta.
+    /// Applies bounded perspective optical FOV zoom or orthographic span zoom
+    /// from a canonical routed logical-pixel scroll delta.
     pub fn scroll(&mut self, delta_y: f32) -> Result<bool, CameraNavigationError> {
         let Some(state) = self.wheel_zoom_target(self.state, delta_y)? else {
             return Ok(false);
@@ -771,19 +785,23 @@ impl CameraNavigationController3 {
                         .into();
                 Ok(Some(target))
             }
-            Projection3::Perspective(_) => {
-                let distance = (base.orbit_distance * scale)
-                    .clamp(self.orbit_distance_bounds.0, self.orbit_distance_bounds.1);
-                if distance == base.orbit_distance {
+            Projection3::Perspective(projection) => {
+                let (minimum_tangent, maximum_tangent) = self
+                    .perspective_fov_tangent_bounds
+                    .expect("perspective camera has derived optical zoom bounds");
+                let tangent = perspective_fov_tangent(projection);
+                let target_tangent = (tangent * scale).clamp(minimum_tangent, maximum_tangent);
+                let vertical_fov_radians = (2.0 * target_tangent.atan()) as f32;
+                if vertical_fov_radians == projection.vertical_fov_radians() {
                     return Ok(None);
                 }
-                let position = translate_point(
-                    base.orbit_target,
-                    -forward_axis(base.orientation) * distance,
-                )?;
                 let mut target = base;
-                target.position = position;
-                target.orbit_distance = distance;
+                target.projection = PerspectiveProjection::try_new(
+                    vertical_fov_radians,
+                    projection.near(),
+                    projection.far(),
+                )?
+                .into();
                 Ok(Some(target))
             }
         }
@@ -812,16 +830,20 @@ impl CameraNavigationController3 {
         }
 
         match base.projection {
-            Projection3::Perspective(_) => {
-                let ratio = target.orbit_distance / base.orbit_distance;
-                let distance = base.orbit_distance * ratio.powf(progress);
-                let position = translate_point(
-                    base.orbit_target,
-                    -forward_axis(base.orientation) * distance,
-                )?;
+            Projection3::Perspective(base_projection) => {
+                let Projection3::Perspective(target_projection) = target.projection else {
+                    unreachable!("wheel zoom pair must preserve projection kind");
+                };
+                let ratio = perspective_fov_tangent(target_projection)
+                    / perspective_fov_tangent(base_projection);
+                let tangent = perspective_fov_tangent(base_projection) * ratio.powf(progress);
                 let mut intermediate = base;
-                intermediate.position = position;
-                intermediate.orbit_distance = distance;
+                intermediate.projection = PerspectiveProjection::try_new(
+                    (2.0 * tangent.atan()) as f32,
+                    base_projection.near(),
+                    base_projection.far(),
+                )?
+                .into();
                 Ok(intermediate)
             }
             Projection3::Orthographic(base_projection) => {
@@ -869,17 +891,18 @@ impl CameraNavigationController3 {
             return Err(CameraNavigationError::InvalidPolicy);
         }
         match state.projection {
-            Projection3::Perspective(_) => {
-                if !(self.orbit_distance_bounds.0..=self.orbit_distance_bounds.1)
-                    .contains(&state.orbit_distance)
-                {
+            Projection3::Perspective(projection) => {
+                let Some((minimum_tangent, maximum_tangent)) = self.perspective_fov_tangent_bounds
+                else {
                     return Err(CameraNavigationError::InvalidPolicy);
-                }
-                let expected = translate_point(
-                    state.orbit_target,
-                    -forward_axis(state.orientation) * state.orbit_distance,
-                )?;
-                if !points_approximately_equal(state.position, expected) {
+                };
+                if !fov_tangent_within_bounds(
+                    perspective_fov_tangent(projection),
+                    minimum_tangent,
+                    maximum_tangent,
+                ) || state.position != current.position
+                    || state.orbit_distance != current.orbit_distance
+                {
                     return Err(CameraNavigationError::InvalidPolicy);
                 }
             }
@@ -985,22 +1008,6 @@ fn same_projection_family_and_planes(left: Projection3, right: Projection3) -> b
     }
 }
 
-fn points_approximately_equal(left: WorldPoint3, right: WorldPoint3) -> bool {
-    let scale = left
-        .x()
-        .abs()
-        .max(left.y().abs())
-        .max(left.z().abs())
-        .max(right.x().abs())
-        .max(right.y().abs())
-        .max(right.z().abs())
-        .max(1.0);
-    let tolerance = 1.0e-12 * scale;
-    (left.x() - right.x()).abs() <= tolerance
-        && (left.y() - right.y()).abs() <= tolerance
-        && (left.z() - right.z()).abs() <= tolerance
-}
-
 fn validate_angles(yaw: f32, pitch: f32) -> Result<(), CameraNavigationError> {
     if !yaw.is_finite() {
         return Err(CameraNavigationError::InvalidYaw);
@@ -1018,22 +1025,44 @@ fn validate_orbit_distance(distance: f64) -> Result<(), CameraNavigationError> {
     Ok(())
 }
 
-fn distance_bounds(
-    reference: f64,
+fn perspective_fov_tangent_bounds(
+    projection: PerspectiveProjection,
     descriptor: CameraNavigationPolicyDescriptor3,
 ) -> Result<(f64, f64), CameraNavigationError> {
-    let minimum = reference * descriptor.minimum_orbit_distance_factor;
-    let maximum = reference * descriptor.maximum_orbit_distance_factor;
+    let reference = perspective_fov_tangent(projection);
+    let minimum = reference * descriptor.minimum_perspective_fov_tangent_factor;
+    let maximum = reference * descriptor.maximum_perspective_fov_tangent_factor;
     if minimum.is_finite()
         && maximum.is_finite()
         && minimum > 0.0
         && minimum <= reference
         && maximum >= reference
+        && PerspectiveProjection::try_new(
+            (2.0 * minimum.atan()) as f32,
+            projection.near(),
+            projection.far(),
+        )
+        .is_ok()
+        && PerspectiveProjection::try_new(
+            (2.0 * maximum.atan()) as f32,
+            projection.near(),
+            projection.far(),
+        )
+        .is_ok()
     {
         Ok((minimum, maximum))
     } else {
         Err(CameraNavigationError::InvalidPolicy)
     }
+}
+
+fn perspective_fov_tangent(projection: PerspectiveProjection) -> f64 {
+    (f64::from(projection.vertical_fov_radians()) * 0.5).tan()
+}
+
+fn fov_tangent_within_bounds(value: f64, minimum: f64, maximum: f64) -> bool {
+    let tolerance = maximum.abs().max(1.0) * 1.0e-6;
+    value >= minimum - tolerance && value <= maximum + tolerance
 }
 
 fn span_bounds(

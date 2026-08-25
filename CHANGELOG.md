@@ -4,7 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-- **Smooth Showcase 3D wheel zoom** (`SPEC-HAL-356`, `src/three_d/navigation.rs`, `examples/showcase/tab_viewport_3d.rs`) — added a narrow checked controller boundary for composing and interpolating bounded target-relative perspective dolly or pose-preserving orthographic zoom; the Showcase now owns one 80 ms EaseOut Timeline transition, rebases successive fused deltas on the latest target, and discards stale transitions for camera gestures, mode/projection/reset changes, teardown, and failures without transferring input, Timeline, renderer, model, or 2D authority.
+- **Smooth Showcase 3D wheel zoom** (`SPEC-HAL-356`, `src/three_d/navigation.rs`, `examples/showcase/tab_viewport_3d.rs`) — replaced target-relative perspective wheel dolly with bounded centre-only optical FOV zoom, scaling checked `tan(vertical_fov / 2)` while preserving camera pose, orbit metadata, and near/far planes; orthographic wheel remains pose-preserving span zoom. The Showcase retains one 80 ms EaseOut Timeline transition, rebases successive fused deltas on the latest target, and discards stale transitions for camera gestures, mode/projection/reset changes, teardown, and failures without transferring input, Timeline, renderer, model, picking, or 2D authority.
 
 ## [0.196.2-beta] — 2026-08-24
 

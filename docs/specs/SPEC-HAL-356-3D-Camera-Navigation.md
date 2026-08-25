@@ -27,8 +27,8 @@ authority into `Viewport3D` or the renderer.
 
 Halcyon has a first-class immutable 3D presentation request, but the rendering
 substrate deliberately does not own a durable camera or controller. Applications
-need a reusable policy for orbit, true camera pan, perspective dolly,
-orthographic zoom, and optional game-style fly motion.
+need a reusable policy for orbit, true camera pan, perspective optical zoom,
+orthographic span zoom, and optional game-style fly motion.
 
 The authority decision is:
 
@@ -123,7 +123,8 @@ non-representable input returns an error without partially mutating state.
 Projection is part of camera presentation state. Switching between checked
 perspective and orthographic projections changes only the emitted view.
 
-- Perspective wheel input performs camera dolly.
+- Perspective wheel input performs optical zoom by changing the checked vertical
+  field of view.
 - Orthographic wheel input changes the checked vertical span and does not fake
   zoom by moving a camera whose projection scale is distance-independent.
 
@@ -140,9 +141,9 @@ CameraNavigationMode3::Orbit
 CameraNavigationMode3::Fly
 ```
 
-Orbit supports rotate-about-target, true camera pan, dolly/zoom, and reset.
+Orbit supports rotate-about-target, true camera pan, optical/span zoom, and reset.
 Fly supports yaw/pitch look, forward/back, strafe left/right, world-vertical
-up/down, true camera pan, dolly/zoom, and reset.
+up/down, true camera pan, optical/span zoom, and reset.
 
 Fly mode is not a mutually exclusive viewport interaction mode. Held Fly keys,
 camera-look pointer capture, and an ordinary scene pointer gesture are separate
@@ -178,7 +179,7 @@ The default policy is:
 | Primary drag | yaw/pitch orbit | unclaimed by camera navigation |
 | Secondary drag | unclaimed by camera navigation | yaw/pitch look |
 | Auxiliary drag | true camera pan | true camera pan |
-| Wheel | perspective dolly or orthographic zoom | perspective forward dolly or orthographic zoom |
+| Wheel | perspective optical FOV zoom or orthographic span zoom | perspective optical FOV zoom or orthographic span zoom |
 | `W` / `S` | no camera mutation | forward / back |
 | `A` / `D` | no camera mutation | strafe left / right |
 | Space / `X` | no camera mutation | world-vertical up / down |
@@ -197,12 +198,12 @@ added at canonical input ingress and then consumed through the same policy; it
 must not be read directly from a platform event by this controller.
 
 Policy parameters are finite and checked, including look sensitivity, pan scale,
-fly speed, speed multiplier, pitch limit, dolly/zoom response per canonical
-logical scroll pixel, relative minimum/maximum orbit-distance and orthographic-
-span factors, maximum pointer delta, maximum logical-pixel scroll delta per fused
-event, and maximum admitted frame `dt`.
+fly speed, speed multiplier, pitch limit, zoom response per canonical logical
+scroll pixel, relative minimum/maximum perspective `tan(vertical_fov / 2)` and
+orthographic-span factors, maximum pointer delta, maximum logical-pixel scroll
+delta per fused event, and maximum admitted frame `dt`.
 
-Distance/span factors are relative to the checked camera or projection admitted
+Perspective-tangent/span factors are relative to the checked projection admitted
 by the controller. The controller derives and exposes finite absolute bounds from
 that reference value. This keeps the default policy scale-independent while
 letting a consumer choose narrower or wider finite bounds explicitly.
@@ -394,13 +395,24 @@ It never applies an inverse transform to the scene and never changes model
 placements. Pan scale is finite, bounded, and proportional to retained orbit
 distance so interaction remains usable across scale.
 
-### 9.3 Perspective Dolly
+### 9.3 Perspective Optical FOV Zoom
 
-In both modes, dolly changes the positive camera-to-target distance within the
-controller's derived absolute bounds, keeps the target fixed, and recomputes
-position along camera forward. It never crosses the target. Fly translation still
-translates position and target together, but wheel dolly does not create an
-unbounded second translation lane.
+Physical wheel movement reaches this controller only as an already normalized
+canonical logical-pixel scroll delta. For perspective projection, the controller
+maps that delta to an optical zoom by multiplying the positive half-angle tangent:
+
+```text
+t = tan(vertical_fov_radians / 2)
+t' = clamp(t * exp(-delta_y * exponent), minimum_tangent, maximum_tangent)
+vertical_fov_radians' = 2 * atan(t')
+```
+
+`minimum_tangent` and `maximum_tangent` are finite positive derived bounds relative
+to the admitted perspective projection. The controller reconstructs the checked
+perspective descriptor with the original near/far planes. In both navigation modes,
+wheel FOV zoom leaves camera position, orientation, yaw, pitch, orbit target, and
+orbit distance unchanged. It is an optical projection change, not a camera dolly,
+FOV-angle multiplier, target translation, or model/world mutation.
 
 ### 9.4 Orthographic Zoom
 
@@ -417,7 +429,8 @@ line/pixel/device guess. It:
 2. clamps the fused logical-pixel delta to the policy's finite per-event bound;
 3. computes a multiplicative response with the policy's finite positive
    exponent per logical pixel; and
-4. saturates distance or span deterministically at the derived absolute bound.
+4. saturates perspective half-angle tangent or orthographic span deterministically
+   at the derived absolute bound.
 
 The default exponent makes one current mouse line a modest multiplicative step,
 while pixel deltas retain proportional touchpad precision. The default per-event
@@ -457,9 +470,9 @@ does not define wheel-zoom semantics, but a consumer must similarly discard a
 transition whenever its presentation becomes unavailable.
 
 This transition deliberately adds no cursor anchor. Perspective remains
-target-relative dolly and orthographic remains pose-preserving span zoom. A
-screen-to-world, raycast, or picking contract would be separate 3D authority;
-the 2D affine cursor-anchor rule is not reused here.
+centre-only optical FOV zoom and orthographic remains pose-preserving span zoom.
+It adds no compensating pan, off-axis frustum, screen-to-world, raycast, or
+picking contract; the 2D affine cursor-anchor rule is not reused here.
 
 ### 9.5 Fly Translation
 
@@ -512,7 +525,9 @@ OS handle, or `Viewport3D` cursor API is added.
 For §9.4A, the controller additionally exposes checked wheel-target,
 wheel-interpolation, and wheel-transition-application operations. They accept
 only the controller's compatible camera/projection family and may change only
-the perspective dolly distance/derived position or orthographic span. They do
+the perspective vertical FOV or orthographic span. For a perspective pair they
+preserve position, orientation, yaw, pitch, orbit target, orbit distance, and
+near/far exactly; interpolation is geometric in `tan(vertical_fov / 2)`. They do
 not accept a Timeline handle or acquire lifecycle authority.
 
 ---
@@ -531,7 +546,7 @@ It must:
 - hide the cursor only for the admitted secondary-look capture and restore it on
   every §6.3 exit;
 - use auxiliary drag for true camera pan in either mode;
-- use wheel for perspective dolly or orthographic zoom;
+- use wheel for perspective optical FOV zoom or orthographic span zoom;
 - enter keyboard capture explicitly on camera-gesture activation;
 - document the configurable default Fly pointer/key bindings, primary scene-path
   coexistence, and Escape release;
@@ -589,10 +604,10 @@ floating-point tolerance, independent of update cadence.
 distance, orthographic span, speed, and resulting pose remain finite and within
 declared bounds. Failure is transactional.
 
-**INV-356-SCROLL-UNITS:** Dolly/zoom sensitivity consumes canonical additive
+**INV-356-SCROLL-UNITS:** Optical/span zoom sensitivity consumes canonical additive
 logical-pixel scroll deltas. InputFusion owns line/pixel normalization; the
 camera controller owns finite per-event admission, multiplicative response, and
-deterministic distance/span saturation.
+deterministic perspective-tangent/span saturation.
 
 **INV-356-WHEEL-TRANSITION:** A smooth wheel transition is consumer-owned
 Timeline interpolation over controller-checked wheel-only states. New fused
@@ -674,7 +689,7 @@ renderer, or an application that did not instantiate the controller.
 A conforming implementation includes executable proof for:
 
 1. camera-only mutation leaves model/snapshot identity unchanged;
-2. Orbit rotate, true pan, perspective dolly, and orthographic zoom preserve
+2. Orbit rotate, true pan, perspective optical FOV zoom, and orthographic span zoom preserve
    finite checked state and existing view semantics;
 3. Fly forward/back, strafe, vertical motion, and speed modifier use normalized
    engine-`dt` integration;
@@ -704,7 +719,7 @@ A conforming implementation includes executable proof for:
 19. no-controller and ordinary 2D paths remain structurally isolated.
 20. smooth wheel targets compose from full fused deltas, interpolate to the same
     exact terminal camera state across display cadences, preserve perspective
-    target-relative and orthographic pose semantics, and never clear held or
+    optical and orthographic pose semantics, and never clear held or
     pointer transient input during an intermediate application;
 21. manual gesture entry, projection/mode change, reset, unavailable
     presentation, teardown, and failure discard a pending wheel target.
@@ -746,8 +761,8 @@ This SPEC preserves:
 
 - SPEC-HAL-355 immutable rendering and `Viewport3D` mechanical ownership;
 - existing Viewport3D consumers that supply `ViewDescriptor3` directly;
-- existing Orbit/dolly behavior in the Showcase;
-- existing target-relative bounded perspective dolly and orthographic zoom semantics;
+- existing Orbit rotation and true-pan behavior in the Showcase;
+- bounded perspective optical FOV and orthographic span zoom semantics;
 - ordinary EventRouter focus/capture semantics;
 - ordinary primary-button scene interaction while Fly navigation is active;
 - Timeline as generic interpolation rather than input timing;
@@ -755,11 +770,12 @@ This SPEC preserves:
   perspective/3D transform framework; and
 - default 2D input/update/render behavior.
 
-Non-goals are collision, gravity, acceleration curves, inertia, target following,
-scene picking, gizmos, selection semantics, camera persistence, key-rebinding UI,
-gamepad/touch control, relative-pointer platform ingress, and a generalized
-multi-dimensional navigation framework. Applications may build such policies
-above the same camera state only under their own authority.
+Non-goals are physical wheel dolly, cursor-anchored zoom, compensating camera pan,
+off-axis frusta, scene picking, raycasts, collision, gravity, acceleration curves,
+inertia, target following, gizmos, selection semantics, camera persistence,
+key-rebinding UI, gamepad/touch control, relative-pointer platform ingress, and a
+generalized multi-dimensional navigation framework. Applications may build such
+policies above the same camera state only under their own authority.
 
 ---
 
@@ -788,7 +804,7 @@ exactly these implementation units:
 2. existing-router capture integration in a consuming widget;
 3. concurrent Fly keyboard motion, short-lived camera gestures, and unclaimed
    primary scene input;
-4. bounded logical-pixel dolly/zoom with scale-relative finite limits;
+4. bounded logical-pixel optical FOV/span zoom with scale-relative finite limits;
 5. engine-`dt` Fly held motion without a second clock;
 6. pose-preserving Orbit/Fly switching;
 7. Showcase controls and decimated diagnostics;

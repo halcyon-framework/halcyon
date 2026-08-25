@@ -51,6 +51,13 @@ fn distance(a: WorldPoint3, b: WorldPoint3) -> f64 {
     ((a.x() - b.x()).powi(2) + (a.y() - b.y()).powi(2) + (a.z() - b.z()).powi(2)).sqrt()
 }
 
+fn perspective_tangent(state: CameraState3) -> f64 {
+    let Projection3::Perspective(projection) = state.projection() else {
+        panic!("expected perspective projection");
+    };
+    (f64::from(projection.vertical_fov_radians()) * 0.5).tan()
+}
+
 fn assert_point_close(actual: WorldPoint3, expected: WorldPoint3, tolerance: f64) {
     assert!((actual.x() - expected.x()).abs() <= tolerance);
     assert!((actual.y() - expected.y()).abs() <= tolerance);
@@ -140,7 +147,7 @@ fn three_d_navigation_fly_look_capture_is_independent_from_held_motion() {
 }
 
 #[test]
-fn three_d_navigation_orbit_rotate_pan_and_dolly_preserve_camera_only_ownership() {
+fn three_d_navigation_orbit_rotate_pan_and_optical_zoom_preserve_camera_only_ownership() {
     let source = include_str!("../src/three_d/navigation.rs");
     for forbidden_owner in [
         "ModelState",
@@ -183,9 +190,19 @@ fn three_d_navigation_orbit_rotate_pan_and_dolly_preserve_camera_only_ownership(
             < 0.000_001
     );
 
-    let before_dolly = navigation.state().orbit_distance();
+    let before_zoom = navigation.state();
     assert!(navigation.scroll(1.0).unwrap());
-    assert!(navigation.state().orbit_distance() < before_dolly);
+    assert_eq!(navigation.state().position(), before_zoom.position());
+    assert_eq!(navigation.state().orientation(), before_zoom.orientation());
+    assert_eq!(
+        navigation.state().orbit_target(),
+        before_zoom.orbit_target()
+    );
+    assert_eq!(
+        navigation.state().orbit_distance(),
+        before_zoom.orbit_distance()
+    );
+    assert!(perspective_tangent(navigation.state()) < perspective_tangent(before_zoom));
 }
 
 #[test]
@@ -215,20 +232,24 @@ fn three_d_navigation_orthographic_wheel_changes_zoom_span_without_moving_pose()
 fn three_d_navigation_logical_pixel_wheel_response_is_modest_and_proportional() {
     let mut one_line = controller(CameraNavigationMode3::Orbit);
     let mut two_half_lines = one_line.clone();
-    let initial_distance = one_line.state().orbit_distance();
+    let initial = one_line.state();
+    let initial_tangent = perspective_tangent(initial);
     let descriptor = one_line.policy().descriptor();
 
     assert!(one_line.scroll(56.0).unwrap());
     assert!(two_half_lines.scroll(28.0).unwrap());
     assert!(two_half_lines.scroll(28.0).unwrap());
     let expected_ratio = (-56.0 * descriptor.zoom_exponent_per_logical_pixel).exp();
-    let actual_ratio = one_line.state().orbit_distance() / initial_distance;
+    let actual_ratio = perspective_tangent(one_line.state()) / initial_tangent;
     assert!((actual_ratio - expected_ratio).abs() < 0.000_001);
     assert!((0.88..=0.92).contains(&actual_ratio));
     assert!(
-        (one_line.state().orbit_distance() - two_half_lines.state().orbit_distance()).abs()
+        (perspective_tangent(one_line.state()) - perspective_tangent(two_half_lines.state())).abs()
             < 0.000_001
     );
+    assert_eq!(one_line.state().pose(), initial.pose());
+    assert_eq!(one_line.state().orbit_target(), initial.orbit_target());
+    assert_eq!(one_line.state().orbit_distance(), initial.orbit_distance());
 
     let mut extreme = controller(CameraNavigationMode3::Orbit);
     let mut admitted = extreme.clone();
@@ -268,13 +289,56 @@ fn three_d_navigation_wheel_targets_compose_and_apply_without_clearing_transient
     let middle = navigation
         .interpolate_wheel_zoom(base, target, 0.5)
         .unwrap();
-    assert!(middle.orbit_distance() < base.orbit_distance());
-    assert!(middle.orbit_distance() > target.orbit_distance());
+    assert!(perspective_tangent(middle) < perspective_tangent(base));
+    assert!(perspective_tangent(middle) > perspective_tangent(target));
+    assert_eq!(middle.pose(), base.pose());
+    assert_eq!(middle.orbit_target(), base.orbit_target());
+    assert_eq!(middle.orbit_distance(), base.orbit_distance());
     assert!(navigation.apply_wheel_zoom_transition(middle).unwrap());
     assert_eq!(navigation.held_key_count(), 1);
     assert_eq!(navigation.active_pointer_gesture(), Some(gesture));
     assert!(navigation.apply_wheel_zoom_transition(target).unwrap());
     assert_eq!(navigation.state(), target);
+}
+
+#[test]
+fn three_d_navigation_wheel_target_interpolation_preserves_perspective_geometry_and_exact_endpoint()
+{
+    let navigation = controller(CameraNavigationMode3::Orbit);
+    let base = navigation.state();
+    let target = navigation.wheel_zoom_target(base, 56.0).unwrap().unwrap();
+    let ratio = perspective_tangent(target) / perspective_tangent(base);
+
+    for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let sample = navigation
+            .interpolate_wheel_zoom(base, target, progress)
+            .unwrap();
+        assert_eq!(sample.pose(), base.pose());
+        assert_eq!(sample.orbit_target(), base.orbit_target());
+        assert_eq!(sample.orbit_distance(), base.orbit_distance());
+        let Projection3::Perspective(projection) = sample.projection() else {
+            unreachable!();
+        };
+        let Projection3::Perspective(base_projection) = base.projection() else {
+            unreachable!();
+        };
+        assert_eq!(projection.near(), base_projection.near());
+        assert_eq!(projection.far(), base_projection.far());
+        let expected_tangent = perspective_tangent(base) * ratio.powf(progress);
+        assert!((perspective_tangent(sample) - expected_tangent).abs() < 0.000_001);
+    }
+    assert_eq!(
+        navigation
+            .interpolate_wheel_zoom(base, target, 0.0)
+            .unwrap(),
+        base
+    );
+    assert_eq!(
+        navigation
+            .interpolate_wheel_zoom(base, target, 1.0)
+            .unwrap(),
+        target
+    );
 }
 
 #[test]
@@ -322,10 +386,10 @@ fn three_d_navigation_wheel_target_interpolation_preserves_orthographic_pose_and
 }
 
 #[test]
-fn three_d_navigation_perspective_dolly_saturates_at_both_derived_bounds() {
+fn three_d_navigation_perspective_optical_zoom_saturates_at_both_derived_bounds() {
     let mut descriptor = CameraNavigationPolicyDescriptor3::default();
-    descriptor.minimum_orbit_distance_factor = 0.5;
-    descriptor.maximum_orbit_distance_factor = 2.0;
+    descriptor.minimum_perspective_fov_tangent_factor = 0.5;
+    descriptor.maximum_perspective_fov_tangent_factor = 2.0;
     let policy = CameraNavigationPolicy3::try_new(descriptor).unwrap();
     let mut navigation = CameraNavigationController3::try_new(
         state(perspective()),
@@ -333,25 +397,38 @@ fn three_d_navigation_perspective_dolly_saturates_at_both_derived_bounds() {
         CameraNavigationMode3::Fly,
     )
     .unwrap();
-    let target = navigation.state().orbit_target();
-    let (minimum, maximum) = navigation.orbit_distance_bounds();
-    assert!((minimum - 1.9).abs() < 0.000_001);
-    assert!((maximum - 7.6).abs() < 0.000_001);
+    let initial = navigation.state();
+    let (minimum, maximum) = navigation.perspective_fov_tangent_bounds().unwrap();
+    assert!((minimum - perspective_tangent(initial) * 0.5).abs() < 0.000_001);
+    assert!((maximum - perspective_tangent(initial) * 2.0).abs() < 0.000_001);
 
     for _ in 0..32 {
         let _ = navigation.scroll(f32::MAX).unwrap();
     }
-    assert_eq!(navigation.state().orbit_distance(), minimum);
-    assert_eq!(navigation.state().orbit_target(), target);
+    assert!((perspective_tangent(navigation.state()) - minimum).abs() < 0.000_006);
+    assert_eq!(navigation.state().pose(), initial.pose());
+    assert_eq!(navigation.state().orbit_target(), initial.orbit_target());
+    assert_eq!(
+        navigation.state().orbit_distance(),
+        initial.orbit_distance()
+    );
     assert!(!navigation.scroll(f32::MAX).unwrap());
 
     assert!(navigation.set_mode(CameraNavigationMode3::Orbit));
-    assert_eq!(navigation.orbit_distance_bounds(), (minimum, maximum));
+    assert_eq!(
+        navigation.perspective_fov_tangent_bounds(),
+        Some((minimum, maximum))
+    );
     for _ in 0..32 {
         let _ = navigation.scroll(-f32::MAX).unwrap();
     }
-    assert_eq!(navigation.state().orbit_distance(), maximum);
-    assert_eq!(navigation.state().orbit_target(), target);
+    assert!((perspective_tangent(navigation.state()) - maximum).abs() < 0.000_006);
+    assert_eq!(navigation.state().pose(), initial.pose());
+    assert_eq!(navigation.state().orbit_target(), initial.orbit_target());
+    assert_eq!(
+        navigation.state().orbit_distance(),
+        initial.orbit_distance()
+    );
     assert!(!navigation.scroll(-f32::MAX).unwrap());
     assert!(navigation.state().position().x().is_finite());
     assert!(navigation.state().position().y().is_finite());
@@ -371,6 +448,7 @@ fn three_d_navigation_orthographic_zoom_saturates_and_rebases_on_projection_chan
     )
     .unwrap();
     assert_eq!(navigation.orthographic_span_bounds(), Some((2.5, 10.0)));
+    assert_eq!(navigation.perspective_fov_tangent_bounds(), None);
     let pose = navigation.state().pose();
 
     for _ in 0..32 {
@@ -394,9 +472,11 @@ fn three_d_navigation_orthographic_zoom_saturates_and_rebases_on_projection_chan
 
     assert!(navigation.set_projection(perspective()).unwrap());
     assert_eq!(navigation.orthographic_span_bounds(), None);
+    assert!(navigation.perspective_fov_tangent_bounds().is_some());
     assert!(navigation.set_mode(CameraNavigationMode3::Fly));
     assert!(navigation.set_projection(orthographic()).unwrap());
     assert_eq!(navigation.orthographic_span_bounds(), Some((2.5, 10.0)));
+    assert_eq!(navigation.perspective_fov_tangent_bounds(), None);
     assert_eq!(navigation.state().pose(), pose);
 }
 
@@ -606,7 +686,7 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
     invalid_policy.fly_units_per_second = f64::NAN;
     assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
     let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
-    invalid_policy.minimum_orbit_distance_factor = 1.01;
+    invalid_policy.minimum_perspective_fov_tangent_factor = 1.01;
     assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
     let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
     invalid_policy.maximum_orthographic_span_factor = 0.99;
