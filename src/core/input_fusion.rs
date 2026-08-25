@@ -743,9 +743,9 @@ impl InputFusion {
             } => {
                 // SPEC-HAL-036: Flush all pending events before focus change
                 self.flush(out);
-                // Cancel any active drag on focus loss
+                // Cancel pointer interaction state on focus loss
                 if !focused {
-                    self.cancel_active_drag(time, out);
+                    self.cancel_pointer_interaction(time, out);
                 }
                 out.push(FusedInputEvent::FocusChanged {
                     window_id: self.current_window_id,
@@ -1120,6 +1120,12 @@ impl InputFusion {
         }
     }
 
+    fn cancel_pointer_interaction(&mut self, time: Instant, out: &mut Vec<FusedInputEvent>) {
+        self.cancel_active_drag(time, out);
+        self.pointer_state.buttons = PointerButtonsState::default();
+        self.pointer_state.drag_state = Default::default();
+    }
+
     /// Cancel any active drag operation (e.g., on ESC or capture loss)
     pub fn cancel_drag(&mut self, out: &mut Vec<FusedInputEvent>) {
         self.cancel_active_drag(Instant::now(), out);
@@ -1272,6 +1278,71 @@ mod tests {
             out.iter()
                 .any(|e| matches!(e, FusedInputEvent::DragUpdate { .. }))
         );
+    }
+
+    #[test]
+    fn test_focus_loss_clears_pre_threshold_pointer_press() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+        let time = Instant::now();
+
+        fusion.process_raw(
+            RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state: RawButtonState::Pressed,
+                position: Point::new(100.0, 100.0),
+            },
+            &mut out,
+        );
+        assert!(fusion.button_state().is_pressed(PointerButton::Primary));
+        assert!(!fusion.is_dragging());
+        out.clear();
+
+        fusion.process_raw(
+            RawInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time,
+                focused: false,
+            },
+            &mut out,
+        );
+        assert!(!fusion.button_state().any_pressed());
+        assert!(!fusion.is_dragging());
+
+        fusion.process_raw(
+            RawInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time,
+                focused: true,
+            },
+            &mut out,
+        );
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                position: Point::new(110.0, 110.0),
+                delta: (10.0, 10.0),
+            },
+            &mut out,
+        );
+        fusion.flush(&mut out);
+
+        assert!(
+            !out.iter()
+                .any(|event| matches!(event, FusedInputEvent::DragStart { .. })),
+            "focus restoration and pointer movement must not start a drag from the cancelled press"
+        );
+        assert!(!fusion.is_dragging());
+        assert!(!fusion.button_state().any_pressed());
+        assert!(out.iter().any(|event| matches!(
+            event,
+            FusedInputEvent::PointerMove { buttons, .. } if !buttons.any_pressed()
+        )));
     }
 
     #[test]
