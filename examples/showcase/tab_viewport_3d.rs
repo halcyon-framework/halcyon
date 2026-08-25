@@ -291,6 +291,31 @@ struct Viewport3DControlChange {
     focus_transition_required: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ShowcaseFlyKeyboardCapture {
+    pending: bool,
+}
+
+impl ShowcaseFlyKeyboardCapture {
+    fn new(fly: bool) -> Self {
+        Self { pending: fly }
+    }
+
+    fn set_after_mode_change(&mut self, fly: bool, mode_changed: bool) {
+        if mode_changed {
+            self.pending = fly;
+        }
+    }
+
+    fn pending(self) -> bool {
+        self.pending
+    }
+
+    fn acknowledge_entry(&mut self) {
+        self.pending = false;
+    }
+}
+
 impl Viewport3DControlState {
     fn sample_count(self) -> SampleCount3D {
         if self.msaa_4x {
@@ -323,7 +348,7 @@ pub(super) struct Viewport3DDemo {
     last_spin_angle: Option<f32>,
     navigation: CameraNavigationController3,
     wheel_zoom: ShowcaseWheelZoomTransition,
-    initial_fly_focus_pending: bool,
+    fly_keyboard_capture: ShowcaseFlyKeyboardCapture,
     navigation_button: Option<PointerButton>,
     navigation_cursor_hidden: bool,
     transform_policy: ShowcaseTransformPolicy,
@@ -406,7 +431,7 @@ impl Viewport3DDemo {
             last_spin_angle: None,
             navigation,
             wheel_zoom: ShowcaseWheelZoomTransition::default(),
-            initial_fly_focus_pending: controls.fly,
+            fly_keyboard_capture: ShowcaseFlyKeyboardCapture::new(controls.fly),
             navigation_button: None,
             navigation_cursor_hidden: false,
             transform_policy: ShowcaseTransformPolicy::default(),
@@ -419,23 +444,17 @@ impl Viewport3DDemo {
     }
 
     fn sync_controls(&mut self, controls: Viewport3DControlState) -> Viewport3DControlChange {
-        let initial_fly_focus = controls.fly && self.initial_fly_focus_pending;
         if controls == self.observed_controls {
-            self.initial_fly_focus_pending = false;
-            return Viewport3DControlChange {
-                focus_transition_required: initial_fly_focus,
-                ..Viewport3DControlChange::default()
-            };
+            return Viewport3DControlChange::default();
         }
         self.observed_controls = controls;
 
         match self.apply_controls(controls) {
             Ok(mode_changed) => {
-                self.initial_fly_focus_pending = false;
                 self.controller_error = None;
                 Viewport3DControlChange {
                     request_changed: true,
-                    focus_transition_required: initial_fly_focus || mode_changed,
+                    focus_transition_required: mode_changed && !controls.fly,
                 }
             }
             Err(error) => {
@@ -514,7 +533,13 @@ impl Viewport3DDemo {
         self.navigation = navigation;
         self.view_revision = view_revision;
         self.active_controls = controls;
+        self.fly_keyboard_capture
+            .set_after_mode_change(controls.fly, mode_changed);
         Ok(mode_changed)
+    }
+
+    fn fly_keyboard_capture_pending(&self) -> bool {
+        self.fly_keyboard_capture.pending()
     }
 
     fn apply_camera(&mut self) {
@@ -1258,6 +1283,10 @@ impl Widget for Viewport3DDemo {
         self.viewport.on_unmount();
     }
 
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.fly_keyboard_capture.acknowledge_entry();
+    }
+
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.cancel_interaction_input(cx);
     }
@@ -1499,41 +1528,49 @@ impl ShowcaseScreen {
                     let control_change = viewport.sync_controls(controls);
                     let diagnostics = (control_change.request_changed || diagnostics_due)
                         .then(|| viewport.diagnostics());
+                    let fly_keyboard_capture_pending = viewport.fly_keyboard_capture_pending();
                     #[cfg(feature = "render-audit")]
                     let cadence = diagnostics_due
                         .then(|| viewport.cadence_diagnostics(now))
                         .flatten();
                     #[cfg(feature = "render-audit")]
                     {
-                        (control_change, diagnostics, cadence)
+                        (
+                            control_change,
+                            fly_keyboard_capture_pending,
+                            diagnostics,
+                            cadence,
+                        )
                     }
                     #[cfg(not(feature = "render-audit"))]
                     {
-                        (control_change, diagnostics)
+                        (control_change, fly_keyboard_capture_pending, diagnostics)
                     }
                 })
         });
         #[cfg(feature = "render-audit")]
-        let Some((control_change, diagnostics, cadence)) = result else {
+        let Some((control_change, fly_keyboard_capture_pending, diagnostics, cadence)) = result
+        else {
             return;
         };
         #[cfg(not(feature = "render-audit"))]
-        let Some((control_change, diagnostics)) = result else {
+        let Some((control_change, fly_keyboard_capture_pending, diagnostics)) = result else {
             return;
         };
 
         if control_change.request_changed {
             tree.mark_paint_dirty(viewport_id);
         }
-        if control_change.focus_transition_required {
+        if controls.fly && fly_keyboard_capture_pending {
             let Some(fly_control_id) = self.viewport_3d_fly_control_id else {
                 return;
             };
-            if controls.fly {
-                tree.defer_focus_sequence([fly_control_id, viewport_id]);
-            } else {
-                tree.defer_focus_sequence([fly_control_id]);
-            }
+            tree.defer_focus_sequence([fly_control_id, viewport_id]);
+        } else if control_change.focus_transition_required {
+            let Some(fly_control_id) = self.viewport_3d_fly_control_id else {
+                return;
+            };
+            tree.defer_focus_sequence([fly_control_id]);
         }
         if diagnostics_due {
             self.viewport_3d_last_diagnostics = Some(now);
@@ -2012,6 +2049,24 @@ mod tests {
     use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
     use halcyon::runtime::binding_registry::BindingRegistry;
     use std::time::Instant;
+
+    #[test]
+    fn showcase_fly_capture_entry_remains_pending_until_router_acknowledges_it() {
+        let mut capture = ShowcaseFlyKeyboardCapture::new(true);
+        assert!(capture.pending());
+
+        assert!(
+            capture.pending(),
+            "scheduling a deferred focus route is not capture acknowledgement"
+        );
+        capture.acknowledge_entry();
+        assert!(!capture.pending());
+
+        capture.set_after_mode_change(false, true);
+        assert!(!capture.pending());
+        capture.set_after_mode_change(true, true);
+        assert!(capture.pending());
+    }
 
     fn placements() -> ShowcaseFigurePlacements {
         ShowcaseFigurePlacements {

@@ -80,7 +80,12 @@ fn assert_point_close(actual: WorldPoint3, expected: WorldPoint3, tolerance: f64
 #[test]
 fn three_d_navigation_default_bindings_name_camera_operations_and_keep_fly_primary_unclaimed() {
     let policy = CameraNavigationPolicy3::default();
+    let descriptor = policy.descriptor();
     let keys = policy.fly_keys();
+    assert_eq!(descriptor.fly_units_per_second, 3.0);
+    assert_eq!(descriptor.speed_modifier_multiplier, 4.0);
+    assert_eq!(descriptor.fly_acceleration_response_per_second, 30.0);
+    assert_eq!(descriptor.fly_deceleration_response_per_second, 40.0);
     assert_eq!(keys.forward(), KeyCode::Character('w'));
     assert_eq!(keys.back(), KeyCode::Character('s'));
     assert_eq!(keys.left(), KeyCode::Character('a'));
@@ -662,7 +667,7 @@ fn three_d_navigation_held_fly_motion_is_cadence_independent() {
 }
 
 #[test]
-fn three_d_navigation_key_repeat_never_adds_motion_and_key_up_stops_updates() {
+fn three_d_navigation_key_repeat_never_adds_motion_and_key_up_decelerates_to_stop() {
     let mut navigation = controller(CameraNavigationMode3::Fly);
     let down = key(KeyCode::Character('w'), true, false);
     let repeat = key(KeyCode::Character('w'), true, true);
@@ -679,6 +684,13 @@ fn three_d_navigation_key_repeat_never_adds_motion_and_key_up_stops_updates() {
 
     assert!(navigation.advance(0.05).unwrap());
     assert!(navigation.handle_key_event(&up, KeyboardAuthorityMode::Capture));
+    assert!(navigation.needs_update());
+    let released = navigation.state();
+    assert!(navigation.advance(0.05).unwrap());
+    assert_ne!(navigation.state(), released);
+    for _ in 0..30 {
+        let _ = navigation.advance(1.0 / 60.0).unwrap();
+    }
     assert!(!navigation.needs_update());
     let stopped = navigation.state();
     assert!(!navigation.advance(0.05).unwrap());
@@ -706,6 +718,7 @@ fn three_d_navigation_capture_cancel_clears_held_keys_and_pointer_gesture() {
     );
     assert!(navigation.needs_update());
     assert!(navigation.active_pointer_operation().is_some());
+    assert!(navigation.advance(0.05).unwrap());
 
     assert!(navigation.cancel_input());
     assert!(!navigation.needs_update());
@@ -714,6 +727,38 @@ fn three_d_navigation_capture_cancel_clears_held_keys_and_pointer_gesture() {
     let stopped = navigation.state();
     assert!(!navigation.advance(0.05).unwrap());
     assert_eq!(navigation.state(), stopped);
+}
+
+#[test]
+fn three_d_navigation_reset_and_mode_change_cancel_residual_fly_velocity() {
+    let mut navigation = controller(CameraNavigationMode3::Fly);
+    let initial = navigation.state();
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Character('w'), true, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    assert!(navigation.advance(0.05).unwrap());
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Character('w'), false, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    assert!(navigation.needs_update());
+
+    assert!(navigation.reset(initial).unwrap());
+    assert_eq!(navigation.state(), initial);
+    assert!(!navigation.needs_update());
+    assert!(!navigation.advance(0.05).unwrap());
+
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Character('w'), true, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    assert!(navigation.advance(0.05).unwrap());
+    assert!(navigation.set_mode(CameraNavigationMode3::Orbit));
+    let after_mode_change = navigation.state();
+    assert!(!navigation.needs_update());
+    assert!(!navigation.advance(0.05).unwrap());
+    assert_eq!(navigation.state(), after_mode_change);
 }
 
 #[test]
@@ -840,6 +885,12 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
     invalid_policy.fly_units_per_second = f64::NAN;
     assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
     let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
+    invalid_policy.fly_acceleration_response_per_second = 0.0;
+    assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
+    let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
+    invalid_policy.fly_deceleration_response_per_second = f64::NAN;
+    assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
+    let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
     invalid_policy.minimum_perspective_fov_tangent_factor = 1.01;
     assert!(CameraNavigationPolicy3::try_new(invalid_policy).is_err());
     let mut invalid_policy = CameraNavigationPolicyDescriptor3::default();
@@ -868,7 +919,8 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
         KeyboardAuthorityMode::Capture,
     );
     assert!(bounded.advance(10.0).unwrap());
-    assert!((distance(start, bounded.state().position()) - 0.25).abs() < 0.000_001);
+    let expected = 3.0 * 0.1 - 3.0 * (1.0 - (-3.0_f64).exp()) / 30.0;
+    assert!((distance(start, bounded.state().position()) - expected).abs() < 0.000_001);
 }
 
 #[test]

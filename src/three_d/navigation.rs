@@ -17,6 +17,7 @@ use super::math::{
 };
 
 const MAX_ABSOLUTE_PITCH: f32 = std::f32::consts::FRAC_PI_2 - 0.0001;
+const FLY_VELOCITY_STOP_RESIDUAL_UNITS_PER_SECOND: f64 = 0.001;
 
 /// Rejection from checked camera state, policy, or input integration.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +252,8 @@ pub struct CameraNavigationPolicyDescriptor3 {
     pub pan_units_per_pixel_at_unit_distance: f64,
     pub fly_units_per_second: f64,
     pub speed_modifier_multiplier: f64,
+    pub fly_acceleration_response_per_second: f64,
+    pub fly_deceleration_response_per_second: f64,
     pub zoom_exponent_per_logical_pixel: f64,
     pub pitch_limit_radians: f32,
     pub minimum_perspective_fov_tangent_factor: f64,
@@ -269,8 +272,10 @@ impl Default for CameraNavigationPolicyDescriptor3 {
             pointer_bindings: CameraPointerBindings3::default(),
             look_radians_per_pixel: 0.008,
             pan_units_per_pixel_at_unit_distance: 0.002,
-            fly_units_per_second: 2.5,
+            fly_units_per_second: 3.0,
             speed_modifier_multiplier: 4.0,
+            fly_acceleration_response_per_second: 30.0,
+            fly_deceleration_response_per_second: 40.0,
             zoom_exponent_per_logical_pixel: 0.002,
             pitch_limit_radians: 89.0_f32.to_radians(),
             minimum_perspective_fov_tangent_factor: 0.25,
@@ -303,6 +308,8 @@ impl CameraNavigationPolicy3 {
             || !finite_positive_f64(descriptor.fly_units_per_second)
             || !descriptor.speed_modifier_multiplier.is_finite()
             || descriptor.speed_modifier_multiplier < 1.0
+            || !finite_positive_f64(descriptor.fly_acceleration_response_per_second)
+            || !finite_positive_f64(descriptor.fly_deceleration_response_per_second)
             || !finite_positive_f64(descriptor.zoom_exponent_per_logical_pixel)
             || !finite_positive_f32(descriptor.pitch_limit_radians)
             || descriptor.pitch_limit_radians > MAX_ABSOLUTE_PITCH
@@ -509,6 +516,7 @@ pub struct CameraNavigationController3 {
     perspective_fov_tangent_bounds: Option<(f64, f64)>,
     orthographic_span_bounds: Option<(f32, f32)>,
     held: HeldFlyKeys,
+    fly_velocity: DVec3,
     active_pointer_operation: Option<CameraPointerOperation3>,
     last_pointer: Option<(f32, f32)>,
 }
@@ -542,6 +550,7 @@ impl CameraNavigationController3 {
             perspective_fov_tangent_bounds,
             orthographic_span_bounds,
             held: HeldFlyKeys::default(),
+            fly_velocity: DVec3::ZERO,
             active_pointer_operation: None,
             last_pointer: None,
         })
@@ -634,6 +643,7 @@ impl CameraNavigationController3 {
         let replacement = Self::try_new(state, self.policy, self.mode)?;
         let changed = self.state != state
             || self.held != HeldFlyKeys::default()
+            || self.fly_velocity != DVec3::ZERO
             || self.active_pointer_operation.is_some();
         self.cancel_input();
         self.state = state;
@@ -717,16 +727,20 @@ impl CameraNavigationController3 {
 
     /// Clears all held keys and active pointer operation state.
     pub fn cancel_input(&mut self) -> bool {
-        let changed =
-            self.held != HeldFlyKeys::default() || self.active_pointer_operation.is_some();
+        let changed = self.held != HeldFlyKeys::default()
+            || self.fly_velocity != DVec3::ZERO
+            || self.active_pointer_operation.is_some();
         self.held = HeldFlyKeys::default();
+        self.fly_velocity = DVec3::ZERO;
         self.active_pointer_operation = None;
         self.last_pointer = None;
         changed
     }
 
     pub fn needs_update(&self) -> bool {
-        self.mode == CameraNavigationMode3::Fly && self.held.movement_active()
+        self.mode == CameraNavigationMode3::Fly
+            && (self.held.movement_active()
+                || self.fly_velocity.length() > FLY_VELOCITY_STOP_RESIDUAL_UNITS_PER_SECOND)
     }
 
     pub fn held_key_count(&self) -> u8 {
@@ -742,27 +756,50 @@ impl CameraNavigationController3 {
             return Ok(false);
         }
 
+        let descriptor = self.policy.descriptor;
+        let target_velocity = self.fly_target_velocity(descriptor);
+        let response_per_second = if target_velocity == DVec3::ZERO {
+            descriptor.fly_deceleration_response_per_second
+        } else {
+            descriptor.fly_acceleration_response_per_second
+        };
+        let admitted_delta = frame_delta.min(descriptor.maximum_frame_delta) as f64;
+        let (next_velocity, translation) = smooth_fly_velocity(
+            self.fly_velocity,
+            target_velocity,
+            response_per_second,
+            admitted_delta,
+        );
+        self.fly_velocity = if next_velocity.length() <= FLY_VELOCITY_STOP_RESIDUAL_UNITS_PER_SECOND
+            && target_velocity == DVec3::ZERO
+        {
+            DVec3::ZERO
+        } else {
+            next_velocity
+        };
+        if translation == DVec3::ZERO {
+            return Ok(false);
+        }
+        self.translate_camera_and_target(translation)?;
+        Ok(true)
+    }
+
+    fn fly_target_velocity(&self, descriptor: CameraNavigationPolicyDescriptor3) -> DVec3 {
         let forward_amount = bool_axis(self.held.forward, self.held.back);
         let right_amount = bool_axis(self.held.right, self.held.left);
         let mut direction = forward_axis(self.state.orientation) * forward_amount
             + right_axis(self.state.orientation) * right_amount;
         let length = direction.length();
         if length == 0.0 {
-            return Ok(false);
+            return DVec3::ZERO;
         }
         direction /= length;
-
-        let descriptor = self.policy.descriptor;
         let speed_multiplier = if self.held.speed_modifier {
             descriptor.speed_modifier_multiplier
         } else {
             1.0
         };
-        let admitted_delta = frame_delta.min(descriptor.maximum_frame_delta) as f64;
-        let translation =
-            direction * descriptor.fly_units_per_second * speed_multiplier * admitted_delta;
-        self.translate_camera_and_target(translation)?;
-        Ok(true)
+        direction * descriptor.fly_units_per_second * speed_multiplier
     }
 
     /// Applies bounded perspective optical FOV zoom or orthographic span zoom
@@ -1301,6 +1338,19 @@ fn up_axis(orientation: Orientation3) -> DVec3 {
 
 fn bool_axis(positive: bool, negative: bool) -> f64 {
     f64::from(u8::from(positive)) - f64::from(u8::from(negative))
+}
+
+fn smooth_fly_velocity(
+    current: DVec3,
+    target: DVec3,
+    response_per_second: f64,
+    delta_seconds: f64,
+) -> (DVec3, DVec3) {
+    let decay = (-response_per_second * delta_seconds).exp();
+    let difference = current - target;
+    let next = target + difference * decay;
+    let translation = target * delta_seconds + difference * ((1.0 - decay) / response_per_second);
+    (next, translation)
 }
 
 fn translate_point(

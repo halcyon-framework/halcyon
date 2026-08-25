@@ -6624,7 +6624,9 @@ mod app_root_toast_tests {
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{Point, RectF, Size};
     use crate::core::rect_authority::LayoutAuthorityGuard;
-    use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+    use crate::core::widget::{
+        EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+    };
     use crate::model::form_binder::FormBinder;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use crate::three_d::{
@@ -6637,10 +6639,12 @@ mod app_root_toast_tests {
     struct CapturedFlyNavigationProbe {
         internal_id: WidgetInternalId,
         navigation: CameraNavigationController3,
+        capture_entries: u8,
+        motion_updates: u8,
     }
 
     impl CapturedFlyNavigationProbe {
-        fn new() -> Self {
+        fn new(mode: CameraNavigationMode3) -> Self {
             let camera = CameraState3::try_orbit(
                 WorldPoint3::try_new(0.0, 0.0, -3.0).unwrap(),
                 0.0,
@@ -6656,18 +6660,20 @@ mod app_root_toast_tests {
                 navigation: CameraNavigationController3::try_new(
                     camera,
                     CameraNavigationPolicy3::default(),
-                    CameraNavigationMode3::Orbit,
+                    mode,
                 )
                 .unwrap(),
+                capture_entries: 0,
+                motion_updates: 0,
             }
         }
 
-        fn enable_fly(&mut self) {
-            assert!(self.navigation.set_mode(CameraNavigationMode3::Fly));
-        }
-
-        fn advance(&mut self) -> bool {
-            self.navigation.advance(0.05).unwrap()
+        fn set_fly(&mut self, fly: bool) {
+            self.navigation.set_mode(if fly {
+                CameraNavigationMode3::Fly
+            } else {
+                CameraNavigationMode3::Orbit
+            });
         }
     }
 
@@ -6693,6 +6699,12 @@ mod app_root_toast_tests {
 
         fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
 
+        fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+            if self.navigation.advance(dt).unwrap() {
+                self.motion_updates += 1;
+            }
+        }
+
         fn id(&self) -> WidgetInternalId {
             self.internal_id
         }
@@ -6705,14 +6717,31 @@ mod app_root_toast_tests {
             true
         }
 
+        fn needs_update(&self) -> bool {
+            self.navigation.needs_update()
+        }
+
+        fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+            self.capture_entries += 1;
+        }
+
         fn handle_event(
             &mut self,
             cx: &mut EventContext,
             event: &Event,
             phase: EventPhase,
         ) -> bool {
-            phase == EventPhase::Target
-                && matches!(event, Event::Key(key) if self.navigation.handle_key_event(key, cx.keyboard_mode))
+            if phase != EventPhase::Target {
+                return false;
+            }
+            let Event::Key(key) = event else {
+                return false;
+            };
+            let handled = self.navigation.handle_key_event(key, cx.keyboard_mode);
+            if handled {
+                cx.request_continuous_frames();
+            }
+            handled
         }
     }
 
@@ -6794,7 +6823,162 @@ mod app_root_toast_tests {
     }
 
     #[test]
-    fn routed_fly_toggle_enters_capture_and_moves_without_free_look() {
+    fn mounted_showcase_fly_routes_key_tick_and_release_without_free_look() {
+        let binder = FormBinder::new();
+        let mut fly_toggle = Switch::on(true).with_label("Fly camera");
+        fly_toggle.set_binding("viewport_3d_fly", binder.writer());
+
+        let theme = Theme::dark();
+        let mut layout_tree = WidgetTree::new();
+        let mut layout_text_engine = FontManagerTextEngine::new();
+        let toggle_layout = {
+            let mut cx = LayoutContext::new(&mut layout_tree, &mut layout_text_engine, &theme);
+            fly_toggle.layout(&mut cx, Constraints::unbounded(), &[])
+        };
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let toggle_node = tree.add_child(root, Box::new(fly_toggle), None, 0);
+        let viewport_node = tree.add_child(
+            root,
+            Box::new(CapturedFlyNavigationProbe::new(CameraNavigationMode3::Fly)),
+            None,
+            1,
+        );
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 320.0, 220.0));
+            tree.set_rect(
+                toggle_node,
+                RectF::new(
+                    0.0,
+                    0.0,
+                    toggle_layout.size.width,
+                    toggle_layout.size.height,
+                ),
+            );
+            tree.set_rect(viewport_node, RectF::new(0.0, 80.0, 240.0, 120.0));
+            compute_absolute_positions(&mut tree, root, Point::zero());
+            compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+
+        let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        tree.defer_focus_sequence([toggle_node, viewport_node]);
+        apply_deferred_focus_requests(&mut tree, &mut router, &mut domain_state);
+
+        let viewport_id = tree.widget_id_for_node(viewport_node).unwrap();
+        assert_eq!(domain_state.focus_manager.focused(), Some(viewport_id));
+        assert_eq!(
+            domain_state.keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+        assert_eq!(
+            tree.node(viewport_node)
+                .and_then(|node| node
+                    .widget
+                    .as_any()
+                    .downcast_ref::<CapturedFlyNavigationProbe>())
+                .unwrap()
+                .capture_entries,
+            1,
+            "the mounted viewport must acknowledge router-owned capture entry"
+        );
+        router.reset_continuous_frames_request();
+
+        for key_code in [
+            KeyCode::Character('w'),
+            KeyCode::Character('a'),
+            KeyCode::Character('s'),
+            KeyCode::Character('d'),
+        ] {
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::KeyDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code,
+                    modifiers: Modifiers::default(),
+                    repeat: false,
+                },
+                Some(root),
+                &mut text_engine,
+                None,
+                &mut domain_state,
+                &mut bindings,
+            );
+            assert!(
+                router.continuous_frames_requested(),
+                "routed Fly key-down must request the normal update cadence"
+            );
+            let mut transition_layer = TransitionLayer::new();
+            {
+                let _update = UpdateAuthorityGuard::enter();
+                pre_layout_update_widgets(
+                    &mut tree,
+                    root,
+                    1.0 / 60.0,
+                    &mut transition_layer,
+                    &theme,
+                );
+            }
+            let moved = tree
+                .node(viewport_node)
+                .and_then(|node| {
+                    node.widget
+                        .as_any()
+                        .downcast_ref::<CapturedFlyNavigationProbe>()
+                })
+                .unwrap()
+                .motion_updates;
+            assert!(
+                moved > 0,
+                "routed Fly key {key_code:?} must move on the normal update tick before any free-look gesture"
+            );
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::KeyUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code,
+                    modifiers: Modifiers::default(),
+                },
+                Some(root),
+                &mut text_engine,
+                None,
+                &mut domain_state,
+                &mut bindings,
+            );
+            for _ in 0..30 {
+                let _update = UpdateAuthorityGuard::enter();
+                pre_layout_update_widgets(
+                    &mut tree,
+                    root,
+                    1.0 / 60.0,
+                    &mut transition_layer,
+                    &theme,
+                );
+            }
+            assert!(
+                !tree
+                    .node(viewport_node)
+                    .and_then(|node| node
+                        .widget
+                        .as_any()
+                        .downcast_ref::<CapturedFlyNavigationProbe>())
+                    .unwrap()
+                    .navigation
+                    .needs_update(),
+                "routed Fly key-up must decelerate to a finite stopped state"
+            );
+        }
+    }
+
+    #[test]
+    fn routed_showcase_fly_toggle_routes_key_and_tick_without_free_look() {
         let mut binder = FormBinder::new();
         let mut fly_toggle = Switch::on(false).with_label("Fly camera");
         fly_toggle.set_binding("viewport_3d_fly", binder.writer());
@@ -6810,8 +6994,14 @@ mod app_root_toast_tests {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
         let toggle_node = tree.add_child(root, Box::new(fly_toggle), None, 0);
-        let viewport_node =
-            tree.add_child(root, Box::new(CapturedFlyNavigationProbe::new()), None, 1);
+        let viewport_node = tree.add_child(
+            root,
+            Box::new(CapturedFlyNavigationProbe::new(
+                CameraNavigationMode3::Orbit,
+            )),
+            None,
+            1,
+        );
         {
             let _layout = LayoutAuthorityGuard::enter();
             tree.set_rect(root, RectF::new(0.0, 0.0, 320.0, 220.0));
@@ -6866,7 +7056,7 @@ mod app_root_toast_tests {
         });
         assert!(
             fly,
-            "the routed Fly toggle must update the bound control state"
+            "the routed Fly toggle must update its bound control state"
         );
 
         tree.node_mut(viewport_node)
@@ -6876,66 +7066,48 @@ mod app_root_toast_tests {
                     .downcast_mut::<CapturedFlyNavigationProbe>()
             })
             .unwrap()
-            .enable_fly();
+            .set_fly(fly);
         tree.defer_focus_sequence([toggle_node, viewport_node]);
         apply_deferred_focus_requests(&mut tree, &mut router, &mut domain_state);
+        router.reset_continuous_frames_request();
 
-        let viewport_id = tree.widget_id_for_node(viewport_node).unwrap();
-        assert_eq!(domain_state.focus_manager.focused(), Some(viewport_id));
-        assert_eq!(
-            domain_state.keyboard_mode,
-            crate::core::event::KeyboardAuthorityMode::Capture
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Character('w'),
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+            Some(root),
+            &mut text_engine,
+            None,
+            &mut domain_state,
+            &mut bindings,
         );
-
-        for key_code in [
-            KeyCode::Character('w'),
-            KeyCode::Character('a'),
-            KeyCode::Character('s'),
-            KeyCode::Character('d'),
-        ] {
-            router.route_input_event(
-                &mut tree,
-                FusedInputEvent::KeyDown {
-                    window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    key_code,
-                    modifiers: Modifiers::default(),
-                    repeat: false,
-                },
-                Some(root),
-                &mut text_engine,
-                None,
-                &mut domain_state,
-                &mut bindings,
-            );
-            let moved = tree
-                .node_mut(viewport_node)
-                .and_then(|node| {
-                    node.widget
-                        .as_any_mut()
-                        .downcast_mut::<CapturedFlyNavigationProbe>()
-                })
-                .unwrap()
-                .advance();
-            assert!(
-                moved,
-                "captured Fly key {key_code:?} must move before any free-look gesture"
-            );
-            router.route_input_event(
-                &mut tree,
-                FusedInputEvent::KeyUp {
-                    window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    key_code,
-                    modifiers: Modifiers::default(),
-                },
-                Some(root),
-                &mut text_engine,
-                None,
-                &mut domain_state,
-                &mut bindings,
-            );
+        assert!(
+            router.continuous_frames_requested(),
+            "the routed Fly toggle key-down must request the normal update cadence"
+        );
+        let mut transition_layer = TransitionLayer::new();
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            pre_layout_update_widgets(&mut tree, root, 1.0 / 60.0, &mut transition_layer, &theme);
         }
+        let probe = tree
+            .node(viewport_node)
+            .and_then(|node| {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<CapturedFlyNavigationProbe>()
+            })
+            .unwrap();
+        assert_eq!(probe.capture_entries, 1);
+        assert!(
+            probe.motion_updates > 0,
+            "a routed Fly-toggle must permit normal key routing and update motion before any free-look gesture"
+        );
     }
 }
 

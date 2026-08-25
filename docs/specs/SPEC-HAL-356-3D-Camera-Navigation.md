@@ -15,7 +15,7 @@
 **Owner:** 3D Camera Navigation Architecture
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
 **Extends without amending:** SPEC-HAL-355 durable camera/controller non-goal by supplying the separately authorized application/widget policy
-**Implementation status:** Implemented: checked controller wheel-transition boundary, Showcase-owned smooth wheel zoom, the scoped Showcase geometric-anchor prototype, and the explicit Showcase named-figure local-Z transform consumer
+**Implementation status:** Implemented: checked controller wheel-transition boundary, Showcase-owned smooth wheel zoom, the scoped Showcase geometric-anchor prototype, the explicit Showcase named-figure local-Z transform consumer, and bounded Fly velocity response
 
 This document is adopted and binding. It authorizes first-class reusable 3D
 camera navigation without transferring camera, input, timing, or semantic
@@ -252,8 +252,9 @@ added at canonical input ingress and then consumed through the same policy; it
 must not be read directly from a platform event by this controller.
 
 Policy parameters are finite and checked, including look sensitivity, pan scale,
-fly speed, speed multiplier, pitch limit, zoom response per canonical logical
-scroll pixel, relative minimum/maximum perspective `tan(vertical_fov / 2)` and
+Fly target speed, speed multiplier, Fly acceleration/deceleration response rates
+in `s^-1`, pitch limit, zoom response per canonical logical scroll pixel,
+relative minimum/maximum perspective `tan(vertical_fov / 2)` and
 orthographic-span factors, maximum pointer delta, maximum logical-pixel scroll
 delta per fused event, and maximum admitted frame `dt`.
 
@@ -308,12 +309,18 @@ change, Showcase queues an ordered existing deferred-focus route: the visible
 Fly control is focused first, so EventRouter delivers the old viewport's
 capture-leave/blur lifecycle and releases its pointer capture and cursor lease;
 when the chosen result is Fly, the viewport is then focused and enters keyboard
-Capture through that same router-owned deferred-focus path. Thus a user who
-turns Fly on can use its held navigation bindings immediately, without first
-starting a free-look drag. Construction with the Showcase default Fly mode
-queues that same ordered route once the visible control and viewport are mounted
-and laid out, so default Fly is immediately usable without a preliminary
-free-look gesture. Choosing Orbit ends at the visible control in Navigation
+Capture through that same router-owned deferred-focus path. The Showcase
+`Viewport3DDemo` retains a consumer-local pending capture-entry record from
+initial Fly construction or an accepted Fly toggle until its actual
+`on_capture_enter` callback. Scheduling a deferred route is not acknowledgement.
+While that record remains pending, the consumer requeues the same ordered route
+after each mounted/layout attempt; `on_capture_enter` alone clears it. Escape,
+blur, and ordinary capture leave do not recreate it, so this is entry completion,
+not a hidden recapture policy. Thus a user who turns Fly on can use its held
+navigation bindings immediately, without first starting a free-look drag.
+Construction with the Showcase default Fly mode uses the same acknowledged route,
+so default Fly is immediately usable without a preliminary free-look gesture.
+Choosing Orbit clears the record and ends at the visible control in Navigation
 mode. No raw key path, screen polling, or direct interaction-domain mutation is
 admitted.
 
@@ -445,26 +452,49 @@ Non-finite input is rejected without mutation.
 
 ## 8. Held-Key Motion and Timing
 
-Held-key motion is state plus frame integration, never key-repeat integration.
+Held-key motion is controller-owned target velocity plus engine-frame integration,
+never key-repeat integration or a second scheduler.
 
 1. A non-repeat captured `KeyDown` changes one held-key bit.
 2. A captured `KeyUp` clears that bit.
-3. Repeated key events may be consumed but never add distance, acceleration, or
+3. Repeated key events may be consumed but never add distance, velocity, or
    another state transition.
-4. The widget requests a frame on a held-state transition.
-5. `Widget::needs_update` remains true while Fly movement is active.
-6. Each admitted `Widget::update(dt)` calls the controller once with the
-   engine-supplied `dt`.
-7. The controller normalizes combined movement axes so diagonal input does not
-   exceed configured scalar speed.
-8. Translation is `normalized_direction * configured_speed * admitted_dt`, with
-   the optional checked speed multiplier.
+4. The controller normalizes combined held movement axes so diagonal input does
+   not exceed configured scalar target speed. The default target speed is
+   `3.0` world units per second (calibrated from the prior `2.5`, a 20% increase);
+   the checked `4.0` Shift multiplier therefore targets `12.0` units per second.
+5. The controller retains only its current Fly velocity. While a movement axis is
+   held, velocity approaches that target with the finite checked acceleration
+   response rate; with no movement axis held, it approaches zero with the finite
+   checked deceleration response rate. `OrbitModifier` contributes no target
+   velocity.
+6. The widget requests a frame on every held-state transition, and
+   `Widget::needs_update` remains true while either a movement target or retained
+   nonzero velocity remains.
+7. Each admitted `Widget::update(dt)` calls the controller once with the
+   engine-supplied `dt`. For target velocity `v_t`, current velocity `v_0`,
+   selected response rate `r`, and admitted interval `d`, it uses the exact
+   exponential-response step:
+
+   ```text
+   v_1 = v_t + (v_0 - v_t) * exp(-r * d)
+   delta_position = v_t * d + (v_0 - v_t) * (1 - exp(-r * d)) / r
+   ```
+
+   It deterministically snaps only a residual at or below `0.001` world units
+   per second to zero so a released key stops requesting frames. The default response rates are
+   `30 s^-1` acceleration (95% target response in 100 ms) and `40 s^-1`
+   deceleration (95% zero response in 75 ms).
+8. Reset, a mode transition, keyboard-capture leave, focus loss, unmount, and
+   explicit cancellation clear held state and retained velocity before any later
+   update may translate the camera.
 
 The controller has no `Instant`, wall clock, frame counter, Timeline, worker,
 timer, or private scheduler. Non-finite or negative `dt` is rejected. Admitted
 `dt` is capped by the checked policy bound to prevent a stall from producing an
-unbounded teleport. Within that admitted bound, equal total elapsed time and
-equal held state produce cadence-independent displacement.
+unbounded teleport. For equal input-transition schedule and elapsed time within
+that admitted bound, the exact step produces cadence-independent displacement
+within the declared floating-point tolerance.
 
 Timeline remains available to a caller for explicit camera transitions, but it
 does not own held motion and does not become a second camera authority.
@@ -646,11 +676,12 @@ affine cursor-anchor rule is not reused here.
 ### 9.5 Fly Translation
 
 `FlyMotionOperation3::{Forward, Backward, StrafeLeft, StrafeRight}` combines its
-held axes, normalizes the result, and translates position and target together. It
-is inactive in Orbit mode. `OrbitModifier` resolves the Fly secondary-drag
-operation and contributes no translation. `SpeedModifier` changes only the
-checked multiplier while held. This is camera translation, not physical dolly
-and not a model transform.
+held axes into the checked target velocity described in §8. The controller's
+bounded velocity response translates position and target together. It is inactive
+in Orbit mode. `OrbitModifier` resolves the Fly secondary-drag operation and
+contributes no target velocity. `SpeedModifier` changes only the checked target
+speed multiplier while held. This is camera translation, not physical dolly and
+not a model transform.
 
 ### 9.6 Reset
 
@@ -825,7 +856,14 @@ capture, focus, destruction, window-loss, and shutdown exit in §6.3
 restores cursor visibility before hidden state can outlive the capture owner.
 
 **INV-356-RELEASE:** Capture leave, focus loss, unmount, and explicit cancel clear
-all held keys and pointer gesture state before another update can move the camera.
+all held keys, retained Fly velocity, and pointer gesture state before another
+update can move the camera.
+
+**INV-356-FLY-ENTRY:** Default or newly enabled Showcase Fly retains its
+consumer-local capture-entry record until EventRouter invokes the mounted
+viewport's `on_capture_enter`; a deferred request alone is not success. The
+record retries only entry completion and does not recreate keyboard Capture after
+Escape, blur, or an ordinary capture leave.
 
 **INV-356-MODE-TEARDOWN:** A Showcase mode transition routes through the
 existing focus/capture lifecycle before it admits the resulting mode's keyboard
@@ -950,12 +988,14 @@ A conforming implementation includes executable proof for:
 2. Orbit rotate, true pan, centre-only or checked compensating-pan perspective
    optical FOV zoom, and orthographic span zoom preserve finite checked state and
    existing view semantics;
-3. Fly forward/back and strafe use normalized engine-`dt` integration, while its
-   Space orbit modifier and speed modifier contribute no translation by themselves;
-4. equal-duration 60 Hz and 120 Hz held motion produce equal displacement within
-   tolerance;
-5. repeat events add no motion and key-up stops motion;
-6. capture leave/cancel/unmount lifecycle clears held and gesture state;
+3. Fly forward/back and strafe use normalized engine-`dt` target velocity, while
+   its Space orbit modifier and speed modifier contribute no translation by
+   themselves;
+4. equal-duration 60 Hz and 120 Hz acceleration, steady motion, and release
+   deceleration produce equal displacement within tolerance;
+5. repeat events add no motion or velocity, and key-up decelerates to a finite
+   stopped state;
+6. capture leave/cancel/unmount lifecycle clears held, velocity, and gesture state;
 7. Navigation mode and unbound/text input do not leak into camera state;
 8. Orbit/Fly switching is pose-preserving and clears transient input;
 9. default Fly maps ordinary secondary drag to free look, Space-secondary drag
@@ -1010,8 +1050,8 @@ A conforming implementation includes executable proof for:
     it; and
 29. each visible Showcase Switch and the named-figure RadioGroup changes its
     bound control state in both supported application loops, while default or
-    enabled Fly explicitly routes keyboard Capture to the viewport without a free-look
-    prerequisite.
+    enabled Fly retains and proves an actual routed keyboard Capture entry followed
+    by routed key-down, update tick, and key-up without a free-look prerequisite.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -1068,14 +1108,16 @@ This SPEC preserves:
 Non-goals are physical wheel dolly, cursor anchoring outside §9.3A, compensating
 camera pan outside that prototype, off-axis frusta, rendered-visible picking,
 generic scene picking, generic snapshot traversal, GPU ID picking, CPU mesh
-mirrors, BVHs, collision, gravity, acceleration curves, inertia, target following,
-gizmos, generic selection semantics, generic group/root membership, generic
-transform translate/scale, camera persistence, key-rebinding UI, gamepad/touch
-control, relative-pointer platform ingress, and a generalized multi-dimensional
-navigation framework. The §11 Showcase selector is neither generic selection nor
-picking; its figure map, binding, local pivot/space policy, and rotation
-calibration are consumer-specific. Applications may build broader transform
-policies only under separately accepted authority.
+mirrors, BVHs, collision, gravity, non-controller flight physics, target
+following, gizmos, generic selection semantics, generic group/root membership,
+generic transform translate/scale, camera persistence, key-rebinding UI,
+gamepad/touch control, relative-pointer platform ingress, and a generalized
+multi-dimensional navigation framework. The bounded §8 controller velocity
+response is the only admitted Fly acceleration/deceleration behavior. The §11
+Showcase selector is neither generic selection nor picking; its figure map,
+binding, local pivot/space policy, and rotation calibration are consumer-specific.
+Applications may build broader transform policies only under separately accepted
+authority.
 
 ---
 
