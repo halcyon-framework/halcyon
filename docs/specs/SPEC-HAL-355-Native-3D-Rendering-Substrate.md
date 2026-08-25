@@ -210,6 +210,12 @@ identity; the substrate never creates a `rotate_scene` primitive or infers a
 target from visual equivalence, a skybox-like background, geometry, or raster
 output.
 
+`Orientation3::compose_local` is a pure checked math operation, not a transform
+target or publication path. For an existing local-to-world orientation `q` and a
+checked incremental local rotation `r`, it returns the normalized Hamilton
+product `q * r`. It changes neither translation nor scale and never identifies,
+selects, or mutates a `ModelPlacement3` or `ModelState`.
+
 Both values are pure render intent. Neither is a retained 3D scene graph, ECS,
 document, asset database, hierarchy, partial patch stream, animation owner, or
 semantic model. A producer that owns a hierarchy or simulation flattens it into
@@ -392,6 +398,12 @@ For column-vector semantics, the model linear transform is exactly:
 ```text
 L = R(orientation) * diag(scale.x, scale.y, scale.z)
 ```
+
+An application-owned local rotation `r` composes an existing placement
+orientation `q` as `q' = q * r`. Thus `r` is expressed in the placement's local
+axes before `q` maps those axes into world space. The reusable math operation
+returns a newly checked normalized orientation; replacement placement/model-state
+publication remains application-owned.
 
 All scale components are finite and strictly positive, and the checked
 quaternion produces a proper rotation. Therefore `det(L) = scale.x * scale.y *
@@ -1562,9 +1574,10 @@ for every item below.
 1. Public math types expose no third-party dependency and enforce the role-based
    scalar model.
 2. Finite/invalid pose, projection, placement, render-origin conversion, and
-   revision cases have exact typed results; positive non-uniform TRS proves a
-   finite invertible `L`, positive determinant, exact inverse-transpose normal
-   matrix, and unchanged winding.
+   revision cases have exact typed results; local-orientation composition proves
+   `q * r` order and normalization; positive non-uniform TRS proves a finite
+   invertible `L`, positive determinant, exact inverse-transpose normal matrix,
+   and unchanged winding.
 3. Perspective finite/infinite and orthographic finite projections map near/far
    under reverse-Z and agree with analytic `Ray3` construction.
 4. Pure ray-plane/sphere/AABB/triangle/local-transform helpers have deterministic

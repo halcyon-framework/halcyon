@@ -905,3 +905,63 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
         "post-rebuild lifecycle must apply cursor restoration immediately"
     );
 }
+
+#[test]
+fn three_d_showcase_transform_uses_explicit_figure_policy_without_picking_or_camera_authority() {
+    let viewport = include_str!("../examples/showcase/tab_viewport_3d.rs");
+    let screen = include_str!("../examples/showcase/main.rs");
+    for required in [
+        "enum ShowcaseTransformOperation",
+        "ShowcaseTransformOperation::TransformRotate",
+        "enum ShowcaseFigure",
+        "FarUnlitQuad",
+        "TexturedVertexColorTriangle",
+        "AlphaMaskQuad",
+        "BackfaceProbe",
+        "ShowcaseTransformPolicy",
+        "RadioGroup::with_labeled_options",
+        "self.active_controls.transform_target",
+        "cx.capture_pointer(button)",
+        "self.cancel_transform_gesture()",
+        ".compose_local(local_rotation)",
+        "self.placements.materialize(Some(angle))",
+    ] {
+        assert!(
+            viewport.contains(required),
+            "Showcase transform vertical is missing {required}"
+        );
+    }
+    assert!(screen.contains("viewport_3d_transform_target"));
+    assert!(screen.contains("b.selection(\"viewport_3d_transform_target\")"));
+    assert!(!viewport.contains("animated_placements"));
+    assert!(!viewport.contains("placements.get_mut(3)"));
+
+    let camera_down = viewport
+        .find("if let Some(operation) = self.navigation.pointer_operation_for_button(button)")
+        .expect("camera-policy resolution must precede the scene transform path");
+    assert!(
+        viewport[camera_down..].contains("ShowcaseTransformOperation::TransformRotate"),
+        "the transform path must run only after camera-policy resolution"
+    );
+
+    let transform_start = viewport
+        .find("fn begin_transform_gesture")
+        .expect("Showcase transform gesture entry must exist");
+    let transform_end = viewport[transform_start..]
+        .find("fn reset_camera")
+        .map(|offset| transform_start + offset)
+        .expect("Showcase transform helpers must remain separate from camera reset");
+    let transform = &viewport[transform_start..transform_end];
+    for forbidden in [
+        "request_keyboard_capture",
+        "request_cursor",
+        "committed_showcase_wheel_anchor",
+        "nearest_showcase_triangle_hit",
+        "CameraNavigationController3",
+    ] {
+        assert!(
+            !transform.contains(forbidden),
+            "Showcase transform helper must not acquire {forbidden} authority"
+        );
+    }
+}

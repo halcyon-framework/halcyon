@@ -332,6 +332,13 @@ impl Orientation3 {
         self.w
     }
 
+    /// Returns this local-to-world orientation followed by `local` in this
+    /// orientation's local axes.
+    pub fn compose_local(self, local: Self) -> Result<Self, Math3DError> {
+        let composed = self.to_quat() * local.to_quat();
+        Self::try_from_xyzw(composed.x, composed.y, composed.z, composed.w)
+    }
+
     fn to_quat(self) -> Quat {
         Quat::from_xyzw(self.x, self.y, self.z, self.w)
     }

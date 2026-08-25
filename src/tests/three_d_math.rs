@@ -117,6 +117,25 @@ fn orientation_normalizes_finite_input_and_rejects_zero_or_non_finite_input() {
 }
 
 #[test]
+fn three_d_orientation_composes_local_rotation_in_local_axes() {
+    let half_turn = std::f32::consts::FRAC_PI_4;
+    let rotate_x = Orientation3::try_from_xyzw(half_turn.sin(), 0.0, 0.0, half_turn.cos()).unwrap();
+    let rotate_z = Orientation3::try_from_xyzw(0.0, 0.0, half_turn.sin(), half_turn.cos()).unwrap();
+
+    let composed = rotate_x.compose_local(rotate_z).unwrap();
+    assert_close_f32(composed.x(), 0.5);
+    assert_close_f32(composed.y(), -0.5);
+    assert_close_f32(composed.z(), 0.5);
+    assert_close_f32(composed.w(), 0.5);
+
+    let reversed = rotate_z.compose_local(rotate_x).unwrap();
+    assert_close_f32(reversed.x(), 0.5);
+    assert_close_f32(reversed.y(), 0.5);
+    assert_close_f32(reversed.z(), 0.5);
+    assert_close_f32(reversed.w(), 0.5);
+}
+
+#[test]
 fn scale_admission_requires_positive_finite_reciprocal_and_determinant() {
     for scale in [
         PositiveScale3::try_new(0.0, 1.0, 1.0),

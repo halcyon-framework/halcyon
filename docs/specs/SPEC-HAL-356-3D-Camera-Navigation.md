@@ -5,7 +5,7 @@
 - SPEC: SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, and SPEC-HAL-355 read before writing this task: YES
 - Policy: Interactive — optional application/widget camera policy over an ordinary retained `Viewport3D`
 - Interaction added: YES — explicit pointer gestures and keyboard-capture-gated camera navigation are authorized by this SPEC
-- Forbidden behaviors checked: FORBID-356-RENDERER-CONTROLLER, FORBID-356-MODEL-MUTATION, FORBID-356-SECOND-CLOCK, FORBID-356-REPEAT-MOTION, FORBID-356-IMPLICIT-CAPTURE, FORBID-356-NAVIGATION-LEAKAGE, FORBID-356-FLY-POINTER-MONOPOLY, FORBID-356-CURSOR-LEAK, FORBID-356-PLATFORM-SHORTCUT, FORBID-356-FALSE-RELATIVE-POINTER, FORBID-356-UNNORMALIZED-WHEEL, FORBID-356-UNBOUNDED-MOTION, FORBID-356-2D-CONTAMINATION
+- Forbidden behaviors checked: FORBID-356-RENDERER-CONTROLLER, FORBID-356-MODEL-MUTATION, FORBID-356-SECOND-CLOCK, FORBID-356-REPEAT-MOTION, FORBID-356-IMPLICIT-CAPTURE, FORBID-356-NAVIGATION-LEAKAGE, FORBID-356-FLY-POINTER-MONOPOLY, FORBID-356-CURSOR-LEAK, FORBID-356-PLATFORM-SHORTCUT, FORBID-356-FALSE-RELATIVE-POINTER, FORBID-356-UNNORMALIZED-WHEEL, FORBID-356-UNBOUNDED-MOTION, FORBID-356-2D-CONTAMINATION, FORBID-356-TRANSFORM-INFERENCE
 - Existing infrastructure: immutable `ViewDescriptor3`; checked `RigidPose3`, `Projection3`, and world-space math; mechanical `Viewport3D::set_request`; retained widget event/update lifecycle; EventRouter focus and independent pointer/keyboard capture; owner-addressable `EventContext` cursor requests, sticky `CursorIcon::Hidden` application, and platform cursor visibility; `KeyboardAuthorityMode`; canonical key/pointer events; InputFusion line/pixel normalization into additive logical-pixel scroll deltas; `EngineTicker` frame `dt`; ordinary invalidation; Timeline interpolation; Showcase 3D orbit demo
 - Reinvention risk: Adds one optional pure camera state/controller policy and reuses the existing router, capture domains, widget update phase, frame clock, 3D math, immutable view request, and Showcase. It does not add a renderer camera, second input system, second scheduler, 3D scene graph, platform event path, or generic 2D/3D spatial framework.
 
@@ -15,7 +15,7 @@
 **Owner:** 3D Camera Navigation Architecture
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
 **Extends without amending:** SPEC-HAL-355 durable camera/controller non-goal by supplying the separately authorized application/widget policy
-**Implementation status:** Implemented: checked controller wheel-transition boundary, Showcase-owned smooth wheel zoom, and the scoped Showcase geometric-anchor prototype
+**Implementation status:** Implemented: checked controller wheel-transition boundary, Showcase-owned smooth wheel zoom, the scoped Showcase geometric-anchor prototype, and the explicit Showcase named-figure local-Z transform consumer
 
 This document is adopted and binding. It authorizes first-class reusable 3D
 camera navigation without transferring camera, input, timing, or semantic
@@ -61,6 +61,13 @@ does not define a `rotate_scene` operation: a consumer may choose a whole-model
 root, a named figure, or one placement as its explicit target only under its own
 policy.
 
+This SPEC additionally authorizes the bounded Showcase consumer policy in §11.
+It is not part of `CameraNavigationController3`: Showcase resolves one named
+figure from its own visible selector, maps Fly primary drag to
+`ShowcaseTransformOperation::TransformRotate`, and publishes a complete successor
+`ModelState`. The camera controller remains unaware of the selector, gesture,
+figure identity, placement, and transform calibration.
+
 Fly navigation is concurrent with ordinary scene interaction. Keyboard capture
 authorizes held Fly motion independently of the short-lived pointer capture used
 for a camera gesture. The default Fly pointer policy claims secondary-button
@@ -89,6 +96,7 @@ active, including while movement keys are held where EventRouter routing permits
 | 3D rendering and publication | `Viewport3D` / `Context3D` / custom-render lifecycle | Mechanical consumer only; owns no navigation state or policy |
 | Model/world transforms | Application model owner | Never changed by camera navigation |
 | Transform target identity, group membership, selection, and transform bindings | Application consumer | Resolves an explicit target and publishes a replacement complete `ModelState`; never inferred from rendering |
+| Showcase figure transform policy and active primary-drag state | Showcase | Resolves its visible named-figure selector and owns only its captured `TransformRotate` gesture; never enters camera state or picking authority |
 | Showcase diagnostics | Showcase | Reads controller state at a decimated diagnostic cadence |
 
 No owner in this table may be duplicated for convenience.
@@ -209,6 +217,21 @@ constants. Within each mode, the rotate/look and pan buttons must be distinct.
 The default Orbit and Fly look buttons may differ without changing camera state
 or requiring the user to disable Fly before interacting with scene objects.
 
+The current Showcase separately assigns its unclaimed Fly primary drag only when
+the user-visible `ShowcaseFigure` selector resolves one of its four source-owned
+figures. That binding is:
+
+| Input | Preconditions | Named operation | Target source / policy |
+|---|---|---|---|
+| Fly primary drag | `CameraNavigationController3` leaves primary unclaimed and the explicit selector has a valid value | `ShowcaseTransformOperation::TransformRotate` | exactly one named `ShowcaseFigure`, resolved by Showcase `FormBinder` state and `ShowcaseTransformPolicy` |
+
+The gesture rotates the selected figure around its own local origin and local
+`+Z` only. Its finite consumer policy separately names a local-Z radians-per-
+logical-pixel response and maximum per-move logical-pixel delta; it is not a
+camera sensitivity, does not share `CameraNavigationPolicy3` values, and does
+not introduce keyboard bindings. Translation and positive scale remain exactly
+unchanged. No selector value means no transform gesture.
+
 Every camera binding resolves to exactly one named operation and the camera
 target above, or is unclaimed by camera navigation. A physical `CameraDolly`
 means translation of the camera position along its forward axis relative to a
@@ -264,6 +287,14 @@ is camera look only for that gesture's pointer-capture lifetime. Its hidden
 cursor has exactly the same lifetime. Fly selection, hover, focus, keyboard
 capture, held motion, secondary down without admitted pointer capture, and
 primary input are not cursor-hide authority.
+
+For the Showcase §11 transform binding, a resolved Fly primary down begins the
+consumer-owned transform gesture and requests only pointer capture for that
+button. It does not request keyboard capture or a cursor lease. Pointer up,
+processing failure, capture leave, blur, unmount, or destruction discard the
+transient gesture and release its pointer capture. The captured target is the
+resolved named figure at down time; neither later selector changes nor any ray
+result retarget an active drag.
 
 ### 6.2 Keyboard Authority
 
@@ -364,6 +395,11 @@ capture-owner-bound hide/restore lifecycle for only that active drag. The camera
 consumer must neither request cursor hiding for that primary input nor retain or
 restore the scene layer's cursor lease. If no scene/object drag becomes active,
 primary down, move, up, and click produce no hidden cursor from this vertical.
+
+Showcase's §11 primary transform gesture is one such consumer-owned scene/object
+drag, with the stricter policy that it never requests cursor hiding. Its pointer
+capture does not grant keyboard capture, alter held Fly input, or change the
+camera controller's active gesture.
 
 A later relative-pointer vertical belongs in platform ingress, canonical input
 normalization, interaction-domain capture semantics, and accessibility review.
@@ -640,13 +676,30 @@ It must:
   lifecycle controls;
 - use primary drag for Orbit rotate;
 - leave primary pointer input unclaimed by camera navigation in Fly;
+- expose one visible `ShowcaseFigure` selector with exactly the source-owned
+  `FarUnlitQuad`, `TexturedVertexColorTriangle`, `AlphaMaskQuad`, and
+  `BackfaceProbe` identities; a selector value is application state, not
+  selection/picking truth;
+- when Fly primary is unclaimed by the camera and that selector resolves a named
+  figure, use captured primary drag for
+  `ShowcaseTransformOperation::TransformRotate` around only that figure's local
+  origin and local `+Z`; preserve its translation and positive scale exactly;
+- keep transform target mapping in Showcase source: it maps each named figure to
+  one placement explicitly, never by packet ordinal, geometry, appearance, ray,
+  nearest wheel-anchor hit, raster visibility, or slot lookup;
+- retain the existing `BackfaceProbe` model-spin Timeline as a separately named
+  local-Z composition on that figure. A manual probe rotation composes with the
+  current spin; a transform of another figure does not interrupt or replace it;
+- request pointer capture for an admitted transform gesture without cursor hide,
+  keyboard capture, keyboard bindings, or camera-controller mutation; clear it
+  on primary up, error, blur, capture leave, unmount, and destruction;
 - use secondary drag for Fly look and release its pointer capture on secondary up;
 - hide the cursor only for the admitted secondary-look capture and restore it on
   every §6.3 exit;
 - use auxiliary drag for true camera pan in either mode;
 - route every admitted Showcase camera binding through its named operation and
-  `CameraState3` target policy; leave every transform binding unclaimed until
-  Showcase supplies an explicit target source and policy;
+  `CameraState3` target policy; keep the named Showcase transform binding
+  consumer-owned and separate;
 - use last-committed-view/model/target data only for the §9.3A nearest-geometric
   Perspective prototype, with centre-only fallback and no rendered-visible claim;
 - use wheel for Perspective optical FOV zoom or orthographic span zoom;
@@ -659,7 +712,8 @@ It must:
   rather than logging on every event or frame.
 
 The existing model-spin Timeline remains model animation and is independent of
-camera navigation.
+camera navigation. It remains separate from the transform gesture even where both
+compose rotations on the named `BackfaceProbe` placement.
 
 ---
 
@@ -687,6 +741,19 @@ the focused controller consumer in keyboard `Capture` mode.
 input unclaimed. Held-key integration may continue while ordinary scene pointer
 interaction is routed, and camera pointer capture exists only for the resolved
 secondary-look or auxiliary-pan gesture lifetime.
+
+**INV-356-SHOWCASE-TRANSFORM:** Showcase `TransformRotate` has exactly one
+selector-resolved named `ShowcaseFigure` target captured at primary down. It
+changes only that placement's checked local orientation by finite local-`+Z`
+composition and publishes a complete successor `ModelState`; its translation and
+positive scale, every other placement, camera state, snapshot, geometry, and
+wheel-anchor state remain unchanged. The named `BackfaceProbe` spin composes
+independently and never derives its identity from slot order.
+
+**INV-356-SHOWCASE-TRANSFORM-LIFECYCLE:** The active Showcase transform gesture
+owns only its primary pointer capture. It owns no cursor lease or keyboard
+capture, is cleared on every normal/error/router/lifecycle exit, and never
+retargets from a selector update, ray, hit, or rendered output.
 
 **INV-356-CURSOR-OWNER:** A hidden cursor is owned by exactly the retained layer
 that owns the active captured drag. Default Fly camera look may own the
@@ -756,6 +823,12 @@ custom-render participant, renderer, or GPU resource owner.
 **FORBID-356-TRANSFORM-PROXY:** No camera binding may be named or implemented
 as `rotate_scene`, model pan, model dolly, or another transform interaction;
 camera/dolly-looking visual output does not establish a transform target.
+
+**FORBID-356-TRANSFORM-INFERENCE:** Showcase transform interaction must not infer
+its target from packet ordinal/slot, model order, geometry, appearance, wheel
+anchor, ray hit, alpha-mask/culling result, or rendered visibility; it must not
+promote its selector into generic selection/picking, hierarchy, root/group,
+translate, scale, gizmo, or camera authority.
 
 **FORBID-356-SECOND-CLOCK:** No controller-owned `Instant`, wall clock, timer,
 worker cadence, frame counter, or scheduler for navigation motion.
@@ -850,6 +923,13 @@ A conforming implementation includes executable proof for:
 24. every default camera pointer, key, and wheel binding resolves to its named
     camera operation and `CameraState3` target, while unclaimed Fly primary input
     remains available to a separately owned transform/selection policy.
+25. Showcase's explicit named-figure selector maps Fly primary drag to only
+    `TransformRotate`, captures/releases pointer without hidden cursor or keyboard
+    authority, preserves translation/scale and camera state, and publishes one
+    complete successor model state; and
+26. local-Z transform composition is verified independently from the named
+    `BackfaceProbe` spin, while transform targeting has no ordinal, ray, wheel-
+    anchor, rendered-visible, or generic-picking dependency.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -895,6 +975,9 @@ This SPEC preserves:
   transform-target resolution to the consumer;
 - ordinary EventRouter focus/capture semantics;
 - ordinary primary-button scene interaction while Fly navigation is active;
+- the current Showcase-only explicit selector and local-Z `TransformRotate`
+  consumer contract, without promoting it into generic transform or selection
+  machinery;
 - Timeline as generic interpolation rather than input timing;
 - SPEC-HAL-343's 2D affine spatial substrate without extending it into a
   perspective/3D transform framework; and
@@ -904,12 +987,13 @@ Non-goals are physical wheel dolly, cursor anchoring outside §9.3A, compensatin
 camera pan outside that prototype, off-axis frusta, rendered-visible picking,
 generic scene picking, generic snapshot traversal, GPU ID picking, CPU mesh
 mirrors, BVHs, collision, gravity, acceleration curves, inertia, target following,
-gizmos, selection semantics, camera persistence, key-rebinding UI, gamepad/touch
+gizmos, generic selection semantics, generic group/root membership, generic
+transform translate/scale, camera persistence, key-rebinding UI, gamepad/touch
 control, relative-pointer platform ingress, and a generalized multi-dimensional
-navigation framework. Transform target selection, group/root membership, transform
-binding policy, pivot/space policy, and transform manipulation belong to a
-separately authorized consumer policy. Applications may build such policies above
-the same camera state only under their own authority.
+navigation framework. The §11 Showcase selector is neither generic selection nor
+picking; its figure map, binding, local pivot/space policy, and rotation
+calibration are consumer-specific. Applications may build broader transform
+policies only under separately accepted authority.
 
 ---
 
@@ -944,7 +1028,9 @@ exactly these implementation units:
 7. Showcase controls and decimated diagnostics;
 8. capture-owner-bound cursor hide/restore for default Fly secondary look without
    acquiring primary scene authority; and
-9. the conformance proof in §14.
+9. the explicit Showcase named-figure local-Z `TransformRotate` consumer policy;
+   and
+10. the conformance proof in §14.
 
 Adoption does not mark any implementation complete and does not alter
 SPEC-HAL-355 rendering conformance. Implementation claims require live source and

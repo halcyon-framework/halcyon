@@ -735,6 +735,7 @@ struct ShowcaseScreen {
     viewport_3d_orthographic: bool,
     viewport_3d_msaa_4x: bool,
     viewport_3d_double_sided: bool,
+    viewport_3d_transform_target: Option<u32>,
 }
 
 impl ShowcaseScreen {
@@ -805,6 +806,7 @@ impl ShowcaseScreen {
             viewport_3d_orthographic: false,
             viewport_3d_msaa_4x: true,
             viewport_3d_double_sided: false,
+            viewport_3d_transform_target: Some(103),
         }
     }
 }
@@ -1334,16 +1336,20 @@ impl Screen for ShowcaseScreen {
             let mut orthographic = self.viewport_3d_orthographic;
             let mut msaa_4x = self.viewport_3d_msaa_4x;
             let mut double_sided = self.viewport_3d_double_sided;
+            let mut transform_target = self.viewport_3d_transform_target;
             self.binder.bind(cx, |b| {
                 b.bool("viewport_3d_fly").sync(&mut fly);
                 b.bool("viewport_3d_orthographic").sync(&mut orthographic);
                 b.bool("viewport_3d_msaa_4x").sync(&mut msaa_4x);
                 b.bool("viewport_3d_double_sided").sync(&mut double_sided);
+                b.selection("viewport_3d_transform_target")
+                    .sync(&mut transform_target);
             });
             self.viewport_3d_fly = fly;
             self.viewport_3d_orthographic = orthographic;
             self.viewport_3d_msaa_4x = msaa_4x;
             self.viewport_3d_double_sided = double_sided;
+            self.viewport_3d_transform_target = transform_target;
         }
 
         self.flush_overlay_actions(cx);

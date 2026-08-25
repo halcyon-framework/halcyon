@@ -22,6 +22,8 @@ use halcyon::three_d::{
     SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
     Viewport3D, Viewport3DTuple, Viewport3DViewRevision, WorldPoint3,
 };
+use halcyon::widgets::radio_group::RadioId;
+use halcyon::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
 
 use super::*;
 
@@ -107,6 +109,130 @@ const SHOWCASE_QUAD_TRIANGLES: [[(f32, f32); 3]; 2] = [
 const SHOWCASE_TRIANGLE: [[(f32, f32); 3]; 1] = [[(-0.9, -0.72), (0.9, -0.72), (0.0, 0.96)]];
 const SHOWCASE_CLOCKWISE_TRIANGLE: [[(f32, f32); 3]; 1] =
     [[(-0.9, -0.72), (0.0, 0.96), (0.9, -0.72)]];
+const SHOWCASE_TRANSFORM_LOCAL_Z_RADIANS_PER_LOGICAL_PIXEL: f32 = 0.008;
+const SHOWCASE_TRANSFORM_MAXIMUM_POINTER_DELTA_LOGICAL_PIXELS: f32 = 4096.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShowcaseTransformOperation {
+    TransformRotate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShowcaseFigure {
+    FarUnlitQuad,
+    TexturedVertexColorTriangle,
+    AlphaMaskQuad,
+    BackfaceProbe,
+}
+
+impl ShowcaseFigure {
+    fn options() -> [(RadioId, &'static str); 4] {
+        [
+            (RadioId(101), "Far unlit quad"),
+            (RadioId(102), "Textured vertex-color triangle"),
+            (RadioId(103), "Alpha-mask quad"),
+            (RadioId(104), "Backface probe"),
+        ]
+    }
+
+    const fn radio_id(self) -> RadioId {
+        match self {
+            Self::FarUnlitQuad => RadioId(101),
+            Self::TexturedVertexColorTriangle => RadioId(102),
+            Self::AlphaMaskQuad => RadioId(103),
+            Self::BackfaceProbe => RadioId(104),
+        }
+    }
+
+    fn from_selection(selection: Option<u32>) -> Option<Self> {
+        match selection {
+            Some(101) => Some(Self::FarUnlitQuad),
+            Some(102) => Some(Self::TexturedVertexColorTriangle),
+            Some(103) => Some(Self::AlphaMaskQuad),
+            Some(104) => Some(Self::BackfaceProbe),
+            Some(_) | None => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ShowcaseTransformPolicy {
+    local_z_radians_per_logical_pixel: f32,
+    maximum_pointer_delta_logical_pixels: f32,
+}
+
+impl ShowcaseTransformPolicy {
+    fn local_z_rotation(self, delta_x: f32) -> Result<Option<Orientation3>, String> {
+        if !delta_x.is_finite() {
+            return Err("Showcase transform pointer delta must be finite".to_string());
+        }
+        let delta_x = delta_x.clamp(
+            -self.maximum_pointer_delta_logical_pixels,
+            self.maximum_pointer_delta_logical_pixels,
+        );
+        if delta_x == 0.0 {
+            return Ok(None);
+        }
+        local_z_orientation(delta_x * self.local_z_radians_per_logical_pixel).map(Some)
+    }
+}
+
+impl Default for ShowcaseTransformPolicy {
+    fn default() -> Self {
+        Self {
+            local_z_radians_per_logical_pixel: SHOWCASE_TRANSFORM_LOCAL_Z_RADIANS_PER_LOGICAL_PIXEL,
+            maximum_pointer_delta_logical_pixels:
+                SHOWCASE_TRANSFORM_MAXIMUM_POINTER_DELTA_LOGICAL_PIXELS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ShowcaseTransformGesture {
+    button: PointerButton,
+    target: ShowcaseFigure,
+    last_position: (f32, f32),
+}
+
+#[derive(Debug, Clone)]
+struct ShowcaseFigurePlacements {
+    far_unlit_quad: ModelPlacement3,
+    textured_vertex_color_triangle: ModelPlacement3,
+    alpha_mask_quad: ModelPlacement3,
+    backface_probe: ModelPlacement3,
+}
+
+impl ShowcaseFigurePlacements {
+    fn materialize(&self, spin_angle: Option<f32>) -> Result<Arc<[ModelPlacement3]>, String> {
+        let backface_probe = match spin_angle {
+            Some(angle) => {
+                rotate_placement_local(self.backface_probe, local_z_orientation(angle)?)?
+            }
+            None => self.backface_probe,
+        };
+        Ok(Arc::from([
+            self.far_unlit_quad,
+            self.textured_vertex_color_triangle,
+            self.alpha_mask_quad,
+            backface_probe,
+        ]))
+    }
+
+    fn rotate_local_z(
+        &mut self,
+        target: ShowcaseFigure,
+        local_rotation: Orientation3,
+    ) -> Result<(), String> {
+        let placement = match target {
+            ShowcaseFigure::FarUnlitQuad => &mut self.far_unlit_quad,
+            ShowcaseFigure::TexturedVertexColorTriangle => &mut self.textured_vertex_color_triangle,
+            ShowcaseFigure::AlphaMaskQuad => &mut self.alpha_mask_quad,
+            ShowcaseFigure::BackfaceProbe => &mut self.backface_probe,
+        };
+        *placement = rotate_placement_local(*placement, local_rotation)?;
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct WheelZoomTransition3 {
@@ -122,6 +248,7 @@ pub(super) struct Viewport3DControlState {
     orthographic: bool,
     msaa_4x: bool,
     double_sided: bool,
+    transform_target: Option<u32>,
 }
 
 impl Viewport3DControlState {
@@ -139,7 +266,7 @@ pub(super) struct Viewport3DDemo {
     viewport: Viewport3D,
     context: Arc<Context3D>,
     packet_templates: Vec<DrawPacketDescriptor>,
-    placements: Vec<ModelPlacement3>,
+    placements: ShowcaseFigurePlacements,
     snapshot: RenderSnapshot,
     model: ModelState,
     _retained_texture_generation: RenderSnapshot,
@@ -154,6 +281,8 @@ pub(super) struct Viewport3DDemo {
     wheel_zoom_transition: Option<WheelZoomTransition3>,
     navigation_button: Option<PointerButton>,
     navigation_cursor_hidden: bool,
+    transform_policy: ShowcaseTransformPolicy,
+    transform_gesture: Option<ShowcaseTransformGesture>,
     #[cfg(feature = "render-audit")]
     cadence: Viewport3DDemoCadence,
     #[cfg(feature = "render-audit")]
@@ -180,9 +309,11 @@ struct Viewport3DDemoCadenceSample {
 impl Viewport3DDemo {
     fn new(gpu: GpuResources, controls: Viewport3DControlState) -> Result<Self, String> {
         let context = Arc::new(Context3D::new(gpu).map_err(|error| error.to_string())?);
-        let scene = build_scene_packets(&context, controls.double_sided)?;
-        let packet_templates = scene.packet_templates;
-        let placements = scene.placements;
+        let SceneBuild {
+            packet_templates,
+            placements,
+            retained_texture_generation,
+        } = build_scene_packets(&context, controls.double_sided)?;
         let snapshot = admit_snapshot(
             &context,
             &packet_templates,
@@ -192,7 +323,7 @@ impl Viewport3DDemo {
         let model = admit_model(
             &context,
             &snapshot,
-            Arc::from(placements.as_slice()),
+            placements.materialize(None)?,
             ModelRevision::new(1),
         )?;
         let view_revision = Viewport3DViewRevision::new(1);
@@ -220,7 +351,7 @@ impl Viewport3DDemo {
             placements,
             snapshot,
             model,
-            _retained_texture_generation: scene.retained_texture_generation,
+            _retained_texture_generation: retained_texture_generation,
             view_revision,
             observed_controls: controls,
             active_controls: controls,
@@ -232,6 +363,8 @@ impl Viewport3DDemo {
             wheel_zoom_transition: None,
             navigation_button: None,
             navigation_cursor_hidden: false,
+            transform_policy: ShowcaseTransformPolicy::default(),
+            transform_gesture: None,
             #[cfg(feature = "render-audit")]
             cadence: Viewport3DDemoCadence::default(),
             #[cfg(feature = "render-audit")]
@@ -279,7 +412,7 @@ impl Viewport3DDemo {
             admit_model(
                 &self.context,
                 &snapshot,
-                Arc::from(self.model.placements()),
+                self.placements.materialize(self.last_spin_angle)?,
                 revision,
             )?
         } else {
@@ -372,7 +505,15 @@ impl Viewport3DDemo {
             }
             return Ok(false);
         }
-        let placements = animated_placements(&self.placements, angle)?;
+        self.publish_model_placements(self.placements.materialize(Some(angle))?)?;
+        self.last_spin_angle = Some(angle);
+        Ok(true)
+    }
+
+    fn publish_model_placements(
+        &mut self,
+        placements: Arc<[ModelPlacement3]>,
+    ) -> Result<(), String> {
         let revision = self
             .model
             .revision()
@@ -389,12 +530,69 @@ impl Viewport3DDemo {
             )
             .map_err(|error| error.to_string())?;
         self.model = model;
-        self.last_spin_angle = Some(angle);
         #[cfg(feature = "render-audit")]
         {
             self.cadence.model_revisions += 1;
         }
+        Ok(())
+    }
+
+    fn begin_transform_gesture(
+        &mut self,
+        operation: ShowcaseTransformOperation,
+        button: PointerButton,
+        target: ShowcaseFigure,
+        position: (f32, f32),
+    ) -> Result<bool, String> {
+        if self.transform_gesture.is_some() {
+            return Ok(false);
+        }
+        if !(position.0.is_finite() && position.1.is_finite()) {
+            return Err("Showcase transform pointer position must be finite".to_string());
+        }
+        match operation {
+            ShowcaseTransformOperation::TransformRotate => {
+                self.transform_gesture = Some(ShowcaseTransformGesture {
+                    button,
+                    target,
+                    last_position: position,
+                });
+                Ok(true)
+            }
+        }
+    }
+
+    fn transform_moved(&mut self, position: (f32, f32)) -> Result<bool, String> {
+        let Some(gesture) = self.transform_gesture else {
+            return Ok(false);
+        };
+        if !(position.0.is_finite() && position.1.is_finite()) {
+            return Err("Showcase transform pointer position must be finite".to_string());
+        }
+        let Some(local_rotation) = self
+            .transform_policy
+            .local_z_rotation(position.0 - gesture.last_position.0)?
+        else {
+            self.transform_gesture = Some(ShowcaseTransformGesture {
+                last_position: position,
+                ..gesture
+            });
+            return Ok(false);
+        };
+
+        let mut placements = self.placements.clone();
+        placements.rotate_local_z(gesture.target, local_rotation)?;
+        self.publish_model_placements(placements.materialize(self.last_spin_angle)?)?;
+        self.placements = placements;
+        self.transform_gesture = Some(ShowcaseTransformGesture {
+            last_position: position,
+            ..gesture
+        });
         Ok(true)
+    }
+
+    fn cancel_transform_gesture(&mut self) {
+        self.transform_gesture = None;
     }
 
     fn reset_camera(&mut self) {
@@ -462,13 +660,14 @@ impl Viewport3DDemo {
         }
     }
 
-    fn cancel_navigation_input(&mut self, cx: &mut EventContext) {
+    fn cancel_interaction_input(&mut self, cx: &mut EventContext) {
         if let Some(transition) = self.wheel_zoom_transition.take() {
             cx.cancel_animation(transition.handle);
         }
         self.navigation.cancel_input();
         self.navigation_button = None;
         self.restore_navigation_cursor(cx);
+        self.cancel_transform_gesture();
         cx.release_pointer();
     }
 
@@ -801,38 +1000,68 @@ impl Widget for Viewport3DDemo {
                 let Some(button) = pointer.button else {
                     return false;
                 };
-                let Some(operation) = self.navigation.pointer_operation_for_button(button) else {
-                    return false;
-                };
-                if let Some(transition) = self.wheel_zoom_transition.take() {
-                    cx.cancel_animation(transition.handle);
-                }
-                match self
-                    .navigation
-                    .begin_pointer_operation(operation, pointer.local_pos)
-                {
-                    Ok(true) => {
-                        self.controller_error = None;
-                        self.navigation_button = Some(button);
-                        self.navigation_cursor_hidden = self.navigation.mode()
-                            == CameraNavigationMode3::Fly
-                            && button == self.navigation.policy().pointer_bindings().free_look();
-                        cx.request_focus();
-                        cx.request_keyboard_capture();
-                        cx.capture_pointer(button);
-                        if self.navigation_cursor_hidden {
-                            cx.request_cursor(CursorIcon::Hidden);
+                if let Some(operation) = self.navigation.pointer_operation_for_button(button) {
+                    if let Some(transition) = self.wheel_zoom_transition.take() {
+                        cx.cancel_animation(transition.handle);
+                    }
+                    match self
+                        .navigation
+                        .begin_pointer_operation(operation, pointer.local_pos)
+                    {
+                        Ok(true) => {
+                            self.controller_error = None;
+                            self.navigation_button = Some(button);
+                            self.navigation_cursor_hidden = self.navigation.mode()
+                                == CameraNavigationMode3::Fly
+                                && button
+                                    == self.navigation.policy().pointer_bindings().free_look();
+                            cx.request_focus();
+                            cx.request_keyboard_capture();
+                            cx.capture_pointer(button);
+                            if self.navigation_cursor_hidden {
+                                cx.request_cursor(CursorIcon::Hidden);
+                            }
+                            true
                         }
-                        true
+                        Ok(false) => false,
+                        Err(error) => {
+                            self.controller_error = Some(error.to_string());
+                            false
+                        }
                     }
-                    Ok(false) => false,
-                    Err(error) => {
-                        self.controller_error = Some(error.to_string());
-                        false
+                } else if self.navigation.mode() == CameraNavigationMode3::Fly
+                    && button == PointerButton::Primary
+                {
+                    let Some(target) =
+                        ShowcaseFigure::from_selection(self.active_controls.transform_target)
+                    else {
+                        return false;
+                    };
+                    match self.begin_transform_gesture(
+                        ShowcaseTransformOperation::TransformRotate,
+                        button,
+                        target,
+                        pointer.local_pos,
+                    ) {
+                        Ok(true) => {
+                            self.controller_error = None;
+                            cx.capture_pointer(button);
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(error) => {
+                            self.controller_error = Some(error);
+                            false
+                        }
                     }
+                } else {
+                    false
                 }
             }
-            PointerEventKind::DragStart if self.navigation.active_pointer_operation().is_some() => {
+            PointerEventKind::DragStart
+                if self.navigation.active_pointer_operation().is_some()
+                    || self.transform_gesture.is_some() =>
+            {
                 true
             }
             PointerEventKind::Move if self.navigation.active_pointer_operation().is_some() => {
@@ -845,7 +1074,22 @@ impl Widget for Viewport3DDemo {
                     Ok(false) => {}
                     Err(error) => {
                         self.controller_error = Some(error.to_string());
-                        self.cancel_navigation_input(cx);
+                        self.cancel_interaction_input(cx);
+                    }
+                }
+                true
+            }
+            PointerEventKind::Move if self.transform_gesture.is_some() => {
+                match self.transform_moved(pointer.local_pos) {
+                    Ok(true) => {
+                        self.controller_error = None;
+                        cx.invalidate_paint();
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.controller_error = Some(error);
+                        self.cancel_transform_gesture();
+                        cx.release_pointer();
                     }
                 }
                 true
@@ -854,6 +1098,13 @@ impl Widget for Viewport3DDemo {
                 self.navigation.end_pointer_operation();
                 self.navigation_button = None;
                 self.restore_navigation_cursor(cx);
+                cx.release_pointer();
+                true
+            }
+            PointerEventKind::Up
+                if pointer.button == self.transform_gesture.map(|gesture| gesture.button) =>
+            {
+                self.cancel_transform_gesture();
                 cx.release_pointer();
                 true
             }
@@ -934,15 +1185,16 @@ impl Widget for Viewport3DDemo {
         self.navigation.cancel_input();
         self.navigation_button = None;
         self.navigation_cursor_hidden = false;
+        self.cancel_transform_gesture();
         self.viewport.on_unmount();
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
-        self.cancel_navigation_input(cx);
+        self.cancel_interaction_input(cx);
     }
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
-        self.cancel_navigation_input(cx);
+        self.cancel_interaction_input(cx);
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1001,7 +1253,7 @@ impl ShowcaseScreen {
             outer,
             Box::new(
                 Label::new(
-                    "Orbit: LMB orbit rotate · Fly: RMB free look + WASD + Space/X + Shift · MMB camera pan · LMB remains scene input in Fly · wheel: Perspective FOV (nearest-triangle anchor when valid; mask/cull may differ), orthographic span · Escape releases",
+                    "Orbit: LMB orbit rotate · Fly: LMB rotates the selected figure locally, RMB free look + WASD + Space/X + Shift · MMB camera pan · wheel: Perspective FOV (nearest-triangle anchor when valid; mask/cull may differ), orthographic span · Escape releases",
                 )
                 .with_size(11.0),
             ),
@@ -1034,12 +1286,38 @@ impl ShowcaseScreen {
 
         let mut double_sided =
             Switch::on(self.viewport_3d_double_sided).with_label("Double-sided probe");
-        double_sided.set_binding("viewport_3d_double_sided", writer);
+        double_sided.set_binding("viewport_3d_double_sided", writer.clone());
         cx.tree.add_child(controls, Box::new(double_sided), None, 3);
+
+        let transform_controls = cx.tree.add_child(
+            outer,
+            Box::new(
+                Flex::row()
+                    .with_spacing(12.0)
+                    .with_align_items(Alignment::Center),
+            ),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            transform_controls,
+            Box::new(Label::new("Fly LMB target (local +Z):").with_size(11.0)),
+            None,
+            0,
+        );
+        let options = ShowcaseFigure::options();
+        let mut transform_target = RadioGroup::with_labeled_options(RadioGroupId(356), &options);
+        transform_target.set_selected(
+            ShowcaseFigure::from_selection(self.viewport_3d_transform_target)
+                .map(ShowcaseFigure::radio_id),
+        );
+        transform_target.set_binding("viewport_3d_transform_target", writer);
+        cx.tree
+            .add_child(transform_controls, Box::new(transform_target), None, 1);
 
         let underlay = cx
             .tree
-            .add_child(outer, Box::new(Panel::new(NodeId(0))), None, 3);
+            .add_child(outer, Box::new(Panel::new(NodeId(0))), None, 4);
         cx.tree.set_flex(underlay, FlexParams::flexible(1.0));
 
         let controls = self.viewport_3d_controls();
@@ -1093,7 +1371,7 @@ impl ShowcaseScreen {
                 .with_size(11.0),
             ),
             None,
-            4,
+            5,
         );
         self.viewport_3d_target_label_id = Some(cx.tree.add_child(
             outer,
@@ -1101,19 +1379,19 @@ impl ShowcaseScreen {
                 Label::new("target: waiting for first custom-render preparation").with_size(11.0),
             ),
             None,
-            5,
+            6,
         ));
         self.viewport_3d_revision_label_id = Some(cx.tree.add_child(
             outer,
             Box::new(Label::new("requested: —  |  committed: —").with_size(11.0)),
             None,
-            6,
+            7,
         ));
         self.viewport_3d_lifecycle_label_id = Some(cx.tree.add_child(
             outer,
             Box::new(Label::new("lifecycle: uninitialized · controller: ok").with_size(11.0)),
             None,
-            7,
+            8,
         ));
         #[cfg(feature = "render-audit")]
         {
@@ -1127,7 +1405,7 @@ impl ShowcaseScreen {
                     outer,
                     Box::new(Label::new(text).with_size(11.0)),
                     None,
-                    8 + index as i16,
+                    9 + index as i16,
                 ));
             }
         }
@@ -1216,6 +1494,7 @@ impl ShowcaseScreen {
             orthographic: self.viewport_3d_orthographic,
             msaa_4x: self.viewport_3d_msaa_4x,
             double_sided: self.viewport_3d_double_sided,
+            transform_target: self.viewport_3d_transform_target,
         }
     }
 }
@@ -1340,7 +1619,7 @@ fn admit_model(
 
 struct SceneBuild {
     packet_templates: Vec<DrawPacketDescriptor>,
-    placements: Vec<ModelPlacement3>,
+    placements: ShowcaseFigurePlacements,
     retained_texture_generation: RenderSnapshot,
 }
 
@@ -1423,12 +1702,12 @@ fn build_scene_packets(context: &Context3D, double_sided: bool) -> Result<SceneB
             3,
         ),
     ];
-    let placements = vec![
-        placement(-0.15, 0.0, -4.3, 0.0, (1.8, 1.15))?,
-        placement(-0.35, -0.08, -2.85, -0.12, (1.25, 1.25))?,
-        placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78))?,
-        placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54))?,
-    ];
+    let placements = ShowcaseFigurePlacements {
+        far_unlit_quad: placement(-0.15, 0.0, -4.3, 0.0, (1.8, 1.15))?,
+        textured_vertex_color_triangle: placement(-0.35, -0.08, -2.85, -0.12, (1.25, 1.25))?,
+        alpha_mask_quad: placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78))?,
+        backface_probe: placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54))?,
+    };
     let retained_texture_generation = admit_snapshot(
         context,
         &packet_templates,
@@ -1571,9 +1850,7 @@ fn placement(
     rotation_z: f32,
     scale: (f32, f32),
 ) -> Result<ModelPlacement3, String> {
-    let half = rotation_z * 0.5;
-    let orientation = Orientation3::try_from_xyzw(0.0, 0.0, half.sin(), half.cos())
-        .map_err(|error| error.to_string())?;
+    let orientation = local_z_orientation(rotation_z)?;
     ModelPlacement3::try_new(
         WorldPoint3::try_new(x, y, z).map_err(|error| error.to_string())?,
         orientation,
@@ -1582,21 +1859,27 @@ fn placement(
     .map_err(|error| error.to_string())
 }
 
-fn animated_placements(
-    base: &[ModelPlacement3],
-    angle: f32,
-) -> Result<Arc<[ModelPlacement3]>, String> {
-    let mut placements = Arc::<[ModelPlacement3]>::from(base);
-    let Some(probe) = Arc::get_mut(&mut placements).and_then(|placements| placements.get_mut(3))
-    else {
-        return Err("animated model is missing the backface probe packet".to_string());
-    };
+fn local_z_orientation(angle: f32) -> Result<Orientation3, String> {
+    if !angle.is_finite() {
+        return Err("Showcase local-Z rotation must be finite".to_string());
+    }
     let half = angle * 0.5;
-    let orientation = Orientation3::try_from_xyzw(0.0, 0.0, half.sin(), half.cos())
-        .map_err(|error| error.to_string())?;
-    *probe = ModelPlacement3::try_new(probe.translation(), orientation, probe.scale())
-        .map_err(|error| error.to_string())?;
-    Ok(placements)
+    Orientation3::try_from_xyzw(0.0, 0.0, half.sin(), half.cos()).map_err(|error| error.to_string())
+}
+
+fn rotate_placement_local(
+    placement: ModelPlacement3,
+    local_rotation: Orientation3,
+) -> Result<ModelPlacement3, String> {
+    ModelPlacement3::try_new(
+        placement.translation(),
+        placement
+            .orientation()
+            .compose_local(local_rotation)
+            .map_err(|error| error.to_string())?,
+        placement.scale(),
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn navigation_mode(fly: bool) -> CameraNavigationMode3 {
@@ -1628,4 +1911,52 @@ fn initial_camera(orthographic: bool) -> Result<CameraState3, String> {
         showcase_projection(orthographic)?,
     )
     .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn placements() -> ShowcaseFigurePlacements {
+        ShowcaseFigurePlacements {
+            far_unlit_quad: placement(-0.15, 0.0, -4.3, 0.0, (1.8, 1.15)).unwrap(),
+            textured_vertex_color_triangle: placement(-0.35, -0.08, -2.85, -0.12, (1.25, 1.25))
+                .unwrap(),
+            alpha_mask_quad: placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78)).unwrap(),
+            backface_probe: placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54)).unwrap(),
+        }
+    }
+
+    #[test]
+    fn three_d_showcase_transform_rotates_only_the_selected_named_figure() {
+        let baseline = placements();
+        let before = baseline.materialize(Some(0.4)).unwrap();
+        let mut transformed = baseline.clone();
+        transformed
+            .rotate_local_z(
+                ShowcaseFigure::AlphaMaskQuad,
+                local_z_orientation(0.5).unwrap(),
+            )
+            .unwrap();
+        let after = transformed.materialize(Some(0.4)).unwrap();
+
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1], before[1]);
+        assert_eq!(after[3], before[3]);
+        assert_eq!(after[2].translation(), before[2].translation());
+        assert_eq!(after[2].scale(), before[2].scale());
+        assert_ne!(after[2].orientation(), before[2].orientation());
+
+        let mut transformed_probe = baseline;
+        transformed_probe
+            .rotate_local_z(
+                ShowcaseFigure::BackfaceProbe,
+                local_z_orientation(0.5).unwrap(),
+            )
+            .unwrap();
+        let probe_after = transformed_probe.materialize(Some(0.4)).unwrap();
+        assert_eq!(probe_after[3].translation(), before[3].translation());
+        assert_eq!(probe_after[3].scale(), before[3].scale());
+        assert_ne!(probe_after[3].orientation(), before[3].orientation());
+    }
 }
