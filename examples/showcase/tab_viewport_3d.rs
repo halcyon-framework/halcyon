@@ -287,7 +287,7 @@ pub(super) struct Viewport3DControlState {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Viewport3DControlChange {
     request_changed: bool,
-    mode_changed: bool,
+    focus_transition_required: bool,
 }
 
 impl Viewport3DControlState {
@@ -297,6 +297,10 @@ impl Viewport3DControlState {
         } else {
             SampleCount3D::ONE
         }
+    }
+
+    fn selected_transform_target(self) -> Option<ShowcaseFigure> {
+        ShowcaseFigure::from_selection(self.transform_target)
     }
 }
 
@@ -318,6 +322,7 @@ pub(super) struct Viewport3DDemo {
     last_spin_angle: Option<f32>,
     navigation: CameraNavigationController3,
     wheel_zoom: ShowcaseWheelZoomTransition,
+    initial_fly_focus_pending: bool,
     navigation_button: Option<PointerButton>,
     navigation_cursor_hidden: bool,
     transform_policy: ShowcaseTransformPolicy,
@@ -400,6 +405,7 @@ impl Viewport3DDemo {
             last_spin_angle: None,
             navigation,
             wheel_zoom: ShowcaseWheelZoomTransition::default(),
+            initial_fly_focus_pending: controls.fly,
             navigation_button: None,
             navigation_cursor_hidden: false,
             transform_policy: ShowcaseTransformPolicy::default(),
@@ -412,24 +418,30 @@ impl Viewport3DDemo {
     }
 
     fn sync_controls(&mut self, controls: Viewport3DControlState) -> Viewport3DControlChange {
+        let initial_fly_focus = controls.fly && self.initial_fly_focus_pending;
         if controls == self.observed_controls {
-            return Viewport3DControlChange::default();
+            self.initial_fly_focus_pending = false;
+            return Viewport3DControlChange {
+                focus_transition_required: initial_fly_focus,
+                ..Viewport3DControlChange::default()
+            };
         }
         self.observed_controls = controls;
 
         match self.apply_controls(controls) {
             Ok(mode_changed) => {
+                self.initial_fly_focus_pending = false;
                 self.controller_error = None;
                 Viewport3DControlChange {
                     request_changed: true,
-                    mode_changed,
+                    focus_transition_required: initial_fly_focus || mode_changed,
                 }
             }
             Err(error) => {
                 self.controller_error = Some(error);
                 Viewport3DControlChange {
                     request_changed: true,
-                    mode_changed: false,
+                    focus_transition_required: false,
                 }
             }
         }
@@ -1094,9 +1106,7 @@ impl Widget for Viewport3DDemo {
                 } else if self.navigation.mode() == CameraNavigationMode3::Fly
                     && button == PointerButton::Primary
                 {
-                    let Some(target) =
-                        ShowcaseFigure::from_selection(self.active_controls.transform_target)
-                    else {
+                    let Some(target) = self.active_controls.selected_transform_target() else {
                         return false;
                     };
                     match self.begin_transform_gesture(
@@ -1516,7 +1526,7 @@ impl ShowcaseScreen {
         if control_change.request_changed {
             tree.mark_paint_dirty(viewport_id);
         }
-        if control_change.mode_changed {
+        if control_change.focus_transition_required {
             let Some(fly_control_id) = self.viewport_3d_fly_control_id else {
                 return;
             };
@@ -1987,6 +1997,22 @@ fn initial_camera(orthographic: bool) -> Result<CameraState3, String> {
 mod tests {
     use super::*;
     use halcyon::core::animation::{AnimationContext, Timeline};
+    use halcyon::core::app::{
+        AppContext, ModalStack, ScreenContext, ScreenStack, compute_absolute_paint_rects,
+        compute_absolute_positions,
+    };
+    use halcyon::core::event::{FusedInputEvent, InteractionDomainState, PointerDevice, WindowId};
+    use halcyon::core::event_router::EventRouter;
+    use halcyon::core::layout::Constraints;
+    use halcyon::core::math::{Point, RectF};
+    use halcyon::core::rect_authority::LayoutAuthorityGuard;
+    use halcyon::core::theme::Theme;
+    use halcyon::core::widget::{LayoutContext, Widget};
+    use halcyon::core::widget_tree::WidgetTree;
+    use halcyon::model::form_binder::FormBinder;
+    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use halcyon::runtime::binding_registry::BindingRegistry;
+    use std::time::Instant;
 
     fn placements() -> ShowcaseFigurePlacements {
         ShowcaseFigurePlacements {
@@ -2029,6 +2055,194 @@ mod tests {
         assert_eq!(probe_after[3].translation(), before[3].translation());
         assert_eq!(probe_after[3].scale(), before[3].scale());
         assert_ne!(probe_after[3].orientation(), before[3].orientation());
+    }
+
+    #[test]
+    fn routed_figure_selector_click_binds_and_targets_the_named_fly_transform() {
+        let mut binder = FormBinder::new();
+        let mut selector =
+            RadioGroup::with_labeled_options(RadioGroupId(356), &ShowcaseFigure::options());
+        selector.set_binding("viewport_3d_transform_target", binder.writer());
+
+        let theme = Theme::dark();
+        let mut layout_tree = WidgetTree::new();
+        let mut layout_text_engine = FontManagerTextEngine::new();
+        let layout = {
+            let mut cx = LayoutContext::new(&mut layout_tree, &mut layout_text_engine, &theme);
+            selector.layout(&mut cx, Constraints::unbounded(), &[])
+        };
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(selector), None, 0);
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            tree.set_rect(
+                root,
+                RectF::new(0.0, 0.0, layout.size.width, layout.size.height),
+            );
+            compute_absolute_positions(&mut tree, root, Point::zero());
+            compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+
+        let mut router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let mut bindings = BindingRegistry::new();
+        let row_stride = (layout.size.height + 1.0) / ShowcaseFigure::options().len() as f32;
+
+        for (index, (radio_id, _)) in ShowcaseFigure::options().iter().enumerate() {
+            let y = index as f32 * row_stride + 1.0;
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::PointerDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: Point::new(1.0, y),
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    click_count: 1,
+                },
+                Some(root),
+                &mut text_engine,
+                None,
+                &mut domain_state,
+                &mut bindings,
+            );
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::PointerUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: Point::new(1.0, y),
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                },
+                Some(root),
+                &mut text_engine,
+                None,
+                &mut domain_state,
+                &mut bindings,
+            );
+
+            let selected = tree
+                .node(root)
+                .and_then(|node| node.widget.as_any().downcast_ref::<RadioGroup>())
+                .and_then(RadioGroup::selected);
+            assert_eq!(selected, Some(*radio_id));
+
+            let mut app = AppContext::new(Theme::dark());
+            let mut screens = ScreenStack::new();
+            let mut modals = ModalStack::new();
+            let binding_cx = ScreenContext {
+                app: &mut app,
+                screens: &mut screens,
+                modals: &mut modals,
+                tree: None,
+            };
+            let mut controls = Viewport3DControlState {
+                fly: true,
+                orthographic: false,
+                msaa_4x: false,
+                double_sided: false,
+                transform_target: None,
+            };
+            binder.bind(&binding_cx, |binding| {
+                binding
+                    .selection("viewport_3d_transform_target")
+                    .sync(&mut controls.transform_target);
+            });
+
+            let target = controls
+                .selected_transform_target()
+                .expect("a routed selector value must resolve to a named Showcase figure");
+            assert_eq!(target.radio_id(), *radio_id);
+
+            let baseline = placements();
+            let mut transformed = baseline.clone();
+            transformed
+                .rotate_local_z(target, local_z_orientation(0.5).unwrap())
+                .unwrap();
+            match target {
+                ShowcaseFigure::FarUnlitQuad => {
+                    assert_eq!(
+                        transformed.textured_vertex_color_triangle,
+                        baseline.textured_vertex_color_triangle
+                    );
+                    assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
+                    assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(
+                        transformed.far_unlit_quad.translation(),
+                        baseline.far_unlit_quad.translation()
+                    );
+                    assert_eq!(
+                        transformed.far_unlit_quad.scale(),
+                        baseline.far_unlit_quad.scale()
+                    );
+                    assert_ne!(
+                        transformed.far_unlit_quad.orientation(),
+                        baseline.far_unlit_quad.orientation()
+                    );
+                }
+                ShowcaseFigure::TexturedVertexColorTriangle => {
+                    assert_eq!(transformed.far_unlit_quad, baseline.far_unlit_quad);
+                    assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
+                    assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(
+                        transformed.textured_vertex_color_triangle.translation(),
+                        baseline.textured_vertex_color_triangle.translation()
+                    );
+                    assert_eq!(
+                        transformed.textured_vertex_color_triangle.scale(),
+                        baseline.textured_vertex_color_triangle.scale()
+                    );
+                    assert_ne!(
+                        transformed.textured_vertex_color_triangle.orientation(),
+                        baseline.textured_vertex_color_triangle.orientation()
+                    );
+                }
+                ShowcaseFigure::AlphaMaskQuad => {
+                    assert_eq!(transformed.far_unlit_quad, baseline.far_unlit_quad);
+                    assert_eq!(
+                        transformed.textured_vertex_color_triangle,
+                        baseline.textured_vertex_color_triangle
+                    );
+                    assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(
+                        transformed.alpha_mask_quad.translation(),
+                        baseline.alpha_mask_quad.translation()
+                    );
+                    assert_eq!(
+                        transformed.alpha_mask_quad.scale(),
+                        baseline.alpha_mask_quad.scale()
+                    );
+                    assert_ne!(
+                        transformed.alpha_mask_quad.orientation(),
+                        baseline.alpha_mask_quad.orientation()
+                    );
+                }
+                ShowcaseFigure::BackfaceProbe => {
+                    assert_eq!(transformed.far_unlit_quad, baseline.far_unlit_quad);
+                    assert_eq!(
+                        transformed.textured_vertex_color_triangle,
+                        baseline.textured_vertex_color_triangle
+                    );
+                    assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
+                    assert_eq!(
+                        transformed.backface_probe.translation(),
+                        baseline.backface_probe.translation()
+                    );
+                    assert_eq!(
+                        transformed.backface_probe.scale(),
+                        baseline.backface_probe.scale()
+                    );
+                    assert_ne!(
+                        transformed.backface_probe.orientation(),
+                        baseline.backface_probe.orientation()
+                    );
+                }
+            }
+        }
     }
 
     #[test]

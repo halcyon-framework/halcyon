@@ -45,9 +45,6 @@ pub struct RadioGroup {
     buttons: Vec<RadioButton>,
     /// Cached member row stride from layout (for hit testing).
     member_height: f32,
-    /// Cached max content width (indicator + gap + widest label).
-    /// Used for x hit-testing — clicks beyond this width are ignored.
-    cached_content_width: f32,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
@@ -77,7 +74,6 @@ impl RadioGroup {
             members: members.to_vec(),
             buttons,
             member_height: 0.0,
-            cached_content_width: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
@@ -103,7 +99,6 @@ impl RadioGroup {
             members,
             buttons,
             member_height: 0.0,
-            cached_content_width: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
@@ -361,15 +356,6 @@ impl Widget for RadioGroup {
         let member_height = option_height + OPTION_GAP;
         // Cache for hit testing in handle_event
         self.member_height = member_height;
-        let total_height = if self.members.is_empty() {
-            0.0
-        } else {
-            option_height * (self.members.len() as f32)
-                + OPTION_GAP * (self.members.len().saturating_sub(1) as f32)
-        };
-        let height = total_height.clamp(constraints.min_height, constraints.max_height);
-        let width = constraints.max_width;
-
         let indicator_size = cx.theme.geometry.checkbox.size;
         let label_gap = cx.theme.geometry.checkbox.label_gap;
         let font_size = cx.theme.typography.font_size;
@@ -383,7 +369,18 @@ impl Widget for RadioGroup {
                 }
             }
         }
-        self.cached_content_width = max_content_w;
+        let total_height = if self.members.is_empty() {
+            0.0
+        } else {
+            option_height * (self.members.len() as f32)
+                + OPTION_GAP * (self.members.len().saturating_sub(1) as f32)
+        };
+        let height = total_height.clamp(constraints.min_height, constraints.max_height);
+        // Flex measures non-growing row children with an unbounded main axis.
+        // Returning that unbounded width leaves a painted label with a zero-sized
+        // hit-test rect after Flex normalizes the measurement. The labeled group
+        // has a finite natural width, which is also its complete pointer target.
+        let width = max_content_w.clamp(constraints.min_width, constraints.max_width);
 
         // Cache bounds for hit-testing
         self.layout_bounds = Size::new(width, height);
@@ -450,10 +447,10 @@ impl Widget for RadioGroup {
 
         match event {
             Event::Pointer(pe) => {
-                // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row)
+                // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row).
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
-                    && local_x <= self.cached_content_width
+                    && local_x <= self.layout_bounds.width
                     && local_y >= 0.0
                     && local_y <= self.layout_bounds.height;
 

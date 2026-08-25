@@ -305,10 +305,12 @@ capture-leave/blur lifecycle and releases its pointer capture and cursor lease;
 when the chosen result is Fly, the viewport is then focused and enters keyboard
 Capture through that same router-owned deferred-focus path. Thus a user who
 turns Fly on can use its held navigation bindings immediately, without first
-starting a free-look drag. Construction with the Showcase default Fly mode does
-not itself take focus or keyboard capture. Choosing Orbit ends at the visible
-control in Navigation mode. No raw key path, screen polling, or direct
-interaction-domain mutation is admitted.
+starting a free-look drag. Construction with the Showcase default Fly mode
+queues that same ordered route once the visible control and viewport are mounted
+and laid out, so default Fly is immediately usable without a preliminary
+free-look gesture. Choosing Orbit ends at the visible control in Navigation
+mode. No raw key path, screen polling, or direct interaction-domain mutation is
+admitted.
 
 ### 6.2 Keyboard Authority
 
@@ -704,8 +706,11 @@ The Showcase 3D tab is the reference consumer and visibly exercises both modes.
 It must:
 
 - provide a working bound Orbit/Fly control and make Fly its initial Showcase
-  mode; every visible Switch and named-figure RadioGroup control is flushed
-  through the ordinary binding lifecycle and changes the owned control state;
+  mode; the initial Fly mode and every later accepted Fly toggle enter viewport
+  keyboard Capture through the §6.1 deferred router route, without a preliminary
+  free-look gesture; every visible Switch and named-figure RadioGroup control is
+  flushed through the ordinary binding lifecycle and changes the owned control
+  state;
 - preserve existing projection, MSAA, double-sided, model-spin, and renderer
   lifecycle controls;
 - use primary drag for Orbit rotate;
@@ -981,8 +986,8 @@ A conforming implementation includes executable proof for:
     cursor, clears the gesture, and prevents a subsequent move from continuing
     it; and
 29. each visible Showcase Switch and the named-figure RadioGroup changes its
-    bound control state in both supported application loops, while enabling Fly
-    explicitly routes keyboard Capture to the viewport without a free-look
+    bound control state in both supported application loops, while default or
+    enabled Fly explicitly routes keyboard Capture to the viewport without a free-look
     prerequisite.
 
 Tests may use the pure controller directly for deterministic camera proofs.

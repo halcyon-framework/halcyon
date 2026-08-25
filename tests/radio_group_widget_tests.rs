@@ -75,6 +75,30 @@ fn layout_includes_hairline_gap_between_options() {
     assert_eq!(result.size.height, option_h * 3.0 + 2.0);
 }
 
+#[test]
+fn labeled_group_uses_a_finite_natural_width_when_row_measurement_is_unbounded() {
+    let mut group = RadioGroup::with_labeled_options(
+        halcyon::widgets::radio_group_widget::RadioGroupId(356),
+        &[
+            (RadioId(101), "Far unlit quad"),
+            (RadioId(102), "Textured vertex-color triangle"),
+            (RadioId(103), "Alpha-mask quad"),
+            (RadioId(104), "Backface probe"),
+        ],
+    );
+    let mut tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+
+    let result = group.layout(&mut cx, Constraints::unbounded(), &[]);
+
+    assert!(
+        result.size.width.is_finite() && result.size.width > theme.geometry.checkbox.size,
+        "a labeled RadioGroup measured by Flex::row must retain a finite natural hit-test width"
+    );
+}
+
 // ============================================================================
 // Test 2: Select / Activate via on_semantic_event updates group state
 // ============================================================================
