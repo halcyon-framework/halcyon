@@ -501,6 +501,35 @@ fn three_d_wheel_anchor_controller_preserves_geometric_anchor_without_dolly() {
 }
 
 #[test]
+fn three_d_wheel_anchor_outward_composition_restores_default_fov_and_original_pan() {
+    let navigation = controller(CameraNavigationMode3::Orbit);
+    let initial = navigation.state();
+    let anchor = WorldPoint3::try_new(0.6, -0.3, -3.0).unwrap();
+    let narrow = navigation
+        .wheel_zoom_target_anchored(initial, 56.0, anchor)
+        .unwrap()
+        .unwrap();
+    let restored = navigation
+        .wheel_zoom_target_anchored(narrow, -f32::MAX, anchor)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(restored.projection(), initial.projection());
+    assert_eq!(restored.orientation(), initial.orientation());
+    assert_eq!(restored.yaw(), initial.yaw());
+    assert_eq!(restored.pitch(), initial.pitch());
+    assert_eq!(restored.orbit_distance(), initial.orbit_distance());
+    assert_point_close(restored.position(), initial.position(), 1.0e-12);
+    assert_point_close(restored.orbit_target(), initial.orbit_target(), 1.0e-12);
+    assert!(
+        navigation
+            .wheel_zoom_target_anchored(restored, -f32::MAX, anchor)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn three_d_navigation_wheel_target_interpolation_preserves_orthographic_pose_and_exact_endpoint() {
     let navigation = CameraNavigationController3::try_new(
         state(orthographic()),

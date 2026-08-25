@@ -1702,10 +1702,20 @@ fn nearest_showcase_triangle_hit(ray: Ray3, committed: &Viewport3DTuple) -> Opti
         return None;
     }
 
+    nearest_showcase_declared_triangle_hit(ray, placements)
+}
+
+fn nearest_showcase_declared_triangle_hit(
+    ray: Ray3,
+    placements: &[ModelPlacement3],
+) -> Option<WorldPoint3> {
+    if placements.len() != 5 {
+        return None;
+    }
     let mut nearest = None;
-    for (packet, placement) in packets.iter().zip(placements) {
+    for (ordinal, placement) in placements.iter().enumerate() {
         let local_ray = ray.to_local(*placement).ok()?;
-        let triangles = match packet.stable_ordinal() {
+        let triangles = match ordinal as u64 {
             0 | 2 => &SHOWCASE_QUAD_TRIANGLES[..],
             1 => &SHOWCASE_TRIANGLE[..],
             3 => &SHOWCASE_CLOCKWISE_TRIANGLE[..],
@@ -1713,13 +1723,17 @@ fn nearest_showcase_triangle_hit(ray: Ray3, committed: &Viewport3DTuple) -> Opti
             _ => return None,
         };
         for triangle in triangles {
-            let hit = local_ray
+            let hit = match local_ray
                 .intersect_triangle(
                     point3(triangle[0].0, triangle[0].1, triangle[0].2),
                     point3(triangle[1].0, triangle[1].1, triangle[1].2),
                     point3(triangle[2].0, triangle[2].1, triangle[2].2),
                 )
-                .ok()??;
+                .ok()?
+            {
+                Some(hit) => hit,
+                None => continue,
+            };
             let distance = hit.hit().world_distance();
             let point = ray.point_at(distance).ok()?;
             if nearest.is_none_or(|(nearest_distance, _)| distance < nearest_distance) {
@@ -2197,6 +2211,7 @@ mod tests {
     use halcyon::model::form_binder::FormBinder;
     use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
     use halcyon::runtime::binding_registry::BindingRegistry;
+    use halcyon::three_d::WorldVector3;
     use std::time::Instant;
 
     #[test]
@@ -2270,6 +2285,15 @@ mod tests {
                 outward_dot > 0.0,
                 "each triangle must wind CCW from its outward face"
             );
+            let centroid = (
+                (a.x() + b.x() + c.x()) / 3.0,
+                (a.y() + b.y() + c.y()) / 3.0,
+                (a.z() + b.z() + c.z()) / 3.0,
+            );
+            assert!(
+                centroid.0 * normal.x() + centroid.1 * normal.y() + centroid.2 * normal.z() > 0.0,
+                "each cube face normal must point away from the local origin"
+            );
 
             let key = |point: LocalPoint3| {
                 (
@@ -2296,6 +2320,40 @@ mod tests {
             edge_counts.values().all(|count| *count == 2),
             "every closed cube edge, including each face diagonal, must have two incident triangles"
         );
+    }
+
+    #[test]
+    fn showcase_anchor_search_skips_individual_misses_and_reaches_declared_geometry() {
+        let away = placement(100.0, 100.0, -2.0, 0.0, (1.0, 1.0)).unwrap();
+        let mut placements = [away; 5];
+        placements[0] = placement(0.0, 0.0, -2.0, 0.0, (1.0, 1.0)).unwrap();
+        let second_quad_triangle_ray = Ray3::try_new(
+            WorldPoint3::try_new(-0.75, 0.75, 0.0).unwrap(),
+            WorldVector3::try_new(0.0, 0.0, -1.0).unwrap(),
+        )
+        .unwrap();
+        let second_quad_triangle_hit =
+            nearest_showcase_declared_triangle_hit(second_quad_triangle_ray, &placements).unwrap();
+        assert!((second_quad_triangle_hit.x() + 0.75).abs() < 1.0e-12);
+        assert!((second_quad_triangle_hit.y() - 0.75).abs() < 1.0e-12);
+        assert!((second_quad_triangle_hit.z() + 2.0).abs() < 1.0e-12);
+
+        placements[0] = away;
+        placements[4] = ModelPlacement3::try_new(
+            WorldPoint3::try_new(0.0, 0.0, -3.0).unwrap(),
+            Orientation3::identity(),
+            PositiveScale3::one(),
+        )
+        .unwrap();
+        let cube_ray = Ray3::try_new(
+            WorldPoint3::try_new(0.25, -0.1, 0.0).unwrap(),
+            WorldVector3::try_new(0.0, 0.0, -1.0).unwrap(),
+        )
+        .unwrap();
+        let cube_hit = nearest_showcase_declared_triangle_hit(cube_ray, &placements).unwrap();
+        assert!((cube_hit.x() - 0.25).abs() < 1.0e-12);
+        assert!((cube_hit.y() + 0.1).abs() < 1.0e-12);
+        assert!((cube_hit.z() + 2.5).abs() < 1.0e-12);
     }
 
     #[test]
