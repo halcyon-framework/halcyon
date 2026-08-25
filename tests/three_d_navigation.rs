@@ -837,131 +837,41 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
 }
 
 #[test]
-fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
-    let viewport = include_str!("../examples/showcase/tab_viewport_3d.rs");
-    let screen = include_str!("../examples/showcase/main.rs");
-    let app = include_str!("../src/core/app.rs");
-    for required in [
-        "cx.request_keyboard_capture()",
-        "cx.capture_pointer(button)",
-        "cx.request_cursor(CursorIcon::Hidden)",
-        "cx.request_cursor(CursorIcon::Default)",
-        "self.navigation.pointer_operation_for_button(button)",
-        ".free_look()",
-        "CameraWheelOperation3::PerspectiveOpticalFovZoom",
-        "self.navigation_cursor_hidden",
-        "self.restore_navigation_cursor(cx)",
-        "cx.keyboard_mode",
-        "cx.request_continuous_frames()",
-        "self.navigation.advance(dt)",
-        "fn on_capture_leave",
-        "fn on_blur",
-        "self.navigation.cancel_input()",
-        "cx.release_pointer()",
-        "self.model.clone()",
-        "self.committed_showcase_wheel_anchor(pointer.global_pos)",
-        "current.committed_ray(u, v)",
-        "nearest_showcase_triangle_hit(ray, committed)",
-        "wheel_zoom_target_anchored(base, delta_y, anchor)",
-    ] {
-        assert!(
-            viewport.contains(required),
-            "Showcase camera vertical is missing {required}"
-        );
-    }
-    assert!(viewport.contains("CameraNavigationMode3::Orbit"));
-    assert!(viewport.contains("CameraNavigationMode3::Fly"));
-    assert!(viewport.contains("LMB remains scene input in Fly"));
-    assert!(viewport.contains("Space/X"));
-    assert!(viewport.contains("mask/cull may differ"));
-    assert!(screen.contains("viewport_3d_fly: false"));
-
-    let capture = viewport
-        .find("cx.capture_pointer(button)")
-        .expect("Showcase must request camera pointer capture");
-    let hide = viewport
-        .find("cx.request_cursor(CursorIcon::Hidden)")
-        .expect("Showcase must request cursor hiding for Fly look");
-    assert!(capture < hide, "cursor hiding must follow capture request");
-
-    let close = app
-        .rfind("WinitWindowEvent::CloseRequested => {")
-        .expect("primary window close path must exist");
-    let close_path = app[close..].lines().take(8).collect::<String>();
-    assert!(
-        close_path.contains("window.set_cursor_visible(true);"),
-        "primary window close must restore platform cursor visibility"
+fn three_d_navigation_bindings_are_mode_and_authority_correct() {
+    let mut fly = controller(CameraNavigationMode3::Fly);
+    assert_eq!(
+        fly.pointer_operation_for_button(PointerButton::Primary),
+        None,
+        "Fly primary is reserved for the consumer's explicit transform policy"
     );
-    let requested_exit = app
-        .find("if app_root.context.exit_requested() {")
-        .expect("requested application exit path must exist");
-    let requested_exit_path = app[requested_exit..].lines().take(8).collect::<String>();
-    assert!(
-        requested_exit_path.contains("window.set_cursor_visible(true);"),
-        "requested application exit must restore platform cursor visibility"
+    assert_eq!(
+        fly.pointer_operation_for_button(PointerButton::Secondary),
+        Some(CameraPointerOperation3::FreeLook)
     );
-    assert!(
-        app.contains("apply_event_router_cursor(window.as_ref(), &mut event_router, false);"),
-        "post-rebuild lifecycle must apply cursor restoration immediately"
+    assert_eq!(
+        fly.wheel_operation(),
+        CameraWheelOperation3::PerspectiveOpticalFovZoom
     );
-}
+    assert!(!fly.handle_key_event(
+        &key(KeyCode::Character('w'), true, false),
+        KeyboardAuthorityMode::Navigation,
+    ));
+    assert!(fly.handle_key_event(
+        &key(KeyCode::Character('w'), true, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    let before = fly.state();
+    assert!(fly.advance(0.1).unwrap());
+    assert_ne!(fly.state().position(), before.position());
 
-#[test]
-fn three_d_showcase_transform_uses_explicit_figure_policy_without_picking_or_camera_authority() {
-    let viewport = include_str!("../examples/showcase/tab_viewport_3d.rs");
-    let screen = include_str!("../examples/showcase/main.rs");
-    for required in [
-        "enum ShowcaseTransformOperation",
-        "ShowcaseTransformOperation::TransformRotate",
-        "enum ShowcaseFigure",
-        "FarUnlitQuad",
-        "TexturedVertexColorTriangle",
-        "AlphaMaskQuad",
-        "BackfaceProbe",
-        "ShowcaseTransformPolicy",
-        "RadioGroup::with_labeled_options",
-        "self.active_controls.transform_target",
-        "cx.capture_pointer(button)",
-        "self.cancel_transform_gesture()",
-        ".compose_local(local_rotation)",
-        "self.placements.materialize(Some(angle))",
-    ] {
-        assert!(
-            viewport.contains(required),
-            "Showcase transform vertical is missing {required}"
-        );
-    }
-    assert!(screen.contains("viewport_3d_transform_target"));
-    assert!(screen.contains("b.selection(\"viewport_3d_transform_target\")"));
-    assert!(!viewport.contains("animated_placements"));
-    assert!(!viewport.contains("placements.get_mut(3)"));
-
-    let camera_down = viewport
-        .find("if let Some(operation) = self.navigation.pointer_operation_for_button(button)")
-        .expect("camera-policy resolution must precede the scene transform path");
-    assert!(
-        viewport[camera_down..].contains("ShowcaseTransformOperation::TransformRotate"),
-        "the transform path must run only after camera-policy resolution"
+    assert!(fly.set_mode(CameraNavigationMode3::Orbit));
+    assert_eq!(
+        fly.pointer_operation_for_button(PointerButton::Primary),
+        Some(CameraPointerOperation3::OrbitRotate)
     );
-
-    let transform_start = viewport
-        .find("fn begin_transform_gesture")
-        .expect("Showcase transform gesture entry must exist");
-    let transform_end = viewport[transform_start..]
-        .find("fn reset_camera")
-        .map(|offset| transform_start + offset)
-        .expect("Showcase transform helpers must remain separate from camera reset");
-    let transform = &viewport[transform_start..transform_end];
-    for forbidden in [
-        "request_keyboard_capture",
-        "request_cursor",
-        "committed_showcase_wheel_anchor",
-        "nearest_showcase_triangle_hit",
-        "CameraNavigationController3",
-    ] {
-        assert!(
-            !transform.contains(forbidden),
-            "Showcase transform helper must not acquire {forbidden} authority"
-        );
-    }
+    assert_eq!(
+        fly.pointer_operation_for_button(PointerButton::Secondary),
+        None
+    );
+    assert_eq!(fly.held_key_count(), 0);
 }

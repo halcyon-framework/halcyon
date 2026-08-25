@@ -3677,6 +3677,25 @@ where
 /// If an engine action (ActionId 100..199) matches, dispatches it via EventRouter.
 ///
 /// Returns `true` if the event was consumed by an engine action.
+fn apply_deferred_focus_requests(
+    widget_tree: &mut WidgetTree,
+    event_router: &mut EventRouter,
+    domain_state: &mut crate::core::event::InteractionDomainState,
+) {
+    for focus_node in widget_tree.take_deferred_focus_requests() {
+        let Some(widget_id) = widget_tree.widget_id_for_node(focus_node) else {
+            continue;
+        };
+        event_router.request_focus_for_widget(widget_tree, widget_id, domain_state);
+        let is_capture_eligible = widget_tree
+            .node(focus_node)
+            .is_some_and(|node| node.widget.capture_eligible());
+        if is_capture_eligible {
+            event_router.enter_capture_for_widget(widget_tree, widget_id, focus_node, domain_state);
+        }
+    }
+}
+
 fn dispatch_engine_action(
     event: &FusedInputEvent,
     binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
@@ -4174,6 +4193,10 @@ pub fn run_ui_loop<F>(
             );
         }
 
+        // Apply bound control writes in the same post-route phase as the native
+        // application loop before retained screen state is updated or rebuilt.
+        app_root.flush_pending_actions_all(&mut widget_tree);
+
         // 7. SPEC-HAL-018 Stage 9: Process queued navigation commands
         //    Screens/modals can queue navigation via ScreenContext helpers (nav_push_screen, etc.)
         //    Commands are processed here, after input but before rebuild.
@@ -4406,26 +4429,11 @@ pub fn run_ui_loop<F>(
             .expect("fresh build_scene must produce a scene");
 
         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
-        if let Some(focus_node) = widget_tree.deferred_focus.take() {
-            if let Some(wid) = widget_tree.widget_id_for_node(focus_node) {
-                let domain_state = interaction_domains.primary_state_mut();
-                event_router.request_focus_for_widget(&mut widget_tree, wid, domain_state);
-                // Only enter Capture mode if the widget supports it.
-                // Non-capture widgets (e.g., PropertyEditor) get focus
-                // in Navigation mode — keyboard events route normally.
-                let is_capture_eligible = widget_tree
-                    .node(focus_node)
-                    .map_or(false, |n| n.widget.capture_eligible());
-                if is_capture_eligible {
-                    event_router.enter_capture_for_widget(
-                        &mut widget_tree,
-                        wid,
-                        focus_node,
-                        domain_state,
-                    );
-                }
-            }
-        }
+        apply_deferred_focus_requests(
+            &mut widget_tree,
+            &mut event_router,
+            interaction_domains.primary_state_mut(),
+        );
         // Deferred focus or layout-owned scroll changes may need another frame.
         if widget_tree.any_widget_needs_update() || widget_tree.any_scroll_needs_animation() {
             ticker.notify_reason(FrameReason::Animation);
@@ -6609,6 +6617,42 @@ impl AppRoot {
 #[cfg(test)]
 mod app_root_toast_tests {
     use super::*;
+    use crate::model::form_binder::FormBinder;
+
+    struct BoundControlScreen {
+        host: ScreenHost,
+        binder: FormBinder,
+        applied: Rc<Cell<bool>>,
+    }
+
+    impl BoundControlScreen {
+        fn with_pending_fly_binding(applied: Rc<Cell<bool>>) -> Self {
+            let mut binder = FormBinder::new();
+            binder.set_bool("viewport_3d_fly", true);
+            Self {
+                host: ScreenHost::new(),
+                binder,
+                applied,
+            }
+        }
+    }
+
+    impl Screen for BoundControlScreen {
+        fn build<'a>(
+            &'a mut self,
+            _cx: &'a mut ScreenFrameContext<'a>,
+        ) -> &'a mut dyn crate::core::widget::Widget {
+            &mut self.host
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            let mut fly = self.applied.get();
+            self.binder.bind(cx, |binding| {
+                binding.bool("viewport_3d_fly").sync(&mut fly);
+            });
+            self.applied.set(fly);
+        }
+    }
 
     #[test]
     fn sync_toast_widget_marks_existing_node_dirty_after_push() {
@@ -6635,6 +6679,21 @@ mod app_root_toast_tests {
                 .dirty_layout,
             "existing toast widget must be re-laid out after manager queue changes"
         );
+    }
+
+    #[test]
+    fn post_route_flush_applies_a_bound_showcase_control_value() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let applied = Rc::new(Cell::new(false));
+        app_root.push_screen(Box::new(BoundControlScreen::with_pending_fly_binding(
+            Rc::clone(&applied),
+        )));
+
+        app_root.flush_pending_actions_all(&mut tree);
+
+        assert!(applied.get());
     }
 }
 
@@ -6773,7 +6832,8 @@ mod app_menu_host_tests {
 mod app_root_overlay_input_tests {
     use super::*;
     use crate::core::event::{
-        InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
+        CursorIcon, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
+        PointerId,
     };
     use crate::core::layout::LayoutResult;
     use crate::core::widget::{EventContext, Widget, WidgetDowncast};
@@ -6831,6 +6891,90 @@ mod app_root_overlay_input_tests {
 
         fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
             self.activations.set(self.activations.get() + 1);
+        }
+    }
+
+    #[derive(Default)]
+    struct LifecycleProbe {
+        capture_enters: Cell<u32>,
+        capture_leaves: Cell<u32>,
+        blurs: Cell<u32>,
+    }
+
+    struct LifecycleProbeWidget {
+        id: WidgetInternalId,
+        probe: Rc<LifecycleProbe>,
+        capture_eligible: bool,
+        releases_pointer_on_capture_leave: bool,
+    }
+
+    impl LifecycleProbeWidget {
+        fn new(
+            probe: Rc<LifecycleProbe>,
+            capture_eligible: bool,
+            releases_pointer_on_capture_leave: bool,
+        ) -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                probe,
+                capture_eligible,
+                releases_pointer_on_capture_leave,
+            }
+        }
+    }
+
+    impl WidgetDowncast for LifecycleProbeWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for LifecycleProbeWidget {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(80.0, 24.0))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn focusable(&self) -> bool {
+            true
+        }
+
+        fn capture_eligible(&self) -> bool {
+            self.capture_eligible
+        }
+
+        fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+            self.probe
+                .capture_enters
+                .set(self.probe.capture_enters.get() + 1);
+        }
+
+        fn on_capture_leave(&mut self, cx: &mut EventContext) {
+            self.probe
+                .capture_leaves
+                .set(self.probe.capture_leaves.get() + 1);
+            if self.releases_pointer_on_capture_leave {
+                cx.release_pointer();
+                cx.request_cursor(CursorIcon::Default);
+            }
+        }
+
+        fn on_blur(&mut self, _cx: &mut EventContext) {
+            self.probe.blurs.set(self.probe.blurs.get() + 1);
         }
     }
 
@@ -7189,6 +7333,76 @@ mod app_root_overlay_input_tests {
         let focused = domain_state.focus_manager.focused().unwrap();
         assert!(tree.is_descendant_of_node(focused, modal_root));
         assert_ne!(focused, base_widget_id);
+    }
+
+    #[test]
+    fn showcase_ordered_deferred_focus_cancels_old_capture_before_reentering_new_capture() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let viewport_probe = Rc::new(LifecycleProbe::default());
+        let control_probe = Rc::new(LifecycleProbe::default());
+        let viewport_node = tree.add_child(
+            root,
+            Box::new(LifecycleProbeWidget::new(
+                Rc::clone(&viewport_probe),
+                true,
+                true,
+            )),
+            None,
+            0,
+        );
+        let control_node = tree.add_child(
+            root,
+            Box::new(LifecycleProbeWidget::new(
+                Rc::clone(&control_probe),
+                false,
+                false,
+            )),
+            None,
+            1,
+        );
+        let viewport_id = tree.widget_id_for_node(viewport_node).unwrap();
+        let mut event_router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+
+        event_router.request_focus_for_widget(&mut tree, viewport_id, &mut domain_state);
+        event_router.enter_capture_for_widget(
+            &mut tree,
+            viewport_id,
+            viewport_node,
+            &mut domain_state,
+        );
+        domain_state
+            .pointer_capture_manager
+            .request_capture(PointerId::MOUSE, viewport_id)
+            .unwrap();
+        domain_state
+            .pointer_capture
+            .capture(viewport_id, PointerButton::Primary);
+
+        tree.defer_focus_sequence([control_node, viewport_node]);
+        apply_deferred_focus_requests(&mut tree, &mut event_router, &mut domain_state);
+
+        assert_eq!(viewport_probe.capture_leaves.get(), 1);
+        assert_eq!(viewport_probe.blurs.get(), 1);
+        assert_eq!(viewport_probe.capture_enters.get(), 2);
+        assert_eq!(control_probe.blurs.get(), 1);
+        assert_eq!(domain_state.focus_manager.focused(), Some(viewport_id));
+        assert_eq!(
+            domain_state.keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+        assert!(
+            domain_state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE)
+                .is_none(),
+            "the old interaction must release pointer capture before the new mode enters capture"
+        );
+        assert_eq!(
+            event_router.take_requested_cursor(),
+            Some(CursorIcon::Default)
+        );
     }
 
     #[test]
@@ -11390,29 +11604,11 @@ impl App {
                                 }
 
                                 // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
-                                // Mirrors run_ui_loop deferred-focus handling. Required for widgets that mount
-                                // children during layout and need them focused immediately
-                                // (PropertyEditor → embedded TextField on edit activation).
-                                if let Some(focus_node) = widget_tree.deferred_focus.take() {
-                                    if let Some(wid) = widget_tree.widget_id_for_node(focus_node) {
-                                        let domain_state = interaction_domains.primary_state_mut();
-                                        event_router.request_focus_for_widget(&mut widget_tree, wid, domain_state);
-                                        // Only enter Capture mode if the widget supports it.
-                                        // Non-capture widgets (e.g., PropertyEditor) get focus
-                                        // in Navigation mode — keyboard events route normally.
-                                        let is_capture_eligible = widget_tree
-                                            .node(focus_node)
-                                            .map_or(false, |n| n.widget.capture_eligible());
-                                        if is_capture_eligible {
-                                            event_router.enter_capture_for_widget(
-                                                &mut widget_tree,
-                                                wid,
-                                                focus_node,
-                                                domain_state,
-                                            );
-                                        }
-                                    }
-                                }
+                                apply_deferred_focus_requests(
+                                    &mut widget_tree,
+                                    &mut event_router,
+                                    interaction_domains.primary_state_mut(),
+                                );
 
                                 // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
                                 {

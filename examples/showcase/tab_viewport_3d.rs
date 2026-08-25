@@ -242,6 +242,39 @@ struct WheelZoomTransition3 {
     anchor: Option<WorldPoint3>,
 }
 
+#[derive(Debug, Default)]
+struct ShowcaseWheelZoomTransition {
+    transition: Option<WheelZoomTransition3>,
+    cancellation_pending: bool,
+}
+
+impl ShowcaseWheelZoomTransition {
+    fn request_cancellation(&mut self) {
+        self.cancellation_pending = self.transition.is_some();
+    }
+
+    fn discard(&mut self) -> Option<WheelZoomTransition3> {
+        self.cancellation_pending = false;
+        self.transition.take()
+    }
+
+    fn cancel_in_event(&mut self, cx: &mut EventContext) {
+        if let Some(transition) = self.discard() {
+            cx.cancel_animation(transition.handle);
+        }
+    }
+
+    fn cancel_in_update(&mut self, cx: &mut UpdateContext) {
+        if let Some(transition) = self.discard() {
+            cx.cancel_animation(transition.handle);
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.transition.is_some() || self.cancellation_pending
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Viewport3DControlState {
     fly: bool,
@@ -249,6 +282,12 @@ pub(super) struct Viewport3DControlState {
     msaa_4x: bool,
     double_sided: bool,
     transform_target: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Viewport3DControlChange {
+    request_changed: bool,
+    mode_changed: bool,
 }
 
 impl Viewport3DControlState {
@@ -278,7 +317,7 @@ pub(super) struct Viewport3DDemo {
     spin_enabled: bool,
     last_spin_angle: Option<f32>,
     navigation: CameraNavigationController3,
-    wheel_zoom_transition: Option<WheelZoomTransition3>,
+    wheel_zoom: ShowcaseWheelZoomTransition,
     navigation_button: Option<PointerButton>,
     navigation_cursor_hidden: bool,
     transform_policy: ShowcaseTransformPolicy,
@@ -360,7 +399,7 @@ impl Viewport3DDemo {
             spin_enabled: true,
             last_spin_angle: None,
             navigation,
-            wheel_zoom_transition: None,
+            wheel_zoom: ShowcaseWheelZoomTransition::default(),
             navigation_button: None,
             navigation_cursor_hidden: false,
             transform_policy: ShowcaseTransformPolicy::default(),
@@ -372,21 +411,33 @@ impl Viewport3DDemo {
         })
     }
 
-    fn sync_controls(&mut self, controls: Viewport3DControlState) -> bool {
+    fn sync_controls(&mut self, controls: Viewport3DControlState) -> Viewport3DControlChange {
         if controls == self.observed_controls {
-            return false;
+            return Viewport3DControlChange::default();
         }
         self.observed_controls = controls;
 
         match self.apply_controls(controls) {
-            Ok(()) => self.controller_error = None,
-            Err(error) => self.controller_error = Some(error),
+            Ok(mode_changed) => {
+                self.controller_error = None;
+                Viewport3DControlChange {
+                    request_changed: true,
+                    mode_changed,
+                }
+            }
+            Err(error) => {
+                self.controller_error = Some(error);
+                Viewport3DControlChange {
+                    request_changed: true,
+                    mode_changed: false,
+                }
+            }
         }
-        true
     }
 
-    fn apply_controls(&mut self, controls: Viewport3DControlState) -> Result<(), String> {
-        self.wheel_zoom_transition = None;
+    fn apply_controls(&mut self, controls: Viewport3DControlState) -> Result<bool, String> {
+        self.wheel_zoom.request_cancellation();
+        let mode_changed = controls.fly != self.active_controls.fly;
         let structure_changed = controls.double_sided != self.active_controls.double_sided;
         let snapshot = if structure_changed {
             let revision = self
@@ -450,7 +501,7 @@ impl Viewport3DDemo {
         self.navigation = navigation;
         self.view_revision = view_revision;
         self.active_controls = controls;
-        Ok(())
+        Ok(mode_changed)
     }
 
     fn apply_camera(&mut self) {
@@ -595,8 +646,8 @@ impl Viewport3DDemo {
         self.transform_gesture = None;
     }
 
-    fn reset_camera(&mut self) {
-        self.wheel_zoom_transition = None;
+    fn reset_camera(&mut self, cx: &mut EventContext) {
+        self.wheel_zoom.cancel_in_event(cx);
         let result = initial_camera(self.active_controls.orthographic).and_then(|camera| {
             self.navigation
                 .reset(camera)
@@ -661,9 +712,7 @@ impl Viewport3DDemo {
     }
 
     fn cancel_interaction_input(&mut self, cx: &mut EventContext) {
-        if let Some(transition) = self.wheel_zoom_transition.take() {
-            cx.cancel_animation(transition.handle);
-        }
+        self.wheel_zoom.cancel_in_event(cx);
         self.navigation.cancel_input();
         self.navigation_button = None;
         self.restore_navigation_cursor(cx);
@@ -849,6 +898,9 @@ impl CustomRenderParticipant for Viewport3DDemo {
         &mut self,
         metrics: &CustomRenderTargetMetrics,
     ) -> CustomRenderPreparationOutcome {
+        if matches!(metrics.activity, CustomRenderActivity::Inactive) {
+            self.wheel_zoom.request_cancellation();
+        }
         CustomRenderParticipant::prepare_custom_render(&mut self.viewport, metrics)
     }
 }
@@ -860,6 +912,10 @@ impl Widget for Viewport3DDemo {
             self.cadence.admitted_updates += 1;
         }
 
+        if self.wheel_zoom.cancellation_pending {
+            self.wheel_zoom.cancel_in_update(cx);
+        }
+
         match self.navigation.advance(dt) {
             Ok(true) => {
                 self.apply_camera();
@@ -867,6 +923,7 @@ impl Widget for Viewport3DDemo {
             }
             Ok(false) => {}
             Err(error) => {
+                self.wheel_zoom.cancel_in_update(cx);
                 self.controller_error = Some(error.to_string());
                 if self.navigation.active_pointer_operation().is_none() {
                     self.navigation.cancel_input();
@@ -874,7 +931,7 @@ impl Widget for Viewport3DDemo {
             }
         }
 
-        if let Some(transition) = self.wheel_zoom_transition {
+        if let Some(transition) = self.wheel_zoom.transition {
             match cx.sample_animation::<f64>(transition.handle) {
                 Some(AnimationSample::Active(progress)) => match self
                     .navigation
@@ -888,8 +945,7 @@ impl Widget for Viewport3DDemo {
                     }
                     Ok(false) => {}
                     Err(error) => {
-                        cx.cancel_animation(transition.handle);
-                        self.wheel_zoom_transition = None;
+                        self.wheel_zoom.cancel_in_update(cx);
                         self.controller_error = Some(error.to_string());
                     }
                 },
@@ -904,16 +960,21 @@ impl Widget for Viewport3DDemo {
                             cx.invalidate_paint();
                         }
                         Ok(false) => {}
-                        Err(error) => self.controller_error = Some(error.to_string()),
+                        Err(error) => {
+                            cx.cancel_animation(transition.handle);
+                            self.controller_error = Some(error.to_string());
+                        }
                     }
-                    self.wheel_zoom_transition = None;
+                    self.wheel_zoom.discard();
                 }
                 Some(
                     AnimationSample::Cancelled
                     | AnimationSample::Missing
                     | AnimationSample::TypeMismatch,
                 )
-                | None => self.wheel_zoom_transition = None,
+                | None => {
+                    self.wheel_zoom.discard();
+                }
             }
         }
 
@@ -964,7 +1025,7 @@ impl Widget for Viewport3DDemo {
     }
 
     fn needs_update(&self) -> bool {
-        self.spin_enabled || self.navigation.needs_update() || self.wheel_zoom_transition.is_some()
+        self.spin_enabled || self.navigation.needs_update() || self.wheel_zoom.needs_update()
     }
 
     fn layout(
@@ -984,6 +1045,9 @@ impl Widget for Viewport3DDemo {
         if phase != EventPhase::Target {
             return false;
         }
+        if self.wheel_zoom.cancellation_pending {
+            self.wheel_zoom.cancel_in_event(cx);
+        }
         if let Event::Key(key) = event {
             let handled = self.navigation.handle_key_event(key, cx.keyboard_mode);
             if handled {
@@ -1001,9 +1065,7 @@ impl Widget for Viewport3DDemo {
                     return false;
                 };
                 if let Some(operation) = self.navigation.pointer_operation_for_button(button) {
-                    if let Some(transition) = self.wheel_zoom_transition.take() {
-                        cx.cancel_animation(transition.handle);
-                    }
+                    self.wheel_zoom.cancel_in_event(cx);
                     match self
                         .navigation
                         .begin_pointer_operation(operation, pointer.local_pos)
@@ -1109,7 +1171,7 @@ impl Widget for Viewport3DDemo {
                 true
             }
             PointerEventKind::Scroll { delta_y, .. } => {
-                let (base, anchor) = match self.wheel_zoom_transition {
+                let (base, anchor) = match self.wheel_zoom.transition {
                     Some(transition) => (transition.target, transition.anchor),
                     None => (
                         self.navigation.state(),
@@ -1127,9 +1189,7 @@ impl Widget for Viewport3DDemo {
                 };
                 match target {
                     Ok(Some(target)) => {
-                        if let Some(transition) = self.wheel_zoom_transition.take() {
-                            cx.cancel_animation(transition.handle);
-                        }
+                        self.wheel_zoom.cancel_in_event(cx);
                         let base = self.navigation.state();
                         let animation = Animation::new(
                             0.0_f64,
@@ -1138,7 +1198,7 @@ impl Widget for Viewport3DDemo {
                             Easing::EaseOut,
                         );
                         if let Some(handle) = cx.start_animation(animation) {
-                            self.wheel_zoom_transition = Some(WheelZoomTransition3 {
+                            self.wheel_zoom.transition = Some(WheelZoomTransition3 {
                                 handle,
                                 base,
                                 target,
@@ -1164,7 +1224,7 @@ impl Widget for Viewport3DDemo {
                     && pointer.button
                         == Some(self.navigation.policy().pointer_bindings().orbit_rotate()) =>
             {
-                self.reset_camera();
+                self.reset_camera(cx);
                 cx.invalidate_paint();
                 true
             }
@@ -1181,7 +1241,7 @@ impl Widget for Viewport3DDemo {
     }
 
     fn on_unmount(&mut self) {
-        self.wheel_zoom_transition = None;
+        self.wheel_zoom = ShowcaseWheelZoomTransition::default();
         self.navigation.cancel_input();
         self.navigation_button = None;
         self.navigation_cursor_hidden = false;
@@ -1274,7 +1334,7 @@ impl ShowcaseScreen {
         let writer = self.binder.writer();
         let mut fly = Switch::on(self.viewport_3d_fly).with_label("Fly camera");
         fly.set_binding("viewport_3d_fly", writer.clone());
-        cx.tree.add_child(controls, Box::new(fly), None, 0);
+        self.viewport_3d_fly_control_id = Some(cx.tree.add_child(controls, Box::new(fly), None, 0));
 
         let mut projection = Switch::on(self.viewport_3d_orthographic).with_label("Orthographic");
         projection.set_binding("viewport_3d_orthographic", writer.clone());
@@ -1427,34 +1487,44 @@ impl ShowcaseScreen {
                 .as_any_mut()
                 .downcast_mut::<Viewport3DDemo>()
                 .map(|viewport| {
-                    let request_changed = viewport.sync_controls(controls);
-                    let diagnostics =
-                        (request_changed || diagnostics_due).then(|| viewport.diagnostics());
+                    let control_change = viewport.sync_controls(controls);
+                    let diagnostics = (control_change.request_changed || diagnostics_due)
+                        .then(|| viewport.diagnostics());
                     #[cfg(feature = "render-audit")]
                     let cadence = diagnostics_due
                         .then(|| viewport.cadence_diagnostics(now))
                         .flatten();
                     #[cfg(feature = "render-audit")]
                     {
-                        (request_changed, diagnostics, cadence)
+                        (control_change, diagnostics, cadence)
                     }
                     #[cfg(not(feature = "render-audit"))]
                     {
-                        (request_changed, diagnostics)
+                        (control_change, diagnostics)
                     }
                 })
         });
         #[cfg(feature = "render-audit")]
-        let Some((request_changed, diagnostics, cadence)) = result else {
+        let Some((control_change, diagnostics, cadence)) = result else {
             return;
         };
         #[cfg(not(feature = "render-audit"))]
-        let Some((request_changed, diagnostics)) = result else {
+        let Some((control_change, diagnostics)) = result else {
             return;
         };
 
-        if request_changed {
+        if control_change.request_changed {
             tree.mark_paint_dirty(viewport_id);
+        }
+        if control_change.mode_changed {
+            let Some(fly_control_id) = self.viewport_3d_fly_control_id else {
+                return;
+            };
+            if controls.fly {
+                tree.defer_focus_sequence([fly_control_id, viewport_id]);
+            } else {
+                tree.defer_focus_sequence([fly_control_id]);
+            }
         }
         if diagnostics_due {
             self.viewport_3d_last_diagnostics = Some(now);
@@ -1916,6 +1986,7 @@ fn initial_camera(orthographic: bool) -> Result<CameraState3, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use halcyon::core::animation::{AnimationContext, Timeline};
 
     fn placements() -> ShowcaseFigurePlacements {
         ShowcaseFigurePlacements {
@@ -1958,5 +2029,51 @@ mod tests {
         assert_eq!(probe_after[3].translation(), before[3].translation());
         assert_eq!(probe_after[3].scale(), before[3].scale());
         assert_ne!(probe_after[3].orientation(), before[3].orientation());
+    }
+
+    #[test]
+    fn showcase_inactive_wheel_transition_cancellation_drops_anchor_before_any_later_sample() {
+        let mut timeline = Timeline::new();
+        let handle = timeline
+            .start(Animation::new(
+                0.0_f64,
+                1.0_f64,
+                WHEEL_ZOOM_TRANSITION_DURATION,
+                Easing::EaseOut,
+            ))
+            .unwrap();
+        let camera = initial_camera(false).unwrap();
+        let anchor = WorldPoint3::try_new(0.25, -0.2, -2.0).unwrap();
+        let mut wheel_zoom = ShowcaseWheelZoomTransition {
+            transition: Some(WheelZoomTransition3 {
+                handle,
+                base: camera,
+                target: camera,
+                anchor: Some(anchor),
+            }),
+            cancellation_pending: false,
+        };
+
+        wheel_zoom.request_cancellation();
+        assert!(wheel_zoom.needs_update());
+        {
+            let animation = AnimationContext::new(&mut timeline);
+            let mut cx = UpdateContext::new(Some(animation));
+            wheel_zoom.cancel_in_update(&mut cx);
+        }
+
+        assert!(wheel_zoom.transition.is_none());
+        assert!(!wheel_zoom.cancellation_pending);
+        assert!(!wheel_zoom.needs_update());
+        assert_eq!(timeline.sample::<f64>(handle), AnimationSample::Cancelled);
+    }
+
+    #[test]
+    fn showcase_named_figure_selector_values_resolve_without_positional_identity() {
+        for (id, _) in ShowcaseFigure::options() {
+            let figure = ShowcaseFigure::from_selection(Some(id.0)).unwrap();
+            assert_eq!(figure.radio_id(), id);
+        }
+        assert!(ShowcaseFigure::from_selection(Some(0)).is_none());
     }
 }

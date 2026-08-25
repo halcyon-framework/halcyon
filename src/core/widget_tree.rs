@@ -256,6 +256,10 @@ pub struct WidgetTree {
     /// layout completes. Used by widgets that mount children
     /// during layout and need them focused immediately.
     pub deferred_focus: Option<NodeId>,
+    /// Ordered deferred focus requests applied after layout by EventRouter.
+    /// A sequence preserves each intermediate lifecycle boundary instead of
+    /// collapsing a requested cancellation-and-entry transition to its endpoint.
+    deferred_focus_sequence: Vec<NodeId>,
 }
 
 impl WidgetTree {
@@ -281,7 +285,23 @@ impl WidgetTree {
             intent_buffers: IntentBuffers::new(),
             structure_generation: 0,
             deferred_focus: None,
+            deferred_focus_sequence: Vec::new(),
         }
+    }
+
+    /// Queue an ordered focus transition for the existing post-layout router path.
+    ///
+    /// This does not mutate focus or keyboard capture directly. EventRouter
+    /// performs every request after layout, preserving blur/capture-leave and
+    /// capture-entry callbacks for each target in order.
+    pub fn defer_focus_sequence(&mut self, targets: impl IntoIterator<Item = NodeId>) {
+        self.deferred_focus_sequence.extend(targets);
+    }
+
+    pub(crate) fn take_deferred_focus_requests(&mut self) -> Vec<NodeId> {
+        let mut requests: Vec<NodeId> = self.deferred_focus.take().into_iter().collect();
+        requests.append(&mut self.deferred_focus_sequence);
+        requests
     }
 
     fn alloc_widget_id(&mut self) -> TreeWidgetId {

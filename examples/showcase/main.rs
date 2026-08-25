@@ -725,6 +725,7 @@ struct ShowcaseScreen {
     _plot_data_tx: Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
     _plot_ticker_handle: Option<std::thread::JoinHandle<()>>,
     viewport_3d_id: Option<NodeId>,
+    viewport_3d_fly_control_id: Option<NodeId>,
     viewport_3d_target_label_id: Option<NodeId>,
     viewport_3d_revision_label_id: Option<NodeId>,
     viewport_3d_lifecycle_label_id: Option<NodeId>,
@@ -796,13 +797,14 @@ impl ShowcaseScreen {
             _plot_data_tx: None,
             _plot_ticker_handle: None,
             viewport_3d_id: None,
+            viewport_3d_fly_control_id: None,
             viewport_3d_target_label_id: None,
             viewport_3d_revision_label_id: None,
             viewport_3d_lifecycle_label_id: None,
             #[cfg(feature = "render-audit")]
             viewport_3d_cadence_label_ids: [None; 3],
             viewport_3d_last_diagnostics: None,
-            viewport_3d_fly: false,
+            viewport_3d_fly: true,
             viewport_3d_orthographic: false,
             viewport_3d_msaa_4x: true,
             viewport_3d_double_sided: false,
@@ -1040,6 +1042,7 @@ impl Screen for ShowcaseScreen {
         self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;
         self.viewport_3d_id = None;
+        self.viewport_3d_fly_control_id = None;
         self.viewport_3d_target_label_id = None;
         self.viewport_3d_revision_label_id = None;
         self.viewport_3d_lifecycle_label_id = None;
@@ -1513,6 +1516,16 @@ impl Screen for ShowcaseScreen {
 pub(crate) fn default_2d_section_defers_custom_render_for_test() -> bool {
     let screen = ShowcaseScreen::new();
     screen.current_section == Section::Display && screen.plot_render_pool.is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showcase_defaults_three_d_navigation_to_fly() {
+        assert!(ShowcaseScreen::new().viewport_3d_fly);
+    }
 }
 
 fn main() {

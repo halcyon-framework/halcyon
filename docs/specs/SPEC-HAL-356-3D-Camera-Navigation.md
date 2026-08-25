@@ -296,6 +296,20 @@ transient gesture and release its pointer capture. The captured target is the
 resolved named figure at down time; neither later selector changes nor any ray
 result retarget an active drag.
 
+The visible Showcase Fly control is an explicit user entry point, not an
+implicit mode-side effect. Its accepted binding is flushed through the ordinary
+post-route form-binding pass in every supported application loop. On a Fly/Orbit
+change, Showcase queues an ordered existing deferred-focus route: the visible
+Fly control is focused first, so EventRouter delivers the old viewport's
+capture-leave/blur lifecycle and releases its pointer capture and cursor lease;
+when the chosen result is Fly, the viewport is then focused and enters keyboard
+Capture through that same router-owned deferred-focus path. Thus a user who
+turns Fly on can use its held navigation bindings immediately, without first
+starting a free-look drag. Construction with the Showcase default Fly mode does
+not itself take focus or keyboard capture. Choosing Orbit ends at the visible
+control in Navigation mode. No raw key path, screen polling, or direct
+interaction-domain mutation is admitted.
+
 ### 6.2 Keyboard Authority
 
 Focused-only Navigation mode never authorizes camera keys. The controller must
@@ -318,6 +332,15 @@ Capture/focus lifecycle remains governed by SPEC-HAL-151 and SPEC-HAL-328:
 On keyboard-capture leave, focus loss, or unmount, the consumer must clear the
 controller's complete transient input state and release any active pointer
 capture. A later frame cannot continue motion from a stale key or gesture.
+
+A mode or projection control change while a camera or Showcase transform drag
+is active must use the routed focus/capture boundary above, not merely clear
+controller or consumer update state. That boundary releases pointer capture,
+restores a Fly-look cursor, clears controller pointer/held state and the
+consumer transform gesture, and prevents the next routed move from continuing
+the old operation under the new mode. The same boundary is used for Fly
+secondary look and Fly-primary Showcase transform; their distinct cursor and
+keyboard authority remain unchanged.
 
 Pointer up ends the active gesture and releases pointer capture. It does not
 clear held Fly keys or implicitly release keyboard capture; the user may continue
@@ -594,6 +617,15 @@ displayed checked state and must never apply an obsolete target later. Geometry
 does not define wheel-zoom semantics, but a consumer must similarly discard a
 transition whenever its presentation becomes unavailable.
 
+When an owner has an `EventContext`, it cancels the Timeline handle and clears
+the complete transition record in that same routed callback. When a control
+change or custom-render preparation observes cancellation outside an event
+callback, the consumer retains a pending cancellation request and its optional
+handle until its next `UpdateContext`; that update cancels the handle and clears
+base, target, and any Showcase anchor before calling `advance`, sampling the
+Timeline, or issuing a later camera request. Clearing an `Option` alone is not
+cancellation and may not orphan a running Timeline.
+
 Except for the scoped §9.3A Showcase geometric prototype, this transition adds no
 cursor anchor. Perspective otherwise remains centre-only optical FOV zoom and
 orthographic remains pose-preserving span zoom. It adds no off-axis frustum,
@@ -671,7 +703,9 @@ handle or acquire lifecycle authority.
 The Showcase 3D tab is the reference consumer and visibly exercises both modes.
 It must:
 
-- provide an Orbit/Fly control;
+- provide a working bound Orbit/Fly control and make Fly its initial Showcase
+  mode; every visible Switch and named-figure RadioGroup control is flushed
+  through the ordinary binding lifecycle and changes the owned control state;
 - preserve existing projection, MSAA, double-sided, model-spin, and renderer
   lifecycle controls;
 - use primary drag for Orbit rotate;
@@ -767,6 +801,15 @@ restores cursor visibility before hidden state can outlive the capture owner.
 
 **INV-356-RELEASE:** Capture leave, focus loss, unmount, and explicit cancel clear
 all held keys and pointer gesture state before another update can move the camera.
+
+**INV-356-MODE-TEARDOWN:** A Showcase mode transition routes through the
+existing focus/capture lifecycle before it admits the resulting mode's keyboard
+authority. It cannot leave a Fly look/transform capture, hidden cursor, active
+transform gesture, or pending wheel Timeline behind in the new mode.
+
+**INV-356-WHEEL-TEARDOWN:** A pending wheel Timeline keeps its owner-addressable
+handle until a callback or update cancels it. Custom-render inactivity clears
+the entire pending wheel record before a subsequent camera sample or request.
 
 **INV-356-TIME:** Held motion uses only engine-supplied update `dt`; key repeat,
 wall clock, Timeline, and private schedulers contribute zero movement authority.
@@ -930,6 +973,17 @@ A conforming implementation includes executable proof for:
 26. local-Z transform composition is verified independently from the named
     `BackfaceProbe` spin, while transform targeting has no ordinal, ray, wheel-
     anchor, rendered-visible, or generic-picking dependency.
+27. active-to-inactive custom-render transition during a wheel Timeline cancels
+    that exact Timeline and clears its anchor before any later update sample or
+    camera request; reset/control callbacks never orphan a running handle;
+28. Fly/Orbit changes during active Fly secondary look and Fly-primary transform
+    route lifecycle cancellation that releases pointer capture, restores the
+    cursor, clears the gesture, and prevents a subsequent move from continuing
+    it; and
+29. each visible Showcase Switch and the named-figure RadioGroup changes its
+    bound control state in both supported application loops, while enabling Fly
+    explicitly routes keyboard Capture to the viewport without a free-look
+    prerequisite.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
