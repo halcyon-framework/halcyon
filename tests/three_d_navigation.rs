@@ -58,6 +58,18 @@ fn perspective_tangent(state: CameraState3) -> f64 {
     (f64::from(projection.vertical_fov_radians()) * 0.5).tan()
 }
 
+fn identity_perspective_anchor_coordinate(state: CameraState3, anchor: WorldPoint3) -> (f64, f64) {
+    let Projection3::Perspective(_) = state.projection() else {
+        panic!("expected perspective projection");
+    };
+    let depth = state.position().z() - anchor.z();
+    let tangent = perspective_tangent(state);
+    (
+        (anchor.x() - state.position().x()) / (depth * tangent),
+        (anchor.y() - state.position().y()) / (depth * tangent),
+    )
+}
+
 fn assert_point_close(actual: WorldPoint3, expected: WorldPoint3, tolerance: f64) {
     assert!((actual.x() - expected.x()).abs() <= tolerance);
     assert!((actual.y() - expected.y()).abs() <= tolerance);
@@ -338,6 +350,54 @@ fn three_d_navigation_wheel_target_interpolation_preserves_perspective_geometry_
             .interpolate_wheel_zoom(base, target, 1.0)
             .unwrap(),
         target
+    );
+}
+
+#[test]
+fn three_d_wheel_anchor_controller_preserves_geometric_anchor_without_dolly() {
+    let mut navigation = controller(CameraNavigationMode3::Orbit);
+    let base = navigation.state();
+    let anchor = WorldPoint3::try_new(0.6, -0.3, -3.0).unwrap();
+    let coordinate = identity_perspective_anchor_coordinate(base, anchor);
+    let target = navigation
+        .wheel_zoom_target_anchored(base, 56.0, anchor)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(target.orientation(), base.orientation());
+    assert_eq!(target.orbit_distance(), base.orbit_distance());
+    assert_eq!(target.position().z(), base.position().z());
+    assert_eq!(target.orbit_target().z(), base.orbit_target().z());
+    assert_ne!(target.position(), base.position());
+    assert_ne!(target.orbit_target(), base.orbit_target());
+
+    for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let sample = navigation
+            .interpolate_wheel_zoom(base, target, progress)
+            .unwrap();
+        let actual = identity_perspective_anchor_coordinate(sample, anchor);
+        assert!((actual.0 - coordinate.0).abs() < 0.000_001);
+        assert!((actual.1 - coordinate.1).abs() < 0.000_001);
+    }
+
+    let forward_translation = CameraState3::try_orbit(
+        WorldPoint3::try_new(0.0, 0.0, -2.0).unwrap(),
+        base.yaw(),
+        base.pitch(),
+        base.orbit_distance(),
+        base.projection(),
+    )
+    .unwrap();
+    assert!(
+        navigation
+            .apply_wheel_zoom_transition(forward_translation)
+            .is_err()
+    );
+    let behind_camera = WorldPoint3::try_new(0.0, 0.0, base.position().z() + 1.0).unwrap();
+    assert!(
+        navigation
+            .wheel_zoom_target_anchored(base, 56.0, behind_camera)
+            .is_err()
     );
 }
 
@@ -740,6 +800,10 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
         "self.navigation.cancel_input()",
         "cx.release_pointer()",
         "self.model.clone()",
+        "self.committed_showcase_wheel_anchor(pointer.global_pos)",
+        "current.committed_ray(u, v)",
+        "nearest_showcase_triangle_hit(ray, committed)",
+        "wheel_zoom_target_anchored(base, delta_y, anchor)",
     ] {
         assert!(
             viewport.contains(required),
@@ -750,6 +814,7 @@ fn three_d_navigation_showcase_uses_existing_capture_and_frame_authority() {
     assert!(viewport.contains("CameraNavigationMode3::Fly"));
     assert!(viewport.contains("LMB remains scene input in Fly"));
     assert!(viewport.contains("Space/X"));
+    assert!(viewport.contains("mask/cull may differ"));
     assert!(screen.contains("viewport_3d_fly: false"));
 
     let capture = viewport

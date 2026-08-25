@@ -29,8 +29,8 @@ use super::raster::{
 };
 use super::{
     Context3D, Context3DError, Math3DError, ModelRevision, ModelState, ModelStateError,
-    PolicyBudget3D, RenderSnapshot, RenderSnapshot3DError, StructuralRevision, ViewDescriptor3,
-    WorldPoint3,
+    PolicyBudget3D, Ray3, RenderSnapshot, RenderSnapshot3DError, StructuralRevision,
+    ViewDescriptor3, WorldPoint3,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -257,6 +257,37 @@ impl<'a> Viewport3DTargetStatus<'a> {
 
     pub const fn status(self) -> &'a Viewport3DStatus {
         self.status
+    }
+
+    /// Constructs a mechanical ray only from this target's active committed
+    /// view and physical render extent. It performs no scene traversal or
+    /// semantic picking.
+    pub fn committed_ray(self, u: f64, v: f64) -> Result<Option<Ray3>, Math3DError> {
+        let Some(metrics) = self.metrics else {
+            return Ok(None);
+        };
+        let CustomRenderActivity::Active {
+            physical_render_extent,
+            ..
+        } = metrics.activity
+        else {
+            return Ok(None);
+        };
+        if self.status.state() != Viewport3DLifecycleState::Committed {
+            return Ok(None);
+        }
+        let Some(committed) = self.status.committed() else {
+            return Ok(None);
+        };
+        committed
+            .view()
+            .ray_for_committed_extent(
+                physical_render_extent.width,
+                physical_render_extent.height,
+                u,
+                v,
+            )
+            .map(Some)
     }
 }
 

@@ -3,6 +3,7 @@ use halcyon::core::animation::{
     TransitionHandle,
 };
 use halcyon::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind};
+use halcyon::core::math::RectF;
 use halcyon::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -16,10 +17,10 @@ use halcyon::three_d::{
     CameraNavigationPolicy3, CameraState3, Context3D, DrawPacketDescriptor, GeometryIndices,
     GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalPoint3,
     ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
-    OrthographicProjection, PerspectiveProjection, PositiveScale3, Projection3, RasterMode,
+    OrthographicProjection, PerspectiveProjection, PositiveScale3, Projection3, RasterMode, Ray3,
     RenderSnapshot, RenderSnapshotDescriptor, SampleCount3D, Sampler3D, SamplerAddressMode,
     SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
-    Viewport3D, Viewport3DViewRevision, WorldPoint3,
+    Viewport3D, Viewport3DTuple, Viewport3DViewRevision, WorldPoint3,
 };
 
 use super::*;
@@ -99,12 +100,20 @@ fn halcyon_appearance(
 
 const MODEL_SPIN_DURATION: f32 = 4.0;
 const WHEEL_ZOOM_TRANSITION_DURATION: f32 = 0.080;
+const SHOWCASE_QUAD_TRIANGLES: [[(f32, f32); 3]; 2] = [
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0)],
+    [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)],
+];
+const SHOWCASE_TRIANGLE: [[(f32, f32); 3]; 1] = [[(-0.9, -0.72), (0.9, -0.72), (0.0, 0.96)]];
+const SHOWCASE_CLOCKWISE_TRIANGLE: [[(f32, f32); 3]; 1] =
+    [[(-0.9, -0.72), (0.0, 0.96), (0.9, -0.72)]];
 
 #[derive(Debug, Clone, Copy)]
 struct WheelZoomTransition3 {
     handle: TransitionHandle,
     base: CameraState3,
     target: CameraState3,
+    anchor: Option<WorldPoint3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,6 +409,51 @@ impl Viewport3DDemo {
             Ok(false) => self.controller_error = None,
             Err(error) => self.controller_error = Some(error),
         }
+    }
+
+    fn committed_showcase_wheel_anchor(&self, global_position: (f32, f32)) -> Option<WorldPoint3> {
+        if !matches!(
+            self.navigation.state().projection(),
+            Projection3::Perspective(_)
+        ) {
+            return None;
+        }
+        let current = self.viewport.current_prepared_target()?;
+        let metrics = current.metrics()?;
+        let committed = current.status().committed()?;
+        if committed.view() != self.navigation.view_descriptor()
+            || !committed.model().matches_snapshot(committed.snapshot())
+        {
+            return None;
+        }
+        let target_bounds = RectF::new(
+            0.0,
+            0.0,
+            metrics.target_logical_extent.width,
+            metrics.target_logical_extent.height,
+        );
+        let visible_rect = metrics
+            .final_logical_rect
+            .intersection(&metrics.final_logical_viewport)?
+            .intersection(&target_bounds)?;
+        if !(global_position.0.is_finite()
+            && global_position.1.is_finite()
+            && metrics.final_logical_rect.width.is_finite()
+            && metrics.final_logical_rect.height.is_finite()
+            && metrics.final_logical_rect.width > 0.0
+            && metrics.final_logical_rect.height > 0.0
+            && visible_rect.contains_point(global_position.0, global_position.1))
+        {
+            return None;
+        }
+        let u = f64::from(
+            (global_position.0 - metrics.final_logical_rect.x) / metrics.final_logical_rect.width,
+        );
+        let v = f64::from(
+            (global_position.1 - metrics.final_logical_rect.y) / metrics.final_logical_rect.height,
+        );
+        let ray = current.committed_ray(u, v).ok()??;
+        nearest_showcase_triangle_hit(ray, committed)
     }
 
     fn restore_navigation_cursor(&mut self, cx: &mut EventContext) {
@@ -804,10 +858,20 @@ impl Widget for Viewport3DDemo {
                 true
             }
             PointerEventKind::Scroll { delta_y, .. } => {
-                let base = self
-                    .wheel_zoom_transition
-                    .map_or(self.navigation.state(), |transition| transition.target);
-                match self.navigation.wheel_zoom_target(base, delta_y) {
+                let (base, anchor) = match self.wheel_zoom_transition {
+                    Some(transition) => (transition.target, transition.anchor),
+                    None => (
+                        self.navigation.state(),
+                        self.committed_showcase_wheel_anchor(pointer.global_pos),
+                    ),
+                };
+                let target = match anchor {
+                    Some(anchor) => self
+                        .navigation
+                        .wheel_zoom_target_anchored(base, delta_y, anchor),
+                    None => self.navigation.wheel_zoom_target(base, delta_y),
+                };
+                match target {
                     Ok(Some(target)) => {
                         if let Some(transition) = self.wheel_zoom_transition.take() {
                             cx.cancel_animation(transition.handle);
@@ -824,6 +888,7 @@ impl Widget for Viewport3DDemo {
                                 handle,
                                 base,
                                 target,
+                                anchor,
                             });
                         } else if let Err(error) =
                             self.navigation.apply_wheel_zoom_transition(target)
@@ -933,7 +998,7 @@ impl ShowcaseScreen {
             outer,
             Box::new(
                 Label::new(
-                    "Orbit: LMB drag · Fly: RMB look + WASD + Space/X + Shift · MMB pan · LMB remains scene input in Fly · wheel: bounded optical FOV/span zoom · Escape releases",
+                    "Orbit: LMB drag · Fly: RMB look + WASD + Space/X + Shift · MMB pan · LMB remains scene input in Fly · wheel: nearest-triangle anchored FOV (mask/cull may differ), else centre FOV; orthographic span · Escape releases",
                 )
                 .with_size(11.0),
             ),
@@ -1183,6 +1248,46 @@ fn tuple_diagnostic(tuple: &halcyon::three_d::Viewport3DTuple) -> String {
         tuple.model_revision().value(),
         tuple.sample_count().value(),
     )
+}
+
+fn nearest_showcase_triangle_hit(ray: Ray3, committed: &Viewport3DTuple) -> Option<WorldPoint3> {
+    let packets = committed.snapshot().draw_packets();
+    let placements = committed.model().placements();
+    if packets.len() != 4
+        || placements.len() != 4
+        || packets
+            .iter()
+            .enumerate()
+            .any(|(index, packet)| packet.stable_ordinal() != index as u64)
+    {
+        return None;
+    }
+
+    let mut nearest = None;
+    for (packet, placement) in packets.iter().zip(placements) {
+        let local_ray = ray.to_local(*placement).ok()?;
+        let triangles = match packet.stable_ordinal() {
+            0 | 2 => &SHOWCASE_QUAD_TRIANGLES[..],
+            1 => &SHOWCASE_TRIANGLE[..],
+            3 => &SHOWCASE_CLOCKWISE_TRIANGLE[..],
+            _ => return None,
+        };
+        for triangle in triangles {
+            let hit = local_ray
+                .intersect_triangle(
+                    point(triangle[0].0, triangle[0].1),
+                    point(triangle[1].0, triangle[1].1),
+                    point(triangle[2].0, triangle[2].1),
+                )
+                .ok()??;
+            let distance = hit.hit().world_distance();
+            let point = ray.point_at(distance).ok()?;
+            if nearest.is_none_or(|(nearest_distance, _)| distance < nearest_distance) {
+                nearest = Some((distance, point));
+            }
+        }
+    }
+    nearest.map(|(_, point)| point)
 }
 
 fn admit_snapshot(

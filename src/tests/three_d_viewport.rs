@@ -855,6 +855,50 @@ fn terminal_device_failure_withdraws_every_front_and_preserves_target_truth() {
 }
 
 #[test]
+fn three_d_wheel_anchor_committed_target_ray_requires_active_committed_target() {
+    let Some((_renderer, context, view)) = setup(PolicyLimits3D::conservative()) else {
+        return;
+    };
+    let snapshot = snapshot(
+        &context,
+        1,
+        [0.25, 0.75, 1.0],
+        RasterMode::SingleSided,
+        false,
+    );
+    let mut viewport = make_viewport(
+        context,
+        Viewport3DViewRevision::new(1),
+        view,
+        snapshot,
+        SampleCount3D::ONE,
+    )
+    .unwrap();
+    assert!(viewport.current_prepared_target().is_none());
+
+    let metrics = active_metrics(91, 96, 64, 1.0);
+    assert!(
+        viewport
+            .prepare_custom_render(&metrics)
+            .front_publication_changed
+    );
+    let current = viewport.current_prepared_target().unwrap();
+    let ray = current.committed_ray(0.5, 0.5).unwrap().unwrap();
+    assert_eq!(ray.origin(), view.pose().translation());
+
+    let inactive = inactive_metrics(91, 96, 64);
+    let _ = viewport.prepare_custom_render(&inactive);
+    assert_eq!(
+        viewport
+            .current_prepared_target()
+            .unwrap()
+            .committed_ray(0.5, 0.5)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
 fn renderer_and_gpu_resources_stay_observer_free_until_shared_context_admission() {
     let before = custom_render_audit::snapshot();
     let Some(renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {

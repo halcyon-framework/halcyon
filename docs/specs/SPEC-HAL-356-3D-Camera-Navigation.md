@@ -15,7 +15,7 @@
 **Owner:** 3D Camera Navigation Architecture
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
 **Extends without amending:** SPEC-HAL-355 durable camera/controller non-goal by supplying the separately authorized application/widget policy
-**Implementation status:** Implemented: checked controller wheel-transition boundary and Showcase-owned smooth wheel zoom
+**Implementation status:** Implemented: checked controller wheel-transition boundary, Showcase-owned smooth wheel zoom, and the scoped Showcase geometric-anchor prototype
 
 This document is adopted and binding. It authorizes first-class reusable 3D
 camera navigation without transferring camera, input, timing, or semantic
@@ -124,7 +124,8 @@ Projection is part of camera presentation state. Switching between checked
 perspective and orthographic projections changes only the emitted view.
 
 - Perspective wheel input performs optical zoom by changing the checked vertical
-  field of view.
+  field of view. It is centre-only except for the constrained Showcase prototype
+  in §9.3A.
 - Orthographic wheel input changes the checked vertical span and does not fake
   zoom by moving a camera whose projection scale is distance-independent.
 
@@ -410,9 +411,70 @@ vertical_fov_radians' = 2 * atan(t')
 `minimum_tangent` and `maximum_tangent` are finite positive derived bounds relative
 to the admitted perspective projection. The controller reconstructs the checked
 perspective descriptor with the original near/far planes. In both navigation modes,
-wheel FOV zoom leaves camera position, orientation, yaw, pitch, orbit target, and
-orbit distance unchanged. It is an optical projection change, not a camera dolly,
-FOV-angle multiplier, target translation, or model/world mutation.
+centre-only wheel FOV zoom leaves camera position, orientation, yaw, pitch, orbit
+target, and orbit distance unchanged. It is an optical projection change, not a
+camera dolly, FOV-angle multiplier, target translation, or model/world mutation.
+
+### 9.3A Scoped Showcase Geometric Anchor Prototype
+
+The Showcase may demonstrate cursor-anchored Perspective FOV zoom only under this
+complete contract. It is an experiential vertical, not generic picking or a claim
+that the anchor is rendered-visible.
+
+Before the first delta of a transition, Showcase accepts an anchor only when all of
+the following are true:
+
+1. the current prepared target is active and has a current `Committed` tuple;
+2. its committed view exactly equals the controller's displayed view and its
+   committed model still matches its committed snapshot;
+3. the finite pointer is inside the final visible logical rectangle; its normalized
+   `u,v` uses that tuple's final logical render rectangle and active physical render
+   extent;
+4. the target supplies the mechanical committed-view ray from that `u,v`; and
+5. the committed snapshot has exactly Showcase's four expected stable packet
+   ordinals and the committed model has their four placements. Showcase tests only
+   the known local quad/triangle lists against those placements and selects the
+   finite nearest triangle hit by world distance.
+
+Showcase owns that local geometry table and ordinal mapping. It does not inspect
+geometry leases, traverse arbitrary snapshots, retain a CPU mesh mirror, create a
+BVH, select an object, or ask the GPU for an ID. Alpha-mask discard and raster
+culling are deliberately not reproduced: the nearest geometric hit can therefore
+name a pixel that the renderer did not show.
+
+For an accepted Perspective anchor `A`, let its current camera-local coordinates
+be `(x, y, z)`, with positive forward depth `d = -z`, and let `s = t' / t` be the
+already checked half-angle-tangent scale from §9.3. The controller applies the
+same FOV target plus the camera-plane translation:
+
+```text
+translation = camera_right * ((1 - s) * x)
+            + camera_up    * ((1 - s) * y)
+position'     = position + translation
+orbit_target' = orbit_target + translation
+```
+
+The controller rejects an anchor at non-positive depth and validates that every
+anchored wheel state preserves orientation, yaw, pitch, orbit distance, and
+near/far, while position and orbit target move by one equal camera-plane
+translation. It does not own ray construction, geometry, semantic selection, or a
+Timeline handle. This is optical FOV zoom plus compensating pan, never physical
+dolly.
+
+An active transition retains its accepted world anchor (or `None`). Successive
+fused deltas compose on the active target with that same anchor, then rebase the
+80 ms Timeline from the displayed state. Perspective interpolation remains
+geometric in `tan(vertical_fov / 2)` and derives the matching compensating-pan
+fraction, keeping the accepted geometric point at its normalized coordinate at
+intermediate samples as well as at the endpoint. Manual gesture entry,
+projection/mode change, reset, suspension, unmount/destruction, and controller
+failure discard the anchor together with the transition.
+
+Any missing/inactive target, invalid pointer rectangle, absent committed tuple,
+controller/committed-view mismatch, snapshot/model mismatch, ray failure, unknown
+Showcase packet shape, non-finite triangle operation, or geometric miss selects
+the ordinary centre-only §9.3 target deterministically. Orthographic wheel input
+always remains §9.4 pose-preserving span zoom and never uses this anchor.
 
 ### 9.4 Orthographic Zoom
 
@@ -469,10 +531,11 @@ displayed checked state and must never apply an obsolete target later. Geometry
 does not define wheel-zoom semantics, but a consumer must similarly discard a
 transition whenever its presentation becomes unavailable.
 
-This transition deliberately adds no cursor anchor. Perspective remains
-centre-only optical FOV zoom and orthographic remains pose-preserving span zoom.
-It adds no compensating pan, off-axis frustum, screen-to-world, raycast, or
-picking contract; the 2D affine cursor-anchor rule is not reused here.
+Except for the scoped §9.3A Showcase geometric prototype, this transition adds no
+cursor anchor. Perspective otherwise remains centre-only optical FOV zoom and
+orthographic remains pose-preserving span zoom. It adds no off-axis frustum,
+generic screen-to-world, generic raycast, or generic picking contract; the 2D
+affine cursor-anchor rule is not reused here.
 
 ### 9.5 Fly Translation
 
@@ -525,10 +588,13 @@ OS handle, or `Viewport3D` cursor API is added.
 For §9.4A, the controller additionally exposes checked wheel-target,
 wheel-interpolation, and wheel-transition-application operations. They accept
 only the controller's compatible camera/projection family and may change only
-the perspective vertical FOV or orthographic span. For a perspective pair they
-preserve position, orientation, yaw, pitch, orbit target, orbit distance, and
-near/far exactly; interpolation is geometric in `tan(vertical_fov / 2)`. They do
-not accept a Timeline handle or acquire lifecycle authority.
+the perspective vertical FOV or orthographic span. A centre-only perspective pair
+preserves position, orientation, yaw, pitch, orbit target, orbit distance, and
+near/far exactly. The separate anchored target operation accepts one explicit
+world point and may move position and orbit target only by one equal
+camera-plane translation; interpolation is geometric in `tan(vertical_fov / 2)`
+with the matching translation fraction. These operations do not accept a Timeline
+handle or acquire lifecycle authority.
 
 ---
 
@@ -546,7 +612,9 @@ It must:
 - hide the cursor only for the admitted secondary-look capture and restore it on
   every §6.3 exit;
 - use auxiliary drag for true camera pan in either mode;
-- use wheel for perspective optical FOV zoom or orthographic span zoom;
+- use last-committed-view/model/target data only for the §9.3A nearest-geometric
+  Perspective prototype, with centre-only fallback and no rendered-visible claim;
+- use wheel for Perspective optical FOV zoom or orthographic span zoom;
 - enter keyboard capture explicitly on camera-gesture activation;
 - document the configurable default Fly pointer/key bindings, primary scene-path
   coexistence, and Escape release;
@@ -615,6 +683,11 @@ input composes onto the latest target and rebases from the displayed state;
 manual interaction, state replacement, unavailable presentation, teardown, or
 failure discard an obsolete target. Timeline never owns input, bounds, camera
 state, or held motion.
+
+**INV-356-SHOWCASE-GEOMETRIC-ANCHOR:** The Showcase anchor consumes only its
+active committed view/model/snapshot/target and its own declared local triangles.
+It is a nearest geometric triangle test, not rendered-visible picking; every gate
+failure and miss falls back to centre-only Perspective FOV zoom.
 
 **INV-356-MODE:** Mode switching clears transient input and preserves camera pose
 and projection until subsequent explicit input.
@@ -689,8 +762,9 @@ renderer, or an application that did not instantiate the controller.
 A conforming implementation includes executable proof for:
 
 1. camera-only mutation leaves model/snapshot identity unchanged;
-2. Orbit rotate, true pan, perspective optical FOV zoom, and orthographic span zoom preserve
-   finite checked state and existing view semantics;
+2. Orbit rotate, true pan, centre-only or checked compensating-pan perspective
+   optical FOV zoom, and orthographic span zoom preserve finite checked state and
+   existing view semantics;
 3. Fly forward/back, strafe, vertical motion, and speed modifier use normalized
    engine-`dt` integration;
 4. equal-duration 60 Hz and 120 Hz held motion produce equal displacement within
@@ -723,6 +797,12 @@ A conforming implementation includes executable proof for:
     pointer transient input during an intermediate application;
 21. manual gesture entry, projection/mode change, reset, unavailable
     presentation, teardown, and failure discard a pending wheel target.
+22. a scoped Showcase nearest-geometric anchor uses only active committed
+    view/model/snapshot/target data, preserves its normalized Perspective point
+    through checked FOV-plus-pan interpolation, and falls back to centre-only on
+    every invalid/stale/miss path; and
+23. alpha-mask and culling disagreement remains observable as a geometric-prototype
+    limitation, not a rendered-visible-picking claim.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -762,7 +842,8 @@ This SPEC preserves:
 - SPEC-HAL-355 immutable rendering and `Viewport3D` mechanical ownership;
 - existing Viewport3D consumers that supply `ViewDescriptor3` directly;
 - existing Orbit rotation and true-pan behavior in the Showcase;
-- bounded perspective optical FOV and orthographic span zoom semantics;
+- bounded Perspective optical FOV and orthographic span zoom semantics, including
+  only the §9.3A Showcase geometric prototype;
 - ordinary EventRouter focus/capture semantics;
 - ordinary primary-button scene interaction while Fly navigation is active;
 - Timeline as generic interpolation rather than input timing;
@@ -770,12 +851,14 @@ This SPEC preserves:
   perspective/3D transform framework; and
 - default 2D input/update/render behavior.
 
-Non-goals are physical wheel dolly, cursor-anchored zoom, compensating camera pan,
-off-axis frusta, scene picking, raycasts, collision, gravity, acceleration curves,
-inertia, target following, gizmos, selection semantics, camera persistence,
-key-rebinding UI, gamepad/touch control, relative-pointer platform ingress, and a
-generalized multi-dimensional navigation framework. Applications may build such
-policies above the same camera state only under their own authority.
+Non-goals are physical wheel dolly, cursor anchoring outside §9.3A, compensating
+camera pan outside that prototype, off-axis frusta, rendered-visible picking,
+generic scene picking, generic snapshot traversal, GPU ID picking, CPU mesh
+mirrors, BVHs, collision, gravity, acceleration curves, inertia, target following,
+gizmos, selection semantics, camera persistence, key-rebinding UI, gamepad/touch
+control, relative-pointer platform ingress, and a generalized multi-dimensional
+navigation framework. Applications may build such policies above the same camera
+state only under their own authority.
 
 ---
 

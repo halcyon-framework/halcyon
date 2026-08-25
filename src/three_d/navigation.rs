@@ -33,6 +33,8 @@ pub enum CameraNavigationError {
     DuplicatePointerBinding,
     #[error("pointer position or delta must be finite")]
     InvalidPointerInput,
+    #[error("wheel anchor must lie at a finite positive depth in front of the camera")]
+    InvalidWheelAnchor,
     #[error("frame delta must be finite and non-negative")]
     InvalidFrameDelta,
     #[error(transparent)]
@@ -807,6 +809,49 @@ impl CameraNavigationController3 {
         }
     }
 
+    /// Computes a checked perspective wheel-zoom target that preserves one
+    /// explicit world point's screen coordinate by coupling the FOV change to
+    /// a camera-plane translation. Orthographic input retains ordinary span zoom.
+    ///
+    /// The caller owns the world-point source. This controller validates only
+    /// camera state, FOV bounds, and the compensating camera-plane translation.
+    pub fn wheel_zoom_target_anchored(
+        &self,
+        base: CameraState3,
+        delta_y: f32,
+        anchor: WorldPoint3,
+    ) -> Result<Option<CameraState3>, CameraNavigationError> {
+        let Some(mut target) = self.wheel_zoom_target(base, delta_y)? else {
+            return Ok(None);
+        };
+        let Projection3::Perspective(base_projection) = base.projection else {
+            return Ok(Some(target));
+        };
+        let Projection3::Perspective(target_projection) = target.projection else {
+            unreachable!("perspective wheel zoom must preserve projection kind");
+        };
+
+        let anchor_offset = world_difference(anchor, base.position);
+        let forward = forward_axis(base.orientation);
+        let depth = anchor_offset.dot(forward);
+        if !depth.is_finite() || depth <= 0.0 {
+            return Err(CameraNavigationError::InvalidWheelAnchor);
+        }
+        let scale =
+            perspective_fov_tangent(target_projection) / perspective_fov_tangent(base_projection);
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(CameraNavigationError::InvalidPolicy);
+        }
+        let right = right_axis(base.orientation);
+        let up = up_axis(base.orientation);
+        let translation =
+            (right * anchor_offset.dot(right) + up * anchor_offset.dot(up)) * (1.0 - scale);
+        target.position = translate_point(base.position, translation)?;
+        target.orbit_target = translate_point(base.orbit_target, translation)?;
+        self.validate_wheel_zoom_pair(base, target)?;
+        Ok(Some(target))
+    }
+
     /// Produces the checked intermediate state for one wheel-zoom transition
     /// sample. The caller owns temporal sampling; this controller owns camera
     /// geometry, projection semantics, and finite bounds.
@@ -837,7 +882,13 @@ impl CameraNavigationController3 {
                 let ratio = perspective_fov_tangent(target_projection)
                     / perspective_fov_tangent(base_projection);
                 let tangent = perspective_fov_tangent(base_projection) * ratio.powf(progress);
+                let translation = compensating_pan_translation(base, target)?;
+                let translation_progress = compensating_pan_progress(ratio, progress)?;
                 let mut intermediate = base;
+                intermediate.position =
+                    translate_point(base.position, translation * translation_progress)?;
+                intermediate.orbit_target =
+                    translate_point(base.orbit_target, translation * translation_progress)?;
                 intermediate.projection = PerspectiveProjection::try_new(
                     (2.0 * tangent.atan()) as f32,
                     base_projection.near(),
@@ -885,7 +936,6 @@ impl CameraNavigationController3 {
         if state.orientation != current.orientation
             || state.yaw != current.yaw
             || state.pitch != current.pitch
-            || state.orbit_target != current.orbit_target
             || !same_projection_family_and_planes(state.projection, current.projection)
         {
             return Err(CameraNavigationError::InvalidPolicy);
@@ -900,11 +950,11 @@ impl CameraNavigationController3 {
                     perspective_fov_tangent(projection),
                     minimum_tangent,
                     maximum_tangent,
-                ) || state.position != current.position
-                    || state.orbit_distance != current.orbit_distance
+                ) || state.orbit_distance != current.orbit_distance
                 {
                     return Err(CameraNavigationError::InvalidPolicy);
                 }
+                let _ = compensating_pan_translation(current, state)?;
             }
             Projection3::Orthographic(projection) => {
                 let Some((minimum, maximum)) = self.orthographic_span_bounds else {
@@ -912,6 +962,7 @@ impl CameraNavigationController3 {
                 };
                 if !(minimum..=maximum).contains(&projection.vertical_span())
                     || state.position != current.position
+                    || state.orbit_target != current.orbit_target
                     || state.orbit_distance != current.orbit_distance
                 {
                     return Err(CameraNavigationError::InvalidPolicy);
@@ -928,6 +979,19 @@ impl CameraNavigationController3 {
     ) -> Result<(), CameraNavigationError> {
         if !same_projection_family_and_planes(base.projection, target.projection) {
             return Err(CameraNavigationError::InvalidPolicy);
+        }
+        match base.projection {
+            Projection3::Perspective(_) => {
+                let _ = compensating_pan_translation(base, target)?;
+            }
+            Projection3::Orthographic(_) => {
+                if base.position != target.position
+                    || base.orbit_target != target.orbit_target
+                    || base.orbit_distance != target.orbit_distance
+                {
+                    return Err(CameraNavigationError::InvalidPolicy);
+                }
+            }
         }
         Ok(())
     }
@@ -1058,6 +1122,63 @@ fn perspective_fov_tangent_bounds(
 
 fn perspective_fov_tangent(projection: PerspectiveProjection) -> f64 {
     (f64::from(projection.vertical_fov_radians()) * 0.5).tan()
+}
+
+fn compensating_pan_translation(
+    base: CameraState3,
+    target: CameraState3,
+) -> Result<DVec3, CameraNavigationError> {
+    if target.orientation != base.orientation
+        || target.yaw != base.yaw
+        || target.pitch != base.pitch
+        || target.orbit_distance != base.orbit_distance
+    {
+        return Err(CameraNavigationError::InvalidPolicy);
+    }
+    let position_translation = world_difference(target.position, base.position);
+    let target_translation = world_difference(target.orbit_target, base.orbit_target);
+    if !vectors_approximately_equal(position_translation, target_translation)
+        || !camera_plane_vector(position_translation, base.orientation)
+    {
+        return Err(CameraNavigationError::InvalidPolicy);
+    }
+    Ok(position_translation)
+}
+
+fn compensating_pan_progress(
+    fov_tangent_ratio: f64,
+    progress: f64,
+) -> Result<f64, CameraNavigationError> {
+    let denominator = 1.0 - fov_tangent_ratio;
+    let numerator = 1.0 - fov_tangent_ratio.powf(progress);
+    let interpolation = if denominator.abs() <= 1.0e-12 {
+        progress
+    } else {
+        numerator / denominator
+    };
+    if interpolation.is_finite() {
+        Ok(interpolation)
+    } else {
+        Err(CameraNavigationError::InvalidPolicy)
+    }
+}
+
+fn world_difference(left: WorldPoint3, right: WorldPoint3) -> DVec3 {
+    DVec3::new(
+        left.x() - right.x(),
+        left.y() - right.y(),
+        left.z() - right.z(),
+    )
+}
+
+fn vectors_approximately_equal(left: DVec3, right: DVec3) -> bool {
+    let scale = left.abs().max(right.abs()).max_element().max(1.0);
+    (left - right).abs().max_element() <= 1.0e-12 * scale
+}
+
+fn camera_plane_vector(vector: DVec3, orientation: Orientation3) -> bool {
+    let scale = vector.abs().max_element().max(1.0);
+    vector.dot(forward_axis(orientation)).abs() <= 1.0e-12 * scale
 }
 
 fn fov_tangent_within_bounds(value: f64, minimum: f64, maximum: f64) -> bool {
