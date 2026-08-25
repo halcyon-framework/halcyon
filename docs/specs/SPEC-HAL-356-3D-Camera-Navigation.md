@@ -223,7 +223,7 @@ or `FreeLook`; the accepted operation remains fixed for that pointer-capture
 lifetime, even if Space is released before pointer up.
 
 The current Showcase separately assigns its unclaimed Fly primary drag only when
-the user-visible `ShowcaseFigure` selector resolves one of its four source-owned
+the user-visible `ShowcaseFigure` selector resolves one of its five source-owned
 figures. That binding is:
 
 | Input | Preconditions | Named operation | Target source / policy |
@@ -564,10 +564,10 @@ the following are true:
    `u,v` uses that tuple's final logical render rectangle and active physical render
    extent;
 4. the target supplies the mechanical committed-view ray from that `u,v`; and
-5. the committed snapshot has exactly Showcase's four expected stable packet
-   ordinals and the committed model has their four placements. Showcase tests only
-   the known local quad/triangle lists against those placements and selects the
-   finite nearest triangle hit by world distance.
+5. the committed snapshot has exactly Showcase's five expected stable packet
+   ordinals and the committed model has their five placements. Showcase tests only
+   the known local quad/triangle/closed-cube triangle lists against those placements
+   and selects the finite nearest triangle hit by world distance.
 
 Showcase owns that local geometry table and ordinal mapping. It does not inspect
 geometry leases, traverse arbitrary snapshots, retain a CPU mesh mirror, create a
@@ -763,9 +763,14 @@ It must:
 - use primary drag for Orbit rotate;
 - leave primary pointer input unclaimed by camera navigation in Fly;
 - expose one visible `ShowcaseFigure` selector with exactly the source-owned
-  `FarUnlitQuad`, `TexturedVertexColorTriangle`, `AlphaMaskQuad`, and
-  `BackfaceProbe` identities; a selector value is application state, not
-  selection/picking truth;
+  `FarUnlitQuad`, `TexturedVertexColorTriangle`, `AlphaMaskQuad`,
+  `BackfaceProbe`, and `ClosedVolumeCube` identities; a selector value is
+  application state, not selection/picking truth;
+- provide `ClosedVolumeCube` as Showcase content: one closed indexed cube with
+  six faces, twelve CCW outward triangles, and per-face outward normals. Its
+  dedicated normal-and-vertex-colour appearance and fixed oblique initial
+  placement make its depth and faces legible under ordinary single-sided raster;
+  this is not a reusable primitive, generic geometry API, or semantic hierarchy;
 - when Fly primary is unclaimed by the camera and that selector resolves a named
   figure, use captured primary drag for
   `ShowcaseTransformOperation::TransformRotate` around only that figure's local
@@ -1065,6 +1070,10 @@ A conforming implementation includes executable proof for:
     bound control state in both supported application loops, while default or
     enabled Fly retains and proves an actual routed keyboard Capture entry followed
     by routed key-down, update tick, and key-up without a free-look prerequisite.
+30. the named Showcase `ClosedVolumeCube` admits one closed six-face/twelve-triangle
+    mesh with consistent CCW exterior winding and per-face outward normals; its
+    explicit selector value routes Fly primary local-Z transform to only its own
+    placement without a packet-ordinal, ray, or picking target inference.
 
 Tests may use the pure controller directly for deterministic camera proofs.
 Existing EventRouter tests remain authoritative for engine-owned focus/capture
@@ -1111,8 +1120,8 @@ This SPEC preserves:
 - ordinary EventRouter focus/capture semantics;
 - ordinary primary-button scene interaction while Fly navigation is active;
 - the current Showcase-only explicit selector and local-Z `TransformRotate`
-  consumer contract, without promoting it into generic transform or selection
-  machinery;
+  consumer contract, including its named closed-volume cube content, without
+  promoting either into generic transform, selection, or geometry machinery;
 - Timeline as generic interpolation rather than input timing;
 - SPEC-HAL-343's 2D affine spatial substrate without extending it into a
   perspective/3D transform framework; and
@@ -1129,8 +1138,9 @@ multi-dimensional navigation framework. The bounded §8 controller velocity
 response is the only admitted Fly acceleration/deceleration behavior. The §11
 Showcase selector is neither generic selection nor picking; its figure map,
 binding, local pivot/space policy, and rotation calibration are consumer-specific.
-Applications may build broader transform policies only under separately accepted
-authority.
+Its closed cube is similarly one Showcase source-owned mesh, not a reusable
+closed-volume primitive contract. Applications may build broader transform
+policies only under separately accepted authority.
 
 ---
 

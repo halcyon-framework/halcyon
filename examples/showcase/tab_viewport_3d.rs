@@ -16,7 +16,7 @@ use halcyon::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, CameraNavigationController3, CameraNavigationMode3,
     CameraNavigationPolicy3, CameraPointerOperation3, CameraState3, CameraWheelOperation3,
     Context3D, DrawPacketDescriptor, GeometryIndices, GeometrySemantics, GeometrySourceDescriptor,
-    LinearVertexColorRgba8, LocalPoint3, ModelPlacement3, ModelRevision, ModelState,
+    LinearVertexColorRgba8, LocalPoint3, LocalVector3, ModelPlacement3, ModelRevision, ModelState,
     ModelStateDescriptor, Orientation3, OrthographicProjection, PerspectiveProjection,
     PositiveScale3, Projection3, RasterMode, Ray3, RenderSnapshot, RenderSnapshotDescriptor,
     SampleCount3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, StructuralRevision, Texture3D,
@@ -101,15 +101,49 @@ fn halcyon_appearance(
 }
 "#;
 
+const CLOSED_VOLUME_SOURCE: &str = r#"
+fn halcyon_appearance(
+    position_render_relative: vec3<f32>,
+    normal_world_interpolated: vec3<f32>,
+    view_direction_world: vec3<f32>,
+    uv: vec2<f32>,
+    vertex_color_linear: vec4<f32>,
+    front_facing: bool,
+    color_factor_linear: vec4<f32>,
+    appearance_texture: texture_2d<f32>,
+    appearance_sampler: sampler,
+) -> vec3<f32> {
+    let normal = normalize(normal_world_interpolated);
+    let key_light = normalize(vec3<f32>(-0.45, 0.65, 0.58));
+    let diffuse = 0.26 + 0.74 * max(dot(normal, key_light), 0.0);
+    return vertex_color_linear.rgb * color_factor_linear.rgb * diffuse;
+}
+"#;
+
 const MODEL_SPIN_DURATION: f32 = 4.0;
 const WHEEL_ZOOM_TRANSITION_DURATION: f32 = 0.080;
-const SHOWCASE_QUAD_TRIANGLES: [[(f32, f32); 3]; 2] = [
-    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0)],
-    [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)],
+const SHOWCASE_QUAD_TRIANGLES: [[(f32, f32, f32); 3]; 2] = [
+    [(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (1.0, 1.0, 0.0)],
+    [(-1.0, -1.0, 0.0), (1.0, 1.0, 0.0), (-1.0, 1.0, 0.0)],
 ];
-const SHOWCASE_TRIANGLE: [[(f32, f32); 3]; 1] = [[(-0.9, -0.72), (0.9, -0.72), (0.0, 0.96)]];
-const SHOWCASE_CLOCKWISE_TRIANGLE: [[(f32, f32); 3]; 1] =
-    [[(-0.9, -0.72), (0.0, 0.96), (0.9, -0.72)]];
+const SHOWCASE_TRIANGLE: [[(f32, f32, f32); 3]; 1] =
+    [[(-0.9, -0.72, 0.0), (0.9, -0.72, 0.0), (0.0, 0.96, 0.0)]];
+const SHOWCASE_CLOCKWISE_TRIANGLE: [[(f32, f32, f32); 3]; 1] =
+    [[(-0.9, -0.72, 0.0), (0.0, 0.96, 0.0), (0.9, -0.72, 0.0)]];
+const SHOWCASE_CUBE_TRIANGLES: [[(f32, f32, f32); 3]; 12] = [
+    [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5)],
+    [(-0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)],
+    [(0.5, -0.5, -0.5), (-0.5, -0.5, -0.5), (-0.5, 0.5, -0.5)],
+    [(0.5, -0.5, -0.5), (-0.5, 0.5, -0.5), (0.5, 0.5, -0.5)],
+    [(0.5, -0.5, 0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5)],
+    [(0.5, -0.5, 0.5), (0.5, 0.5, -0.5), (0.5, 0.5, 0.5)],
+    [(-0.5, -0.5, -0.5), (-0.5, -0.5, 0.5), (-0.5, 0.5, 0.5)],
+    [(-0.5, -0.5, -0.5), (-0.5, 0.5, 0.5), (-0.5, 0.5, -0.5)],
+    [(-0.5, 0.5, 0.5), (0.5, 0.5, 0.5), (0.5, 0.5, -0.5)],
+    [(-0.5, 0.5, 0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5)],
+    [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, -0.5, 0.5)],
+    [(-0.5, -0.5, -0.5), (0.5, -0.5, 0.5), (-0.5, -0.5, 0.5)],
+];
 const SHOWCASE_TRANSFORM_LOCAL_Z_RADIANS_PER_LOGICAL_PIXEL: f32 = 0.008;
 const SHOWCASE_TRANSFORM_MAXIMUM_POINTER_DELTA_LOGICAL_PIXELS: f32 = 4096.0;
 
@@ -124,15 +158,17 @@ enum ShowcaseFigure {
     TexturedVertexColorTriangle,
     AlphaMaskQuad,
     BackfaceProbe,
+    ClosedVolumeCube,
 }
 
 impl ShowcaseFigure {
-    fn options() -> [(RadioId, &'static str); 4] {
+    fn options() -> [(RadioId, &'static str); 5] {
         [
             (RadioId(101), "Far unlit quad"),
             (RadioId(102), "Textured vertex-color triangle"),
             (RadioId(103), "Alpha-mask quad"),
             (RadioId(104), "Backface probe"),
+            (RadioId(105), "Closed volume cube"),
         ]
     }
 
@@ -142,6 +178,7 @@ impl ShowcaseFigure {
             Self::TexturedVertexColorTriangle => RadioId(102),
             Self::AlphaMaskQuad => RadioId(103),
             Self::BackfaceProbe => RadioId(104),
+            Self::ClosedVolumeCube => RadioId(105),
         }
     }
 
@@ -151,6 +188,7 @@ impl ShowcaseFigure {
             Some(102) => Some(Self::TexturedVertexColorTriangle),
             Some(103) => Some(Self::AlphaMaskQuad),
             Some(104) => Some(Self::BackfaceProbe),
+            Some(105) => Some(Self::ClosedVolumeCube),
             Some(_) | None => None,
         }
     }
@@ -201,6 +239,7 @@ struct ShowcaseFigurePlacements {
     textured_vertex_color_triangle: ModelPlacement3,
     alpha_mask_quad: ModelPlacement3,
     backface_probe: ModelPlacement3,
+    closed_volume_cube: ModelPlacement3,
 }
 
 impl ShowcaseFigurePlacements {
@@ -216,6 +255,7 @@ impl ShowcaseFigurePlacements {
             self.textured_vertex_color_triangle,
             self.alpha_mask_quad,
             backface_probe,
+            self.closed_volume_cube,
         ]))
     }
 
@@ -229,6 +269,7 @@ impl ShowcaseFigurePlacements {
             ShowcaseFigure::TexturedVertexColorTriangle => &mut self.textured_vertex_color_triangle,
             ShowcaseFigure::AlphaMaskQuad => &mut self.alpha_mask_quad,
             ShowcaseFigure::BackfaceProbe => &mut self.backface_probe,
+            ShowcaseFigure::ClosedVolumeCube => &mut self.closed_volume_cube,
         };
         *placement = rotate_placement_local(*placement, local_rotation)?;
         Ok(())
@@ -1651,8 +1692,8 @@ fn tuple_diagnostic(tuple: &halcyon::three_d::Viewport3DTuple) -> String {
 fn nearest_showcase_triangle_hit(ray: Ray3, committed: &Viewport3DTuple) -> Option<WorldPoint3> {
     let packets = committed.snapshot().draw_packets();
     let placements = committed.model().placements();
-    if packets.len() != 4
-        || placements.len() != 4
+    if packets.len() != 5
+        || placements.len() != 5
         || packets
             .iter()
             .enumerate()
@@ -1668,14 +1709,15 @@ fn nearest_showcase_triangle_hit(ray: Ray3, committed: &Viewport3DTuple) -> Opti
             0 | 2 => &SHOWCASE_QUAD_TRIANGLES[..],
             1 => &SHOWCASE_TRIANGLE[..],
             3 => &SHOWCASE_CLOCKWISE_TRIANGLE[..],
+            4 => &SHOWCASE_CUBE_TRIANGLES[..],
             _ => return None,
         };
         for triangle in triangles {
             let hit = local_ray
                 .intersect_triangle(
-                    point(triangle[0].0, triangle[0].1),
-                    point(triangle[1].0, triangle[1].1),
-                    point(triangle[2].0, triangle[2].1),
+                    point3(triangle[0].0, triangle[0].1, triangle[0].2),
+                    point3(triangle[1].0, triangle[1].1, triangle[1].2),
+                    point3(triangle[2].0, triangle[2].1, triangle[2].2),
                 )
                 .ok()??;
             let distance = hit.hit().world_distance();
@@ -1749,6 +1791,9 @@ fn build_scene_packets(context: &Context3D, double_sided: bool) -> Result<SceneB
     let backface = context
         .register_geometry(triangle_geometry(true))
         .map_err(|error| error.to_string())?;
+    let closed_volume = context
+        .register_geometry(closed_volume_cube_geometry())
+        .map_err(|error| error.to_string())?;
 
     let far_unlit = context
         .register_appearance(
@@ -1791,6 +1836,15 @@ fn build_scene_packets(context: &Context3D, double_sided: bool) -> Result<SceneB
                 .map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())?;
+    let closed_volume_appearance = context
+        .register_appearance(
+            AppearanceSourceDescriptor::try_new(
+                CLOSED_VOLUME_SOURCE,
+                GeometrySemantics::new(true, false, true),
+            )
+            .map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
 
     let mut packet_templates = vec![
         DrawPacketDescriptor::new(
@@ -1817,12 +1871,19 @@ fn build_scene_packets(context: &Context3D, double_sided: bool) -> Result<SceneB
             RasterMode::SingleSided,
             3,
         ),
+        DrawPacketDescriptor::new(
+            closed_volume.handle().clone(),
+            closed_volume_appearance.handle().clone(),
+            RasterMode::SingleSided,
+            4,
+        ),
     ];
     let placements = ShowcaseFigurePlacements {
         far_unlit_quad: placement(-0.15, 0.0, -4.3, 0.0, (1.8, 1.15))?,
         textured_vertex_color_triangle: placement(-0.35, -0.08, -2.85, -0.12, (1.25, 1.25))?,
         alpha_mask_quad: placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78))?,
         backface_probe: placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54))?,
+        closed_volume_cube: closed_volume_cube_placement()?,
     };
     let retained_texture_generation = admit_snapshot(
         context,
@@ -1947,8 +2008,78 @@ fn triangle_geometry(clockwise: bool) -> GeometrySourceDescriptor {
     .expect("valid Showcase triangle geometry")
 }
 
+fn closed_volume_cube_geometry() -> GeometrySourceDescriptor {
+    let positions = vec![
+        point3(-0.5, -0.5, 0.5),
+        point3(0.5, -0.5, 0.5),
+        point3(0.5, 0.5, 0.5),
+        point3(-0.5, 0.5, 0.5),
+        point3(0.5, -0.5, -0.5),
+        point3(-0.5, -0.5, -0.5),
+        point3(-0.5, 0.5, -0.5),
+        point3(0.5, 0.5, -0.5),
+        point3(0.5, -0.5, 0.5),
+        point3(0.5, -0.5, -0.5),
+        point3(0.5, 0.5, -0.5),
+        point3(0.5, 0.5, 0.5),
+        point3(-0.5, -0.5, -0.5),
+        point3(-0.5, -0.5, 0.5),
+        point3(-0.5, 0.5, 0.5),
+        point3(-0.5, 0.5, -0.5),
+        point3(-0.5, 0.5, 0.5),
+        point3(0.5, 0.5, 0.5),
+        point3(0.5, 0.5, -0.5),
+        point3(-0.5, 0.5, -0.5),
+        point3(-0.5, -0.5, -0.5),
+        point3(0.5, -0.5, -0.5),
+        point3(0.5, -0.5, 0.5),
+        point3(-0.5, -0.5, 0.5),
+    ];
+    let mut normals = Vec::with_capacity(24);
+    for normal in [
+        vector(0.0, 0.0, 1.0),
+        vector(0.0, 0.0, -1.0),
+        vector(1.0, 0.0, 0.0),
+        vector(-1.0, 0.0, 0.0),
+        vector(0.0, 1.0, 0.0),
+        vector(0.0, -1.0, 0.0),
+    ] {
+        normals.extend([normal; 4]);
+    }
+    let mut colors = Vec::with_capacity(24);
+    for face_color in [
+        color(72, 168, 255),
+        color(38, 86, 178),
+        color(86, 218, 190),
+        color(49, 132, 117),
+        color(255, 196, 94),
+        color(199, 90, 154),
+    ] {
+        colors.extend([face_color; 4]);
+    }
+    GeometrySourceDescriptor::try_new(
+        positions,
+        Some(normals),
+        None,
+        Some(colors),
+        GeometryIndices::from_u16(vec![
+            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16,
+            17, 18, 16, 18, 19, 20, 21, 22, 20, 22, 23,
+        ]),
+    )
+    .expect("valid closed Showcase cube geometry")
+}
+
 fn point(x: f32, y: f32) -> LocalPoint3 {
-    LocalPoint3::try_new(x, y, 0.0).expect("finite Showcase point")
+    point3(x, y, 0.0)
+}
+
+fn point3(x: f32, y: f32, z: f32) -> LocalPoint3 {
+    LocalPoint3::try_new(x, y, z).expect("finite Showcase point")
+}
+
+fn vector(x: f32, y: f32, z: f32) -> LocalVector3 {
+    LocalVector3::try_new(x, y, z).expect("finite Showcase vector")
 }
 
 fn uv(u: f32, v: f32) -> TextureCoordinate2 {
@@ -1971,6 +2102,24 @@ fn placement(
         WorldPoint3::try_new(x, y, z).map_err(|error| error.to_string())?,
         orientation,
         PositiveScale3::try_new(scale.0, scale.1, 1.0).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn closed_volume_cube_placement() -> Result<ModelPlacement3, String> {
+    let half_yaw = -0.55_f32 * 0.5;
+    let half_pitch = 0.35_f32 * 0.5;
+    let orientation = Orientation3::try_from_xyzw(
+        half_pitch.sin() * half_yaw.cos(),
+        half_yaw.sin() * half_pitch.cos(),
+        -half_yaw.sin() * half_pitch.sin(),
+        half_yaw.cos() * half_pitch.cos(),
+    )
+    .map_err(|error| error.to_string())?;
+    ModelPlacement3::try_new(
+        WorldPoint3::try_new(1.12, 0.42, -3.15).map_err(|error| error.to_string())?,
+        orientation,
+        PositiveScale3::try_new(0.62, 0.62, 0.62).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())
 }
@@ -2075,7 +2224,78 @@ mod tests {
                 .unwrap(),
             alpha_mask_quad: placement(0.42, 0.12, -2.05, 0.18, (0.78, 0.78)).unwrap(),
             backface_probe: placement(1.14, -0.68, -2.35, 0.0, (0.54, 0.54)).unwrap(),
+            closed_volume_cube: closed_volume_cube_placement().unwrap(),
         }
+    }
+
+    #[test]
+    fn showcase_closed_volume_cube_is_closed_with_outward_winding_and_normals() {
+        let cube = closed_volume_cube_geometry();
+        assert_eq!(cube.vertex_count(), 24);
+        assert_eq!(cube.index_count(), 36);
+        assert_eq!(cube.semantics(), GeometrySemantics::new(true, false, true));
+        let normals = cube.normals().unwrap();
+        assert_eq!(normals.len(), 24);
+        assert_eq!(cube.colors().unwrap().len(), 24);
+        let GeometryIndices::U16(indices) = cube.indices() else {
+            panic!("closed Showcase cube must use indexed triangle geometry");
+        };
+        assert_eq!(indices.len(), 36);
+
+        for face in normals.chunks_exact(4) {
+            assert!(face.iter().all(|normal| *normal == face[0]));
+            let axis_count = [face[0].x(), face[0].y(), face[0].z()]
+                .into_iter()
+                .filter(|component| component.abs() == 1.0)
+                .count();
+            assert_eq!(axis_count, 1, "each cube face must carry one axis normal");
+        }
+
+        let positions = cube.positions();
+        let mut edge_counts = std::collections::BTreeMap::new();
+        for triangle in indices.chunks_exact(3) {
+            let a = positions[usize::from(triangle[0])];
+            let b = positions[usize::from(triangle[1])];
+            let c = positions[usize::from(triangle[2])];
+            let ab = (b.x() - a.x(), b.y() - a.y(), b.z() - a.z());
+            let ac = (c.x() - a.x(), c.y() - a.y(), c.z() - a.z());
+            let cross = (
+                ab.1 * ac.2 - ab.2 * ac.1,
+                ab.2 * ac.0 - ab.0 * ac.2,
+                ab.0 * ac.1 - ab.1 * ac.0,
+            );
+            let normal = normals[usize::from(triangle[0])];
+            let outward_dot = cross.0 * normal.x() + cross.1 * normal.y() + cross.2 * normal.z();
+            assert!(
+                outward_dot > 0.0,
+                "each triangle must wind CCW from its outward face"
+            );
+
+            let key = |point: LocalPoint3| {
+                (
+                    (point.x() * 2.0) as i8,
+                    (point.y() * 2.0) as i8,
+                    (point.z() * 2.0) as i8,
+                )
+            };
+            for (left, right) in [(key(a), key(b)), (key(b), key(c)), (key(c), key(a))] {
+                let edge = if left < right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                *edge_counts.entry(edge).or_insert(0_u8) += 1;
+            }
+        }
+        assert_eq!(
+            edge_counts.len(),
+            18,
+            "cube faces must form one closed triangular shell"
+        );
+        assert!(
+            edge_counts.values().all(|count| *count == 2),
+            "every closed cube edge, including each face diagonal, must have two incident triangles"
+        );
     }
 
     #[test]
@@ -2094,6 +2314,7 @@ mod tests {
         assert_eq!(after[0], before[0]);
         assert_eq!(after[1], before[1]);
         assert_eq!(after[3], before[3]);
+        assert_eq!(after[4], before[4]);
         assert_eq!(after[2].translation(), before[2].translation());
         assert_eq!(after[2].scale(), before[2].scale());
         assert_ne!(after[2].orientation(), before[2].orientation());
@@ -2109,6 +2330,7 @@ mod tests {
         assert_eq!(probe_after[3].translation(), before[3].translation());
         assert_eq!(probe_after[3].scale(), before[3].scale());
         assert_ne!(probe_after[3].orientation(), before[3].orientation());
+        assert_eq!(probe_after[4], before[4]);
     }
 
     #[test]
@@ -2225,6 +2447,7 @@ mod tests {
                     );
                     assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
                     assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(transformed.closed_volume_cube, baseline.closed_volume_cube);
                     assert_eq!(
                         transformed.far_unlit_quad.translation(),
                         baseline.far_unlit_quad.translation()
@@ -2242,6 +2465,7 @@ mod tests {
                     assert_eq!(transformed.far_unlit_quad, baseline.far_unlit_quad);
                     assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
                     assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(transformed.closed_volume_cube, baseline.closed_volume_cube);
                     assert_eq!(
                         transformed.textured_vertex_color_triangle.translation(),
                         baseline.textured_vertex_color_triangle.translation()
@@ -2262,6 +2486,7 @@ mod tests {
                         baseline.textured_vertex_color_triangle
                     );
                     assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(transformed.closed_volume_cube, baseline.closed_volume_cube);
                     assert_eq!(
                         transformed.alpha_mask_quad.translation(),
                         baseline.alpha_mask_quad.translation()
@@ -2282,6 +2507,7 @@ mod tests {
                         baseline.textured_vertex_color_triangle
                     );
                     assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
+                    assert_eq!(transformed.closed_volume_cube, baseline.closed_volume_cube);
                     assert_eq!(
                         transformed.backface_probe.translation(),
                         baseline.backface_probe.translation()
@@ -2293,6 +2519,27 @@ mod tests {
                     assert_ne!(
                         transformed.backface_probe.orientation(),
                         baseline.backface_probe.orientation()
+                    );
+                }
+                ShowcaseFigure::ClosedVolumeCube => {
+                    assert_eq!(transformed.far_unlit_quad, baseline.far_unlit_quad);
+                    assert_eq!(
+                        transformed.textured_vertex_color_triangle,
+                        baseline.textured_vertex_color_triangle
+                    );
+                    assert_eq!(transformed.alpha_mask_quad, baseline.alpha_mask_quad);
+                    assert_eq!(transformed.backface_probe, baseline.backface_probe);
+                    assert_eq!(
+                        transformed.closed_volume_cube.translation(),
+                        baseline.closed_volume_cube.translation()
+                    );
+                    assert_eq!(
+                        transformed.closed_volume_cube.scale(),
+                        baseline.closed_volume_cube.scale()
+                    );
+                    assert_ne!(
+                        transformed.closed_volume_cube.orientation(),
+                        baseline.closed_volume_cube.orientation()
                     );
                 }
             }
