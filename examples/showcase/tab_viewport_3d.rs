@@ -315,6 +315,12 @@ impl ShowcaseWheelZoomTransition {
     fn needs_update(&self) -> bool {
         self.transition.is_some() || self.cancellation_pending
     }
+
+    fn observe_preparation_outcome(&mut self, outcome: CustomRenderPreparationOutcome) {
+        if outcome.presentation_binding().is_none() {
+            self.request_cancellation();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -977,10 +983,9 @@ impl CustomRenderParticipant for Viewport3DDemo {
         &mut self,
         metrics: &CustomRenderTargetMetrics,
     ) -> CustomRenderPreparationOutcome {
-        if matches!(metrics.activity, CustomRenderActivity::Inactive) {
-            self.wheel_zoom.request_cancellation();
-        }
-        CustomRenderParticipant::prepare_custom_render(&mut self.viewport, metrics)
+        let outcome = CustomRenderParticipant::prepare_custom_render(&mut self.viewport, metrics);
+        self.wheel_zoom.observe_preparation_outcome(outcome);
+        outcome
     }
 }
 
@@ -2605,7 +2610,7 @@ mod tests {
     }
 
     #[test]
-    fn showcase_inactive_wheel_transition_cancellation_drops_anchor_before_any_later_sample() {
+    fn showcase_unavailable_presentation_cancels_wheel_and_anchor_before_any_later_sample() {
         let mut timeline = Timeline::new();
         let handle = timeline
             .start(Animation::new(
@@ -2627,7 +2632,7 @@ mod tests {
             cancellation_pending: false,
         };
 
-        wheel_zoom.request_cancellation();
+        wheel_zoom.observe_preparation_outcome(CustomRenderPreparationOutcome::default());
         assert!(wheel_zoom.needs_update());
         {
             let animation = AnimationContext::new(&mut timeline);
