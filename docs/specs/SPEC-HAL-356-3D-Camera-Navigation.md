@@ -254,14 +254,17 @@ must not be read directly from a platform event by this controller.
 Policy parameters are finite and checked, including look sensitivity, pan scale,
 Fly target speed, speed multiplier, Fly acceleration/deceleration response rates
 in `s^-1`, pitch limit, zoom response per canonical logical scroll pixel,
-relative minimum/maximum perspective `tan(vertical_fov / 2)` and
-orthographic-span factors, maximum pointer delta, maximum logical-pixel scroll
-delta per fused event, and maximum admitted frame `dt`.
+relative minimum perspective `tan(vertical_fov / 2)` and orthographic minimum/
+maximum span factors, maximum pointer delta, maximum logical-pixel scroll delta
+per fused event, and maximum admitted frame `dt`.
 
-Perspective-tangent/span factors are relative to the checked projection admitted
-by the controller. The controller derives and exposes finite absolute bounds from
-that reference value. This keeps the default policy scale-independent while
-letting a consumer choose narrower or wider finite bounds explicitly.
+The Perspective minimum-tangent factor is relative to the checked initial/default
+Perspective projection admitted by the controller. That projection's tangent is
+the exact finite maximum/wide endpoint; Perspective wheel input may return to it
+but never widen past it. Orthographic minimum/maximum span factors remain relative
+to its admitted reference span. The controller derives and exposes finite absolute
+bounds from these references, keeping policy scale-independent without admitting
+an over-wide Perspective endpoint.
 
 ---
 
@@ -531,16 +534,19 @@ maps that delta to an optical zoom by multiplying the positive half-angle tangen
 
 ```text
 t = tan(vertical_fov_radians / 2)
-t' = clamp(t * exp(-delta_y * exponent), minimum_tangent, maximum_tangent)
+t' = clamp(t * exp(-delta_y * exponent), minimum_tangent, default_tangent)
 vertical_fov_radians' = 2 * atan(t')
 ```
 
-`minimum_tangent` and `maximum_tangent` are finite positive derived bounds relative
-to the admitted perspective projection. The controller reconstructs the checked
-perspective descriptor with the original near/far planes. In both navigation modes,
-centre-only wheel FOV zoom leaves camera position, orientation, yaw, pitch, orbit
-target, and orbit distance unchanged. It is an optical projection change, not a
-camera dolly, FOV-angle multiplier, target translation, or model/world mutation.
+`minimum_tangent` is the finite positive lower bound derived from the admitted
+initial/default Perspective projection. Its `default_tangent` is the exact upper/
+wide endpoint. Positive scroll narrows FOV toward the minimum; negative scroll may
+only restore it toward `default_tangent` and clamps there, even after arbitrary
+outward input. The controller reconstructs the checked perspective descriptor with
+the original near/far planes. In both navigation modes, centre-only wheel FOV zoom
+leaves camera position, orientation, yaw, pitch, orbit target, and orbit distance
+unchanged. It is an optical projection change, not a camera dolly, FOV-angle
+multiplier, target translation, or model/world mutation.
 
 ### 9.3A Scoped Showcase Geometric Anchor Prototype
 
@@ -618,8 +624,8 @@ line/pixel/device guess. It:
 2. clamps the fused logical-pixel delta to the policy's finite per-event bound;
 3. computes a multiplicative response with the policy's finite positive
    exponent per logical pixel; and
-4. saturates perspective half-angle tangent or orthographic span deterministically
-   at the derived absolute bound.
+4. saturates Perspective half-angle tangent at its derived minimum or exact
+   initial/default maximum, and orthographic span at either derived absolute bound.
 
 The default exponent makes one current mouse line a modest multiplicative step,
 while pixel deltas retain proportional touchpad precision. The default per-event
@@ -890,6 +896,12 @@ logical-pixel scroll deltas. InputFusion owns line/pixel normalization; the
 camera controller owns finite per-event admission, multiplicative response, and
 deterministic perspective-tangent/span saturation.
 
+**INV-356-PERSPECTIVE-DEFAULT-MAX:** The checked initial/default Perspective
+half-angle tangent is the exact maximum FOV endpoint for its controller lifetime.
+Wheel zoom-in may narrow only to the derived minimum; wheel zoom-out may restore
+only to that default and never produces a wider Perspective FOV. Orthographic
+span retains independent finite minimum and maximum endpoints.
+
 **INV-356-WHEEL-TRANSITION:** A smooth wheel transition is consumer-owned
 Timeline interpolation over controller-checked wheel-only states. New fused
 input composes onto the latest target and rebases from the displayed state;
@@ -1006,8 +1018,9 @@ A conforming implementation includes executable proof for:
     no vertical key binding exists, and alternate checked pointer/key bindings
     remain configurable;
 11. one current mouse-line equivalent produces a modest logical-pixel response;
-12. repeated wheel input, extreme finite deltas, and both directions saturate
-   exactly at finite perspective and orthographic bounds without crossing;
+12. repeated wheel input and extreme finite deltas saturate Perspective exactly at
+    its finite minimum or initial/default maximum without crossing, while
+    Orthographic independently saturates at both finite span bounds;
 13. bounds and pose remain coherent through Orbit/Fly and projection transitions;
 14. existing Orbit behavior remains available after Fly integration;
 15. default Fly secondary look hides the cursor only after camera pointer capture

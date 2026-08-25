@@ -257,7 +257,6 @@ pub struct CameraNavigationPolicyDescriptor3 {
     pub zoom_exponent_per_logical_pixel: f64,
     pub pitch_limit_radians: f32,
     pub minimum_perspective_fov_tangent_factor: f64,
-    pub maximum_perspective_fov_tangent_factor: f64,
     pub minimum_orthographic_span_factor: f32,
     pub maximum_orthographic_span_factor: f32,
     pub maximum_pointer_delta: f32,
@@ -279,7 +278,6 @@ impl Default for CameraNavigationPolicyDescriptor3 {
             zoom_exponent_per_logical_pixel: 0.002,
             pitch_limit_radians: 89.0_f32.to_radians(),
             minimum_perspective_fov_tangent_factor: 0.25,
-            maximum_perspective_fov_tangent_factor: 4.0,
             minimum_orthographic_span_factor: 0.25,
             maximum_orthographic_span_factor: 4.0,
             maximum_pointer_delta: 4096.0,
@@ -315,8 +313,6 @@ impl CameraNavigationPolicy3 {
             || descriptor.pitch_limit_radians > MAX_ABSOLUTE_PITCH
             || !finite_positive_f64(descriptor.minimum_perspective_fov_tangent_factor)
             || descriptor.minimum_perspective_fov_tangent_factor > 1.0
-            || !finite_positive_f64(descriptor.maximum_perspective_fov_tangent_factor)
-            || descriptor.maximum_perspective_fov_tangent_factor < 1.0
             || !finite_positive_f32(descriptor.minimum_orthographic_span_factor)
             || descriptor.minimum_orthographic_span_factor > 1.0
             || !finite_positive_f32(descriptor.maximum_orthographic_span_factor)
@@ -1183,7 +1179,7 @@ fn perspective_fov_tangent_bounds(
 ) -> Result<(f64, f64), CameraNavigationError> {
     let reference = perspective_fov_tangent(projection);
     let minimum = reference * descriptor.minimum_perspective_fov_tangent_factor;
-    let maximum = reference * descriptor.maximum_perspective_fov_tangent_factor;
+    let maximum = reference;
     if minimum.is_finite()
         && maximum.is_finite()
         && minimum > 0.0

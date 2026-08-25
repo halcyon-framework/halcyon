@@ -545,10 +545,9 @@ fn three_d_navigation_wheel_target_interpolation_preserves_orthographic_pose_and
 }
 
 #[test]
-fn three_d_navigation_perspective_optical_zoom_saturates_at_both_derived_bounds() {
+fn three_d_navigation_perspective_optical_zoom_returns_only_to_its_initial_default_fov() {
     let mut descriptor = CameraNavigationPolicyDescriptor3::default();
     descriptor.minimum_perspective_fov_tangent_factor = 0.5;
-    descriptor.maximum_perspective_fov_tangent_factor = 2.0;
     let policy = CameraNavigationPolicy3::try_new(descriptor).unwrap();
     let mut navigation = CameraNavigationController3::try_new(
         state(perspective()),
@@ -559,7 +558,7 @@ fn three_d_navigation_perspective_optical_zoom_saturates_at_both_derived_bounds(
     let initial = navigation.state();
     let (minimum, maximum) = navigation.perspective_fov_tangent_bounds().unwrap();
     assert!((minimum - perspective_tangent(initial) * 0.5).abs() < 0.000_001);
-    assert!((maximum - perspective_tangent(initial) * 2.0).abs() < 0.000_001);
+    assert!((maximum - perspective_tangent(initial)).abs() < 0.000_001);
 
     for _ in 0..32 {
         let _ = navigation.scroll(f32::MAX).unwrap();
@@ -588,6 +587,15 @@ fn three_d_navigation_perspective_optical_zoom_saturates_at_both_derived_bounds(
         navigation.state().orbit_distance(),
         initial.orbit_distance()
     );
+    let Projection3::Perspective(projection) = navigation.state().projection() else {
+        unreachable!();
+    };
+    let Projection3::Perspective(initial_projection) = initial.projection() else {
+        unreachable!();
+    };
+    assert_eq!(projection.near(), initial_projection.near());
+    assert_eq!(projection.far(), initial_projection.far());
+    assert_eq!(navigation.state().projection(), initial.projection());
     assert!(!navigation.scroll(-f32::MAX).unwrap());
     assert!(navigation.state().position().x().is_finite());
     assert!(navigation.state().position().y().is_finite());

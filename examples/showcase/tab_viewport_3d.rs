@@ -2337,6 +2337,47 @@ mod tests {
     }
 
     #[test]
+    fn showcase_perspective_wheel_rebases_outward_scroll_to_the_default_fov() {
+        let mut navigation = CameraNavigationController3::try_new(
+            initial_camera(false).unwrap(),
+            CameraNavigationPolicy3::default(),
+            CameraNavigationMode3::Fly,
+        )
+        .unwrap();
+        let initial = navigation.state();
+        let narrow_target = navigation
+            .wheel_zoom_target(initial, 56.0)
+            .unwrap()
+            .unwrap();
+        let displayed = navigation
+            .interpolate_wheel_zoom(initial, narrow_target, 0.5)
+            .unwrap();
+        assert!(navigation.apply_wheel_zoom_transition(displayed).unwrap());
+
+        let target = navigation
+            .wheel_zoom_target(narrow_target, -f32::MAX)
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.projection(), initial.projection());
+        assert_eq!(target.pose(), initial.pose());
+        assert_eq!(target.orbit_target(), initial.orbit_target());
+        assert_eq!(target.orbit_distance(), initial.orbit_distance());
+
+        let rebase_base = navigation.state();
+        assert_eq!(rebase_base, displayed);
+        let endpoint = navigation
+            .interpolate_wheel_zoom(rebase_base, target, 1.0)
+            .unwrap();
+        assert_eq!(endpoint, initial);
+        assert!(
+            navigation
+                .wheel_zoom_target(target, -f32::MAX)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn showcase_named_figure_selector_values_resolve_without_positional_identity() {
         for (id, _) in ShowcaseFigure::options() {
             let figure = ShowcaseFigure::from_selection(Some(id.0)).unwrap();
