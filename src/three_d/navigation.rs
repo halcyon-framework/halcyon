@@ -879,7 +879,7 @@ impl CameraNavigationController3 {
                     state.orbit_target,
                     -forward_axis(state.orientation) * state.orbit_distance,
                 )?;
-                if state.position != expected {
+                if !points_approximately_equal(state.position, expected) {
                     return Err(CameraNavigationError::InvalidPolicy);
                 }
             }
@@ -983,6 +983,22 @@ fn same_projection_family_and_planes(left: Projection3, right: Projection3) -> b
         }
         (Projection3::Perspective(_) | Projection3::Orthographic(_), _) => false,
     }
+}
+
+fn points_approximately_equal(left: WorldPoint3, right: WorldPoint3) -> bool {
+    let scale = left
+        .x()
+        .abs()
+        .max(left.y().abs())
+        .max(left.z().abs())
+        .max(right.x().abs())
+        .max(right.y().abs())
+        .max(right.z().abs())
+        .max(1.0);
+    let tolerance = 1.0e-12 * scale;
+    (left.x() - right.x()).abs() <= tolerance
+        && (left.y() - right.y()).abs() <= tolerance
+        && (left.z() - right.z()).abs() <= tolerance
 }
 
 fn validate_angles(yaw: f32, pitch: f32) -> Result<(), CameraNavigationError> {

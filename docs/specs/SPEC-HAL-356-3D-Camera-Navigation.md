@@ -435,7 +435,7 @@ and immutable view construction.
 
 For each accepted fused delta, the consumer asks the controller for a checked
 target from the active transition target, or from the current state when none is
-active. It cancels the prior handle, starts a 25 ms `EaseOut` transition from the
+active. It cancels the prior handle, starts an 80 ms `EaseOut` transition from the
 currently displayed state to the composed target, and publishes at most one
 checked interpolated camera state per timeline sample. Completion publishes the
 exact target. A missing public animation handle applies that already-checked

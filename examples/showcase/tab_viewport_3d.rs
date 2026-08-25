@@ -98,7 +98,7 @@ fn halcyon_appearance(
 "#;
 
 const MODEL_SPIN_DURATION: f32 = 4.0;
-const WHEEL_ZOOM_TRANSITION_DURATION: f32 = 0.025;
+const WHEEL_ZOOM_TRANSITION_DURATION: f32 = 0.080;
 
 #[derive(Debug, Clone, Copy)]
 struct WheelZoomTransition3 {
