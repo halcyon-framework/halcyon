@@ -134,27 +134,28 @@ impl Default for CameraPointerBindings3 {
     }
 }
 
-/// One named held-key operation targeting the controller's `CameraState3`.
+/// One named held-key Fly operation.
+///
+/// Motion and speed operations target checked camera state. `OrbitModifier`
+/// only resolves the default Fly secondary-pointer operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlyMotionOperation3 {
     Forward,
     Backward,
     StrafeLeft,
     StrafeRight,
-    MoveUp,
-    MoveDown,
+    OrbitModifier,
     SpeedModifier,
 }
 
-/// Configurable logical key bindings for named held Fly operations.
+/// Configurable logical key bindings for named Fly motion and pointer-modifier operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlyKeyBindings3 {
     forward: KeyCode,
     back: KeyCode,
     left: KeyCode,
     right: KeyCode,
-    up: KeyCode,
-    down: KeyCode,
+    orbit_modifier: KeyCode,
     speed_modifier: KeyCode,
 }
 
@@ -164,11 +165,10 @@ impl FlyKeyBindings3 {
         back: KeyCode,
         left: KeyCode,
         right: KeyCode,
-        up: KeyCode,
-        down: KeyCode,
+        orbit_modifier: KeyCode,
         speed_modifier: KeyCode,
     ) -> Result<Self, CameraNavigationError> {
-        let bindings = [forward, back, left, right, up, down, speed_modifier];
+        let bindings = [forward, back, left, right, orbit_modifier, speed_modifier];
         for (index, binding) in bindings.iter().enumerate() {
             if bindings[index + 1..].contains(binding) {
                 return Err(CameraNavigationError::DuplicateFlyKeyBinding);
@@ -179,8 +179,7 @@ impl FlyKeyBindings3 {
             back,
             left,
             right,
-            up,
-            down,
+            orbit_modifier,
             speed_modifier,
         })
     }
@@ -201,12 +200,8 @@ impl FlyKeyBindings3 {
         self.right
     }
 
-    pub const fn up(self) -> KeyCode {
-        self.up
-    }
-
-    pub const fn down(self) -> KeyCode {
-        self.down
+    pub const fn orbit_modifier(self) -> KeyCode {
+        self.orbit_modifier
     }
 
     pub const fn speed_modifier(self) -> KeyCode {
@@ -222,10 +217,8 @@ impl FlyKeyBindings3 {
             Some(FlyMotionOperation3::StrafeLeft)
         } else if key_code == self.right {
             Some(FlyMotionOperation3::StrafeRight)
-        } else if key_code == self.up {
-            Some(FlyMotionOperation3::MoveUp)
-        } else if key_code == self.down {
-            Some(FlyMotionOperation3::MoveDown)
+        } else if key_code == self.orbit_modifier {
+            Some(FlyMotionOperation3::OrbitModifier)
         } else if key_code == self.speed_modifier {
             Some(FlyMotionOperation3::SpeedModifier)
         } else {
@@ -241,8 +234,7 @@ impl Default for FlyKeyBindings3 {
             back: KeyCode::Character('s'),
             left: KeyCode::Character('a'),
             right: KeyCode::Character('d'),
-            up: KeyCode::Space,
-            down: KeyCode::Character('x'),
+            orbit_modifier: KeyCode::Space,
             speed_modifier: KeyCode::Shift,
         }
     }
@@ -337,8 +329,7 @@ impl CameraNavigationPolicy3 {
             descriptor.fly_keys.back(),
             descriptor.fly_keys.left(),
             descriptor.fly_keys.right(),
-            descriptor.fly_keys.up(),
-            descriptor.fly_keys.down(),
+            descriptor.fly_keys.orbit_modifier(),
             descriptor.fly_keys.speed_modifier(),
         )?;
         CameraPointerBindings3::try_new(
@@ -473,14 +464,13 @@ struct HeldFlyKeys {
     back: bool,
     left: bool,
     right: bool,
-    up: bool,
-    down: bool,
+    orbit_modifier: bool,
     speed_modifier: bool,
 }
 
 impl HeldFlyKeys {
     fn movement_active(self) -> bool {
-        self.forward != self.back || self.left != self.right || self.up != self.down
+        self.forward != self.back || self.left != self.right
     }
 
     fn count(self) -> u8 {
@@ -489,8 +479,7 @@ impl HeldFlyKeys {
             self.back,
             self.left,
             self.right,
-            self.up,
-            self.down,
+            self.orbit_modifier,
             self.speed_modifier,
         ]
         .into_iter()
@@ -504,8 +493,7 @@ impl HeldFlyKeys {
             FlyMotionOperation3::Backward => &mut self.back,
             FlyMotionOperation3::StrafeLeft => &mut self.left,
             FlyMotionOperation3::StrafeRight => &mut self.right,
-            FlyMotionOperation3::MoveUp => &mut self.up,
-            FlyMotionOperation3::MoveDown => &mut self.down,
+            FlyMotionOperation3::OrbitModifier => &mut self.orbit_modifier,
             FlyMotionOperation3::SpeedModifier => &mut self.speed_modifier,
         };
         *slot = is_down;
@@ -583,6 +571,12 @@ impl CameraNavigationController3 {
         &self,
         button: PointerButton,
     ) -> Option<CameraPointerOperation3> {
+        if self.mode == CameraNavigationMode3::Fly
+            && button == self.policy.pointer_bindings().free_look()
+            && self.held.orbit_modifier
+        {
+            return Some(CameraPointerOperation3::OrbitRotate);
+        }
         self.policy
             .pointer_bindings()
             .operation_for(self.mode, button)
@@ -750,10 +744,8 @@ impl CameraNavigationController3 {
 
         let forward_amount = bool_axis(self.held.forward, self.held.back);
         let right_amount = bool_axis(self.held.right, self.held.left);
-        let vertical_amount = bool_axis(self.held.up, self.held.down);
         let mut direction = forward_axis(self.state.orientation) * forward_amount
-            + right_axis(self.state.orientation) * right_amount
-            + DVec3::Y * vertical_amount;
+            + right_axis(self.state.orientation) * right_amount;
         let length = direction.length();
         if length == 0.0 {
             return Ok(false);
@@ -1034,16 +1026,15 @@ impl CameraNavigationController3 {
     }
 
     fn pointer_operation_allowed(&self, operation: CameraPointerOperation3) -> bool {
-        matches!(
-            (self.mode, operation),
-            (
-                CameraNavigationMode3::Orbit,
-                CameraPointerOperation3::OrbitRotate
-            ) | (
-                CameraNavigationMode3::Fly,
-                CameraPointerOperation3::FreeLook
-            ) | (_, CameraPointerOperation3::CameraPan)
-        )
+        match (self.mode, operation) {
+            (CameraNavigationMode3::Orbit, CameraPointerOperation3::OrbitRotate) => true,
+            (CameraNavigationMode3::Fly, CameraPointerOperation3::OrbitRotate) => {
+                self.held.orbit_modifier
+            }
+            (CameraNavigationMode3::Fly, CameraPointerOperation3::FreeLook)
+            | (_, CameraPointerOperation3::CameraPan) => true,
+            _ => false,
+        }
     }
 
     fn orbit_rotate(&mut self, delta_x: f32, delta_y: f32) -> Result<bool, CameraNavigationError> {

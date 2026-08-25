@@ -168,8 +168,8 @@ CameraNavigationMode3::Fly
 ```
 
 Orbit supports rotate-about-target, true camera pan, optical/span zoom, and reset.
-Fly supports yaw/pitch look, forward/back, strafe left/right, world-vertical
-up/down, true camera pan, optical/span zoom, and reset.
+Fly supports yaw/pitch look, forward/back, strafe left/right, true camera pan,
+optical/span zoom, and reset. It has no world-vertical held-key translation.
 
 Fly mode is not a mutually exclusive viewport interaction mode. Held Fly keys,
 camera-look pointer capture, and an ordinary scene pointer gesture are separate
@@ -203,19 +203,24 @@ The default policy is:
 | Input | Orbit binding | Fly binding | Named operation | Target source / policy |
 |---|---|---|---|---|
 | Primary drag | admitted | unclaimed by camera navigation | `CameraPointerOperation3::OrbitRotate` | `CameraState3` through `CameraNavigationPolicy3` |
-| Secondary drag | unclaimed by camera navigation | admitted | `CameraPointerOperation3::FreeLook` | `CameraState3` through `CameraNavigationPolicy3` |
+| Secondary drag | unclaimed by camera navigation | admitted when Space is not held | `CameraPointerOperation3::FreeLook` | `CameraState3` through `CameraNavigationPolicy3` |
+| Space + secondary drag | unclaimed by camera navigation | admitted | `CameraPointerOperation3::OrbitRotate` | current explicit `CameraState3::orbit_target` and retained orbit distance through `CameraNavigationPolicy3` |
 | Auxiliary drag | admitted | admitted | `CameraPointerOperation3::CameraPan` | `CameraState3` through `CameraNavigationPolicy3` |
 | Wheel | admitted | admitted | `CameraWheelOperation3::PerspectiveOpticalFovZoom` or `::OrthographicSpanZoom`, selected only by checked projection | `CameraState3` through `CameraNavigationPolicy3` |
 | `W` / `S` | unbound | admitted | `FlyMotionOperation3::Forward` / `::Backward` | `CameraState3` through `CameraNavigationPolicy3` |
 | `A` / `D` | unbound | admitted | `FlyMotionOperation3::StrafeLeft` / `::StrafeRight` | `CameraState3` through `CameraNavigationPolicy3` |
-| Space / `X` | unbound | admitted | `FlyMotionOperation3::MoveUp` / `::MoveDown` | `CameraState3` through `CameraNavigationPolicy3` |
+| Space | unbound | admitted only as a held pointer modifier | `FlyMotionOperation3::OrbitModifier` | resolves the Fly secondary-drag operation only; it is not camera translation |
 | Shift | unbound | admitted | `FlyMotionOperation3::SpeedModifier` | `CameraState3` through `CameraNavigationPolicy3` |
 | Escape | EventRouter capture-leave lifecycle | EventRouter capture-leave lifecycle | `CameraNavigationController3::cancel_input` | Controller transient-input state under EventRouter lifecycle; never a camera transform target |
 
 The pointer buttons and Fly keys are configuration, not renderer or Showcase
 constants. Within each mode, the rotate/look and pan buttons must be distinct.
 The default Orbit and Fly look buttons may differ without changing camera state
-or requiring the user to disable Fly before interacting with scene objects.
+or requiring the user to disable Fly before interacting with scene objects. In
+default Fly, Space is a captured modifier only: it never contributes a held
+translation axis. Its state at secondary down resolves that drag to `OrbitRotate`
+or `FreeLook`; the accepted operation remains fixed for that pointer-capture
+lifetime, even if Space is released before pointer up.
 
 The current Showcase separately assigns its unclaimed Fly primary drag only when
 the user-visible `ShowcaseFigure` selector resolves one of its four source-owned
@@ -390,11 +395,12 @@ The checked pointer binding policy resolves `(mode, button)` to at most one
 camera gesture. Default resolution is:
 
 ```text
-Orbit + Primary    -> RotateOrLook
-Orbit + Auxiliary  -> Pan
-Fly   + Secondary  -> RotateOrLook
-Fly   + Auxiliary  -> Pan
-Fly   + Primary    -> none (ordinary scene path)
+Orbit + Primary               -> OrbitRotate
+Orbit + Auxiliary             -> CameraPan
+Fly   + Secondary             -> FreeLook
+Fly   + Space + Secondary     -> OrbitRotate
+Fly   + Auxiliary             -> CameraPan
+Fly   + Primary               -> none (ordinary scene path)
 ```
 
 Only a resolved camera gesture may request camera-owned pointer capture. Fly
@@ -473,8 +479,11 @@ All baseline operations are composable checked mutations of `CameraState3`:
 
 Finite pointer delta updates yaw and pitch under policy sensitivity and bounds.
 `CameraPointerOperation3::OrbitRotate` recomputes position around its unchanged
-target. `CameraPointerOperation3::FreeLook` keeps position fixed and re-anchors
-the retained target on the new forward ray.
+explicit `CameraState3::orbit_target` at its retained distance. In default Fly,
+only Space held at secondary down resolves this tether operation; it neither
+selects a scene object nor reads selector, wheel-anchor, ray, geometry, or
+rendered output. `CameraPointerOperation3::FreeLook` keeps position fixed and
+re-anchors the retained target on the new forward ray.
 
 ### 9.2 Camera Pan
 
@@ -636,11 +645,12 @@ affine cursor-anchor rule is not reused here.
 
 ### 9.5 Fly Translation
 
-`FlyMotionOperation3::{Forward, Backward, StrafeLeft, StrafeRight, MoveUp,
-MoveDown}` combines its held axes, normalizes the result, and translates position
-and target together. It is inactive in Orbit mode. `SpeedModifier` changes only
-the checked multiplier while held. This is camera translation, not physical
-dolly and not a model transform.
+`FlyMotionOperation3::{Forward, Backward, StrafeLeft, StrafeRight}` combines its
+held axes, normalizes the result, and translates position and target together. It
+is inactive in Orbit mode. `OrbitModifier` resolves the Fly secondary-drag
+operation and contributes no translation. `SpeedModifier` changes only the
+checked multiplier while held. This is camera translation, not physical dolly
+and not a model transform.
 
 ### 9.6 Reset
 
@@ -732,9 +742,12 @@ It must:
 - request pointer capture for an admitted transform gesture without cursor hide,
   keyboard capture, keyboard bindings, or camera-controller mutation; clear it
   on primary up, error, blur, capture leave, unmount, and destruction;
-- use secondary drag for Fly look and release its pointer capture on secondary up;
-- hide the cursor only for the admitted secondary-look capture and restore it on
-  every §6.3 exit;
+- use ordinary secondary drag for Fly free look and, only when captured Space was
+  held at secondary down, use the same routed capture lifetime for `OrbitRotate`
+  about the controller's current explicit orbit target; neither branch resolves a
+  scene target;
+- hide the cursor only for the admitted secondary free-look capture and restore it
+  on every §6.3 exit; the Space-secondary tether orbit does not hide it;
 - use auxiliary drag for true camera pan in either mode;
 - route every admitted Showcase camera binding through its named operation and
   `CameraState3` target policy; keep the named Showcase transform binding
@@ -780,6 +793,13 @@ the focused controller consumer in keyboard `Capture` mode.
 input unclaimed. Held-key integration may continue while ordinary scene pointer
 interaction is routed, and camera pointer capture exists only for the resolved
 secondary-look or auxiliary-pan gesture lifetime.
+
+**INV-356-FLY-TETHER:** Default Fly resolves Space held in keyboard Capture at
+secondary down to `OrbitRotate` around only the current explicit
+`CameraState3::orbit_target` and retained distance. Space alone and `X` are not
+vertical camera-translation bindings. The accepted pointer operation remains
+fixed through that capture lifetime; no selector, wheel anchor, ray, geometry,
+or rendered output supplies a tether pivot.
 
 **INV-356-SHOWCASE-TRANSFORM:** Showcase `TransformRotate` has exactly one
 selector-resolved named `ShowcaseFigure` target captured at primary down. It
@@ -930,18 +950,21 @@ A conforming implementation includes executable proof for:
 2. Orbit rotate, true pan, centre-only or checked compensating-pan perspective
    optical FOV zoom, and orthographic span zoom preserve finite checked state and
    existing view semantics;
-3. Fly forward/back, strafe, vertical motion, and speed modifier use normalized
-   engine-`dt` integration;
+3. Fly forward/back and strafe use normalized engine-`dt` integration, while its
+   Space orbit modifier and speed modifier contribute no translation by themselves;
 4. equal-duration 60 Hz and 120 Hz held motion produce equal displacement within
    tolerance;
 5. repeat events add no motion and key-up stops motion;
 6. capture leave/cancel/unmount lifecycle clears held and gesture state;
 7. Navigation mode and unbound/text input do not leak into camera state;
 8. Orbit/Fly switching is pose-preserving and clears transient input;
-9. default Fly maps secondary drag to look, auxiliary drag to pan, and primary
-   input to no camera gesture while held movement remains independently active;
-10. default keys are W/S, A/D, Space/X, and optional Shift, and alternate checked
-   pointer/key bindings remain configurable;
+9. default Fly maps ordinary secondary drag to free look, Space-secondary drag
+   to tether orbit around the explicit camera orbit target, auxiliary drag to pan,
+   and primary input to no camera gesture while held movement remains independently
+   active;
+10. default motion keys are W/S and A/D, Space is only the Fly tether modifier,
+    no vertical key binding exists, and alternate checked pointer/key bindings
+    remain configurable;
 11. one current mouse-line equivalent produces a modest logical-pixel response;
 12. repeated wheel input, extreme finite deltas, and both directions saturate
    exactly at finite perspective and orthographic bounds without crossing;

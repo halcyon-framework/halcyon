@@ -14,13 +14,14 @@ use halcyon::renderer::{
 };
 use halcyon::three_d::{
     AppearanceMode, AppearanceSourceDescriptor, CameraNavigationController3, CameraNavigationMode3,
-    CameraNavigationPolicy3, CameraState3, CameraWheelOperation3, Context3D, DrawPacketDescriptor,
-    GeometryIndices, GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8,
-    LocalPoint3, ModelPlacement3, ModelRevision, ModelState, ModelStateDescriptor, Orientation3,
-    OrthographicProjection, PerspectiveProjection, PositiveScale3, Projection3, RasterMode, Ray3,
-    RenderSnapshot, RenderSnapshotDescriptor, SampleCount3D, Sampler3D, SamplerAddressMode,
-    SamplerFilterMode, StructuralRevision, Texture3D, TextureCoordinate2, TextureFormat3D,
-    Viewport3D, Viewport3DTuple, Viewport3DViewRevision, WorldPoint3,
+    CameraNavigationPolicy3, CameraPointerOperation3, CameraState3, CameraWheelOperation3,
+    Context3D, DrawPacketDescriptor, GeometryIndices, GeometrySemantics, GeometrySourceDescriptor,
+    LinearVertexColorRgba8, LocalPoint3, ModelPlacement3, ModelRevision, ModelState,
+    ModelStateDescriptor, Orientation3, OrthographicProjection, PerspectiveProjection,
+    PositiveScale3, Projection3, RasterMode, Ray3, RenderSnapshot, RenderSnapshotDescriptor,
+    SampleCount3D, Sampler3D, SamplerAddressMode, SamplerFilterMode, StructuralRevision, Texture3D,
+    TextureCoordinate2, TextureFormat3D, Viewport3D, Viewport3DTuple, Viewport3DViewRevision,
+    WorldPoint3,
 };
 use halcyon::widgets::radio_group::RadioId;
 use halcyon::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
@@ -1085,10 +1086,8 @@ impl Widget for Viewport3DDemo {
                         Ok(true) => {
                             self.controller_error = None;
                             self.navigation_button = Some(button);
-                            self.navigation_cursor_hidden = self.navigation.mode()
-                                == CameraNavigationMode3::Fly
-                                && button
-                                    == self.navigation.policy().pointer_bindings().free_look();
+                            self.navigation_cursor_hidden =
+                                operation == CameraPointerOperation3::FreeLook;
                             cx.request_focus();
                             cx.request_keyboard_capture();
                             cx.capture_pointer(button);
@@ -1323,7 +1322,7 @@ impl ShowcaseScreen {
             outer,
             Box::new(
                 Label::new(
-                    "Orbit: LMB orbit rotate · Fly: LMB rotates the selected figure locally, RMB free look + WASD + Space/X + Shift · MMB camera pan · wheel: Perspective FOV (nearest-triangle anchor when valid; mask/cull may differ), orthographic span · Escape releases",
+                    "Orbit: LMB orbit rotate · Fly: LMB rotates the selected figure locally, RMB free look, Space+RMB tether orbit, WASD + Shift · MMB camera pan · wheel: Perspective FOV (nearest-triangle anchor when valid; mask/cull may differ), orthographic span · Escape releases",
                 )
                 .with_size(11.0),
             ),

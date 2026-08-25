@@ -6892,7 +6892,6 @@ mod app_root_toast_tests {
             KeyCode::Character('a'),
             KeyCode::Character('s'),
             KeyCode::Character('d'),
-            KeyCode::Space,
         ] {
             router.route_input_event(
                 &mut tree,

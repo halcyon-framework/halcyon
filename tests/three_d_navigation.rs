@@ -85,22 +85,22 @@ fn three_d_navigation_default_bindings_name_camera_operations_and_keep_fly_prima
     assert_eq!(keys.back(), KeyCode::Character('s'));
     assert_eq!(keys.left(), KeyCode::Character('a'));
     assert_eq!(keys.right(), KeyCode::Character('d'));
-    assert_eq!(keys.up(), KeyCode::Space);
-    assert_eq!(keys.down(), KeyCode::Character('x'));
+    assert_eq!(keys.orbit_modifier(), KeyCode::Space);
     assert_eq!(keys.speed_modifier(), KeyCode::Shift);
     assert_eq!(
         keys.operation_for(KeyCode::Character('w')),
         Some(FlyMotionOperation3::Forward)
     );
     assert_eq!(
-        keys.operation_for(KeyCode::Character('x')),
-        Some(FlyMotionOperation3::MoveDown)
+        keys.operation_for(KeyCode::Space),
+        Some(FlyMotionOperation3::OrbitModifier)
     );
     assert_eq!(
         keys.operation_for(KeyCode::Shift),
         Some(FlyMotionOperation3::SpeedModifier)
     );
     assert_eq!(keys.operation_for(KeyCode::Enter), None);
+    assert_eq!(keys.operation_for(KeyCode::Character('x')), None);
 
     let pointers = policy.pointer_bindings();
     assert_eq!(
@@ -156,6 +156,42 @@ fn three_d_navigation_default_bindings_name_camera_operations_and_keep_fly_prima
         .wheel_operation(),
         CameraWheelOperation3::OrthographicSpanZoom
     );
+}
+
+#[test]
+fn three_d_navigation_space_secondary_tethers_to_the_explicit_camera_orbit_target() {
+    let mut navigation = controller(CameraNavigationMode3::Fly);
+    let before = navigation.state();
+
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Space, true, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    assert!(
+        !navigation.needs_update(),
+        "the tether modifier must not create vertical or other held translation"
+    );
+    assert!(!navigation.advance(0.1).unwrap());
+    assert_eq!(navigation.state(), before);
+    assert_eq!(
+        navigation.pointer_operation_for_button(PointerButton::Secondary),
+        Some(CameraPointerOperation3::OrbitRotate)
+    );
+    assert!(
+        navigation
+            .begin_pointer_operation(CameraPointerOperation3::OrbitRotate, (40.0, 40.0))
+            .unwrap()
+    );
+
+    assert!(navigation.handle_key_event(
+        &key(KeyCode::Space, false, false),
+        KeyboardAuthorityMode::Capture,
+    ));
+    assert!(navigation.pointer_moved((56.0, 30.0)).unwrap());
+    assert_eq!(navigation.state().orbit_target(), before.orbit_target());
+    assert_eq!(navigation.state().orbit_distance(), before.orbit_distance());
+    assert_ne!(navigation.state().position(), before.position());
+    assert!(navigation.end_pointer_operation());
 }
 
 #[test]
@@ -819,7 +855,6 @@ fn three_d_navigation_invalid_pointer_and_frame_inputs_are_transactional() {
             KeyCode::Character('a'),
             KeyCode::Character('d'),
             KeyCode::Space,
-            KeyCode::Character('x'),
             KeyCode::Shift,
         )
         .is_err()
