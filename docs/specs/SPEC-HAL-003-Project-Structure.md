@@ -206,7 +206,7 @@ halcyon/
       coords.rs              // Coordinate utilities
       macros.rs              // Helper macros
 
-    tests/                   // Integration tests
+    tests/                   // Cross-module engine-internal tests
       mod.rs
       focus_scroll_neutrality.rs
       interaction_domain_isolation.rs
@@ -251,12 +251,24 @@ halcyon/
         debug_screen.rs
         simple_modal.rs
 
+  tests/                      // Black-box integration test crates
+
   docs/                      // Documentation
-    SPECs/                    // SPEC specifications
+    specs/                    // SPEC specifications
     *.md                     // Guides and architecture docs
 
   configs/                   // Configuration files
 ```
+
+Test placement is structural:
+
+- module-local `#[cfg(test)] mod tests` covers small private unit invariants;
+- `src/tests/` covers cross-module engine internals only when the public API
+  cannot prove the contract without architectural leakage; and
+- root `tests/` covers black-box public behavior as separate integration crates.
+
+New standalone Rust test files do not live outside `src/tests/` or root
+`tests/`.
 
 ---
 

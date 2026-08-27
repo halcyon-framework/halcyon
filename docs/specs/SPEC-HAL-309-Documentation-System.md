@@ -128,11 +128,16 @@ detection, external review intake.
 **Draft** — proposed text, unverified AI output, speculative architecture,
 incomplete migration material. Never canonical reading.
 
+**Operational doctrine** (outside the guide classes) — root `AGENTS.md`,
+`PRE-FLIGHT.md`, `PROJECT-ENTRY.md`, and `docs/ENGINEERING.md`. These documents
+govern repository work and verification. They do not create Halcyon product
+architecture or replace an accepted SPEC.
+
 **Legacy** (transitional designation, not a class) — pre-contract documents
 outside `docs/guide/`: `docs/OVERVIEW.md`, `docs/WIDGET-CATALOG.md`,
-`docs/ENGINEERING.md`, `docs/DESIGN-INTELLIGENCE.md`, and the Fable/Opus
-survey artifacts. Held as source material and audit input until reverified
-and promoted, or retired under §10.
+`docs/DESIGN-INTELLIGENCE.md`, and the Fable/Opus survey artifacts. Held as
+source material and audit input until reverified and promoted, or retired under
+§10.
 
 ---
 
@@ -302,9 +307,8 @@ Plan:
    canonical guide.
 4. Legacy files remain in place, registered as `legacy` in the index, until
    their superseding guides are written and verified; their retirement
-   (deletion or archival) is a separate owner-ordered unit. External
-   pointers to them (e.g. the DAEDALUS.md architecture pointer to
-   `docs/WIDGET-CATALOG.md`) are updated in that unit, not before.
+   (deletion or archival) is a separate owner-ordered unit. External pointers
+   to them are updated in that unit, not before.
 5. The surveys and the review ledger are not migrated; they remain
    research/audit-intake material feeding `audits/`.
 
@@ -339,11 +343,9 @@ with one integrator owning `index.md`.
 
 # 12. Ownership
 
-- JC is sole owner and final authority; SPEC authorship is attributed to JC
-  (DAEDALUS.md §Role).
-- Documentation writer sessions operate as implementers under
-  AGENTS.md. The Daedalus role is read-only and never writes
-  files (DAEDALUS.md §Laws); a writing session must not claim it.
+- JC is sole owner and final authority; SPEC authorship is attributed to JC.
+- Documentation work follows `AGENTS.md`, `PRE-FLIGHT.md`, and the repository's
+  `PROJECT-ENTRY.md`.
 - Generated documents are produced mechanically; the producing command is
   recorded in the file (§6).
 - Tasks that change a public API carry the affected-guide update step
@@ -449,9 +451,8 @@ Reconciled the original Draft against live repository state at revision
   widget/SPEC counts) and the stale `grip:symbols` tooling reference
   (superseded by the Grip proxy surface, AGENTS.md §Grip Proxy-Only
   Invariant);
-- replaced the stale Daedalus/CC ownership table — the Daedalus role is
-  read-only (DAEDALUS.md §Laws) — and corrected author attribution to JC
-  (DAEDALUS.md §Role);
+- replaced the stale actor-specific ownership table and corrected author
+  attribution to JC;
 - added: authority model (§2), document classes (§4), index contract (§5),
   metadata contract (§6), two-axis claim classification and citation forms
   (§7), revision discipline (§8), legacy replacement plan (§10), adoption
@@ -464,3 +465,8 @@ Status: Draft → Adopted. The guide corpus itself is under construction per
 **2026-08-24 — Agent authority consolidation** (owner decision, JC).
 Updated §12 to name `AGENTS.md` as the sole implementing-agent operating authority after removal of the duplicate
 `CLAUDE.md` file.
+
+**2026-08-27 — Work Doctrine operational alignment** (owner decision, JC).
+Classified the current Work Doctrine files outside the guide classes, removed
+deleted role-file references, and aligned documentation ownership with the live
+`AGENTS.md` / `PRE-FLIGHT.md` / `PROJECT-ENTRY.md` chain.
