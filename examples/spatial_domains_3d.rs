@@ -1,8 +1,8 @@
 //! SPEC-HAL-357 domain-neutral visible proof.
 //!
-//! A Planar2 lattice with mechanical basis arrows and a Spatial3 cube share one
-//! Viewport3D depth world. The camera and cube remain fixed while only the plane
-//! domain's embedding moves and rotates.
+//! A Planar2 Cartesian grid with mechanical X/Y axes and a Spatial3 cube share
+//! one Viewport3D depth world. The camera and cube remain fixed while only the
+//! plane domain's embedding moves and rotates.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -316,7 +316,7 @@ impl Screen for SharedSpatialDomainsScreen {
             root,
             Box::new(
                 Label::new(
-                    "Amber construction plane: Planar2. Cool blue volume: an independent Spatial3 domain.",
+                    "Amber Cartesian X/Y carrier: Planar2. Cool blue volume: an independent Spatial3 domain.",
                 )
                 .with_size(12.0),
             ),
@@ -511,149 +511,68 @@ fn orientation_z(angle: f32) -> Result<Orientation3, String> {
 fn planar_carrier_geometry() -> GeometrySourceDescriptor {
     let mut positions = Vec::new();
     let mut colors = Vec::new();
-    let grid_halo = color(1, 1, 0);
-    let grid = color(28, 18, 4);
-    let border_halo = color(2, 1, 0);
-    let border = color(64, 40, 9);
-    let basis_halo = color(2, 1, 0);
-    let basis_x = color(50, 30, 7);
-    let basis_y = color(56, 38, 9);
+    let minor_grid = color(11, 7, 2);
+    let major_grid = color(24, 15, 4);
+    let axis_x = color(46, 28, 6);
+    let axis_y = color(54, 36, 8);
 
-    for x in [
-        -1.50, -1.20, -0.90, -0.60, -0.30, 0.30, 0.60, 0.90, 1.20, 1.50,
-    ] {
+    for x in [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25] {
         push_planar_rect(
             &mut positions,
             &mut colors,
-            [x - 0.0045, -1.24],
-            [x + 0.0045, 1.24],
+            [x - 0.0012, -1.12],
+            [x + 0.0012, 1.12],
             0.0,
-            grid_halo,
-        );
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [x - 0.0015, -1.24],
-            [x + 0.0015, 1.24],
-            0.001,
-            grid,
+            minor_grid,
         );
     }
-    for y in [-1.05, -0.70, -0.35, 0.35, 0.70, 1.05] {
+    for y in [-0.75, -0.25, 0.25, 0.75] {
         push_planar_rect(
             &mut positions,
             &mut colors,
-            [-1.72, y - 0.0045],
-            [1.72, y + 0.0045],
+            [-1.62, y - 0.0012],
+            [1.62, y + 0.0012],
             0.0,
-            grid_halo,
-        );
-        push_planar_rect(
-            &mut positions,
-            &mut colors,
-            [-1.72, y - 0.0015],
-            [1.72, y + 0.0015],
-            0.001,
-            grid,
+            minor_grid,
         );
     }
 
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.788, -1.308],
-        [1.788, -1.292],
-        0.002,
-        border_halo,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.788, 1.292],
-        [1.788, 1.308],
-        0.002,
-        border_halo,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.788, -1.292],
-        [-1.772, 1.292],
-        0.002,
-        border_halo,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [1.772, -1.292],
-        [1.788, 1.292],
-        0.002,
-        border_halo,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.782, -1.302],
-        [1.782, -1.298],
-        0.003,
-        border,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.782, 1.298],
-        [1.782, 1.302],
-        0.003,
-        border,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-1.782, -1.298],
-        [-1.778, 1.298],
-        0.003,
-        border,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [1.778, -1.298],
-        [1.782, 1.298],
-        0.003,
-        border,
-    );
+    for x in [-1.50, -1.00, -0.50, 0.50, 1.00, 1.50] {
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [x - 0.0018, -1.12],
+            [x + 0.0018, 1.12],
+            0.001,
+            major_grid,
+        );
+    }
+    for y in [-1.00, -0.50, 0.50, 1.00] {
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.62, y - 0.0018],
+            [1.62, y + 0.0018],
+            0.001,
+            major_grid,
+        );
+    }
 
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [-1.55, -0.004],
-        [1.55, 0.004],
-        0.004,
-        basis_halo,
+        [-1.72, -0.003],
+        [1.72, 0.003],
+        0.002,
+        axis_x,
     );
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [-1.55, -0.0015],
-        [1.55, 0.0015],
-        0.006,
-        basis_x,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-0.004, -1.12],
-        [0.004, 1.12],
-        0.004,
-        basis_halo,
-    );
-    push_planar_rect(
-        &mut positions,
-        &mut colors,
-        [-0.0015, -1.12],
-        [0.0015, 1.12],
-        0.006,
-        basis_y,
+        [-0.003, -1.22],
+        [0.003, 1.22],
+        0.002,
+        axis_y,
     );
 
     GeometrySourceDescriptor::try_new(
