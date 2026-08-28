@@ -1152,9 +1152,10 @@ flat/domain-aware request discriminator and committed-domain query boundary in
 pre-domain exhaustive Context3D policy/error shapes. Committed-association
 staleness is reported only by `is_current_domain_association == false`, while
 `DomainAssociation3Error` remains limited to actual fallible conversion.
-`examples/spatial_domains_3d.rs` is the
-domain-neutral visible proof: one Planar2 and one Spatial3 domain share depth,
-while only the Planar2 embedding changes and the camera and Spatial3 state remain
-fixed. The renderer still consumes only the lowered flat view/model/snapshot
-tuple; this record adds no semantic relation, graph, callback, selection, generic
-picking, chart, retained scene hierarchy, or new 2D path.
+`examples/spatial_domains_3d.rs` is the domain-neutral visible proof: a finite
+Planar2 lattice with mechanical local-basis cues and a closed Spatial3 cube share
+depth, while only the complete Planar2 embedding moves and rotates and the camera
+and Spatial3 state remain fixed. The renderer still consumes only the lowered
+flat view/model/snapshot tuple; this record adds no semantic relation, graph,
+callback, selection, generic picking, chart, retained scene hierarchy, or new 2D
+path.

@@ -1,8 +1,8 @@
 //! SPEC-HAL-357 domain-neutral visible proof.
 //!
-//! A Planar2 arrow and a Spatial3 cube share one Viewport3D depth world. The
-//! camera and cube remain fixed while only the plane domain's embedding moves
-//! and rotates.
+//! A Planar2 lattice with mechanical basis arrows and a Spatial3 cube share one
+//! Viewport3D depth world. The camera and cube remain fixed while only the plane
+//! domain's embedding moves and rotates.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -306,7 +306,7 @@ impl Screen for SharedSpatialDomainsScreen {
             root,
             Box::new(
                 Label::new(
-                    "One world and one depth buffer: an amber Planar2 carrier passes through a fixed blue Spatial3 cube.",
+                    "Gold lattice and basis arrows: Planar2. Blue volume: an independent Spatial3 domain.",
                 )
                 .with_size(12.0),
             ),
@@ -337,7 +337,7 @@ impl Screen for SharedSpatialDomainsScreen {
             root,
             Box::new(
                 Label::new(
-                    "Only the Planar2 embedding changes. Camera, Spatial3 embedding, cube content, and consumer semantics do not.",
+                    "Only Planar2 moves: the whole lattice passes in front of and behind the fixed cube in one shared depth buffer. The camera stays fixed.",
                 )
                 .with_size(11.0),
             ),
@@ -358,7 +358,7 @@ impl Screen for SharedSpatialDomainsScreen {
 
 fn build_composition(context: &Context3D) -> Result<DomainComposition3, String> {
     let planar_geometry = context
-        .register_geometry(planar_arrow_geometry())
+        .register_geometry(planar_carrier_geometry())
         .map_err(|error| error.to_string())?;
     let spatial_geometry = context
         .register_geometry(cube_geometry())
@@ -440,15 +440,19 @@ fn admit_state(
 
 fn moving_planar_embedding(phase: f64) -> Result<DomainEmbedding3, String> {
     let origin = WorldPoint3::try_new(
-        -0.35 + phase.cos() * 0.75,
-        phase.mul_add(0.7, 0.4).sin() * 0.22,
-        -3.25 + phase.sin() * 1.15,
+        -0.18 + phase.cos() * 0.20,
+        (phase * 2.0).sin() * 0.08,
+        -3.25 + phase.sin() * 0.92,
     )
     .map_err(|error| error.to_string())?;
-    let yaw = orientation_y((phase * 0.72) as f32)?;
-    let roll = orientation_z((phase * 1.08) as f32)?;
-    let orientation = yaw.compose_local(roll).map_err(|error| error.to_string())?;
-    DomainEmbedding3::try_new(origin, orientation, 0.92).map_err(|error| error.to_string())
+    let yaw = orientation_y((phase.sin() * 0.72) as f32)?;
+    let pitch = orientation_x((0.18 + (phase * 2.0).cos() * 0.10) as f32)?;
+    let roll = orientation_z(((phase * 2.0).sin() * 0.22) as f32)?;
+    let orientation = yaw
+        .compose_local(pitch)
+        .and_then(|value| value.compose_local(roll))
+        .map_err(|error| error.to_string())?;
+    DomainEmbedding3::try_new(origin, orientation, 0.96).map_err(|error| error.to_string())
 }
 
 fn fixed_spatial_embedding() -> Result<DomainEmbedding3, String> {
@@ -460,7 +464,7 @@ fn fixed_spatial_embedding() -> Result<DomainEmbedding3, String> {
     DomainEmbedding3::try_new(
         WorldPoint3::try_new(0.30, 0.0, -3.25).map_err(|error| error.to_string())?,
         orientation,
-        1.22,
+        1.34,
     )
     .map_err(|error| error.to_string())
 }
@@ -470,8 +474,8 @@ fn fixed_view() -> Result<ViewDescriptor3, String> {
         WorldPoint3::try_new(0.0, 0.0, -3.25).map_err(|error| error.to_string())?,
         0.0,
         -0.08,
-        6.0,
-        PerspectiveProjection::try_finite(52.0_f32.to_radians(), 0.1, 100.0)
+        5.1,
+        PerspectiveProjection::try_finite(48.0_f32.to_radians(), 0.1, 100.0)
             .map_err(|error| error.to_string())?
             .into(),
     )
@@ -494,35 +498,152 @@ fn orientation_z(angle: f32) -> Result<Orientation3, String> {
     Orientation3::try_from_xyzw(0.0, 0.0, half.sin(), half.cos()).map_err(|error| error.to_string())
 }
 
-fn planar_arrow_geometry() -> GeometrySourceDescriptor {
+fn planar_carrier_geometry() -> GeometrySourceDescriptor {
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let grid = color(116, 72, 18);
+    let border = color(246, 132, 24);
+    let basis_x = color(232, 48, 34);
+    let basis_y = color(24, 154, 82);
+    let origin = color(255, 218, 62);
+
+    for x in [-1.20, -0.60, 0.60, 1.20] {
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [x - 0.016, -1.24],
+            [x + 0.016, 1.24],
+            0.0,
+            grid,
+        );
+    }
+    for y in [-0.84, -0.42, 0.42, 0.84] {
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.72, y - 0.016],
+            [1.72, y + 0.016],
+            0.0,
+            grid,
+        );
+    }
+
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.78, -1.30],
+        [1.78, -1.24],
+        0.002,
+        border,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.78, 1.24],
+        [1.78, 1.30],
+        0.002,
+        border,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.78, -1.24],
+        [-1.72, 1.24],
+        0.002,
+        border,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [1.72, -1.24],
+        [1.78, 1.24],
+        0.002,
+        border,
+    );
+
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.62, -0.038],
+        [1.48, 0.038],
+        0.006,
+        basis_x,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[1.78, 0.0], [1.46, -0.17], [1.46, 0.17]],
+        0.006,
+        basis_x,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-0.038, -1.12],
+        [0.038, 1.02],
+        0.006,
+        basis_y,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[0.0, 1.30], [-0.17, 1.00], [0.17, 1.00]],
+        0.006,
+        basis_y,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[-0.11, 0.0], [0.0, 0.11], [0.11, 0.0]],
+        0.008,
+        origin,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[-0.11, 0.0], [0.11, 0.0], [0.0, -0.11]],
+        0.008,
+        origin,
+    );
+
     GeometrySourceDescriptor::try_new(
-        vec![
-            point(-1.00, -0.62, 0.0),
-            point(0.48, -0.62, 0.0),
-            point(0.48, 0.62, 0.0),
-            point(-1.00, -0.62, 0.0),
-            point(0.48, 0.62, 0.0),
-            point(-1.00, 0.62, 0.0),
-            point(0.48, -0.62, 0.0),
-            point(1.18, 0.0, 0.0),
-            point(0.48, 0.62, 0.0),
-        ],
+        positions,
         None,
         None,
-        Some(vec![
-            color(255, 136, 42),
-            color(255, 192, 64),
-            color(255, 104, 40),
-            color(255, 136, 42),
-            color(255, 104, 40),
-            color(255, 224, 92),
-            color(255, 192, 64),
-            color(255, 238, 118),
-            color(255, 104, 40),
-        ]),
+        Some(colors),
         GeometryIndices::Unindexed,
     )
-    .expect("valid Planar2 arrow geometry")
+    .expect("valid Planar2 carrier geometry")
+}
+
+fn push_planar_rect(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+    min: [f32; 2],
+    max: [f32; 2],
+    z: f32,
+    fill: LinearVertexColorRgba8,
+) {
+    positions.extend([
+        point(min[0], min[1], z),
+        point(max[0], min[1], z),
+        point(max[0], max[1], z),
+        point(min[0], min[1], z),
+        point(max[0], max[1], z),
+        point(min[0], max[1], z),
+    ]);
+    colors.extend([fill; 6]);
+}
+
+fn push_planar_triangle(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+    points: [[f32; 2]; 3],
+    z: f32,
+    fill: LinearVertexColorRgba8,
+) {
+    positions.extend(points.map(|point_xy| point(point_xy[0], point_xy[1], z)));
+    colors.extend([fill; 3]);
 }
 
 fn cube_geometry() -> GeometrySourceDescriptor {
