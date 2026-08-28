@@ -68,13 +68,13 @@ fn halcyon_appearance(
     let normal = normalize(normal_world_interpolated);
     let key_light = normalize(vec3<f32>(-0.42, 0.68, 0.58));
     let view = normalize(view_direction_world);
-    let diffuse = 0.10 + 0.44 * max(dot(normal, key_light), 0.0);
+    let diffuse = 0.055 + 0.28 * max(dot(normal, key_light), 0.0);
     let rim = pow(1.0 - max(dot(normal, view), 0.0), 3.0);
     let edge_distance = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     let edge_core = 1.0 - smoothstep(0.0, 0.010, edge_distance);
     let edge_halo = 1.0 - smoothstep(0.010, 0.045, edge_distance);
-    let cool_rim = vec3<f32>(0.005, 0.022, 0.030) * rim;
-    let cool_edge = vec3<f32>(0.005, 0.055, 0.068) * (edge_core * 0.55 + edge_halo * 0.07);
+    let cool_rim = vec3<f32>(0.004, 0.026, 0.045) * rim;
+    let cool_edge = vec3<f32>(0.012, 0.18, 0.28) * (edge_core * 0.82 + edge_halo * 0.08);
     return vertex_color_linear.rgb * color_factor_linear.rgb * diffuse + cool_rim + cool_edge;
 }
 "#;
@@ -304,11 +304,15 @@ impl Screen for SharedSpatialDomainsScreen {
             Flex::column()
                 .with_spacing(8.0)
                 .with_padding(EdgeInsets::all(16.0))
-                .with_background(cx.app.theme.colors.surfaces.base0),
+                .with_background(Color::from_hex(0x070B10)),
         ));
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Shared 3D spatial domains").with_size(22.0)),
+            Box::new(
+                Label::new("Shared 3D spatial domains")
+                    .with_size(22.0)
+                    .with_color(Color::from_hex(0xD7E2EC)),
+            ),
             None,
             0,
         );
@@ -318,7 +322,8 @@ impl Screen for SharedSpatialDomainsScreen {
                 Label::new(
                     "Amber Cartesian X/Y carrier: Planar2. Cool blue volume: an independent Spatial3 domain.",
                 )
-                .with_size(12.0),
+                .with_size(12.0)
+                .with_color(Color::from_hex(0x8FA3B5)),
             ),
             None,
             1,
@@ -349,7 +354,8 @@ impl Screen for SharedSpatialDomainsScreen {
                 Label::new(
                     "Only the amber Planar2 embedding moves through the fixed cube. Shared occlusion proves one depth field; the camera stays fixed.",
                 )
-                .with_size(11.0),
+                .with_size(11.0)
+                .with_color(Color::from_hex(0x788C9D)),
             ),
             None,
             3,
@@ -462,7 +468,7 @@ fn moving_planar_embedding(phase: f64) -> Result<DomainEmbedding3, String> {
         .compose_local(pitch)
         .and_then(|value| value.compose_local(roll))
         .map_err(|error| error.to_string())?;
-    DomainEmbedding3::try_new(origin, orientation, 0.96).map_err(|error| error.to_string())
+    DomainEmbedding3::try_new(origin, orientation, 1.24).map_err(|error| error.to_string())
 }
 
 fn fixed_spatial_embedding() -> Result<DomainEmbedding3, String> {
@@ -472,9 +478,9 @@ fn fixed_spatial_embedding() -> Result<DomainEmbedding3, String> {
         .compose_local(pitch)
         .map_err(|error| error.to_string())?;
     DomainEmbedding3::try_new(
-        WorldPoint3::try_new(0.30, 0.0, -3.25).map_err(|error| error.to_string())?,
+        WorldPoint3::try_new(0.95, 0.0, -3.25).map_err(|error| error.to_string())?,
         orientation,
-        0.92,
+        1.12,
     )
     .map_err(|error| error.to_string())
 }
@@ -483,9 +489,9 @@ fn fixed_view() -> Result<ViewDescriptor3, String> {
     CameraState3::try_orbit(
         WorldPoint3::try_new(0.0, 0.0, -3.25).map_err(|error| error.to_string())?,
         0.0,
-        -0.08,
-        5.1,
-        PerspectiveProjection::try_finite(48.0_f32.to_radians(), 0.1, 100.0)
+        -0.10,
+        4.65,
+        PerspectiveProjection::try_finite(45.0_f32.to_radians(), 0.1, 100.0)
             .map_err(|error| error.to_string())?
             .into(),
     )
@@ -511,10 +517,12 @@ fn orientation_z(angle: f32) -> Result<Orientation3, String> {
 fn planar_carrier_geometry() -> GeometrySourceDescriptor {
     let mut positions = Vec::new();
     let mut colors = Vec::new();
-    let minor_grid = color(11, 7, 2);
-    let major_grid = color(24, 15, 4);
-    let axis_x = color(46, 28, 6);
-    let axis_y = color(54, 36, 8);
+    let minor_grid = color(18, 10, 2);
+    let major_grid = color(34, 19, 4);
+    let axis_x = color(52, 29, 5);
+    let axis_y = color(60, 35, 7);
+    let edge_halo = color(34, 16, 2);
+    let edge_core = color(142, 73, 12);
 
     for x in [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25] {
         push_planar_rect(
@@ -575,6 +583,43 @@ fn planar_carrier_geometry() -> GeometrySourceDescriptor {
         axis_y,
     );
 
+    for (half_width, z, fill) in [(0.007, 0.001, edge_halo), (0.0025, 0.004, edge_core)] {
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.72, -1.22 - half_width],
+            [1.72, -1.22 + half_width],
+            z,
+            fill,
+        );
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.72, 1.22 - half_width],
+            [1.72, 1.22 + half_width],
+            z,
+            fill,
+        );
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.72 - half_width, -1.22],
+            [-1.72 + half_width, 1.22],
+            z,
+            fill,
+        );
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [1.72 - half_width, -1.22],
+            [1.72 + half_width, 1.22],
+            z,
+            fill,
+        );
+    }
+
+    push_local_basis_cue(&mut positions, &mut colors);
+
     GeometrySourceDescriptor::try_new(
         positions,
         None,
@@ -583,6 +628,158 @@ fn planar_carrier_geometry() -> GeometrySourceDescriptor {
         GeometryIndices::Unindexed,
     )
     .expect("valid Planar2 carrier geometry")
+}
+
+fn push_local_basis_cue(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+) {
+    let x_color = color(156, 28, 20);
+    let y_color = color(30, 164, 48);
+    let z_color = color(24, 88, 178);
+    let origin_color = color(128, 74, 18);
+
+    push_planar_rect(
+        positions,
+        colors,
+        [0.035, -0.008],
+        [0.50, 0.008],
+        0.012,
+        x_color,
+    );
+    push_triangle(
+        positions,
+        colors,
+        [
+            point(0.60, 0.0, 0.012),
+            point(0.48, -0.045, 0.012),
+            point(0.48, 0.045, 0.012),
+        ],
+        x_color,
+    );
+    push_planar_rect(
+        positions,
+        colors,
+        [-0.008, 0.035],
+        [0.008, 0.50],
+        0.013,
+        y_color,
+    );
+    push_triangle(
+        positions,
+        colors,
+        [
+            point(0.0, 0.60, 0.013),
+            point(0.045, 0.48, 0.013),
+            point(-0.045, 0.48, 0.013),
+        ],
+        y_color,
+    );
+
+    let shaft_half_width = 0.008;
+    push_quad(
+        positions,
+        colors,
+        [
+            point(-shaft_half_width, 0.0, 0.035),
+            point(shaft_half_width, 0.0, 0.035),
+            point(shaft_half_width, 0.0, 0.50),
+            point(-shaft_half_width, 0.0, 0.50),
+        ],
+        z_color,
+    );
+    push_quad(
+        positions,
+        colors,
+        [
+            point(0.0, -shaft_half_width, 0.035),
+            point(0.0, shaft_half_width, 0.035),
+            point(0.0, shaft_half_width, 0.50),
+            point(0.0, -shaft_half_width, 0.50),
+        ],
+        z_color,
+    );
+    for base in [
+        [point(-0.032, -0.032, 0.48), point(0.032, -0.032, 0.48)],
+        [point(0.032, -0.032, 0.48), point(0.032, 0.032, 0.48)],
+        [point(0.032, 0.032, 0.48), point(-0.032, 0.032, 0.48)],
+        [point(-0.032, 0.032, 0.48), point(-0.032, -0.032, 0.48)],
+    ] {
+        push_triangle(
+            positions,
+            colors,
+            [base[0], base[1], point(0.0, 0.0, 0.62)],
+            z_color,
+        );
+    }
+    push_box(
+        positions,
+        colors,
+        [-0.035, -0.035, -0.035],
+        [0.035, 0.035, 0.035],
+        origin_color,
+    );
+}
+
+fn push_quad(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+    corners: [LocalPoint3; 4],
+    fill: LinearVertexColorRgba8,
+) {
+    positions.extend([
+        corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
+    ]);
+    colors.extend([fill; 6]);
+}
+
+fn push_triangle(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+    vertices: [LocalPoint3; 3],
+    fill: LinearVertexColorRgba8,
+) {
+    positions.extend(vertices);
+    colors.extend([fill; 3]);
+}
+
+fn push_box(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+    min: [f32; 3],
+    max: [f32; 3],
+    fill: LinearVertexColorRgba8,
+) {
+    let corners = [
+        point(min[0], min[1], min[2]),
+        point(max[0], min[1], min[2]),
+        point(max[0], max[1], min[2]),
+        point(min[0], max[1], min[2]),
+        point(min[0], min[1], max[2]),
+        point(max[0], min[1], max[2]),
+        point(max[0], max[1], max[2]),
+        point(min[0], max[1], max[2]),
+    ];
+    for face in [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ] {
+        push_quad(
+            positions,
+            colors,
+            [
+                corners[face[0]],
+                corners[face[1]],
+                corners[face[2]],
+                corners[face[3]],
+            ],
+            fill,
+        );
+    }
 }
 
 fn push_planar_rect(
@@ -644,12 +841,12 @@ fn cube_geometry() -> GeometrySourceDescriptor {
     }
     let mut colors = Vec::with_capacity(24);
     for face_color in [
-        color(18, 48, 62),
-        color(5, 16, 25),
-        color(13, 58, 60),
-        color(7, 27, 32),
-        color(20, 67, 76),
-        color(8, 23, 35),
+        color(9, 27, 42),
+        color(3, 9, 17),
+        color(7, 30, 39),
+        color(4, 15, 23),
+        color(10, 36, 51),
+        color(4, 13, 24),
     ] {
         colors.extend([face_color; 4]);
     }
