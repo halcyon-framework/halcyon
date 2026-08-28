@@ -1200,6 +1200,18 @@ executed tests against the claiming revision.
 
 This documentation amendment records SPEC-HAL-357 as a Draft adjacency and
 clarifies that any later adopted domain placement remains outside camera state
-and navigation target policy. It does not adopt SPEC-HAL-357, authorize an API,
-or change any binding camera operation, Showcase behavior, implementation claim,
-or conformance obligation in this SPEC.
+and navigation target policy. Spatial co-presence, equal coordinates, an identity
+embedding, overlap, or a committed domain ray supplies no camera pivot, semantic
+relation, selection, or successor-state rule. Camera-only changes continue to
+leave every domain composition/state/frame and consumer source state unchanged.
+
+Any future `CommittedDomain3` check would establish only mechanical
+target/view/domain currentness. Consumer semantic/representation revision
+validation remains separate and must not enter `CameraNavigationController3`.
+Likewise, binding SPEC-HAL-355 alone determines whether an active compatible
+`FailedWithLastGood` exposes its old committed ray/association; navigation may
+neither substitute requested metadata nor reinterpret that lifecycle.
+
+It does not adopt SPEC-HAL-357, authorize an API, or change any binding camera
+operation, Showcase behavior, implementation claim, or conformance obligation in
+this SPEC.

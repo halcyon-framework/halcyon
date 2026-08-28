@@ -12,12 +12,13 @@
   policy
 - Forbidden behaviors checked: FORBID-357-SECOND-RENDERER,
   FORBID-357-RETAINED-HIERARCHY, FORBID-357-SEMANTIC-AUTHORITY,
+  FORBID-357-INFERRED-RELATION,
   FORBID-357-IMPLICIT-ROOT, FORBID-357-INADMISSIBLE-EMBEDDING,
   FORBID-357-ORDINAL-IDENTITY, FORBID-357-CONSUMER-FLATTENING,
   FORBID-357-PARTIAL-DOMAIN-STATE, FORBID-357-PARTIAL-FRONT,
   FORBID-357-UNCOMMITTED-ASSOCIATION, FORBID-357-PICKING-CLAIM,
-  FORBID-357-CAMERA-COUPLING, FORBID-357-2D-CONTAMINATION, and
-  FORBID-357-SCOPE-SMUGGLING
+  FORBID-357-CAMERA-COUPLING, FORBID-357-UNBOUNDED-METADATA,
+  FORBID-357-2D-CONTAMINATION, and FORBID-357-SCOPE-SMUGGLING
 - Existing infrastructure: `Context3D`; immutable `RenderSnapshot` and complete
   `ModelState`; checked `ModelPlacement3`, `Orientation3`, positive scale, and
   world/local ray math; `Viewport3D` requested/committed tuples and last-good
@@ -92,6 +93,16 @@ committed mechanical association, and pure coordinate conversion. The consumer
 owns every mathematical meaning, axis label, unit, valid semantic region,
 selection, command, and successor-state decision.
 
+**INV-357-NO-SEMANTIC-RELATION:** `DomainComposition3` expresses mechanical
+spatial co-presence only. Co-membership in one world, equal local coordinate
+tuples, equal or identity embeddings, proximity, overlapping geometry, a shared
+world position, or successful `A local -> world -> B local` conversion establishes
+no semantic equality, mapping, dependency, directionality, inverse, shared value,
+or update propagation. The public model contains no domain edge, relation
+registry, semantic token, callback, or dependency traversal. A consumer that
+owns a relation evaluates it explicitly and publishes derived successor content;
+Halcyon never updates one domain because another changed.
+
 **INV-357-ONE-LEVEL:** Composition has exactly one domain/content level:
 
 ```text
@@ -149,6 +160,7 @@ It imports without reinterpretation:
 | Camera pose/projection/navigation | SPEC-HAL-355/356 view and controller owners | Consumes an independent immutable view revision only |
 | Input routing, focus, capture, gesture | EventRouter and consumer policy | Adds no input binding or interaction state |
 | Selection, semantic hit, transform target, command | Consumer/application | May use an explicit committed association as evidence; Halcyon never resolves meaning |
+| Cross-domain meaning, chart, relation, dependency, and semantic freshness | Consumer/application | Receives no edge or semantic revision; offers only independent domain/world conversion |
 | Final 2D placement and composition | Existing retained SceneGraph/compositor | Continues to receive one ordinary Viewport3D Image plane |
 | Frame cadence and invalidation | Existing Halcyon update/frame owners | Publishes immutable revisions; owns no clock or scheduler |
 
@@ -168,6 +180,9 @@ LocalDomainId3
 DomainContentId3
 DomainStateRevision3
 LocalDomainKind3::{Planar2, Spatial3}
+DomainPoint2
+DomainPoint3
+DomainVector3
 DomainEmbedding3
 DomainContentPlacement3
 LocalDomain3Descriptor
@@ -242,6 +257,29 @@ attached to the plane. Only the Planar2 point mapping itself is constrained to
 local `z = 0`; Halcyon does not reinterpret off-plane geometry as a third
 semantic coordinate.
 
+`Planar2` is exactly this canonical affine plane. An abstract two-dimensional
+manifold, a nonlinear chart, or a chart painted on a curved surface does not
+thereby become a Halcyon `Planar2`. A consumer maps such values itself and submits
+the resulting ordinary geometry in `Spatial3` unless separately accepted
+cross-consumer evidence establishes reusable substrate mechanics.
+
+The f64 mechanical coordinate roles are closed and named:
+
+```text
+DomainPoint2 { u: finite f64, v: finite f64 }
+DomainPoint3 { x: finite f64, y: finite f64, z: finite f64 }
+DomainVector3 { x: finite f64, y: finite f64, z: finite f64 }
+```
+
+`DomainPoint2` is a point on canonical `Planar2` and embeds as `(u, v, 0)`.
+`DomainPoint3` is the full mechanical coordinate used by `Spatial3`, by
+domain-local content translation, and by inverse `Planar2` point decomposition;
+for the last role, `z` is the signed offset along declared local `+Z`, not a
+third semantic axis. `DomainVector3` is a free vector and never receives point
+translation. These types are distinct from SPEC-HAL-355 f32 mesh-local
+`LocalPoint3`/`LocalVector3` and existing f64 world roles. They expose no generic
+scalar family or third-party math type.
+
 ### 3.3 Immutable Structural Composition
 
 `DomainComposition3Descriptor` contains:
@@ -299,6 +337,36 @@ composition identity and content. Membership, domain kind, domain/content order,
 packet membership/order, resource generation, raster class, or stable ordinal
 change requires a new structural revision and immutable composition.
 
+### 3.3A Context-Local Aggregate Retention Accounting
+
+The per-value packet bound does not by itself bound the number of simultaneously
+retained immutable domain values. If adopted, each `Context3D` effective
+configuration therefore adds finite, queryable limits for at least:
+
+```text
+live unique DomainComposition3 identities
+live unique DomainState3 identities
+live unique DomainFrame3 identities
+aggregate retained domain-metadata bytes
+```
+
+The same context exposes current usage and high-water usage for those four
+classes. Counts and byte products use checked arithmetic. Admission computes and
+reserves the complete increase transactionally before publishing an immutable
+value; exhaustion returns a distinguishable policy-budget error from the
+corresponding composition/state/frame admission and creates no partial value,
+counter change, lowered model, or viewport request.
+
+Accounting is by unique context-admitted immutable identity. Clones and
+requested, committed, compatible last-good, or in-flight owners share one
+context-local retention lease and do not double-count the underlying value. A
+frame counts its own association/index storage; it references rather than
+recounts its admitted composition and states. Usage is released only when the
+last live context-local lease for that identity ends. A compatible last-good
+front therefore keeps its exact domain metadata charged until replacement or
+withdrawal releases that ownership. No revision history or removed-value cache
+is retained, and no global registry or cross-`Context3D` governor is introduced.
+
 ### 3.4 Independently Admitted Immutable Domain State
 
 `DomainState3Descriptor` is admitted against one exact
@@ -317,8 +385,9 @@ composition's content order.
 `DomainState3` is an independently admitted immutable value. A failed candidate
 admission changes no existing domain state, sibling state, resource lease,
 consumer value, or viewport request. The consumer may explicitly retain and use
-the prior valid state for that domain while advancing valid sibling states. This
-is not a hidden fallback: the complete next frame names every state it uses.
+the prior valid state for that domain while advancing valid sibling states only
+when its own semantic relation contract permits that combination. This is not a
+hidden fallback: the complete next frame names every state it uses.
 
 Within one exact composition identity, an equal domain-state revision requires
 the same immutable state identity/content. A lower revision cannot replace a
@@ -348,11 +417,17 @@ revisions against its current requested state.
 - the deterministic domain/content association table; and
 - the exact complete flat `ModelState` produced by §4.
 
-The frame is the atomic world presentation input. There is no partial-domain
-patch, implicit merge, in-place placement mutation, or per-domain GPU front.
-Shared depth and one published Image require one coherent frame. Candidate
-failure preserves the preceding compatible last-good committed frame under
-SPEC-HAL-355; it never publishes a mixture of old and new domain states.
+The frame is the atomic mechanical world-presentation input. There is no
+partial-domain patch, implicit merge, in-place placement mutation, or per-domain
+GPU front. Shared depth and one published Image require one mechanically complete
+frame. This does not claim semantic coherence, a cross-domain transaction, a
+dependency graph, or a multi-view lifecycle contract. The consumer alone decides
+whether a combination of independently admitted domain states is semantically
+valid; if its own relation contract forbids a mixture, it retains or withdraws
+the appropriate whole semantic presentation rather than asking Halcyon to infer
+or propagate sibling state. Candidate failure preserves the preceding compatible
+last-good committed mechanical frame under SPEC-HAL-355; it never publishes a
+partially admitted mechanical mixture.
 
 ### 3.6 Explicit Global-World Content
 
@@ -387,16 +462,24 @@ For a world point:
 x_domain = R_d^-1 * (x_world - origin_world) / s_d
 ```
 
-Vectors omit translation. Orientations are proper rotations, `s_d > 0`, and all
-forward/inverse results must be finite. Domain scale is uniform, preserving
-angles, aspect ratio, handedness, and the Planar2 normal.
+Here `x_d` is `DomainPoint3`; a canonical `Planar2` point first expands its
+`DomainPoint2` to `(u, v, 0)`. Vectors use `DomainVector3` and omit translation:
+
+```text
+v_world = R_d * (s_d * v_domain)
+v_domain = R_d^-1 * v_world / s_d
+```
+
+Orientations are proper rotations, `s_d > 0`, and all forward/inverse results
+must be finite. Domain scale is uniform, preserving angles, aspect ratio,
+handedness, and the Planar2 normal.
 
 ### 4.2 Content Placement and Flat Lowering
 
 `DomainContentPlacement3` contains exactly:
 
 ```text
-translation_domain: finite f64 domain-space point
+translation_domain: DomainPoint3
 orientation_domain_from_content: checked proper Orientation3
 scale_content: existing finite positive PositiveScale3
 ```
@@ -458,16 +541,28 @@ domain embedding beyond similarity.
 
 The public boundary supplies allocation-free checked conversion for:
 
-- Planar2 point `(u, v)` on local `z = 0` to world;
-- world point to Planar2 coordinates `(u, v, signed_normal_offset)` without
+- `DomainPoint2` on Planar2 local `z = 0` to world;
+- world point to Planar2 `DomainPoint3 { x: u, y: v, z:
+  signed_normal_offset }` without
   projecting or inventing an on-plane tolerance;
-- Spatial3 f64 point to/from world;
-- Planar2 and Spatial3 vectors to/from world; and
+- Spatial3 `DomainPoint3` to/from world;
+- Planar2 and Spatial3 `DomainVector3` to/from world; and
 - normalized world ray to normalized domain-local ray with the exact positive
   world-units-per-local-parameter factor.
 
+For `Planar2`, a vector's `DomainVector3::z` is exactly its signed component
+along declared local `+Z`. Both conversion directions preserve that component;
+world-to-domain conversion never projects it away, and domain-to-world
+conversion never silently forces it to zero. A consumer that requires an
+in-plane tangent vector must supply or admit `z = 0` explicitly.
+
 The inverse uses the exact admitted `DomainEmbedding3`. It does not query
 geometry, render resources, a camera controller, or consumer state.
+
+Composing the two independent checked conversions may mechanically map
+`A local -> world -> B local`; the result remains coordinate arithmetic only and
+creates none of the semantic relations forbidden by `INV-357-NO-SEMANTIC-RELATION`.
+No direct cross-domain mapping helper or registry is added.
 
 ### 5.2 Committed Domain Association
 
@@ -476,8 +571,9 @@ The proposed domain-aware Viewport3D request retains the exact
 snapshot/model values in requested and committed tuples. Existing flat requests
 retain `None` for this metadata and remain unchanged.
 
-For an active target in `Committed` state, the target status may return one
-`CommittedDomain3` value containing at least:
+For an active target in a compatible `Committed` or `FailedWithLastGood`
+lifecycle, the target status may return one `CommittedDomain3` value containing
+at least:
 
 ```text
 target compatibility key
@@ -498,7 +594,10 @@ committed target extent + committed ViewDescriptor3
     -> DomainRay3 plus the complete CommittedDomain3 association
 ```
 
-Missing/inactive target, non-committed lifecycle, flat request, absent domain ID,
+An active compatible `FailedWithLastGood` returns the old committed association
+and ray exactly as binding SPEC-HAL-355 §11.4 requires; the failed requested tuple
+remains distinct and is never reported as committed. Missing/inactive target, a
+lifecycle without a compatible committed front, flat request, absent domain ID,
 invalid normalized viewport coordinate, or arithmetic failure returns `None` or
 the exact typed error. No requested domain state, caller-parallel placement, or
 fabricated fallback is used.
@@ -510,10 +609,25 @@ that equality immediately before publishing a semantic action derived from the
 association. Pure historical arithmetic may remain reproducible, but it is not
 current interaction authority.
 
+Mechanical currentness is necessary and never sufficient for semantic
+publication. The consumer must externally pair the submitted frame with its own
+exact immutable semantic/representation association, including whatever
+definition, value, parameters, chart, valid-region, and revision its accepted
+contract requires, and validate that association immediately before publishing
+an action. Halcyon neither accepts nor stores that semantic revision. A
+semantic-only consumer change may leave every Halcyon value and placement
+byte-identical; it still makes the consumer's older semantic association
+non-current. Likewise, the consumer-owned record paired with a mechanically
+compatible last-good front remains associated with its older consumer snapshot
+and cannot be relabeled current for newer mathematics merely because
+`CommittedDomain3` remains mechanically valid.
+
 `Viewport3DTargetStatus::is_current_domain_association` performs that exact
-value comparison against the current committed tuple. It returns false for a
-different target/lifecycle or any changed key/revision and has no mutation or
-semantic side effect.
+value comparison against the current committed tuple. It returns false when no
+active compatible committed front exists or any target key/revision changed, and
+has no mutation or semantic side effect. A `Committed` to compatible
+`FailedWithLastGood` transition alone does not make the old committed association
+stale because the committed tuple remains unchanged.
 
 ### 5.3 Planar2 Side Access
 
@@ -563,6 +677,20 @@ Existing `Viewport3D::new`, `Viewport3D::set_request`, `RenderSnapshot`,
 `ModelState`, and every existing consumer remain valid. The flat API does not
 synthesize a fake identity domain and cannot answer domain-association queries.
 
+Compatibility is implemented at the `Viewport3D` participant owner with a closed
+flat-versus-domain-aware request-kind discriminator. Existing flat constructor
+and request calls enter the flat branch directly and retain no composition,
+state, frame, association table, or domain-budget lease. Domain-aware calls
+finish admission and lowering before the unchanged SPEC-HAL-355 flat
+snapshot/model renderer boundary. A flat Viewport3D may therefore perform one
+bounded O(1) request-kind/metadata-absence discrimination in its participant
+state; this Draft does not falsely claim zero CPU instructions there. It requires
+zero domain admission, lowering, table allocation, traversal, association lookup,
+budget acquisition, resource work, or GPU branch for a flat request, and the
+renderer still sees no domain kind at all. Ordinary retained 2D, SPEC-HAL-343
+affine spatial, and zero-3D paths remain structurally branch-free and work-free
+with respect to this capability under SPEC-HAL-355.
+
 Once an adopted implementation offers this boundary, a consumer using local
 domains must use the domain-aware request rather than flattening the same domain
 state independently and retaining a parallel interaction map. Legacy consumers
@@ -578,7 +706,7 @@ The revision mapping is exact:
 |---|---|---|
 | Domain membership, kind, order, content membership/order, packet membership/order, resource generation, raster class, ordinal | `StructuralRevision` / new `DomainComposition3` | Existing structural admission/preparation |
 | One domain embedding or any placement in that domain | that `DomainStateRevision3` and full frame `ModelRevision` | Existing model-only path |
-| Another domain unchanged | same immutable `DomainState3` identity/revision | No semantic or domain-state work for that domain |
+| Another domain unchanged | same immutable `DomainState3` identity/revision | No domain-state or lowering work for that domain; Halcyon makes no semantic-work claim |
 | Camera pose/projection only | existing view revision | No composition/domain/frame change |
 | Target extent/format/sample/activity | existing target key/lifecycle | No fake structural/model/view revision |
 | No effective change | no revision change | Zero write/encode/submit/publication under SPEC-HAL-355 |
@@ -614,15 +742,19 @@ Admission is transactional at every layer:
 Typed errors distinguish at least identity duplication/absence, wrong domain
 kind, foreign composition/context, structural/state/frame mismatch, stale or
 reused successor revision, invalid/non-finite embedding or placement,
-unrepresentable lowering, budget exhaustion, inactive/non-committed target, and
-stale committed association. Consumer-controlled invalid input does not panic or
-silently substitute another domain, state, transform, or hit.
+unrepresentable lowering, budget exhaustion, inactive target or lifecycle without
+a compatible committed front, and stale committed association.
+Consumer-controlled invalid input does not panic or silently substitute another
+domain, state, transform, or hit.
 
-One common-world front is always atomic. This Draft deliberately rejects a
-partially committed front containing an arbitrary mixture of old and new domain
-states. Independent progress is expressed before publication: after one domain
-candidate fails, the consumer can explicitly assemble a valid successor frame
-from that domain's prior admitted state and new admitted sibling states.
+One common-world front is always mechanically atomic. This Draft deliberately
+rejects a partially committed front containing an arbitrary mixture of old and
+new domain states. It does not declare those sibling states semantically
+coherent. Independent progress is expressed before publication only when the
+consumer's own accepted relation contract permits it: after one domain candidate
+fails, the consumer may explicitly assemble a successor frame from that domain's
+prior admitted state and new admitted sibling states, or retain/withdraw the
+whole semantic presentation when such a mixture is forbidden.
 
 Domain suspension/removal is explicit structural absence, not a hidden visibility
 bit or zero-scale trick. The consumer publishes a new `DomainComposition3` that
@@ -684,6 +816,11 @@ traversal in renderer preparation.
 categories, units, mathematical values, chart maps, valid semantic regions,
 selection, document state, or commands inside Halcyon domain-composition types.
 
+**FORBID-357-INFERRED-RELATION:** A domain edge, relation registry, semantic
+token, callback, dependency traversal, sibling update, or inferred equality/
+mapping from ID equality, coordinate equality, identity embedding, proximity,
+overlap, shared world position, or domain/world/domain conversion.
+
 **FORBID-357-IMPLICIT-ROOT:** Content outside an explicit domain, a privileged
 unnamed world root, or inference that identity embedding means semantic root.
 
@@ -720,6 +857,11 @@ traversal, or transform-target resolution.
 placement, a domain following a camera implicitly, or a camera controller owning
 domain IDs, semantic targets, or placement revisions.
 
+**FORBID-357-UNBOUNDED-METADATA:** Unbounded retained composition/state/frame
+identities or metadata bytes, unchecked aggregate products, clone-counted
+duplicates, a leaked last-good retention charge, revision history, or reliance
+on the per-value packet bound as the complete aggregate `Context3D` policy.
+
 **FORBID-357-2D-CONTAMINATION:** Domain types, traversal, resources, state, or
 branches entering the retained 2D SceneGraph, Batcher, DrawPlan, RenderGraph hot
 path, SPEC-HAL-343 spatial API, or ordinary application with no domain-aware
@@ -748,60 +890,87 @@ proof for every applicable item below.
    exact final placement for every packet.
 4. Equal revisions require equal immutable identity/content; lower revisions
    cannot move requested state backward.
+5. At each configured aggregate composition/state/frame/metadata limit, the
+   final admitted value succeeds and the next unique value fails transactionally
+   with its exact policy-budget category; clones do not increase usage,
+   requested/committed/last-good/in-flight retention keeps the exact charge, the
+   final lease releases it, and current/high-water queries report the transition.
+6. Two co-located identity-embedded domains with equal local tuples remain
+   distinct, and changing either causes no automatic sibling update, semantic
+   equality, mapping, or dependency traversal.
 
 ### 11.2 Math
 
-5. Identity, translated, rotated, and scaled Planar2 and Spatial3 embeddings
+7. Identity, translated, rotated, and scaled Planar2 and Spatial3 embeddings
    prove exact anchor cases and forward/inverse point/vector round trips within
    declared f64/f32 tolerance; Planar2 world conversion preserves explicit
    signed normal offset and never silently projects an off-plane point.
-6. Composition proves `q_d * q_c`, uniform-times-content scale, f64 translation,
+8. Composition proves `q_d * q_c`, uniform-times-content scale, f64 translation,
    positive determinant, inverse-transpose compatibility, and unchanged CCW
    winding.
-7. Non-finite values, zero/negative scale, overflow, and every excluded transform
+9. Non-finite values, zero/negative scale, overflow, and every excluded transform
    representation are impossible to construct or fail with typed results.
-8. Planar2 proves ordered `+X/+Y`, derived `+Z` normal, aspect-preserving uniform
-   scale, and explicit FrontOnly/BackOnly/TwoSided local-plane ray behavior.
-9. Spatial3 committed-ray conversion preserves world distance/parameter scale and
+10. Planar2 proves ordered `+X/+Y`, derived `+Z` normal, aspect-preserving uniform
+    scale, exact signed-normal preservation for `DomainVector3` in both
+    directions, and explicit FrontOnly/BackOnly/TwoSided local-plane ray behavior.
+11. Spatial3 committed-ray conversion preserves world distance/parameter scale and
    supports consumer-owned analytic hits without semantic code in Halcyon.
 
 ### 11.3 Lowering, Rendering, and Invalidation
 
-10. At least two independently placed domains lower in deterministic
+12. At least two independently placed domains lower in deterministic
     domain/content/packet order and render with correct shared reverse-Z depth.
-11. Camera-only changes leave composition, domain states, frame, and a sentinel
+13. Camera-only changes leave composition, domain states, frame, and a sentinel
     consumer source snapshot unchanged.
-12. One-domain placement change advances only that domain state and the complete
+14. One-domain placement change advances only that domain state and the complete
     model frame, preserves structure/resources/siblings, and under stable render
     origin writes only affected object blocks after warm-up.
-13. Structural domain removal leaves sibling IDs, resource generations, and
+15. Structural domain removal leaves sibling IDs, resource generations, and
     placements unchanged while retiring only no-longer-leased state.
-14. Equal composition/frame/view/target input performs zero domain lowering work,
+16. Equal composition/frame/view/target input performs zero domain lowering work,
     dynamic write, encode, submission, swap, or publication.
 
 ### 11.4 Committed Association and Failure
 
-15. Domain-ray construction succeeds only from the active committed target and
-    carries exact target/view/composition/frame/domain revisions.
-16. A placement or structural commit makes the preceding association stale;
+17. Domain-ray construction succeeds only from an active compatible `Committed`
+    or `FailedWithLastGood` target and carries exact committed target/view/
+    composition/frame/domain revisions.
+18. After a failed successor request, the compatible last-good path exposes the
+    old committed domain association and ray, keeps requested and committed
+    revisions distinct, and never substitutes failed requested metadata. A later
+    placement or structural commit makes that preceding association stale;
     current semantic publication through that old association is rejected.
-17. Flat Viewport3D requests, inactive/suspended targets, missing IDs, invalid
+19. Changing only an external consumer semantic/representation revision leaves
+    Halcyon domain state unchanged but cannot make the older consumer association
+    current; the consumer keeps the mechanically last-good frame paired with its
+    exact old external association and never presents it as current for newer
+    source state.
+20. Flat Viewport3D requests, inactive/suspended targets, missing IDs, invalid
     coordinates, and arithmetic failure never fabricate domain association.
-18. A failed domain-state candidate leaves every prior/sibling state unchanged;
+21. A failed domain-state candidate leaves every prior/sibling state unchanged;
     an explicit frame using the prior valid state plus a new sibling state can
-    commit normally.
-19. A failed complete candidate preserves one compatible last-good whole-world
+    commit normally only when the consumer's semantic relation contract admits
+    that combination.
+22. A failed complete candidate preserves one compatible last-good whole-world
     frame/front and never exposes a partial domain mixture.
-20. Target resize, inactivity, unmount, and terminal failure keep domain metadata,
+23. Target resize, inactivity, unmount, and terminal failure keep domain metadata,
     front truth, and lease retirement aligned with SPEC-HAL-355.
 
 ### 11.5 Isolation
 
-21. Compiled-but-unused domain composition adds no branch or work to ordinary 2D,
-    SPEC-HAL-343 affine spatial, flat Viewport3D, or zero-3D paths.
-22. The geometry-native reference fixture contains no semantic axis framework,
+24. Compiled-but-unused domain composition adds no branch or work to ordinary 2D,
+    SPEC-HAL-343 affine spatial, or zero-3D paths. A flat Viewport3D performs at
+    most the declared O(1) owner-side request-kind/metadata-absence discrimination
+    and performs zero domain admission, lowering, allocation, traversal,
+    association lookup, budget acquisition, resource work, or GPU branching;
+    its flat output and renderer path remain unchanged.
+25. The geometry-native reference fixture contains no semantic axis framework,
     Locus type, generic picking, retained 2D texture, 3D label, fractional
     translucency, nested domain, or affine-domain escape.
+26. Public API-shape proof contains no domain relation/edge, semantic token,
+    callback, chart, mapping, propagation, or dependency traversal; independent
+    `domain -> world` and `world -> domain` conversion is the only admitted
+    cross-domain arithmetic composition.
 
 CPU-only math cannot substitute for the actual Viewport3D/shared-depth and
 committed-target proof where this section requires the production path.
@@ -823,6 +992,8 @@ accepted authority before implementation:
 | Anisotropic/general affine domain embedding | Changes normal/winding/singularity and Planar2 aspect semantics; no current consumer evidence requires it |
 | Curved or nonlinear surface charts | Requires a chart map, inverse multiplicity, validity region, derivatives, tessellation, and failure semantics |
 | Semantic axes/dates/log/categories framework | Meanings and mappings remain consumer-owned until concrete cross-consumer demand proves a shared contract |
+| Cross-domain semantic relation, mapping, or dependency graph | Spatial co-presence and coordinate conversion provide no semantic edge; consumers own explicit typed relations and derived successor publication |
+| Consumer semantic/representation revision payload | Mechanical committed association is intentionally insufficient; the consumer pairs and validates its own immutable association externally |
 | Selection, gizmos, transform bindings, scene authoring | Input and semantic mutation policy are not render-description mechanics |
 
 Exclusion does not authorize a consumer-side emulation that duplicates Halcyon
@@ -855,8 +1026,9 @@ boundary that preserves every permanent invariant.
 
 This order is guidance only and cannot authorize code while status is Draft:
 
-1. checked domain similarity math, inverse conversions, IDs, kinds, and typed
-   errors;
+1. checked domain similarity math, named f64 domain point/vector roles, inverse
+   conversions, IDs, kinds, typed errors, and context-local aggregate retention
+   accounting;
 2. structural composition admission and deterministic RenderSnapshot lowering;
 3. independent domain-state admission and complete DomainFrame3/ModelState
    lowering;
@@ -883,10 +1055,15 @@ The bounded long-term decisions are:
 2. one-level immutable domain/content composition;
 3. closed Planar2 and Spatial3 mechanical domain kinds;
 4. positive-uniform-scale similarity embedding;
-5. independently admitted immutable domain states plus one complete atomic world
-   frame;
-6. geometry-native first implementation vertical; and
-7. all §12 systems remain separate authority units.
+5. independently admitted immutable domain states plus one complete atomic
+   mechanical world frame;
+6. geometry-native first implementation vertical;
+7. spatial co-presence and mechanical currentness carry no semantic relation or
+   consumer revision;
+8. aggregate domain metadata is context-budgeted for its complete lease lifetime;
+9. flat Viewport3D compatibility permits only the declared bounded owner-side
+   discriminator and zero domain work; and
+10. all §12 systems remain separate authority units.
 
 Adoption requires one explicit JC decision changing status to Adopted / Binding,
 the exact reciprocal authority reconciliation in SPEC-HAL-355 and

@@ -1977,6 +1977,32 @@ dependency, backend support claim, or conformance claim.
 This documentation amendment records SPEC-HAL-357 as a Draft extension
 candidate and states the only compatible reduction: any later adopted
 domain-composition path must lower before the existing flat snapshot/model
-renderer boundary. It does not adopt SPEC-HAL-357, authorize implementation,
-change this SPEC's status, or change any current runtime, ownership, lifecycle,
-resource, raster, publication, or proof rule.
+renderer boundary. The candidate is compatible only under these additional
+Draft constraints:
+
+- spatial co-presence, equal coordinates, equal embeddings, overlap, and
+  domain/world/domain conversion imply no semantic relation or propagation;
+- mechanical committed-domain currentness carries no consumer semantic revision
+  and is insufficient for semantic publication without the consumer's separate
+  immutable association check;
+- an atomic domain frame is mechanically complete for one shared-depth front,
+  not a semantic transaction or sibling-dependency claim;
+- proposed domain point/vector roles are distinct named f64 mechanical roles
+  subordinate to §6.1, including preservation of the Planar2 signed-normal vector
+  component rather than silent projection;
+- every admitted domain composition/state/frame identity and its metadata bytes
+  are charged to finite, queryable context-local aggregate budgets for the full
+  requested/committed/last-good/in-flight lease lifetime; and
+- ordinary 2D and zero-3D paths remain structurally untouched, while a flat
+  Viewport3D may perform at most one bounded O(1) participant-owned request-kind/
+  metadata-absence discrimination and zero domain lowering, allocation,
+  traversal, resource, or GPU work.
+
+Any future committed association also inherits §11.4 literally: an active
+compatible `FailedWithLastGood` continues to answer from the old committed tuple
+while failed requested state remains distinct. It does not become a new Draft
+lifecycle rule.
+
+This record does not adopt SPEC-HAL-357, authorize implementation, change this
+SPEC's status, or change any current runtime, ownership, lifecycle, resource,
+raster, publication, or proof rule.
