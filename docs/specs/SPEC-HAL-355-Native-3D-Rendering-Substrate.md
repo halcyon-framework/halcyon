@@ -18,7 +18,7 @@
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, SPEC-HAL-354
 **Extends without amending:** SPEC-HAL-295A admitted offscreen production, SPEC-HAL-263A Image alpha, and SPEC-HAL-266A per-target preparation
 **Extended without amendment by:** SPEC-HAL-356 optional application/widget 3D camera navigation policy
-**Draft extension candidate (non-binding):** SPEC-HAL-357 proposes optional checked one-level local-domain/content composition that lowers to this SPEC's exact flat snapshot/model boundary
+**Binding extension:** SPEC-HAL-357 adds optional checked one-level local-domain/content composition that lowers to this SPEC's exact flat snapshot/model boundary
 **Implementation status:** Not implemented by this document
 
 This document is adopted and binding. It establishes the baseline public 3D
@@ -27,10 +27,11 @@ their semantics. Adoption does not mark the substrate implemented, mark any
 backend conforming, or authorize an implementation to weaken existing binding
 authority.
 
-SPEC-HAL-357 is currently Draft. Its proposed composition boundary changes no
-binding rule or implementation authority in this document unless JC separately
-adopts it. In particular, the flat `RenderSnapshot` / complete `ModelState` pair
-remains the only binding renderer input.
+SPEC-HAL-357 is adopted and binding. Its optional producer-side composition
+boundary must finish checked admission and deterministic lowering before this
+SPEC's renderer preparation. The flat `RenderSnapshot` / complete `ModelState`
+pair remains the only binding renderer input, and existing flat consumers remain
+valid without a synthetic domain.
 
 ---
 
@@ -227,13 +228,12 @@ document, asset database, hierarchy, partial patch stream, animation owner, or
 semantic model. A producer that owns a hierarchy or simulation flattens it into
 complete placements before publication.
 
-Draft SPEC-HAL-357 proposes one optional exception at the producer boundary: a
-checked Halcyon-owned one-level domain/content value would mechanically lower to
-this same exact flat snapshot/model pair while retaining committed domain
-association outside the renderer. Because SPEC-HAL-357 is Draft, no such public
-path is active authority and current domain-aware producers must still satisfy
-the flat contract directly. Adoption may not add domain traversal or hierarchy
-to renderer preparation.
+Binding SPEC-HAL-357 authorizes one optional producer boundary: a checked
+Halcyon-owned one-level domain/content value mechanically lowers to this same
+exact flat snapshot/model pair while retaining committed domain association
+outside the renderer. Domain-aware producers must use that admitted boundary;
+flat producers continue to satisfy this contract directly. The extension adds
+no domain traversal or hierarchy to renderer preparation.
 
 ### 3.6 Resource Handle and Lease
 
@@ -743,8 +743,8 @@ The producer may compute the flat array from a retained hierarchy, skeletal
 system, physics result, or procedural model, but those owners remain outside the
 substrate. The renderer observes only the complete immutable value.
 
-If Draft SPEC-HAL-357 is later adopted, its mechanical lowering must finish
-before this boundary and produce one complete array with the same exact
+Binding SPEC-HAL-357 mechanical lowering must finish before this boundary and
+produce one complete array with the same exact
 structural identity/count and revision laws. Domain/content IDs, embeddings,
 and committed association remain producer-side metadata; they cannot become
 packet-slot meaning or renderer state.
@@ -1972,13 +1972,13 @@ The 2026-08-23 amendment:
 This amendment changes binding authority only. It contains no Rust implementation,
 dependency, backend support claim, or conformance claim.
 
-### 20.2 2026-08-28 Non-Binding Draft Adjacency
+### 20.2 2026-08-28 Binding Extension Adjacency
 
-This documentation amendment records SPEC-HAL-357 as a Draft extension
-candidate and states the only compatible reduction: any later adopted
-domain-composition path must lower before the existing flat snapshot/model
-renderer boundary. The candidate is compatible only under these additional
-Draft constraints:
+This documentation amendment records adopted SPEC-HAL-357 as a binding optional
+producer extension and states the only compatible reduction: every admitted
+domain-composition path lowers before the existing flat snapshot/model renderer
+boundary. The extension is compatible only under these additional binding
+constraints:
 
 - spatial co-presence, equal coordinates, equal embeddings, overlap, and
   domain/world/domain conversion imply no semantic relation or propagation;
@@ -1987,7 +1987,7 @@ Draft constraints:
   immutable association check;
 - an atomic domain frame is mechanically complete for one shared-depth front,
   not a semantic transaction or sibling-dependency claim;
-- proposed domain point/vector roles are distinct named f64 mechanical roles
+- domain point/vector roles are distinct named f64 mechanical roles
   subordinate to §6.1, including preservation of the Planar2 signed-normal vector
   component rather than silent projection;
 - every admitted domain composition/state/frame identity and its metadata bytes
@@ -1998,11 +1998,12 @@ Draft constraints:
   metadata-absence discrimination and zero domain lowering, allocation,
   traversal, resource, or GPU work.
 
-Any future committed association also inherits §11.4 literally: an active
+Every committed domain association inherits §11.4 literally: an active
 compatible `FailedWithLastGood` continues to answer from the old committed tuple
-while failed requested state remains distinct. It does not become a new Draft
-lifecycle rule.
+while failed requested state remains distinct. It is not a separate lifecycle
+rule.
 
-This record does not adopt SPEC-HAL-357, authorize implementation, change this
-SPEC's status, or change any current runtime, ownership, lifecycle, resource,
-raster, publication, or proof rule.
+This record reciprocally reconciles SPEC-HAL-355 with SPEC-HAL-357 adoption. It
+authorizes no renderer-side domain state and changes no existing runtime,
+ownership, lifecycle, resource, raster, publication, or proof rule. Live
+implementation and conformance remain independently evidenced.

@@ -7,7 +7,7 @@
   read before writing this task: YES
 - Policy: N/A — checked immutable 3D render-description composition and
   mechanical coordinate conversion
-- Interaction added: NO — this Draft proposes committed-association and ray
+- Interaction added: NO — this SPEC adds committed-association and ray
   conversion mechanics, but no gesture, selection, hit-resolution, or command
   policy
 - Forbidden behaviors checked: FORBID-357-SECOND-RENDERER,
@@ -31,22 +31,23 @@
   semantic coordinate framework.
 
 **Author:** JC
-**Status:** Draft
+**Status:** Adopted / Binding
 **Date:** 2026-08-28
 **Layer:** Public 3D render-description composition / checked local-domain math /
 committed interaction association
 **Owner:** 3D Substrate Architecture
 **Depends on:** SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-024, SPEC-HAL-343,
 SPEC-HAL-354, SPEC-HAL-355, SPEC-HAL-356
-**Proposes to extend:** SPEC-HAL-355 flat immutable snapshot/model input with an
+**Extends without amending:** SPEC-HAL-355 flat immutable snapshot/model input with an
 optional checked one-level domain-composition producer
-**Implementation status:** Not implemented; this Draft authorizes no code or
-conformance claim
+**Implementation status:** Not implemented by this adoption; conformance requires
+live source and executed §11 proof
 
-Under SPEC-HAL-309, this document carries exactly Draft intent. It does not
-change binding SPEC-HAL-355 or SPEC-HAL-356, authorize a public API, or establish
-implemented truth until JC explicitly adopts it and the adoption unit performs
-the required authority reconciliation.
+Under SPEC-HAL-309, this document carries binding authority. It authorizes the
+bounded public substrate and implementation described here, extends binding
+SPEC-HAL-355 without changing its flat renderer contract, and preserves
+SPEC-HAL-356 camera-only ownership. Adoption does not establish implemented or
+conforming truth without live source and executed §11 proof.
 
 ---
 
@@ -68,7 +69,7 @@ them to each consumer creates two avoidable failure classes:
 2. a consumer can accidentally interpret a committed ray through requested or
    stale domain state.
 
-The proposed authority decision is:
+The authority decision is:
 
 ```text
 consumer-owned semantic/domain snapshots
@@ -124,7 +125,7 @@ or hierarchy reaches GPU preparation or the 2D renderer.
 
 ## 2. Scope and Ownership
 
-This Draft proposes that Halcyon own:
+This SPEC requires that Halcyon own:
 
 1. opaque non-semantic local-domain and content IDs;
 2. the closed `Planar2` / `Spatial3` domain-kind distinction;
@@ -173,7 +174,7 @@ not the SPEC-HAL-343 affine pixel-space viewport and does not replace it.
 
 ## 3. Closed Public Model
 
-The proposed conceptual public units are:
+The conceptual public units are:
 
 ```text
 LocalDomainId3
@@ -203,8 +204,8 @@ DomainAssociation3Error
 ```
 
 Exact Rust layout is implementation work, but these ownership units, closed
-kinds, immutable boundaries, and error distinctions are normative if this Draft
-is adopted.
+kinds, immutable boundaries, and error distinctions are normative under this
+binding authority.
 
 ### 3.1 IDs and Identity Scope
 
@@ -566,7 +567,7 @@ No direct cross-domain mapping helper or registry is added.
 
 ### 5.2 Committed Domain Association
 
-The proposed domain-aware Viewport3D request retains the exact
+The domain-aware Viewport3D request retains the exact
 `DomainComposition3` and `DomainFrame3` metadata beside their lowered
 snapshot/model values in requested and committed tuples. Existing flat requests
 retain `None` for this metadata and remain unchanged.
@@ -653,7 +654,7 @@ against the returned local ray and then applies its own semantic mapping.
 
 ## 6. Viewport and Compatibility Boundary
 
-The proposed public integration is additive:
+The public integration is additive:
 
 ```text
 Context3D::admit_domain_composition(...)
@@ -684,7 +685,7 @@ state, frame, association table, or domain-budget lease. Domain-aware calls
 finish admission and lowering before the unchanged SPEC-HAL-355 flat
 snapshot/model renderer boundary. A flat Viewport3D may therefore perform one
 bounded O(1) request-kind/metadata-absence discrimination in its participant
-state; this Draft does not falsely claim zero CPU instructions there. It requires
+state; this SPEC does not falsely claim zero CPU instructions there. It requires
 zero domain admission, lowering, table allocation, traversal, association lookup,
 budget acquisition, resource work, or GPU branch for a flat request, and the
 renderer still sees no domain kind at all. Ordinary retained 2D, SPEC-HAL-343
@@ -747,7 +748,7 @@ a compatible committed front, and stale committed association.
 Consumer-controlled invalid input does not panic or silently substitute another
 domain, state, transform, or hit.
 
-One common-world front is always mechanically atomic. This Draft deliberately
+One common-world front is always mechanically atomic. This SPEC deliberately
 rejects a partially committed front containing an arbitrary mixture of old and
 new domain states. It does not declare those sibling states semantically
 coherent. Independent progress is expressed before publication only when the
@@ -783,7 +784,7 @@ or recovery epoch.
 
 ## 9. Geometry-Native First Vertical
 
-The first implementation vertical, if this Draft is adopted, is geometry-native
+The first implementation vertical is geometry-native
 composition through existing SPEC-HAL-355 packets only. Its reference fixture
 contains at least:
 
@@ -979,7 +980,7 @@ committed-target proof where this section requires the production path.
 
 ## 12. Explicit Exclusions and Separate Authority Units
 
-The following are deliberately outside this Draft and require independently
+The following are deliberately outside this SPEC and require independently
 accepted authority before implementation:
 
 | Excluded capability | Why separate |
@@ -996,8 +997,13 @@ accepted authority before implementation:
 | Consumer semantic/representation revision payload | Mechanical committed association is intentionally insufficient; the consumer pairs and validates its own immutable association externally |
 | Selection, gizmos, transform bindings, scene authoring | Input and semantic mutation policy are not render-description mechanics |
 
-Exclusion does not authorize a consumer-side emulation that duplicates Halcyon
-mechanics. It marks a separate owner/SPEC decision.
+These exclusions delimit only SPEC-HAL-357's current authority. They are not
+permanent prohibitions on future Halcyon capability: separately accepted,
+owner-correct authority may introduce one of them, and existing mechanisms
+already authorized by another binding SPEC remain unaffected. Until such
+authority exists, this SPEC still forbids introducing, emulating, or claiming
+the excluded capability through this domain-composition boundary. This
+clarification does not weaken any present exclusion.
 
 ---
 
@@ -1014,17 +1020,18 @@ mechanics. It marks a separate owner/SPEC decision.
 | SPEC-HAL-024 | Preserved: domain/world are private 3D render-description spaces after the retained viewport boundary, not UI coordinate spaces |
 | SPEC-HAL-343 | Preserved: its affine 2D pixel-space mechanics and domain adapters are neither reused incorrectly nor generalized into perspective/3D |
 | SPEC-HAL-354 | Preserved: complete immutable revisions and existing invalidation/cadence remain the only publication path |
-| SPEC-HAL-355 | Extended only if adopted: lowering ends in the exact flat snapshot/model pair and inherits all resource/raster/lifecycle proof |
+| SPEC-HAL-355 | Extended: lowering ends in the exact flat snapshot/model pair and inherits all resource/raster/lifecycle proof |
 | SPEC-HAL-356 | Preserved: camera and navigation remain view-only and own no domain/content placement or semantic target |
 
-This Draft does not amend SPEC-HAL-002. It proposes a subordinate checked data
+This SPEC does not amend SPEC-HAL-002. It establishes a subordinate checked data
 boundary that preserves every permanent invariant.
 
 ---
 
 ## 14. Non-Normative Implementation Decomposition
 
-This order is guidance only and cannot authorize code while status is Draft:
+This order is guidance only. Implementation authority comes from the binding
+normative body, and no decomposition step may weaken it:
 
 1. checked domain similarity math, named f64 domain point/vector roles, inverse
    conversions, IDs, kinds, typed errors, and context-local aggregate retention
@@ -1042,9 +1049,9 @@ complete.
 
 ---
 
-## 15. Draft Decision and Adoption Gate
+## 15. Binding Decision and Adoption Record
 
-This Draft chooses one SPEC rather than an artificial family. Identity,
+This SPEC chooses one authority rather than an artificial family. Identity,
 similarity algebra, immutable composition/state/frame, flat lowering, committed
 association, lifecycle, and proof are one owner boundary; splitting any of them
 would leave an unusable or unverifiable partial contract.
@@ -1065,11 +1072,20 @@ The bounded long-term decisions are:
    discriminator and zero domain work; and
 10. all §12 systems remain separate authority units.
 
-Adoption requires one explicit JC decision changing status to Adopted / Binding,
-the exact reciprocal authority reconciliation in SPEC-HAL-355 and
-SPEC-HAL-356, and an implementation plan that names the §11 proof. Until then:
+JC adopted this SPEC on 2026-08-28 as one bounded Halcyon-owned substrate
+authority. Adoption performed exactly these authority changes:
 
-- no code or public API is authorized by this document;
-- no consumer may claim Halcyon domain-composition support;
-- Locus remains consumer evidence, not substrate authority; and
-- the existing flat Viewport3D contract remains the only binding runtime path.
+1. changed SPEC-HAL-357 from Draft to Adopted / Binding;
+2. reconciled SPEC-HAL-355 to admit the optional domain-aware producer path only
+   when it lowers completely before the unchanged flat renderer boundary;
+3. reconciled SPEC-HAL-356 to keep camera/navigation state independent of every
+   domain/content placement and semantic association;
+4. retained every §12 capability outside this SPEC's current authority while
+   clarifying that separately accepted owner-correct authority and already
+   authorized mechanisms remain possible and unaffected; and
+5. left implementation and conformance claims gated on live source and the
+   complete applicable §11 proof.
+
+Locus remains consumer evidence, not substrate authority. Existing flat
+Viewport3D remains binding and source-compatible; domain-composition support may
+be claimed only by a live implementation that satisfies this SPEC.
