@@ -15,6 +15,7 @@
 **Owner:** 3D Camera Navigation Architecture
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-021, SPEC-HAL-033, SPEC-HAL-036, SPEC-HAL-038, SPEC-HAL-042, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-151, SPEC-HAL-152, SPEC-HAL-328, SPEC-HAL-343, SPEC-HAL-354, SPEC-HAL-355
 **Extends without amending:** SPEC-HAL-355 durable camera/controller non-goal by supplying the separately authorized application/widget policy
+**Draft adjacency (non-binding):** SPEC-HAL-357 proposes local-domain/content composition while preserving this SPEC's camera-only operation and target boundary
 **Implementation status:** Implemented: checked controller wheel-transition boundary, Showcase-owned smooth wheel zoom, the scoped Showcase geometric-anchor prototype, the explicit Showcase named-figure local-Z transform consumer, and bounded Fly velocity response
 
 This document is adopted and binding. It authorizes first-class reusable 3D
@@ -60,6 +61,13 @@ application-resolved transform target and publish a replacement complete
 does not define a `rotate_scene` operation: a consumer may choose a whole-model
 root, a named figure, or one placement as its explicit target only under its own
 policy.
+
+Draft SPEC-HAL-357 proposes explicit local-domain/content IDs, similarity
+embeddings, and committed mechanical association. While it remains Draft, those
+values create no camera operation, target, pivot, binding, or implementation
+authority. If separately adopted, a domain embedding or content-placement change
+is still a model/composition operation: `CameraNavigationController3` remains
+unaware of domain identity and navigation remains view-only.
 
 This SPEC additionally authorizes the bounded Showcase consumer policy in §11.
 It is not part of `CameraNavigationController3`: Showcase resolves one named
@@ -1142,6 +1150,11 @@ Its closed cube is similarly one Showcase source-owned mesh, not a reusable
 closed-volume primitive contract. Applications may build broader transform
 policies only under separately accepted authority.
 
+Draft SPEC-HAL-357's proposed one-level local-domain/content identity carrier is
+not generic group/root membership, selection, picking, or transform-binding
+policy. It does not alter this non-goal or the Showcase-specific transform
+contract unless separately adopted and reconciled.
+
 ---
 
 ## 17. Constitutional Consistency Matrix
@@ -1182,3 +1195,11 @@ exactly these implementation units:
 Adoption does not mark any implementation complete and does not alter
 SPEC-HAL-355 rendering conformance. Implementation claims require live source and
 executed tests against the claiming revision.
+
+### 18.1 2026-08-28 Non-Binding Draft Adjacency
+
+This documentation amendment records SPEC-HAL-357 as a Draft adjacency and
+clarifies that any later adopted domain placement remains outside camera state
+and navigation target policy. It does not adopt SPEC-HAL-357, authorize an API,
+or change any binding camera operation, Showcase behavior, implementation claim,
+or conformance obligation in this SPEC.

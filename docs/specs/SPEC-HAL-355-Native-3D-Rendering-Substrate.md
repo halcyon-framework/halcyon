@@ -18,6 +18,7 @@
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-266, SPEC-HAL-266A, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-343, SPEC-HAL-354
 **Extends without amending:** SPEC-HAL-295A admitted offscreen production, SPEC-HAL-263A Image alpha, and SPEC-HAL-266A per-target preparation
 **Extended without amendment by:** SPEC-HAL-356 optional application/widget 3D camera navigation policy
+**Draft extension candidate (non-binding):** SPEC-HAL-357 proposes optional checked one-level local-domain/content composition that lowers to this SPEC's exact flat snapshot/model boundary
 **Implementation status:** Not implemented by this document
 
 This document is adopted and binding. It establishes the baseline public 3D
@@ -25,6 +26,11 @@ substrate contract while extending the named parent boundaries without amending
 their semantics. Adoption does not mark the substrate implemented, mark any
 backend conforming, or authorize an implementation to weaken existing binding
 authority.
+
+SPEC-HAL-357 is currently Draft. Its proposed composition boundary changes no
+binding rule or implementation authority in this document unless JC separately
+adopts it. In particular, the flat `RenderSnapshot` / complete `ModelState` pair
+remains the only binding renderer input.
 
 ---
 
@@ -220,6 +226,14 @@ Both values are pure render intent. Neither is a retained 3D scene graph, ECS,
 document, asset database, hierarchy, partial patch stream, animation owner, or
 semantic model. A producer that owns a hierarchy or simulation flattens it into
 complete placements before publication.
+
+Draft SPEC-HAL-357 proposes one optional exception at the producer boundary: a
+checked Halcyon-owned one-level domain/content value would mechanically lower to
+this same exact flat snapshot/model pair while retaining committed domain
+association outside the renderer. Because SPEC-HAL-357 is Draft, no such public
+path is active authority and current domain-aware producers must still satisfy
+the flat contract directly. Adoption may not add domain traversal or hierarchy
+to renderer preparation.
 
 ### 3.6 Resource Handle and Lease
 
@@ -728,6 +742,12 @@ dirty-object command stream, hierarchy mutation, or in-place semantic update.
 The producer may compute the flat array from a retained hierarchy, skeletal
 system, physics result, or procedural model, but those owners remain outside the
 substrate. The renderer observes only the complete immutable value.
+
+If Draft SPEC-HAL-357 is later adopted, its mechanical lowering must finish
+before this boundary and produce one complete array with the same exact
+structural identity/count and revision laws. Domain/content IDs, embeddings,
+and committed association remain producer-side metadata; they cannot become
+packet-slot meaning or renderer state.
 
 ### 8.5 Draw Classification and Ordering
 
@@ -1951,3 +1971,12 @@ The 2026-08-23 amendment:
 
 This amendment changes binding authority only. It contains no Rust implementation,
 dependency, backend support claim, or conformance claim.
+
+### 20.2 2026-08-28 Non-Binding Draft Adjacency
+
+This documentation amendment records SPEC-HAL-357 as a Draft extension
+candidate and states the only compatible reduction: any later adopted
+domain-composition path must lower before the existing flat snapshot/model
+renderer boundary. It does not adopt SPEC-HAL-357, authorize implementation,
+change this SPEC's status, or change any current runtime, ownership, lifecycle,
+resource, raster, publication, or proof rule.
