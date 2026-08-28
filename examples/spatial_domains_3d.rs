@@ -639,40 +639,26 @@ fn push_local_basis_cue(
     let z_color = color(24, 88, 178);
     let origin_color = color(128, 74, 18);
 
-    push_planar_rect(
+    push_planar_arrow(
         positions,
         colors,
-        [0.035, -0.008],
-        [0.50, 0.008],
+        [0.035, 0.0],
+        [0.60, 0.0],
         0.012,
+        0.008,
+        0.12,
+        0.045,
         x_color,
     );
-    push_triangle(
+    push_planar_arrow(
         positions,
         colors,
-        [
-            point(0.60, 0.0, 0.012),
-            point(0.48, -0.045, 0.012),
-            point(0.48, 0.045, 0.012),
-        ],
-        x_color,
-    );
-    push_planar_rect(
-        positions,
-        colors,
-        [-0.008, 0.035],
-        [0.008, 0.50],
+        [0.0, 0.035],
+        [0.0, 0.60],
         0.013,
-        y_color,
-    );
-    push_triangle(
-        positions,
-        colors,
-        [
-            point(0.0, 0.60, 0.013),
-            point(0.045, 0.48, 0.013),
-            point(-0.045, 0.48, 0.013),
-        ],
+        0.008,
+        0.12,
+        0.045,
         y_color,
     );
 
@@ -719,6 +705,65 @@ fn push_local_basis_cue(
         [0.035, 0.035, 0.035],
         origin_color,
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_planar_arrow(
+    positions: &mut Vec<LocalPoint3>,
+    colors: &mut Vec<LinearVertexColorRgba8>,
+    tail: [f32; 2],
+    tip: [f32; 2],
+    z: f32,
+    shaft_half_width: f32,
+    head_length: f32,
+    head_half_width: f32,
+    fill: LinearVertexColorRgba8,
+) {
+    let delta = [tip[0] - tail[0], tip[1] - tail[1]];
+    let length = delta[0].hypot(delta[1]);
+    assert!(
+        length.is_finite()
+            && length > head_length
+            && shaft_half_width.is_finite()
+            && shaft_half_width > 0.0
+            && head_length.is_finite()
+            && head_length > 0.0
+            && head_half_width.is_finite()
+            && head_half_width > shaft_half_width,
+        "valid planar arrow dimensions"
+    );
+
+    let direction = [delta[0] / length, delta[1] / length];
+    let normal = [-direction[1], direction[0]];
+    let neck = [
+        tip[0] - direction[0] * head_length,
+        tip[1] - direction[1] * head_length,
+    ];
+    let offset_point = |center: [f32; 2], offset: f32| {
+        point(
+            center[0] + normal[0] * offset,
+            center[1] + normal[1] * offset,
+            z,
+        )
+    };
+
+    let tail_left = offset_point(tail, shaft_half_width);
+    let tail_right = offset_point(tail, -shaft_half_width);
+    let neck_left = offset_point(neck, shaft_half_width);
+    let neck_right = offset_point(neck, -shaft_half_width);
+    let base_left = offset_point(neck, head_half_width);
+    let base_right = offset_point(neck, -head_half_width);
+    let tip = point(tip[0], tip[1], z);
+
+    for triangle in [
+        [tail_right, neck_right, neck_left],
+        [tail_right, neck_left, tail_left],
+        [base_right, tip, neck_right],
+        [neck_right, tip, neck_left],
+        [neck_left, tip, base_left],
+    ] {
+        push_triangle(positions, colors, triangle, fill);
+    }
 }
 
 fn push_quad(
