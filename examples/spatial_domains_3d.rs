@@ -10,6 +10,7 @@ use std::sync::Arc;
 use halcyon::core::app::{App, AppConfig, Screen, ScreenFrameContext};
 use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
 use halcyon::core::math::RectF;
+use halcyon::core::paint::Color;
 use halcyon::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
@@ -25,8 +26,8 @@ use halcyon::three_d::{
     DomainState3Descriptor, DomainStateRevision3, DrawPacketDescriptor, GeometryIndices,
     GeometrySemantics, GeometrySourceDescriptor, LinearVertexColorRgba8, LocalDomain3Descriptor,
     LocalDomainId3, LocalDomainKind3, LocalPoint3, LocalVector3, ModelRevision, Orientation3,
-    PerspectiveProjection, RasterMode, SampleCount3D, StructuralRevision, ViewDescriptor3,
-    Viewport3D, Viewport3DViewRevision, WorldPoint3,
+    PerspectiveProjection, RasterMode, SampleCount3D, StructuralRevision, TextureCoordinate2,
+    ViewDescriptor3, Viewport3D, Viewport3DViewRevision, WorldPoint3,
 };
 use halcyon::utils::id::WidgetInternalId;
 
@@ -47,7 +48,7 @@ fn halcyon_appearance(
     appearance_texture: texture_2d<f32>,
     appearance_sampler: sampler,
 ) -> vec3<f32> {
-    let side = select(0.48, 1.0, front_facing);
+    let side = select(0.52, 0.92, front_facing);
     return vertex_color_linear.rgb * color_factor_linear.rgb * side;
 }
 "#;
@@ -66,8 +67,15 @@ fn halcyon_appearance(
 ) -> vec3<f32> {
     let normal = normalize(normal_world_interpolated);
     let key_light = normalize(vec3<f32>(-0.42, 0.68, 0.58));
-    let diffuse = 0.28 + 0.72 * max(dot(normal, key_light), 0.0);
-    return vertex_color_linear.rgb * color_factor_linear.rgb * diffuse;
+    let view = normalize(view_direction_world);
+    let diffuse = 0.18 + 0.62 * max(dot(normal, key_light), 0.0);
+    let rim = pow(1.0 - max(dot(normal, view), 0.0), 3.0);
+    let edge_distance = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let edge_core = 1.0 - smoothstep(0.0, 0.025, edge_distance);
+    let edge_halo = 1.0 - smoothstep(0.025, 0.11, edge_distance);
+    let cool_rim = vec3<f32>(0.012, 0.052, 0.072) * rim;
+    let cool_edge = vec3<f32>(0.012, 0.105, 0.135) * (edge_core * 0.72 + edge_halo * 0.16);
+    return vertex_color_linear.rgb * color_factor_linear.rgb * diffuse + cool_rim + cool_edge;
 }
 "#;
 
@@ -242,6 +250,8 @@ impl Widget for SharedSpatialDomainsDemo {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+        cx.scene
+            .push_rect(rect, Color::from_hex(0x070B10), 1, cx.scene_key);
         self.viewport.paint(cx, rect, children);
     }
 
@@ -306,7 +316,7 @@ impl Screen for SharedSpatialDomainsScreen {
             root,
             Box::new(
                 Label::new(
-                    "Gold lattice and basis arrows: Planar2. Blue volume: an independent Spatial3 domain.",
+                    "Amber construction plane: Planar2. Cool blue volume: an independent Spatial3 domain.",
                 )
                 .with_size(12.0),
             ),
@@ -337,7 +347,7 @@ impl Screen for SharedSpatialDomainsScreen {
             root,
             Box::new(
                 Label::new(
-                    "Only Planar2 moves: the whole lattice passes in front of and behind the fixed cube in one shared depth buffer. The camera stays fixed.",
+                    "Only the amber Planar2 embedding moves through the fixed cube. Shared occlusion proves one depth field; the camera stays fixed.",
                 )
                 .with_size(11.0),
             ),
@@ -376,7 +386,7 @@ fn build_composition(context: &Context3D) -> Result<DomainComposition3, String> 
         .register_appearance(
             AppearanceSourceDescriptor::try_new(
                 SPATIAL_APPEARANCE,
-                GeometrySemantics::new(true, false, true),
+                GeometrySemantics::new(true, true, true),
             )
             .map_err(|error| error.to_string())?,
         )
@@ -464,7 +474,7 @@ fn fixed_spatial_embedding() -> Result<DomainEmbedding3, String> {
     DomainEmbedding3::try_new(
         WorldPoint3::try_new(0.30, 0.0, -3.25).map_err(|error| error.to_string())?,
         orientation,
-        1.34,
+        1.16,
     )
     .map_err(|error| error.to_string())
 }
@@ -501,107 +511,205 @@ fn orientation_z(angle: f32) -> Result<Orientation3, String> {
 fn planar_carrier_geometry() -> GeometrySourceDescriptor {
     let mut positions = Vec::new();
     let mut colors = Vec::new();
-    let grid = color(116, 72, 18);
-    let border = color(246, 132, 24);
-    let basis_x = color(232, 48, 34);
-    let basis_y = color(24, 154, 82);
-    let origin = color(255, 218, 62);
+    let grid_halo = color(4, 2, 0);
+    let grid = color(58, 39, 10);
+    let border_halo = color(10, 5, 0);
+    let border = color(112, 72, 18);
+    let basis_halo = color(14, 7, 1);
+    let basis_x = color(208, 112, 22);
+    let basis_y = color(226, 172, 58);
+    let origin_halo = color(18, 9, 1);
+    let origin = color(244, 202, 92);
 
-    for x in [-1.20, -0.60, 0.60, 1.20] {
+    for x in [
+        -1.50, -1.20, -0.90, -0.60, -0.30, 0.30, 0.60, 0.90, 1.20, 1.50,
+    ] {
         push_planar_rect(
             &mut positions,
             &mut colors,
-            [x - 0.016, -1.24],
-            [x + 0.016, 1.24],
+            [x - 0.012, -1.24],
+            [x + 0.012, 1.24],
             0.0,
-            grid,
+            grid_halo,
         );
-    }
-    for y in [-0.84, -0.42, 0.42, 0.84] {
         push_planar_rect(
             &mut positions,
             &mut colors,
-            [-1.72, y - 0.016],
-            [1.72, y + 0.016],
+            [x - 0.0035, -1.24],
+            [x + 0.0035, 1.24],
+            0.001,
+            grid,
+        );
+    }
+    for y in [-1.05, -0.70, -0.35, 0.35, 0.70, 1.05] {
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.72, y - 0.012],
+            [1.72, y + 0.012],
             0.0,
+            grid_halo,
+        );
+        push_planar_rect(
+            &mut positions,
+            &mut colors,
+            [-1.72, y - 0.0035],
+            [1.72, y + 0.0035],
+            0.001,
             grid,
         );
     }
 
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.80, -1.32],
+        [1.80, -1.274],
+        0.002,
+        border_halo,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.80, 1.274],
+        [1.80, 1.32],
+        0.002,
+        border_halo,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.80, -1.274],
+        [-1.754, 1.274],
+        0.002,
+        border_halo,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [1.754, -1.274],
+        [1.80, 1.274],
+        0.002,
+        border_halo,
+    );
     push_planar_rect(
         &mut positions,
         &mut colors,
         [-1.78, -1.30],
-        [1.78, -1.24],
-        0.002,
+        [1.78, -1.29],
+        0.003,
         border,
     );
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [-1.78, 1.24],
+        [-1.78, 1.29],
         [1.78, 1.30],
-        0.002,
+        0.003,
         border,
     );
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [-1.78, -1.24],
-        [-1.72, 1.24],
-        0.002,
+        [-1.78, -1.29],
+        [-1.77, 1.29],
+        0.003,
         border,
     );
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [1.72, -1.24],
-        [1.78, 1.24],
-        0.002,
+        [1.77, -1.29],
+        [1.78, 1.29],
+        0.003,
         border,
     );
 
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [-1.62, -0.038],
-        [1.48, 0.038],
+        [-1.64, -0.028],
+        [1.58, 0.028],
+        0.004,
+        basis_halo,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[1.80, 0.0], [1.50, -0.13], [1.50, 0.13]],
+        0.004,
+        basis_halo,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-1.62, -0.007],
+        [1.56, 0.007],
         0.006,
         basis_x,
     );
     push_planar_triangle(
         &mut positions,
         &mut colors,
-        [[1.78, 0.0], [1.46, -0.17], [1.46, 0.17]],
+        [[1.78, 0.0], [1.54, -0.09], [1.54, 0.09]],
         0.006,
         basis_x,
     );
     push_planar_rect(
         &mut positions,
         &mut colors,
-        [-0.038, -1.12],
-        [0.038, 1.02],
+        [-0.028, -1.14],
+        [0.028, 1.10],
+        0.004,
+        basis_halo,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[0.0, 1.32], [-0.13, 1.02], [0.13, 1.02]],
+        0.004,
+        basis_halo,
+    );
+    push_planar_rect(
+        &mut positions,
+        &mut colors,
+        [-0.007, -1.12],
+        [0.007, 1.08],
         0.006,
         basis_y,
     );
     push_planar_triangle(
         &mut positions,
         &mut colors,
-        [[0.0, 1.30], [-0.17, 1.00], [0.17, 1.00]],
+        [[0.0, 1.30], [-0.09, 1.06], [0.09, 1.06]],
         0.006,
         basis_y,
     );
     push_planar_triangle(
         &mut positions,
         &mut colors,
-        [[-0.11, 0.0], [0.0, 0.11], [0.11, 0.0]],
+        [[-0.08, 0.0], [0.0, 0.08], [0.08, 0.0]],
+        0.007,
+        origin_halo,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[-0.08, 0.0], [0.08, 0.0], [0.0, -0.08]],
+        0.007,
+        origin_halo,
+    );
+    push_planar_triangle(
+        &mut positions,
+        &mut colors,
+        [[-0.055, 0.0], [0.0, 0.055], [0.055, 0.0]],
         0.008,
         origin,
     );
     push_planar_triangle(
         &mut positions,
         &mut colors,
-        [[-0.11, 0.0], [0.11, 0.0], [0.0, -0.11]],
+        [[-0.055, 0.0], [0.055, 0.0], [0.0, -0.055]],
         0.008,
         origin,
     );
@@ -686,19 +794,28 @@ fn cube_geometry() -> GeometrySourceDescriptor {
     }
     let mut colors = Vec::with_capacity(24);
     for face_color in [
-        color(62, 160, 255),
-        color(32, 78, 170),
-        color(82, 216, 210),
-        color(42, 124, 145),
-        color(126, 188, 255),
-        color(57, 96, 202),
+        color(34, 104, 142),
+        color(13, 42, 78),
+        color(29, 128, 132),
+        color(17, 65, 82),
+        color(52, 134, 158),
+        color(20, 56, 96),
     ] {
         colors.extend([face_color; 4]);
+    }
+    let mut uvs = Vec::with_capacity(24);
+    for _ in 0..6 {
+        uvs.extend([
+            texture_coordinate(0.0, 0.0),
+            texture_coordinate(1.0, 0.0),
+            texture_coordinate(1.0, 1.0),
+            texture_coordinate(0.0, 1.0),
+        ]);
     }
     GeometrySourceDescriptor::try_new(
         positions,
         Some(normals),
-        None,
+        Some(uvs),
         Some(colors),
         GeometryIndices::from_u16(vec![
             0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15, 16,
@@ -714,6 +831,10 @@ fn point(x: f32, y: f32, z: f32) -> LocalPoint3 {
 
 fn vector(x: f32, y: f32, z: f32) -> LocalVector3 {
     LocalVector3::try_new(x, y, z).expect("finite example vector")
+}
+
+fn texture_coordinate(u: f32, v: f32) -> TextureCoordinate2 {
+    TextureCoordinate2::try_new(u, v).expect("finite example texture coordinate")
 }
 
 fn color(red: u8, green: u8, blue: u8) -> LinearVertexColorRgba8 {
