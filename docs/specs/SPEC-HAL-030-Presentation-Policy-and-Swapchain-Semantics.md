@@ -5,6 +5,7 @@
 **Status:** Design — Partially Implemented
 **Scope:** Rendering Backend, Swapchain Configuration, Platform Presentation
 **Purpose:** Define deterministic, perceptually responsive presentation behavior across platforms by formalizing present-mode selection, swapchain configuration, and compositor interaction rules.
+**Binding amendment:** SPEC-HAL-030A fixes the canonical window-surface queue-depth hint without implementing the broader present-mode abstraction.
 
 ---
 
@@ -220,6 +221,7 @@ SPEC-HAL-030 is the **only** place where presentation semantics may be defined.
 * Unified timing (external SPECs)
 * Gesture-driven redraw escalation
 * Deterministic frame loop
+* Canonical `AutoVsync` window-surface queue depth (`desired_maximum_frame_latency == 2`) under SPEC-HAL-030A
 
 ### Not Implemented (This SPEC)
 
@@ -237,7 +239,8 @@ When SPEC-HAL-030 is implemented within its revised scope:
 
 * Direct manipulation feels responsive on all platforms
 * Windows resize no longer exhibits multi-frame “catch-up”
-* macOS behavior remains unchanged
+* Platform-specific behavior follows binding amendments; SPEC-HAL-030A fixes
+  the measured high-refresh Metal queue-depth defect without changing present mode
 * Presentation behavior is intentional, explicit, and debuggable
 * Renderer code no longer contains ad-hoc present-mode decisions
 

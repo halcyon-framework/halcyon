@@ -64,15 +64,36 @@ const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 /// Each target's clips are padded to this alignment for dynamic offset binding.
 const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
-/// SPEC-HAL-081B: Swapchain maximum frame latency.
+/// SPEC-HAL-030A: Canonical window-surface queue-depth hint.
 ///
 /// Controls how many unpresented frames wgpu queues before blocking the next
 /// `get_current_texture()` call. Lower values reduce input latency and prevent
 /// frame-pacing spikes on high-refresh displays at the cost of reduced
 /// CPU/GPU overlap.
 ///
-/// Value of 1: acquire blocks for at most one vsync interval (6.9ms on 144Hz).
-pub const SWAPCHAIN_MAX_FRAME_LATENCY: u32 = 1;
+/// Value of 2 keeps one frame queued so the CPU and GPU can overlap without
+/// growing an unbounded presentation backlog.
+pub const SWAPCHAIN_MAX_FRAME_LATENCY: u32 = 2;
+
+/// SPEC-HAL-030A: Build the complete renderer-owned window-surface
+/// configuration used by both registration and resize.
+fn window_surface_configuration(
+    format: wgpu::TextureFormat,
+    physical_size: (u32, u32),
+    present_mode: wgpu::PresentMode,
+    alpha_mode: wgpu::CompositeAlphaMode,
+) -> wgpu::SurfaceConfiguration {
+    wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: physical_size.0,
+        height: physical_size.1,
+        present_mode,
+        alpha_mode,
+        view_formats: vec![],
+        desired_maximum_frame_latency: SWAPCHAIN_MAX_FRAME_LATENCY,
+    }
+}
 
 /// SPEC-R-013-v2: Shadow shader source.
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
@@ -5339,17 +5360,13 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
-        // Build configuration (renderer is the single authority)
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: self.surface_format,
-            width: physical_size.0,
-            height: physical_size.1,
-            present_mode: self.default_present_mode,
-            alpha_mode: self.default_alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: SWAPCHAIN_MAX_FRAME_LATENCY,
-        };
+        // Build configuration (renderer is the single authority).
+        let config = window_surface_configuration(
+            self.surface_format,
+            physical_size,
+            self.default_present_mode,
+            self.default_alpha_mode,
+        );
 
         // Configure surface before registration
         surface.configure(&self.device, &config);
@@ -5403,17 +5420,13 @@ impl WgpuRenderer {
 
         let resize_start = std::time::Instant::now();
 
-        // Build configuration (renderer is the single authority)
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format: self.surface_format,
-            width: physical_size.0,
-            height: physical_size.1,
-            present_mode: self.default_present_mode,
-            alpha_mode: self.default_alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: SWAPCHAIN_MAX_FRAME_LATENCY,
-        };
+        // Build configuration (renderer is the single authority).
+        let config = window_surface_configuration(
+            self.surface_format,
+            physical_size,
+            self.default_present_mode,
+            self.default_alpha_mode,
+        );
 
         // Registry applies config verbatim
         let configure_start = std::time::Instant::now();
@@ -6749,6 +6762,27 @@ impl WgpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_surface_configuration_keeps_one_frame_queued() {
+        let config = window_surface_configuration(
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            (3008, 1692),
+            wgpu::PresentMode::AutoVsync,
+            wgpu::CompositeAlphaMode::Auto,
+        );
+
+        assert_eq!(config.usage, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        assert_eq!(config.format, wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!((config.width, config.height), (3008, 1692));
+        assert_eq!(config.present_mode, wgpu::PresentMode::AutoVsync);
+        assert_eq!(config.alpha_mode, wgpu::CompositeAlphaMode::Auto);
+        assert!(config.view_formats.is_empty());
+        assert_eq!(
+            config.desired_maximum_frame_latency, 2,
+            "SPEC-HAL-030A requires one queued frame for CPU/GPU overlap"
+        );
+    }
 
     #[test]
     fn test_globals_uniform_layout() {

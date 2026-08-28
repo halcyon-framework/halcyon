@@ -6,11 +6,14 @@
 **Author:** Design Document
 **Date:** 2026-01-16
 **Depends On:** SPEC-HAL-081A (closed)
-**Related:** SPEC-HAL-081C (Overlay Surface Integration)
+**Related:** SPEC-HAL-081C (Overlay Surface Integration), SPEC-HAL-030A (narrow window-surface queue-depth amendment)
 
 > **CLOSURE NOTICE:** This SPEC is fully implemented and permanently closed as of 2026-01-18.
 > The multi-window rendering execution model is complete. No provisional state remains.
 > No changes permitted without a new SPEC explicitly reopening this area.
+> SPEC-HAL-030A reopens only the renderer-owned `desired_maximum_frame_latency`
+> value and its shared configuration construction path; every other 081B
+> contract remains closed.
 
 ## Abstract
 
