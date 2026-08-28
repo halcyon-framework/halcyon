@@ -28,9 +28,10 @@ use super::raster::{
     prepare_viewport_snapshot_raster, validate_viewport_raster_target,
 };
 use super::{
-    Context3D, Context3DError, Math3DError, ModelRevision, ModelState, ModelStateError,
-    PolicyBudget3D, Ray3, RenderSnapshot, RenderSnapshot3DError, StructuralRevision,
-    ViewDescriptor3, WorldPoint3,
+    CommittedDomain3, Context3D, Context3DError, DomainAssociation3Error, DomainFrame3,
+    DomainFrame3Error, DomainRay3, LocalDomainId3, Math3DError, ModelRevision, ModelState,
+    ModelStateError, PolicyBudget3D, Ray3, RenderSnapshot, RenderSnapshot3DError,
+    StructuralRevision, ViewDescriptor3, WorldPoint3,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -130,6 +131,7 @@ pub struct Viewport3DTuple {
     view: ViewDescriptor3,
     snapshot: RenderSnapshot,
     model: ModelState,
+    request_kind: Viewport3DRequestKind,
 }
 
 impl Viewport3DTuple {
@@ -167,6 +169,10 @@ impl Viewport3DTuple {
 
     pub const fn sample_count(&self) -> SampleCount3D {
         self.target_key.sample_count
+    }
+
+    pub fn domain_frame(&self) -> Option<&DomainFrame3> {
+        self.request_kind.domain_frame()
     }
 }
 
@@ -263,23 +269,7 @@ impl<'a> Viewport3DTargetStatus<'a> {
     /// committed view and physical render extent. It performs no scene traversal
     /// or semantic picking.
     pub fn committed_ray(self, u: f64, v: f64) -> Result<Option<Ray3>, Math3DError> {
-        let Some(metrics) = self.metrics else {
-            return Ok(None);
-        };
-        let CustomRenderActivity::Active {
-            physical_render_extent,
-            ..
-        } = metrics.activity
-        else {
-            return Ok(None);
-        };
-        if !matches!(
-            self.status.state(),
-            Viewport3DLifecycleState::Committed | Viewport3DLifecycleState::FailedWithLastGood
-        ) {
-            return Ok(None);
-        }
-        let Some(committed) = self.status.committed() else {
+        let Some((committed, physical_render_extent)) = self.active_committed_tuple() else {
             return Ok(None);
         };
         committed
@@ -292,6 +282,63 @@ impl<'a> Viewport3DTargetStatus<'a> {
             )
             .map(Some)
     }
+
+    pub fn committed_domain(self, domain_id: LocalDomainId3) -> Option<CommittedDomain3> {
+        #[cfg(test)]
+        audit::record_domain_association_lookup();
+        let (committed, _) = self.active_committed_tuple()?;
+        let frame = committed.domain_frame()?;
+        let domain_index = frame
+            .states()
+            .iter()
+            .position(|state| state.domain_id() == domain_id)?;
+        Some(CommittedDomain3::new(
+            committed.target_key(),
+            committed.request_serial(),
+            committed.view_revision(),
+            frame.clone(),
+            domain_index,
+        ))
+    }
+
+    pub fn committed_domain_ray(
+        self,
+        domain_id: LocalDomainId3,
+        u: f64,
+        v: f64,
+    ) -> Result<Option<(CommittedDomain3, DomainRay3)>, DomainAssociation3Error> {
+        let Some(association) = self.committed_domain(domain_id) else {
+            return Ok(None);
+        };
+        let Some(world_ray) = self.committed_ray(u, v)? else {
+            return Ok(None);
+        };
+        let domain_ray = association.to_domain_ray(world_ray)?;
+        Ok(Some((association, domain_ray)))
+    }
+
+    pub fn is_current_domain_association(self, association: &CommittedDomain3) -> bool {
+        self.committed_domain(association.domain_id())
+            .is_some_and(|current| current.same_association(association))
+    }
+
+    fn active_committed_tuple(self) -> Option<(&'a Viewport3DTuple, PhysicalExtent)> {
+        let metrics = self.metrics?;
+        let CustomRenderActivity::Active {
+            physical_render_extent,
+            ..
+        } = metrics.activity
+        else {
+            return None;
+        };
+        if !matches!(
+            self.status.state(),
+            Viewport3DLifecycleState::Committed | Viewport3DLifecycleState::FailedWithLastGood
+        ) {
+            return None;
+        }
+        Some((self.status.committed()?, physical_render_extent))
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -302,6 +349,8 @@ pub enum Viewport3DError {
     Snapshot(#[from] RenderSnapshot3DError),
     #[error(transparent)]
     Model(#[from] ModelStateError),
+    #[error(transparent)]
+    DomainFrame(#[from] DomainFrame3Error),
     #[error(transparent)]
     Math(#[from] Math3DError),
     #[error(transparent)]
@@ -334,6 +383,8 @@ pub enum Viewport3DError {
     DynamicOffsetOutOfRange { offset: u64 },
     #[error("render snapshot packet and committed-lease arrays are inconsistent")]
     SnapshotInvariant,
+    #[error("Viewport3D request kind is fixed by its constructor")]
+    RequestKindMismatch,
 }
 
 impl From<HeadlessRaster3DError> for Viewport3DError {
@@ -372,6 +423,31 @@ impl From<HeadlessRaster3DError> for Viewport3DError {
     }
 }
 
+#[derive(Debug, Clone)]
+enum Viewport3DRequestKind {
+    Flat,
+    DomainAware(DomainFrame3),
+}
+
+impl Viewport3DRequestKind {
+    fn domain_frame(&self) -> Option<&DomainFrame3> {
+        match self {
+            Self::Flat => None,
+            Self::DomainAware(frame) => Some(frame),
+        }
+    }
+
+    fn same_identity(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Flat, Self::Flat) => true,
+            (Self::DomainAware(current), Self::DomainAware(requested)) => {
+                current.same_identity(requested)
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct RequestedSemanticState {
     view_revision: Viewport3DViewRevision,
@@ -379,6 +455,7 @@ struct RequestedSemanticState {
     snapshot: RenderSnapshot,
     model: ModelState,
     sample_count: SampleCount3D,
+    request_kind: Viewport3DRequestKind,
 }
 
 struct Viewport3DTargetResources {
@@ -540,6 +617,7 @@ impl Viewport3DTargetState {
                 && tuple.view == requested.view
                 && tuple.snapshot.same_identity(&requested.snapshot)
                 && tuple.model.same_identity(&requested.model)
+                && tuple.request_kind.same_identity(&requested.request_kind)
         })
     }
 
@@ -649,6 +727,46 @@ impl Viewport3D {
         model: ModelState,
         sample_count: SampleCount3D,
     ) -> Result<Self, Viewport3DError> {
+        Self::new_with_request_kind(
+            context,
+            view_revision,
+            view,
+            snapshot,
+            model,
+            sample_count,
+            Viewport3DRequestKind::Flat,
+        )
+    }
+
+    pub fn new_domain_composition(
+        context: Arc<Context3D>,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        frame: DomainFrame3,
+        sample_count: SampleCount3D,
+    ) -> Result<Self, Viewport3DError> {
+        let snapshot = frame.composition().render_snapshot().clone();
+        let model = frame.model().clone();
+        Self::new_with_request_kind(
+            context,
+            view_revision,
+            view,
+            snapshot,
+            model,
+            sample_count,
+            Viewport3DRequestKind::DomainAware(frame),
+        )
+    }
+
+    fn new_with_request_kind(
+        context: Arc<Context3D>,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        sample_count: SampleCount3D,
+        request_kind: Viewport3DRequestKind,
+    ) -> Result<Self, Viewport3DError> {
         if !context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
@@ -670,6 +788,7 @@ impl Viewport3D {
                 snapshot,
                 model,
                 sample_count,
+                request_kind,
             },
             next_request_serial: Some(1),
             targets: HashMap::new(),
@@ -694,6 +813,51 @@ impl Viewport3D {
         model: ModelState,
         sample_count: SampleCount3D,
     ) -> Result<(), Viewport3DError> {
+        if !matches!(self.requested.request_kind, Viewport3DRequestKind::Flat) {
+            return Err(Viewport3DError::RequestKindMismatch);
+        }
+        self.set_request_with_kind(
+            view_revision,
+            view,
+            snapshot,
+            model,
+            sample_count,
+            Viewport3DRequestKind::Flat,
+        )
+    }
+
+    pub fn set_domain_composition_request(
+        &mut self,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        frame: DomainFrame3,
+        sample_count: SampleCount3D,
+    ) -> Result<(), Viewport3DError> {
+        let Viewport3DRequestKind::DomainAware(current) = &self.requested.request_kind else {
+            return Err(Viewport3DError::RequestKindMismatch);
+        };
+        current.validate_successor(&frame)?;
+        let snapshot = frame.composition().render_snapshot().clone();
+        let model = frame.model().clone();
+        self.set_request_with_kind(
+            view_revision,
+            view,
+            snapshot,
+            model,
+            sample_count,
+            Viewport3DRequestKind::DomainAware(frame),
+        )
+    }
+
+    fn set_request_with_kind(
+        &mut self,
+        view_revision: Viewport3DViewRevision,
+        view: ViewDescriptor3,
+        snapshot: RenderSnapshot,
+        model: ModelState,
+        sample_count: SampleCount3D,
+        request_kind: Viewport3DRequestKind,
+    ) -> Result<(), Viewport3DError> {
         if !self.context.same_resource_family(snapshot.context()) {
             return Err(Context3DError::ContextMismatch.into());
         }
@@ -717,6 +881,7 @@ impl Viewport3D {
             && self.requested.snapshot.same_identity(&snapshot)
             && self.requested.model.same_identity(&model)
             && sample_count == self.requested.sample_count
+            && self.requested.request_kind.same_identity(&request_kind)
         {
             return Ok(());
         }
@@ -727,6 +892,7 @@ impl Viewport3D {
             snapshot,
             model,
             sample_count,
+            request_kind,
         };
         Ok(())
     }
@@ -792,6 +958,7 @@ impl Viewport3D {
             view: self.requested.view,
             snapshot: self.requested.snapshot.clone(),
             model: self.requested.model.clone(),
+            request_kind: self.requested.request_kind.clone(),
         }
     }
 

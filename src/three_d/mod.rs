@@ -1,6 +1,7 @@
 mod appearance;
 mod content;
 mod context;
+mod domain;
 mod geometry;
 pub(crate) mod math;
 mod navigation;
@@ -33,6 +34,11 @@ pub(crate) mod audit {
         pub dynamic_bind_groups: u64,
         pub dynamic_writes: u64,
         pub dynamic_bytes_written: u64,
+        pub domain_composition_admissions: u64,
+        pub domain_state_admissions: u64,
+        pub domain_content_lowerings: u64,
+        pub domain_frame_admissions: u64,
+        pub domain_association_lookups: u64,
     }
 
     thread_local! {
@@ -57,6 +63,11 @@ pub(crate) mod audit {
                 dynamic_bind_groups: 0,
                 dynamic_writes: 0,
                 dynamic_bytes_written: 0,
+                domain_composition_admissions: 0,
+                domain_state_admissions: 0,
+                domain_content_lowerings: 0,
+                domain_frame_admissions: 0,
+                domain_association_lookups: 0,
             })
         };
     }
@@ -143,6 +154,25 @@ pub(crate) mod audit {
             snapshot.dynamic_writes += 1;
             snapshot.dynamic_bytes_written += bytes;
         });
+    }
+
+    pub(crate) fn record_domain_composition_admission() {
+        update(|snapshot| snapshot.domain_composition_admissions += 1);
+    }
+
+    pub(crate) fn record_domain_state_admission(content_count: u64) {
+        update(|snapshot| {
+            snapshot.domain_state_admissions += 1;
+            snapshot.domain_content_lowerings += content_count;
+        });
+    }
+
+    pub(crate) fn record_domain_frame_admission() {
+        update(|snapshot| snapshot.domain_frame_admissions += 1);
+    }
+
+    pub(crate) fn record_domain_association_lookup() {
+        update(|snapshot| snapshot.domain_association_lookups += 1);
     }
 }
 
@@ -242,9 +272,17 @@ pub use content::{
 };
 pub use context::{
     AppearanceHandle, AppearanceLease, Context3D, Context3DError, DeviceLimits3D,
-    EffectiveLimits3D, GeometryHandle, GeometryLease, HardLimit3D, LimitProfile3D, PolicyBudget3D,
-    PolicyLimits3D, ResourceKind3D, ResourceUsage3D, SamplerHandle, SamplerLease, TextureHandle,
-    TextureLease,
+    DomainRetentionUsage3D, EffectiveLimits3D, GeometryHandle, GeometryLease, HardLimit3D,
+    LimitProfile3D, PolicyBudget3D, PolicyLimits3D, ResourceKind3D, ResourceUsage3D, SamplerHandle,
+    SamplerLease, TextureHandle, TextureLease,
+};
+pub use domain::{
+    CommittedDomain3, DomainAssociation3Error, DomainComposition3, DomainComposition3Descriptor,
+    DomainComposition3Error, DomainContent3Descriptor, DomainContentId3, DomainContentPlacement3,
+    DomainEmbedding3, DomainFrame3, DomainFrame3Descriptor, DomainFrame3Error, DomainPoint2,
+    DomainPoint3, DomainRay3, DomainState3, DomainState3Descriptor, DomainState3Error,
+    DomainStateRevision3, DomainVector3, LocalDomain3Descriptor, LocalDomainId3, LocalDomainKind3,
+    PlanarDomainHit3, PlanarRayAccess3, PlanarRaySide3,
 };
 pub(crate) use geometry::{CanonicalGeometryBytes, CanonicalIndexFormat};
 pub use math::{

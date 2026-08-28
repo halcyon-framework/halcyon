@@ -56,6 +56,14 @@ pub struct PolicyLimits3D {
     pub max_dynamic_upload_bytes_per_frame: u64,
     /// Distinct immutable model-state values simultaneously retained by the context.
     pub max_retained_model_states: u32,
+    /// Distinct admitted domain-composition identities simultaneously retained.
+    pub max_live_domain_compositions: u32,
+    /// Distinct admitted per-domain state identities simultaneously retained.
+    pub max_live_domain_states: u32,
+    /// Distinct admitted complete domain-frame identities simultaneously retained.
+    pub max_live_domain_frames: u32,
+    /// Aggregate logical CPU bytes retained by domain composition/state/frame metadata.
+    pub max_retained_domain_metadata_bytes: u64,
     pub max_resource_slots: u32,
     pub max_retained_generations: u32,
     pub max_appearance_source_bytes: u64,
@@ -95,6 +103,10 @@ impl PolicyLimits3D {
             max_retained_dynamic_cpu_bytes: 1_073_741_824,
             max_dynamic_upload_bytes_per_frame: 67_108_864,
             max_retained_model_states: 256,
+            max_live_domain_compositions: 256,
+            max_live_domain_states: 1_024,
+            max_live_domain_frames: 256,
+            max_retained_domain_metadata_bytes: 67_108_864,
             max_resource_slots: 65_536,
             max_retained_generations: 131_072,
             max_appearance_source_bytes: 65_536,
@@ -180,6 +192,22 @@ impl PolicyLimits3D {
             (
                 "max_retained_model_states",
                 u64::from(self.max_retained_model_states),
+            ),
+            (
+                "max_live_domain_compositions",
+                u64::from(self.max_live_domain_compositions),
+            ),
+            (
+                "max_live_domain_states",
+                u64::from(self.max_live_domain_states),
+            ),
+            (
+                "max_live_domain_frames",
+                u64::from(self.max_live_domain_frames),
+            ),
+            (
+                "max_retained_domain_metadata_bytes",
+                self.max_retained_domain_metadata_bytes,
             ),
             ("max_resource_slots", u64::from(self.max_resource_slots)),
             (
@@ -340,6 +368,10 @@ pub enum PolicyBudget3D {
     RetainedDynamicCpuBytes,
     DynamicUploadBytesPerFrame,
     RetainedModelStates,
+    LiveDomainCompositions,
+    LiveDomainStates,
+    LiveDomainFrames,
+    RetainedDomainMetadataBytes,
     ResourceSlots,
     RetainedGenerations,
     AppearanceSourceBytes,
@@ -430,6 +462,8 @@ pub enum Context3DError {
     ViewportAccountingUnavailable,
     #[error("3D dynamic-state accounting is unavailable")]
     DynamicStateAccountingUnavailable,
+    #[error("3D domain-metadata accounting is unavailable")]
+    DomainMetadataAccountingUnavailable,
     #[error("3D pending-work accounting is unavailable")]
     PendingWorkAccountingUnavailable,
 }
@@ -484,6 +518,116 @@ struct DynamicStateAccounting {
     retained_model_states: AtomicU32,
     retained_model_states_high_water: AtomicU32,
     storage_release_revision: AtomicU64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DomainRetentionKind3 {
+    Composition,
+    State,
+    Frame,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DomainRetentionUsage3D {
+    pub live_domain_compositions: u32,
+    pub live_domain_compositions_high_water: u32,
+    pub live_domain_states: u32,
+    pub live_domain_states_high_water: u32,
+    pub live_domain_frames: u32,
+    pub live_domain_frames_high_water: u32,
+    pub retained_domain_metadata_bytes: u64,
+    pub retained_domain_metadata_bytes_high_water: u64,
+}
+
+#[derive(Default)]
+struct DomainMetadataAccountingState {
+    live_compositions: u32,
+    live_compositions_high_water: u32,
+    live_states: u32,
+    live_states_high_water: u32,
+    live_frames: u32,
+    live_frames_high_water: u32,
+    retained_bytes: u64,
+    retained_bytes_high_water: u64,
+}
+
+#[derive(Default)]
+struct DomainMetadataAccounting {
+    state: Mutex<DomainMetadataAccountingState>,
+}
+
+pub(crate) struct DomainMetadataReservation3D<'a> {
+    accounting: &'a Arc<DomainMetadataAccounting>,
+    state: MutexGuard<'a, DomainMetadataAccountingState>,
+    kind: DomainRetentionKind3,
+    requested_count: u32,
+    requested_bytes: u64,
+    retained_bytes: u64,
+}
+
+impl DomainMetadataReservation3D<'_> {
+    pub(crate) fn commit(mut self) -> DomainMetadataLease3D {
+        match self.kind {
+            DomainRetentionKind3::Composition => {
+                self.state.live_compositions = self.requested_count;
+                self.state.live_compositions_high_water = self
+                    .state
+                    .live_compositions_high_water
+                    .max(self.requested_count);
+            }
+            DomainRetentionKind3::State => {
+                self.state.live_states = self.requested_count;
+                self.state.live_states_high_water =
+                    self.state.live_states_high_water.max(self.requested_count);
+            }
+            DomainRetentionKind3::Frame => {
+                self.state.live_frames = self.requested_count;
+                self.state.live_frames_high_water =
+                    self.state.live_frames_high_water.max(self.requested_count);
+            }
+        }
+        self.state.retained_bytes = self.requested_bytes;
+        self.state.retained_bytes_high_water = self
+            .state
+            .retained_bytes_high_water
+            .max(self.requested_bytes);
+        DomainMetadataLease3D {
+            accounting: Arc::clone(self.accounting),
+            kind: self.kind,
+            retained_bytes: self.retained_bytes,
+        }
+    }
+}
+
+pub(crate) struct DomainMetadataLease3D {
+    accounting: Arc<DomainMetadataAccounting>,
+    kind: DomainRetentionKind3,
+    retained_bytes: u64,
+}
+
+impl Drop for DomainMetadataLease3D {
+    fn drop(&mut self) {
+        let mut state = match self.accounting.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        match self.kind {
+            DomainRetentionKind3::Composition => {
+                debug_assert!(state.live_compositions > 0);
+                state.live_compositions = state.live_compositions.saturating_sub(1);
+            }
+            DomainRetentionKind3::State => {
+                debug_assert!(state.live_states > 0);
+                state.live_states = state.live_states.saturating_sub(1);
+            }
+            DomainRetentionKind3::Frame => {
+                debug_assert!(state.live_frames > 0);
+                state.live_frames = state.live_frames.saturating_sub(1);
+            }
+        }
+        debug_assert!(state.retained_bytes >= self.retained_bytes);
+        state.retained_bytes = state.retained_bytes.saturating_sub(self.retained_bytes);
+    }
 }
 
 #[cfg(test)]
@@ -1346,6 +1490,7 @@ struct Context3DCore {
     viewport_accounting: Arc<ViewportAccounting>,
     dynamic_state_accounting: Arc<DynamicStateAccounting>,
     pending_work_accounting: Arc<PendingWorkAccounting>,
+    domain_metadata_accounting: Arc<DomainMetadataAccounting>,
     #[cfg(test)]
     geometry_materializations: AtomicU64,
 }
@@ -1427,6 +1572,7 @@ impl Context3D {
                 viewport_accounting: Arc::new(ViewportAccounting::default()),
                 dynamic_state_accounting: Arc::new(DynamicStateAccounting::default()),
                 pending_work_accounting: Arc::new(PendingWorkAccounting::default()),
+                domain_metadata_accounting: Arc::new(DomainMetadataAccounting::default()),
                 #[cfg(test)]
                 geometry_materializations: AtomicU64::new(0),
             }),
@@ -1438,6 +1584,79 @@ impl Context3D {
 
     pub fn limits(&self) -> &EffectiveLimits3D {
         &self.core.limits
+    }
+
+    pub fn domain_retention_usage(&self) -> Result<DomainRetentionUsage3D, Context3DError> {
+        let state = self
+            .core
+            .domain_metadata_accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::DomainMetadataAccountingUnavailable)?;
+        Ok(DomainRetentionUsage3D {
+            live_domain_compositions: state.live_compositions,
+            live_domain_compositions_high_water: state.live_compositions_high_water,
+            live_domain_states: state.live_states,
+            live_domain_states_high_water: state.live_states_high_water,
+            live_domain_frames: state.live_frames,
+            live_domain_frames_high_water: state.live_frames_high_water,
+            retained_domain_metadata_bytes: state.retained_bytes,
+            retained_domain_metadata_bytes_high_water: state.retained_bytes_high_water,
+        })
+    }
+
+    pub(crate) fn reserve_domain_metadata(
+        &self,
+        kind: DomainRetentionKind3,
+        retained_bytes: u64,
+    ) -> Result<DomainMetadataReservation3D<'_>, Context3DError> {
+        let accounting = &self.core.domain_metadata_accounting;
+        let state = accounting
+            .state
+            .lock()
+            .map_err(|_| Context3DError::DomainMetadataAccountingUnavailable)?;
+        let (current_count, maximum_count, budget) = match kind {
+            DomainRetentionKind3::Composition => (
+                state.live_compositions,
+                self.core.limits.policy.max_live_domain_compositions,
+                PolicyBudget3D::LiveDomainCompositions,
+            ),
+            DomainRetentionKind3::State => (
+                state.live_states,
+                self.core.limits.policy.max_live_domain_states,
+                PolicyBudget3D::LiveDomainStates,
+            ),
+            DomainRetentionKind3::Frame => (
+                state.live_frames,
+                self.core.limits.policy.max_live_domain_frames,
+                PolicyBudget3D::LiveDomainFrames,
+            ),
+        };
+        let requested_count =
+            current_count
+                .checked_add(1)
+                .ok_or(Context3DError::ArithmeticOverflow {
+                    operation: "counting retained immutable 3D domain values",
+                })?;
+        validate_policy_budget(budget, u64::from(requested_count), u64::from(maximum_count))?;
+        let requested_bytes = state.retained_bytes.checked_add(retained_bytes).ok_or(
+            Context3DError::ArithmeticOverflow {
+                operation: "summing retained 3D domain metadata bytes",
+            },
+        )?;
+        validate_policy_budget(
+            PolicyBudget3D::RetainedDomainMetadataBytes,
+            requested_bytes,
+            self.core.limits.policy.max_retained_domain_metadata_bytes,
+        )?;
+        Ok(DomainMetadataReservation3D {
+            accounting,
+            state,
+            kind,
+            requested_count,
+            requested_bytes,
+            retained_bytes,
+        })
     }
 
     pub fn abi_layout(&self) -> AbiLayout3D {

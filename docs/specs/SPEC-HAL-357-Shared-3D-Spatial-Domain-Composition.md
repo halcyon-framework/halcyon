@@ -1089,3 +1089,15 @@ authority. Adoption performed exactly these authority changes:
 Locus remains consumer evidence, not substrate authority. Existing flat
 Viewport3D remains binding and source-compatible; domain-composition support may
 be claimed only by a live implementation that satisfies this SPEC.
+
+The first binding implementation record is Halcyon `0.197.0-beta`. It adds the
+closed public model and checked algebra in `src/three_d/domain.rs`, context-local
+aggregate retention accounting in `src/three_d/context.rs`, the closed
+flat/domain-aware request discriminator and committed-domain query boundary in
+`src/three_d/viewport.rs`, and the applicable executable §11 conformance proof in
+`src/tests/three_d_domain.rs`. `examples/spatial_domains_3d.rs` is the
+domain-neutral visible proof: one Planar2 and one Spatial3 domain share depth,
+while only the Planar2 embedding changes and the camera and Spatial3 state remain
+fixed. The renderer still consumes only the lowered flat view/model/snapshot
+tuple; this record adds no semantic relation, graph, callback, selection, generic
+picking, chart, retained scene hierarchy, or new 2D path.

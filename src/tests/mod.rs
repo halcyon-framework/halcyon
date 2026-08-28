@@ -122,6 +122,7 @@ mod temporal_substrate;
 mod three_d_appearance;
 mod three_d_backend;
 mod three_d_context;
+mod three_d_domain;
 mod three_d_geometry;
 mod three_d_math;
 mod three_d_raster;
