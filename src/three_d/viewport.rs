@@ -259,9 +259,9 @@ impl<'a> Viewport3DTargetStatus<'a> {
         self.status
     }
 
-    /// Constructs a mechanical ray only from this target's active committed
-    /// view and physical render extent. It performs no scene traversal or
-    /// semantic picking.
+    /// Constructs a mechanical ray only from this target's active compatible
+    /// committed view and physical render extent. It performs no scene traversal
+    /// or semantic picking.
     pub fn committed_ray(self, u: f64, v: f64) -> Result<Option<Ray3>, Math3DError> {
         let Some(metrics) = self.metrics else {
             return Ok(None);
@@ -273,7 +273,10 @@ impl<'a> Viewport3DTargetStatus<'a> {
         else {
             return Ok(None);
         };
-        if self.status.state() != Viewport3DLifecycleState::Committed {
+        if !matches!(
+            self.status.state(),
+            Viewport3DLifecycleState::Committed | Viewport3DLifecycleState::FailedWithLastGood
+        ) {
             return Ok(None);
         }
         let Some(committed) = self.status.committed() else {

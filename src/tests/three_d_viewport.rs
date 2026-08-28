@@ -867,10 +867,10 @@ fn three_d_wheel_anchor_committed_target_ray_requires_active_committed_target() 
         false,
     );
     let mut viewport = make_viewport(
-        context,
+        context.clone(),
         Viewport3DViewRevision::new(1),
         view,
-        snapshot,
+        snapshot.clone(),
         SampleCount3D::ONE,
     )
     .unwrap();
@@ -885,6 +885,43 @@ fn three_d_wheel_anchor_committed_target_ray_requires_active_committed_target() 
     let current = viewport.current_prepared_target().unwrap();
     let ray = current.committed_ray(0.5, 0.5).unwrap().unwrap();
     assert_eq!(ray.origin(), view.pose().translation());
+
+    let requested_view = view_at(0.1);
+    let invalid_model = model_at(&context, &snapshot, 2, 1.0e300);
+    viewport
+        .set_request(
+            Viewport3DViewRevision::new(2),
+            requested_view,
+            snapshot,
+            invalid_model,
+            SampleCount3D::ONE,
+        )
+        .unwrap();
+    assert!(
+        !viewport
+            .prepare_custom_render(&metrics)
+            .front_publication_changed
+    );
+    {
+        let failed = viewport.current_prepared_target().unwrap();
+        assert_eq!(
+            failed.status().state(),
+            Viewport3DLifecycleState::FailedWithLastGood
+        );
+        assert_eq!(
+            failed.status().requested().unwrap().view_revision(),
+            Viewport3DViewRevision::new(2)
+        );
+        assert_eq!(failed.status().requested().unwrap().view(), requested_view);
+        assert_eq!(
+            failed.status().committed().unwrap().view_revision(),
+            Viewport3DViewRevision::new(1)
+        );
+        assert_eq!(failed.status().committed().unwrap().view(), view);
+        let last_good_ray = failed.committed_ray(0.5, 0.5).unwrap().unwrap();
+        assert_eq!(last_good_ray.origin(), view.pose().translation());
+        assert_ne!(last_good_ray.origin(), requested_view.pose().translation());
+    }
 
     let inactive = inactive_metrics(91, 96, 64);
     let _ = viewport.prepare_custom_render(&inactive);
