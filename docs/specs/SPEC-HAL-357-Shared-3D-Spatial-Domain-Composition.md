@@ -194,6 +194,10 @@ DomainState3Descriptor
 DomainState3
 DomainFrame3Descriptor
 DomainFrame3
+DomainRetentionLimits3D
+DomainRetentionUsage3D
+DomainRetentionBudget3D
+DomainRetentionError3D
 CommittedDomain3
 DomainRay3
 PlanarRayAccess3::{FrontOnly, BackOnly, TwoSided}
@@ -357,6 +361,31 @@ reserves the complete increase transactionally before publishing an immutable
 value; exhaustion returns a distinguishable policy-budget error from the
 corresponding composition/state/frame admission and creates no partial value,
 counter change, lowered model, or viewport request.
+
+This aggregate boundary is additive and domain-specific:
+
+```text
+DomainRetentionLimits3D
+DomainRetentionUsage3D
+DomainRetentionBudget3D
+DomainRetentionError3D
+
+Context3D::new_with_domain_retention_limits(...)
+Context3D::with_policy_and_domain_retention_limits(...)
+Context3D::domain_retention_limits(...)
+Context3D::domain_retention_usage(...)
+```
+
+`DomainRetentionLimits3D` is constructed only through a checked finite-positive
+constructor or its conservative default; its fields are not added to the
+pre-existing exhaustive `PolicyLimits3D`. Domain exhaustion and accounting
+failure use `DomainRetentionBudget3D` / `DomainRetentionError3D`, not new variants
+of the pre-existing exhaustive `PolicyBudget3D` / `Context3DError`.
+`Context3D::new` and `Context3D::with_policy` select conservative domain-retention
+limits while retaining their exact prior signatures and error surfaces. The
+existing `EffectiveLimits3D` and `Context3D::limits` result remain unchanged;
+domain-retention limits and usage are queried only through the additive methods
+above.
 
 Accounting is by unique context-admitted immutable identity. Clones and
 requested, committed, compatible last-good, or in-flight owners share one
@@ -657,6 +686,11 @@ against the returned local ray and then applies its own semantic mapping.
 The public integration is additive:
 
 ```text
+DomainRetentionLimits3D::try_new(...)
+Context3D::new_with_domain_retention_limits(...)
+Context3D::with_policy_and_domain_retention_limits(...)
+Context3D::domain_retention_limits(...)
+Context3D::domain_retention_usage(...)
 Context3D::admit_domain_composition(...)
 Context3D::admit_domain_state(...)
 Context3D::admit_domain_frame(...)
@@ -675,8 +709,11 @@ composition identity, and enters the existing atomic request path. A caller
 cannot pair metadata from one composition/frame with flat values from another.
 
 Existing `Viewport3D::new`, `Viewport3D::set_request`, `RenderSnapshot`,
-`ModelState`, and every existing consumer remain valid. The flat API does not
-synthesize a fake identity domain and cannot answer domain-association queries.
+`ModelState`, `PolicyLimits3D`, `PolicyBudget3D`, `Context3DError`,
+`EffectiveLimits3D`, and every existing consumer remain source-compatible. In
+particular, the pre-domain exhaustive policy struct and enum shapes acquire no
+domain field or variant. The flat API does not synthesize a fake identity domain
+and cannot answer domain-association queries.
 
 Compatibility is implemented at the `Viewport3D` participant owner with a closed
 flat-versus-domain-aware request-kind discriminator. Existing flat constructor
@@ -740,11 +777,15 @@ Admission is transactional at every layer:
 4. a failed viewport preparation preserves the compatible last-good complete
    frame/front under SPEC-HAL-355.
 
-Typed errors distinguish at least identity duplication/absence, wrong domain
-kind, foreign composition/context, structural/state/frame mismatch, stale or
-reused successor revision, invalid/non-finite embedding or placement,
-unrepresentable lowering, budget exhaustion, inactive target or lifecycle without
-a compatible committed front, and stale committed association.
+Typed admission/conversion errors distinguish at least identity
+duplication/absence, wrong domain kind, foreign composition/context,
+structural/state/frame mismatch, stale or reused successor revision,
+invalid/non-finite embedding or placement, unrepresentable lowering, and exact
+domain-retention budget exhaustion. As §5.2 specifies, a flat/inactive target,
+missing domain, or lifecycle without a compatible committed front returns
+`None`; committed-association staleness is the non-fallible result
+`is_current_domain_association(...) == false`. Neither condition fabricates a
+typed error for an operation that did not fail conversion or admission.
 Consumer-controlled invalid input does not panic or silently substitute another
 domain, state, transform, or hit.
 
@@ -893,7 +934,8 @@ proof for every applicable item below.
    cannot move requested state backward.
 5. At each configured aggregate composition/state/frame/metadata limit, the
    final admitted value succeeds and the next unique value fails transactionally
-   with its exact policy-budget category; clones do not increase usage,
+   with its exact `DomainRetentionBudget3D` category; invalid zero limits fail in
+   `DomainRetentionLimits3D::try_new`; clones do not increase usage,
    requested/committed/last-good/in-flight retention keeps the exact charge, the
    final lease releases it, and current/high-water queries report the transition.
 6. Two co-located identity-embedded domains with equal local tuples remain
@@ -940,7 +982,8 @@ proof for every applicable item below.
     old committed domain association and ray, keeps requested and committed
     revisions distinct, and never substitutes failed requested metadata. A later
     placement or structural commit makes that preceding association stale;
-    current semantic publication through that old association is rejected.
+    `is_current_domain_association` returns false and current semantic publication
+    through that old association is rejected.
 19. Changing only an external consumer semantic/representation revision leaves
     Halcyon domain state unchanged but cannot make the older consumer association
     current; the consumer keeps the mechanically last-good frame paired with its
@@ -972,6 +1015,11 @@ proof for every applicable item below.
     callback, chart, mapping, propagation, or dependency traversal; independent
     `domain -> world` and `world -> domain` conversion is the only admitted
     cross-domain arithmetic composition.
+27. A black-box compile-time compatibility guard constructs the exact pre-domain
+    exhaustive `PolicyLimits3D` literal and exhaustively matches every
+    `PolicyBudget3D` and `Context3DError` variant. Domain retention configuration,
+    usage, exhaustion, and accounting failure are reachable only through the new
+    domain-specific types and cannot widen those legacy exhaustive surfaces.
 
 CPU-only math cannot substitute for the actual Viewport3D/shared-depth and
 committed-target proof where this section requires the production path.
@@ -1067,7 +1115,9 @@ The bounded long-term decisions are:
 6. geometry-native first implementation vertical;
 7. spatial co-presence and mechanical currentness carry no semantic relation or
    consumer revision;
-8. aggregate domain metadata is context-budgeted for its complete lease lifetime;
+8. aggregate domain metadata is context-budgeted for its complete lease lifetime
+   through additive domain-specific limits, usage, budget, and error types while
+   the pre-existing exhaustive Context3D policy/error surfaces remain unchanged;
 9. flat Viewport3D compatibility permits only the declared bounded owner-side
    discriminator and zero domain work; and
 10. all §12 systems remain separate authority units.
@@ -1095,7 +1145,14 @@ closed public model and checked algebra in `src/three_d/domain.rs`, context-loca
 aggregate retention accounting in `src/three_d/context.rs`, the closed
 flat/domain-aware request discriminator and committed-domain query boundary in
 `src/three_d/viewport.rs`, and the applicable executable §11 conformance proof in
-`src/tests/three_d_domain.rs`. `examples/spatial_domains_3d.rs` is the
+`src/tests/three_d_domain.rs`. The aggregate boundary uses additive
+`DomainRetentionLimits3D`, `DomainRetentionUsage3D`,
+`DomainRetentionBudget3D`, and `DomainRetentionError3D` types; the black-box
+`tests/three_d_context_source_compatibility.rs` guard preserves the exact
+pre-domain exhaustive Context3D policy/error shapes. Committed-association
+staleness is reported only by `is_current_domain_association == false`, while
+`DomainAssociation3Error` remains limited to actual fallible conversion.
+`examples/spatial_domains_3d.rs` is the
 domain-neutral visible proof: one Planar2 and one Spatial3 domain share depth,
 while only the Planar2 embedding changes and the camera and Spatial3 state remain
 fixed. The renderer still consumes only the lowered flat view/model/snapshot

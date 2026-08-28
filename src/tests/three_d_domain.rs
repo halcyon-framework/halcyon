@@ -13,7 +13,8 @@ use crate::three_d::{
     DomainComposition3, DomainComposition3Descriptor, DomainComposition3Error,
     DomainContent3Descriptor, DomainContentId3, DomainContentPlacement3, DomainEmbedding3,
     DomainFrame3, DomainFrame3Descriptor, DomainFrame3Error, DomainPoint2, DomainPoint3,
-    DomainState3, DomainState3Descriptor, DomainState3Error, DomainStateRevision3, DomainVector3,
+    DomainRetentionBudget3D, DomainRetentionError3D, DomainRetentionLimits3D, DomainState3,
+    DomainState3Descriptor, DomainState3Error, DomainStateRevision3, DomainVector3,
     DrawPacketDescriptor, GeometryIndices, GeometrySemantics, GeometrySourceDescriptor,
     LocalDomain3Descriptor, LocalDomainId3, LocalDomainKind3, LocalPoint3, ModelPlacement3,
     ModelRevision, ModelStateDescriptor, Orientation3, PerspectiveProjection, PlanarRayAccess3,
@@ -932,25 +933,46 @@ fn domain_state_and_frame_revisions_preserve_independent_identity() {
 
 #[test]
 fn domain_retention_limits_count_unique_identities_and_release_exactly() {
-    let mut policy = PolicyLimits3D::conservative();
-    policy.max_live_domain_compositions = 1;
-    policy.max_live_domain_states = 2;
-    policy.max_live_domain_frames = 1;
-    let context = Context3D::new_cpu_only_for_test(policy, u64::MAX).unwrap();
+    let conservative = DomainRetentionLimits3D::conservative();
+    assert_eq!(
+        DomainRetentionLimits3D::try_new(
+            0,
+            conservative.max_live_domain_states(),
+            conservative.max_live_domain_frames(),
+            conservative.max_retained_domain_metadata_bytes(),
+        ),
+        Err(DomainRetentionError3D::InvalidConfiguration {
+            field: "max_live_domain_compositions",
+        })
+    );
+    let domain_limits = DomainRetentionLimits3D::try_new(
+        1,
+        2,
+        1,
+        conservative.max_retained_domain_metadata_bytes(),
+    )
+    .unwrap();
+    let context = Context3D::new_cpu_only_with_domain_retention_for_test(
+        PolicyLimits3D::conservative(),
+        domain_limits,
+        u64::MAX,
+    )
+    .unwrap();
+    assert_eq!(context.domain_retention_limits(), domain_limits);
     let composition = two_domain_composition(&context, 1, false);
     let composition_clone = composition.clone();
     assert_eq!(
         context
             .domain_retention_usage()
             .unwrap()
-            .live_domain_compositions,
+            .live_domain_compositions(),
         1
     );
     assert!(composition.same_identity(&composition_clone));
     assert_eq!(
         try_two_domain_composition(&context, 2, false).unwrap_err(),
-        DomainComposition3Error::Context(Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::LiveDomainCompositions,
+        DomainComposition3Error::Retention(DomainRetentionError3D::BudgetExceeded {
+            budget: DomainRetentionBudget3D::LiveDomainCompositions,
             requested: 2,
             maximum: 1,
         })
@@ -973,7 +995,10 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
         DomainContentPlacement3::identity(),
     );
     assert_eq!(
-        context.domain_retention_usage().unwrap().live_domain_states,
+        context
+            .domain_retention_usage()
+            .unwrap()
+            .live_domain_states(),
         2
     );
     assert_eq!(
@@ -988,8 +1013,8 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
                 ),
             )
             .unwrap_err(),
-        DomainState3Error::Context(Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::LiveDomainStates,
+        DomainState3Error::Retention(DomainRetentionError3D::BudgetExceeded {
+            budget: DomainRetentionBudget3D::LiveDomainStates,
             requested: 3,
             maximum: 2,
         })
@@ -998,7 +1023,10 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
     let admitted_frame = frame(&context, &composition, 1, planar.clone(), spatial.clone());
     let frame_clone = admitted_frame.clone();
     assert_eq!(
-        context.domain_retention_usage().unwrap().live_domain_frames,
+        context
+            .domain_retention_usage()
+            .unwrap()
+            .live_domain_frames(),
         1
     );
     assert_eq!(
@@ -1011,17 +1039,17 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
                 ),
             )
             .unwrap_err(),
-        DomainFrame3Error::Context(Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::LiveDomainFrames,
+        DomainFrame3Error::Retention(DomainRetentionError3D::BudgetExceeded {
+            budget: DomainRetentionBudget3D::LiveDomainFrames,
             requested: 2,
             maximum: 1,
         })
     );
     let charged = context.domain_retention_usage().unwrap();
-    assert!(charged.retained_domain_metadata_bytes > 0);
-    assert_eq!(charged.live_domain_compositions_high_water, 1);
-    assert_eq!(charged.live_domain_states_high_water, 2);
-    assert_eq!(charged.live_domain_frames_high_water, 1);
+    assert!(charged.retained_domain_metadata_bytes() > 0);
+    assert_eq!(charged.live_domain_compositions_high_water(), 1);
+    assert_eq!(charged.live_domain_states_high_water(), 2);
+    assert_eq!(charged.live_domain_frames_high_water(), 1);
 
     drop(admitted_frame);
     drop(planar);
@@ -1031,13 +1059,13 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
     assert_eq!(context.domain_retention_usage().unwrap(), charged);
     drop(frame_clone);
     let released = context.domain_retention_usage().unwrap();
-    assert_eq!(released.live_domain_compositions, 0);
-    assert_eq!(released.live_domain_states, 0);
-    assert_eq!(released.live_domain_frames, 0);
-    assert_eq!(released.retained_domain_metadata_bytes, 0);
+    assert_eq!(released.live_domain_compositions(), 0);
+    assert_eq!(released.live_domain_states(), 0);
+    assert_eq!(released.live_domain_frames(), 0);
+    assert_eq!(released.retained_domain_metadata_bytes(), 0);
     assert_eq!(
-        released.retained_domain_metadata_bytes_high_water,
-        charged.retained_domain_metadata_bytes_high_water
+        released.retained_domain_metadata_bytes_high_water(),
+        charged.retained_domain_metadata_bytes_high_water()
     );
 
     let sizing_context =
@@ -1045,22 +1073,31 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
     let sizing_composition = two_domain_composition(&sizing_context, 1, false);
     let exact_bytes = sizing_composition.retained_metadata_bytes();
     drop(sizing_composition);
-    let mut byte_policy = PolicyLimits3D::conservative();
-    byte_policy.max_retained_domain_metadata_bytes = exact_bytes;
-    byte_policy.max_live_domain_compositions = 2;
-    let byte_context = Context3D::new_cpu_only_for_test(byte_policy, u64::MAX).unwrap();
+    let byte_limits = DomainRetentionLimits3D::try_new(
+        2,
+        conservative.max_live_domain_states(),
+        conservative.max_live_domain_frames(),
+        exact_bytes,
+    )
+    .unwrap();
+    let byte_context = Context3D::new_cpu_only_with_domain_retention_for_test(
+        PolicyLimits3D::conservative(),
+        byte_limits,
+        u64::MAX,
+    )
+    .unwrap();
     let exact = two_domain_composition(&byte_context, 1, false);
     assert_eq!(
         byte_context
             .domain_retention_usage()
             .unwrap()
-            .retained_domain_metadata_bytes,
+            .retained_domain_metadata_bytes(),
         exact_bytes
     );
     assert_eq!(
         try_two_domain_composition(&byte_context, 2, false).unwrap_err(),
-        DomainComposition3Error::Context(Context3DError::PolicyBudgetExceeded {
-            budget: PolicyBudget3D::RetainedDomainMetadataBytes,
+        DomainComposition3Error::Retention(DomainRetentionError3D::BudgetExceeded {
+            budget: DomainRetentionBudget3D::RetainedDomainMetadataBytes,
             requested: exact_bytes * 2,
             maximum: exact_bytes,
         })
@@ -1070,7 +1107,7 @@ fn domain_retention_limits_count_unique_identities_and_release_exactly() {
         byte_context
             .domain_retention_usage()
             .unwrap()
-            .retained_domain_metadata_bytes,
+            .retained_domain_metadata_bytes(),
         0
     );
 }
@@ -1357,20 +1394,20 @@ fn structural_domain_removal_preserves_sibling_resources_and_placement() {
     );
 
     let before_release = context.domain_retention_usage().unwrap();
-    assert_eq!(before_release.live_domain_compositions, 2);
-    assert_eq!(before_release.live_domain_states, 3);
-    assert_eq!(before_release.live_domain_frames, 2);
+    assert_eq!(before_release.live_domain_compositions(), 2);
+    assert_eq!(before_release.live_domain_states(), 3);
+    assert_eq!(before_release.live_domain_frames(), 2);
     drop(initial_frame);
     drop(initial_planar);
     drop(initial_spatial);
     drop(initial_composition);
     let after_release = context.domain_retention_usage().unwrap();
-    assert_eq!(after_release.live_domain_compositions, 1);
-    assert_eq!(after_release.live_domain_states, 1);
-    assert_eq!(after_release.live_domain_frames, 1);
+    assert_eq!(after_release.live_domain_compositions(), 1);
+    assert_eq!(after_release.live_domain_states(), 1);
+    assert_eq!(after_release.live_domain_frames(), 1);
     assert!(
-        after_release.retained_domain_metadata_bytes
-            < before_release.retained_domain_metadata_bytes
+        after_release.retained_domain_metadata_bytes()
+            < before_release.retained_domain_metadata_bytes()
     );
 }
 
@@ -1763,12 +1800,12 @@ fn flat_viewport_performs_zero_domain_work() {
             .is_none()
     );
     let usage = context.domain_retention_usage().unwrap();
-    assert_eq!(usage.live_domain_compositions, 0);
-    assert_eq!(usage.live_domain_states, 0);
-    assert_eq!(usage.live_domain_frames, 0);
-    assert_eq!(usage.retained_domain_metadata_bytes, 0);
-    assert_eq!(usage.live_domain_compositions_high_water, 0);
-    assert_eq!(usage.live_domain_states_high_water, 0);
-    assert_eq!(usage.live_domain_frames_high_water, 0);
-    assert_eq!(usage.retained_domain_metadata_bytes_high_water, 0);
+    assert_eq!(usage.live_domain_compositions(), 0);
+    assert_eq!(usage.live_domain_states(), 0);
+    assert_eq!(usage.live_domain_frames(), 0);
+    assert_eq!(usage.retained_domain_metadata_bytes(), 0);
+    assert_eq!(usage.live_domain_compositions_high_water(), 0);
+    assert_eq!(usage.live_domain_states_high_water(), 0);
+    assert_eq!(usage.live_domain_frames_high_water(), 0);
+    assert_eq!(usage.retained_domain_metadata_bytes_high_water(), 0);
 }

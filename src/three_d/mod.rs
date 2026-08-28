@@ -272,6 +272,7 @@ pub use content::{
 };
 pub use context::{
     AppearanceHandle, AppearanceLease, Context3D, Context3DError, DeviceLimits3D,
+    DomainRetentionBudget3D, DomainRetentionError3D, DomainRetentionLimits3D,
     DomainRetentionUsage3D, EffectiveLimits3D, GeometryHandle, GeometryLease, HardLimit3D,
     LimitProfile3D, PolicyBudget3D, PolicyLimits3D, ResourceKind3D, ResourceUsage3D, SamplerHandle,
     SamplerLease, TextureHandle, TextureLease,

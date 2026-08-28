@@ -8,7 +8,9 @@ use std::sync::Arc;
 use glam::{DQuat, DVec3};
 use thiserror::Error;
 
-use super::context::{Context3D, Context3DError, DomainMetadataLease3D, DomainRetentionKind3};
+use super::context::{
+    Context3D, Context3DError, DomainMetadataLease3D, DomainRetentionError3D, DomainRetentionKind3,
+};
 use super::math::{
     Math3DError, ModelPlacement3, Orientation3, PositiveScale3, Ray3, WorldPoint3, WorldVector3,
 };
@@ -555,6 +557,8 @@ pub enum DomainComposition3Error {
     #[error(transparent)]
     Context(#[from] Context3DError),
     #[error(transparent)]
+    Retention(#[from] DomainRetentionError3D),
+    #[error(transparent)]
     Snapshot(#[from] RenderSnapshot3DError),
     #[error("domain composition must contain at least one domain")]
     EmptyComposition,
@@ -580,6 +584,8 @@ pub enum DomainComposition3Error {
 pub enum DomainState3Error {
     #[error(transparent)]
     Context(#[from] Context3DError),
+    #[error(transparent)]
+    Retention(#[from] DomainRetentionError3D),
     #[error(transparent)]
     Math(#[from] Math3DError),
     #[error("domain {domain_id} is absent from the admitted composition")]
@@ -630,6 +636,8 @@ pub enum DomainFrame3Error {
     #[error(transparent)]
     Context(#[from] Context3DError),
     #[error(transparent)]
+    Retention(#[from] DomainRetentionError3D),
+    #[error(transparent)]
     Model(#[from] ModelStateError),
     #[error(transparent)]
     Snapshot(#[from] RenderSnapshot3DError),
@@ -660,8 +668,6 @@ pub enum DomainAssociation3Error {
         domain_id: LocalDomainId3,
         actual: LocalDomainKind3,
     },
-    #[error("committed domain association is stale for this target")]
-    StaleAssociation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1279,29 +1285,36 @@ impl fmt::Debug for CommittedDomain3 {
     }
 }
 
-fn checked_metadata_bytes(base: usize, arrays: &[(usize, usize)]) -> Result<u64, Context3DError> {
-    let mut bytes = u64::try_from(base).map_err(|_| Context3DError::ArithmeticOverflow {
-        operation: "representing retained 3D domain metadata bytes",
-    })?;
-    for &(count, element_size) in arrays {
-        let count = u64::try_from(count).map_err(|_| Context3DError::ArithmeticOverflow {
-            operation: "representing retained 3D domain metadata count",
+fn checked_metadata_bytes(
+    base: usize,
+    arrays: &[(usize, usize)],
+) -> Result<u64, DomainRetentionError3D> {
+    let mut bytes =
+        u64::try_from(base).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
+            operation: "representing retained 3D domain metadata bytes",
         })?;
-        let element_size =
-            u64::try_from(element_size).map_err(|_| Context3DError::ArithmeticOverflow {
-                operation: "representing retained 3D domain metadata element size",
+    for &(count, element_size) in arrays {
+        let count =
+            u64::try_from(count).map_err(|_| DomainRetentionError3D::ArithmeticOverflow {
+                operation: "representing retained 3D domain metadata count",
             })?;
+        let element_size = u64::try_from(element_size).map_err(|_| {
+            DomainRetentionError3D::ArithmeticOverflow {
+                operation: "representing retained 3D domain metadata element size",
+            }
+        })?;
         let array_bytes =
             count
                 .checked_mul(element_size)
-                .ok_or(Context3DError::ArithmeticOverflow {
+                .ok_or(DomainRetentionError3D::ArithmeticOverflow {
                     operation: "multiplying retained 3D domain metadata bytes",
                 })?;
-        bytes = bytes
-            .checked_add(array_bytes)
-            .ok_or(Context3DError::ArithmeticOverflow {
-                operation: "summing retained 3D domain metadata bytes",
-            })?;
+        bytes =
+            bytes
+                .checked_add(array_bytes)
+                .ok_or(DomainRetentionError3D::ArithmeticOverflow {
+                    operation: "summing retained 3D domain metadata bytes",
+                })?;
     }
     Ok(bytes)
 }

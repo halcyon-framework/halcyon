@@ -293,7 +293,8 @@ impl Screen for SharedSpatialDomainsScreen {
         let root = cx.mount_child(Box::new(
             Flex::column()
                 .with_spacing(8.0)
-                .with_padding(EdgeInsets::all(16.0)),
+                .with_padding(EdgeInsets::all(16.0))
+                .with_background(cx.app.theme.colors.surfaces.base0),
         ));
         cx.tree.add_child(
             root,
