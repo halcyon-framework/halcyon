@@ -363,6 +363,9 @@ const MAX_LUMINOUS_CONTOUR_SEGMENT_KNOTS: usize =
 /// Checked screen-space halo appearance for a luminous contour.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LuminousContourAppearance {
+    core_luminance_lift: f32,
+    inner_aura_radius: f32,
+    inner_aura_intensity: f32,
     halo_radius: f32,
     halo_intensity: f32,
     halo_falloff: f32,
@@ -374,6 +377,26 @@ impl LuminousContourAppearance {
         halo_intensity: f32,
         halo_falloff: f32,
     ) -> Result<Self, LuminousContourError> {
+        Self::try_new_zoned(0.0, 0.0, 0.0, halo_radius, halo_intensity, halo_falloff)
+    }
+
+    pub fn try_new_zoned(
+        core_luminance_lift: f32,
+        inner_aura_radius: f32,
+        inner_aura_intensity: f32,
+        halo_radius: f32,
+        halo_intensity: f32,
+        halo_falloff: f32,
+    ) -> Result<Self, LuminousContourError> {
+        if !core_luminance_lift.is_finite() || !(0.0..=0.75).contains(&core_luminance_lift) {
+            return Err(LuminousContourError::InvalidCoreLuminanceLift);
+        }
+        if !inner_aura_radius.is_finite() || !(0.0..=4.0).contains(&inner_aura_radius) {
+            return Err(LuminousContourError::InvalidInnerAuraRadius);
+        }
+        if !inner_aura_intensity.is_finite() || !(0.0..=0.75).contains(&inner_aura_intensity) {
+            return Err(LuminousContourError::InvalidInnerAuraIntensity);
+        }
         if !halo_radius.is_finite() || !(0.0..=8.0).contains(&halo_radius) {
             return Err(LuminousContourError::InvalidHaloRadius);
         }
@@ -383,11 +406,29 @@ impl LuminousContourAppearance {
         if !halo_falloff.is_finite() || !(2.0..=8.0).contains(&halo_falloff) {
             return Err(LuminousContourError::InvalidHaloFalloff);
         }
+        if inner_aura_radius > halo_radius {
+            return Err(LuminousContourError::InvalidAuraRadiusOrder);
+        }
         Ok(Self {
+            core_luminance_lift,
+            inner_aura_radius,
+            inner_aura_intensity,
             halo_radius,
             halo_intensity,
             halo_falloff,
         })
+    }
+
+    pub const fn core_luminance_lift(self) -> f32 {
+        self.core_luminance_lift
+    }
+
+    pub const fn inner_aura_radius(self) -> f32 {
+        self.inner_aura_radius
+    }
+
+    pub const fn inner_aura_intensity(self) -> f32 {
+        self.inner_aura_intensity
     }
 
     pub const fn halo_radius(self) -> f32 {
@@ -495,6 +536,10 @@ impl Default for LuminousContourFronts {
 /// Typed rejection from the checked luminous-contour paint boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LuminousContourError {
+    InvalidCoreLuminanceLift,
+    InvalidInnerAuraRadius,
+    InvalidInnerAuraIntensity,
+    InvalidAuraRadiusOrder,
     InvalidHaloRadius,
     InvalidHaloIntensity,
     InvalidHaloFalloff,
@@ -515,6 +560,14 @@ pub enum LuminousContourError {
 impl fmt::Display for LuminousContourError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
+            Self::InvalidCoreLuminanceLift => "core luminance lift must be finite and in 0..=0.75",
+            Self::InvalidInnerAuraRadius => {
+                "inner aura radius must be finite and in 0..=4 logical pixels"
+            }
+            Self::InvalidInnerAuraIntensity => {
+                "inner aura intensity must be finite and in 0..=0.75"
+            }
+            Self::InvalidAuraRadiusOrder => "inner aura radius must not exceed outer halo radius",
             Self::InvalidHaloRadius => "halo radius must be finite and in 0..=8 logical pixels",
             Self::InvalidHaloIntensity => "halo intensity must be finite and in 0..=0.25",
             Self::InvalidHaloFalloff => "halo falloff must be finite and in 2..=8",
@@ -1122,7 +1175,10 @@ mod luminous_contour_tests {
 
     #[test]
     fn luminous_contour_appearance_and_fronts_reject_out_of_range_values() {
-        assert!(LuminousContourAppearance::try_new(0.0, 0.0, 2.0).is_ok());
+        let compatible = LuminousContourAppearance::try_new(0.0, 0.0, 2.0).unwrap();
+        assert_eq!(compatible.core_luminance_lift(), 0.0);
+        assert_eq!(compatible.inner_aura_radius(), 0.0);
+        assert_eq!(compatible.inner_aura_intensity(), 0.0);
         assert!(LuminousContourAppearance::try_new(8.0, 0.25, 8.0).is_ok());
         assert_eq!(
             LuminousContourAppearance::try_new(-0.1, 0.2, 2.0),
@@ -1197,6 +1253,45 @@ mod luminous_contour_tests {
         assert_eq!(
             LuminousContourFronts::try_from_slice(&nine),
             Err(LuminousContourError::TooManyFronts)
+        );
+    }
+
+    #[test]
+    fn luminous_contour_zoned_appearance_checks_each_region_and_zone_order() {
+        let appearance =
+            LuminousContourAppearance::try_new_zoned(0.75, 4.0, 0.75, 8.0, 0.25, 8.0).unwrap();
+        assert_eq!(appearance.core_luminance_lift(), 0.75);
+        assert_eq!(appearance.inner_aura_radius(), 4.0);
+        assert_eq!(appearance.inner_aura_intensity(), 0.75);
+        assert_eq!(appearance.halo_radius(), 8.0);
+
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(f32::NAN, 1.0, 0.5, 2.0, 0.1, 3.0,),
+            Err(LuminousContourError::InvalidCoreLuminanceLift)
+        );
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(-0.01, 1.0, 0.5, 2.0, 0.1, 3.0),
+            Err(LuminousContourError::InvalidCoreLuminanceLift)
+        );
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(0.2, 4.1, 0.5, 5.0, 0.1, 3.0),
+            Err(LuminousContourError::InvalidInnerAuraRadius)
+        );
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(0.2, f32::INFINITY, 0.5, 5.0, 0.1, 3.0,),
+            Err(LuminousContourError::InvalidInnerAuraRadius)
+        );
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(0.2, 1.0, 0.76, 5.0, 0.1, 3.0),
+            Err(LuminousContourError::InvalidInnerAuraIntensity)
+        );
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(0.2, 1.0, f32::NAN, 5.0, 0.1, 3.0,),
+            Err(LuminousContourError::InvalidInnerAuraIntensity)
+        );
+        assert_eq!(
+            LuminousContourAppearance::try_new_zoned(0.2, 3.0, 0.5, 2.0, 0.1, 3.0),
+            Err(LuminousContourError::InvalidAuraRadiusOrder)
         );
     }
 

@@ -3992,9 +3992,7 @@ impl WgpuRenderer {
         region: LuminousContourRegion,
         core_width: f32,
         color: [f32; 4],
-        halo_radius: f32,
-        halo_intensity: f32,
-        halo_falloff: f32,
+        appearance: crate::core::paint::LuminousContourAppearance,
         scroll_offset: (f32, f32),
     ) {
         const AA_PAD: f32 = 1.0;
@@ -4007,18 +4005,29 @@ impl WgpuRenderer {
             region.end.y - scroll_offset.1,
         );
         let half_width = core_width * 0.5;
-        let extent = half_width + halo_radius + AA_PAD;
+        let extent = half_width + appearance.halo_radius() + AA_PAD;
         let min_x = a.x.min(b.x) - extent;
         let min_y = a.y.min(b.y) - extent;
         let max_x = a.x.max(b.x) + extent;
         let max_y = a.y.max(b.y) + extent;
         let params0 = [a.x, a.y, b.x, b.y];
-        let params1 = [half_width, halo_radius, halo_intensity, halo_falloff];
+        let params1 = [
+            half_width,
+            appearance.halo_radius(),
+            appearance.halo_intensity(),
+            appearance.halo_falloff(),
+        ];
         let params2 = [
             region.start_ownership_normal.x,
             region.start_ownership_normal.y,
             region.end_ownership_normal.x,
             region.end_ownership_normal.y,
+        ];
+        let params3 = [
+            appearance.core_luminance_lift(),
+            appearance.inner_aura_radius(),
+            appearance.inner_aura_intensity(),
+            0.0,
         ];
         let contour_gains = [region.start_gain, region.end_gain];
         let positions = [
@@ -4035,6 +4044,7 @@ impl WgpuRenderer {
                 params0,
                 params1,
                 params2,
+                params3,
                 contour_gains,
             ));
         }
@@ -4165,9 +4175,7 @@ impl WgpuRenderer {
                             region,
                             *core_width,
                             base_color,
-                            appearance.halo_radius(),
-                            appearance.halo_intensity(),
-                            appearance.halo_falloff(),
+                            *appearance,
                             *scroll_offset,
                         );
                     });
@@ -7135,7 +7143,8 @@ mod tests {
         };
         use crate::renderer::batcher::{ClipState, DrawBatchKey, FlatPrimitive};
 
-        let appearance = LuminousContourAppearance::try_new(5.0, 0.10, 4.0).unwrap();
+        let appearance =
+            LuminousContourAppearance::try_new_zoned(0.4, 1.5, 0.6, 5.0, 0.10, 4.0).unwrap();
         let fronts =
             LuminousContourFronts::try_from_slice(&[
                 LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()
@@ -7165,6 +7174,7 @@ mod tests {
         assert_eq!(vertices[0].params0, [7.0, 15.0, 19.0, 15.0]);
         assert_eq!(vertices[0].params1, [1.0, 5.0, 0.10, 4.0]);
         assert_eq!(vertices[0].params2, [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(vertices[0].params3, [0.4, 1.5, 0.6, 0.0]);
         assert_eq!(vertices[0].contour_gains, [0.0, 0.0]);
         assert_eq!(vertices[16].params0, [22.0, 15.0, 23.0, 15.0]);
         assert!((vertices[16].contour_gains[1] - 0.8).abs() < 0.0001);

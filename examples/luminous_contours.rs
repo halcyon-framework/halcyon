@@ -3,9 +3,10 @@
 //! Run:
 //! `cargo run --release --features render-audit --example luminous_contours`
 //!
-//! Live tuning: `1`/`2`/`3` presets, `[`/`]` halo radius, `-`/`=` halo
-//! intensity, `,`/`.` front strength, `N`/`M` front half-extent. Framework
-//! Escape ownership is unchanged.
+//! Live tuning: `1`/`2`/`3` presets, `[`/`]` outer radius, `-`/`=` outer
+//! intensity, `A`/`S` inner radius, `Z`/`X` inner intensity, `C`/`V` core lift,
+//! `,`/`.` front strength, and `N`/`M` front half-extent. Framework Escape
+//! ownership is unchanged.
 
 use std::cell::Cell;
 use std::f32::consts::TAU;
@@ -66,6 +67,9 @@ impl ExamplePreset {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ExampleTuning {
     preset: ExamplePreset,
+    core_luminance_lift: f32,
+    inner_aura_radius: f32,
+    inner_aura_intensity: f32,
     halo_radius: f32,
     halo_intensity: f32,
     halo_falloff: f32,
@@ -77,9 +81,12 @@ impl ExampleTuning {
     const fn subtle() -> Self {
         Self {
             preset: ExamplePreset::Subtle,
-            halo_radius: 1.5,
-            halo_intensity: 0.045,
-            halo_falloff: 5.0,
+            core_luminance_lift: 0.18,
+            inner_aura_radius: 0.90,
+            inner_aura_intensity: 0.28,
+            halo_radius: 2.25,
+            halo_intensity: 0.025,
+            halo_falloff: 3.50,
             front_strength: 0.45,
             front_half_extent: 14.0,
         }
@@ -88,8 +95,11 @@ impl ExampleTuning {
     const fn balanced() -> Self {
         Self {
             preset: ExamplePreset::Balanced,
-            halo_radius: 2.75,
-            halo_intensity: 0.17,
+            core_luminance_lift: 0.42,
+            inner_aura_radius: 1.60,
+            inner_aura_intensity: 0.52,
+            halo_radius: 4.00,
+            halo_intensity: 0.055,
             halo_falloff: 3.25,
             front_strength: 0.75,
             front_half_extent: 18.0,
@@ -99,8 +109,11 @@ impl ExampleTuning {
     const fn strong() -> Self {
         Self {
             preset: ExamplePreset::Strong,
-            halo_radius: 4.0,
-            halo_intensity: 0.22,
+            core_luminance_lift: 0.58,
+            inner_aura_radius: 2.15,
+            inner_aura_intensity: 0.72,
+            halo_radius: 5.50,
+            halo_intensity: 0.090,
             halo_falloff: 2.75,
             front_strength: 1.0,
             front_half_extent: 22.0,
@@ -194,7 +207,10 @@ impl LuminousContoursDemo {
     }
 
     fn appearance(tuning: ExampleTuning) -> LuminousContourAppearance {
-        LuminousContourAppearance::try_new(
+        LuminousContourAppearance::try_new_zoned(
+            tuning.core_luminance_lift,
+            tuning.inner_aura_radius,
+            tuning.inner_aura_intensity,
             tuning.halo_radius,
             tuning.halo_intensity,
             tuning.halo_falloff,
@@ -368,12 +384,18 @@ impl Widget for LuminousContoursDemo {
             cx.scene,
         );
         let values = format!(
-            "{}  halo radius {:.2}px  intensity {:.3}  falloff {:.2}  core alpha {:.2} fixed  front {:.2} / {:.0}px",
+            "{}  core lift {:.2}  inner aura {:.2}px / {:.2}  core alpha {:.2} fixed",
             tuning.preset.name(),
+            tuning.core_luminance_lift,
+            tuning.inner_aura_radius,
+            tuning.inner_aura_intensity,
+            CORE_ALPHA,
+        );
+        let outer_values = format!(
+            "outer halo {:.2}px / {:.3}  falloff {:.2}  front {:.2} / {:.0}px",
             tuning.halo_radius,
             tuning.halo_intensity,
             tuning.halo_falloff,
-            CORE_ALPHA,
             tuning.front_strength,
             tuning.front_half_extent,
         );
@@ -385,12 +407,31 @@ impl Widget for LuminousContoursDemo {
             detail_color,
             cx.scene,
         );
-        let controls = "1/2/3 presets    [ ] radius    - = intensity    , . front strength    N M front radius";
+        let outer_values_run = cx.text_engine.shape(&outer_values, 11.0);
+        cx.text_engine.draw(
+            &outer_values_run,
+            rect.x + rect.width * 0.09,
+            rect.y + 76.0,
+            detail_color,
+            cx.scene,
+        );
+        let controls =
+            "1/2/3 presets    [ ] outer radius    - = outer intensity    A S inner radius";
         let controls_run = cx.text_engine.shape(controls, 11.0);
         cx.text_engine.draw(
             &controls_run,
             rect.x + rect.width * 0.09,
-            rect.y + 78.0,
+            rect.y + 97.0,
+            detail_color,
+            cx.scene,
+        );
+        let more_controls =
+            "Z X inner intensity    C V core lift    , . front strength    N M front radius";
+        let more_controls_run = cx.text_engine.shape(more_controls, 11.0);
+        cx.text_engine.draw(
+            &more_controls_run,
+            rect.x + rect.width * 0.09,
+            rect.y + 116.0,
             detail_color,
             cx.scene,
         );
@@ -501,6 +542,30 @@ impl LuminousContoursScreen {
                 tuning.preset = ExamplePreset::Custom;
                 tuning.halo_intensity += 0.01;
             }
+            KeyCode::Character('a' | 'A') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.inner_aura_radius -= 0.10;
+            }
+            KeyCode::Character('s' | 'S') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.inner_aura_radius += 0.10;
+            }
+            KeyCode::Character('z' | 'Z') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.inner_aura_intensity -= 0.025;
+            }
+            KeyCode::Character('x' | 'X') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.inner_aura_intensity += 0.025;
+            }
+            KeyCode::Character('c' | 'C') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.core_luminance_lift -= 0.025;
+            }
+            KeyCode::Character('v' | 'V') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.core_luminance_lift += 0.025;
+            }
             KeyCode::Character(',') => {
                 tuning.preset = ExamplePreset::Custom;
                 tuning.front_strength -= 0.05;
@@ -521,11 +586,19 @@ impl LuminousContoursScreen {
         }
         tuning.halo_radius = tuning.halo_radius.clamp(0.0, 8.0);
         tuning.halo_intensity = tuning.halo_intensity.clamp(0.0, 0.25);
+        tuning.inner_aura_radius = tuning
+            .inner_aura_radius
+            .clamp(0.0, 4.0_f32.min(tuning.halo_radius));
+        tuning.inner_aura_intensity = tuning.inner_aura_intensity.clamp(0.0, 0.75);
+        tuning.core_luminance_lift = tuning.core_luminance_lift.clamp(0.0, 0.75);
         tuning.front_strength = tuning.front_strength.clamp(0.0, 1.0);
         tuning.front_half_extent = tuning.front_half_extent.clamp(2.0, 32.0);
         self.tuning.set(tuning);
         tracing::info!(
             preset = tuning.preset.name(),
+            core_luminance_lift = tuning.core_luminance_lift,
+            inner_aura_radius = tuning.inner_aura_radius,
+            inner_aura_intensity = tuning.inner_aura_intensity,
             halo_radius = tuning.halo_radius,
             halo_intensity = tuning.halo_intensity,
             halo_falloff = tuning.halo_falloff,
@@ -629,7 +702,7 @@ mod tests {
             assert!(screen.handle_input(&event, &mut cx));
         }
 
-        assert_eq!(screen.tuning.get().halo_radius, 3.0);
+        assert_eq!(screen.tuning.get().halo_radius, 4.25);
         assert!(!app.take_invalidate_requested());
         assert!(!screen.take_rebuild_flag());
     }
@@ -656,11 +729,17 @@ mod tests {
         for _ in 0..32 {
             assert!(screen.apply_tuning_key(KeyCode::Character(']')));
             assert!(screen.apply_tuning_key(KeyCode::Character('=')));
+            assert!(screen.apply_tuning_key(KeyCode::Character('s')));
+            assert!(screen.apply_tuning_key(KeyCode::Character('x')));
+            assert!(screen.apply_tuning_key(KeyCode::Character('v')));
             assert!(screen.apply_tuning_key(KeyCode::Character('m')));
         }
         assert_eq!(screen.tuning.get().preset, ExamplePreset::Custom);
         assert_eq!(screen.tuning.get().halo_radius, 8.0);
         assert_eq!(screen.tuning.get().halo_intensity, 0.25);
+        assert_eq!(screen.tuning.get().inner_aura_radius, 4.0);
+        assert_eq!(screen.tuning.get().inner_aura_intensity, 0.75);
+        assert_eq!(screen.tuning.get().core_luminance_lift, 0.75);
         assert_eq!(screen.tuning.get().front_half_extent, 32.0);
         assert!(!screen.apply_tuning_key(KeyCode::Escape));
     }

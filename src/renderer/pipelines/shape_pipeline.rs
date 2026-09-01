@@ -38,6 +38,8 @@ pub struct ShapeVertex {
     pub params1: [f32; 4],
     /// Luminous contours: start/end ownership-plane normals. Ordinary shapes use zero.
     pub params2: [f32; 4],
+    /// Luminous contours: `[core_lift, inner_radius, inner_intensity, 0]`.
+    pub params3: [f32; 4],
     /// Luminous contours: front gain at the analytic region start/end.
     pub contour_gains: [f32; 2],
     pub shape_type: u32,
@@ -45,7 +47,7 @@ pub struct ShapeVertex {
 }
 
 impl ShapeVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 8] = [
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 9] = [
         wgpu::VertexAttribute {
             offset: 0,
             shader_location: 0,
@@ -79,11 +81,16 @@ impl ShapeVertex {
         wgpu::VertexAttribute {
             offset: 80,
             shader_location: 6,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+        wgpu::VertexAttribute {
+            offset: 96,
+            shader_location: 7,
             format: wgpu::VertexFormat::Float32x2,
         },
         wgpu::VertexAttribute {
-            offset: 88,
-            shader_location: 7,
+            offset: 104,
+            shader_location: 8,
             format: wgpu::VertexFormat::Uint32,
         },
     ];
@@ -111,6 +118,7 @@ impl ShapeVertex {
             params0,
             params1,
             params2: [0.0; 4],
+            params3: [0.0; 4],
             contour_gains: [0.0; 2],
             shape_type: shape_type as u32,
             _pad: 0,
@@ -123,6 +131,7 @@ impl ShapeVertex {
         params0: [f32; 4],
         params1: [f32; 4],
         params2: [f32; 4],
+        params3: [f32; 4],
         contour_gains: [f32; 2],
     ) -> Self {
         Self {
@@ -132,6 +141,7 @@ impl ShapeVertex {
             params0,
             params1,
             params2,
+            params3,
             contour_gains,
             shape_type: ShapeType::LuminousContour as u32,
             _pad: 0,
@@ -279,14 +289,14 @@ mod tests {
     #[test]
     fn test_shape_vertex_layout() {
         let desc = ShapeVertex::desc();
-        assert_eq!(desc.array_stride, 96);
+        assert_eq!(desc.array_stride, 112);
         assert_eq!(desc.step_mode, wgpu::VertexStepMode::Vertex);
-        assert_eq!(desc.attributes.len(), 8);
+        assert_eq!(desc.attributes.len(), 9);
         assert_eq!(
-            desc.attributes[7],
+            desc.attributes[8],
             wgpu::VertexAttribute {
-                offset: 88,
-                shader_location: 7,
+                offset: 104,
+                shader_location: 8,
                 format: wgpu::VertexFormat::Uint32,
             }
         );
@@ -307,6 +317,7 @@ mod tests {
         assert_eq!(vertex.local_pos, [3.0, 4.0]);
         assert_eq!(vertex.shape_type, 3);
         assert_eq!(vertex.params2, [0.0; 4]);
+        assert_eq!(vertex.params3, [0.0; 4]);
         assert_eq!(vertex.contour_gains, [0.0; 2]);
         assert_eq!(vertex._pad, 0);
     }
@@ -319,10 +330,12 @@ mod tests {
             [1.0, 2.0, 5.0, 6.0],
             [0.5, 3.0, 0.08, 4.0],
             [1.0, 0.0, 0.0, 1.0],
+            [0.4, 1.5, 0.6, 0.0],
             [0.25, 0.75],
         );
 
         assert_eq!(vertex.params2, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(vertex.params3, [0.4, 1.5, 0.6, 0.0]);
         assert_eq!(vertex.contour_gains, [0.25, 0.75]);
         assert_eq!(vertex.shape_type, ShapeType::LuminousContour as u32);
     }

@@ -31,9 +31,9 @@
 SPEC-HAL-085A, SPEC-HAL-266, SPEC-R-003, SPEC-R-004
 **Extends:** the SPEC-R-003 constrained line/polyline family and the
 SPEC-HAL-085A shape-pipeline parameter contract
-**Implementation status:** The single-owner implementation and automated
-conformance proof are present. Final appearance calibration remains subject to
-the visual owner-review boundary in §10.
+**Implementation status:** The single-owner zoned-material implementation and
+automated conformance proof are present. Final appearance calibration remains
+subject to the visual owner-review boundary in §10.
 
 This SPEC authorizes one bounded rendering capability. It does not establish
 implemented truth until the source and proof named below exist.
@@ -80,22 +80,47 @@ The paint layer owns one checked value:
 
 ```rust
 pub struct LuminousContourAppearance {
+    core_luminance_lift: f32,
+    inner_aura_radius: f32,
+    inner_aura_intensity: f32,
     halo_radius: f32,
     halo_intensity: f32,
     halo_falloff: f32,
 }
 ```
 
-`try_new(halo_radius, halo_intensity, halo_falloff)` admits only the restrained
-range needed around an ordinary thin stroke:
+`try_new(halo_radius, halo_intensity, halo_falloff)` remains the compatible
+single-zone constructor. It sets the three new zoned fields to zero and
+preserves the original source-hue core/halo evaluation exactly.
 
+`try_new_zoned(core_luminance_lift, inner_aura_radius,
+inner_aura_intensity, halo_radius, halo_intensity, halo_falloff)` admits one
+bounded luminous material with three analytic regions:
+
+1. the existing thin core, whose source RGB may be mixed toward linear white;
+2. a narrow source-hue inner aura with fixed quadratic falloff; and
+3. a wider, weaker source-hue outer halo using the existing configurable
+   falloff.
+
+Both constructors admit only:
+
+- finite `core_luminance_lift` in `0.0..=0.75`;
+- finite `inner_aura_radius` in `0.0..=4.0` logical pixels;
+- finite `inner_aura_intensity` in `0.0..=0.75`;
 - finite `halo_radius` in `0.0..=8.0` logical pixels;
 - finite `halo_intensity` in `0.0..=0.25`; and
 - finite `halo_falloff` in `2.0..=8.0`.
 
-The contour's existing `Color` supplies the linear core/halo hue and alpha.
-The contour's `core_width` supplies the crisp core width. No second halo color,
-blend mode, texture, or unconstrained material record is admitted.
+For a zoned appearance, `inner_aura_radius <= halo_radius`; reversed zone order
+is rejected. The existing `halo_*` names describe the outer zone so existing
+callers and accessors retain their meaning. If all three zoned fields are zero,
+evaluation uses the exact compatible single-zone branch.
+
+The contour's existing `Color` supplies the linear source hue and alpha for all
+regions. The contour's `core_width` supplies the crisp core width. Core
+luminance lift is a bounded linear-RGB interpolation from source RGB toward
+white; it neither changes core coverage nor alpha. No independently chosen
+second hue, blend mode, texture, or unconstrained material record is admitted.
 
 ### 2.2 Front emphasis
 
@@ -235,6 +260,15 @@ z = base halo intensity in [0, 0.25]
 w = halo falloff exponent in [2, 8]
 ```
 
+`ShapeVertex::params3` means:
+
+```text
+x = base core luminance lift in [0, 0.75]
+y = inner aura radius beyond the core edge in logical pixels, in [0, 4]
+z = base inner aura intensity in [0, 0.75]
+w = reserved zero
+```
+
 `ShapeVertex::params2` contains the two finite ownership-plane normals:
 
 ```text
@@ -249,8 +283,8 @@ interpolation or hidden flag determines ownership.
 
 Ordinary existing analytic shape test data retains
 `params1 = [half_width, 0.0, 0.0, 0.0]`, zero `params2`, and zero
-`contour_gains`. No flag is hidden in float bits, signs, NaNs, colors, or unused
-padding.
+`params3` and `contour_gains`. No flag is hidden in float bits, signs, NaNs,
+colors, or unused padding.
 
 The quad expands by:
 
@@ -266,20 +300,48 @@ Let `sd` be signed distance from the fragment to the core stroke boundary and
 ```text
 core = 1 - smoothstep(-aa, aa, sd)
 outside = max(sd, 0)
-t = clamp(1 - outside / halo_radius, 0, 1)
-halo_edge = 1 - smoothstep(max(halo_radius - aa, 0), halo_radius + aa, outside)
-halo = halo_intensity * pow(t, halo_falloff) * halo_edge
-coverage = core + (1 - core) * halo
+inner_t = clamp(1 - outside / inner_aura_radius, 0, 1)
+inner_edge = 1 - smoothstep(
+    max(inner_aura_radius - aa, 0),
+    inner_aura_radius + aa,
+    outside,
+)
+inner = inner_aura_intensity * pow(inner_t, 2) * inner_edge
+outer_t = clamp(1 - outside / halo_radius, 0, 1)
+outer_edge = 1 - smoothstep(max(halo_radius - aa, 0), halo_radius + aa, outside)
+outer = halo_intensity * pow(outer_t, halo_falloff) * outer_edge
+aura = max(inner, outer)
+coverage = core + (1 - core) * aura
 ```
 
-When `halo_radius == 0` or `halo_intensity == 0`, the shader executes the exact
-legacy `core` coverage branch and does not divide or evaluate `pow` for the
-halo. Output remains premultiplied:
+Each aura zone whose radius or effective intensity is zero is skipped before
+division or `pow`. The outer zone remains bounded by `halo_radius`; the admitted
+zone order therefore preserves the candidate-quad expansion in §4.2.
+
+In the compatible single-zone branch, output remains exactly:
 
 ```text
-alpha = color.a * coverage
+alpha = color.a * (core + (1 - core) * outer)
 output = (color.rgb * alpha, alpha)
 ```
+
+In the zoned branch, the two aura zones combine by `max`, not addition or
+another OVER layer. Output remains premultiplied:
+
+```text
+core_alpha = color.a * core
+aura_alpha = color.a * (1 - core) * aura
+lifted_core_rgb = mix(color.rgb, linear_white, effective_core_luminance_lift)
+alpha = core_alpha + aura_alpha
+output = (
+    lifted_core_rgb * core_alpha + color.rgb * aura_alpha,
+    alpha,
+)
+```
+
+Thus the crisp core keeps its exact geometric width and alpha, the inner aura
+provides saturated near-field color, and the wider outer halo remains weak and
+source-hued. No zone emits separate geometry or a separately blended layer.
 
 ### 4.4 Front appearance
 
@@ -289,14 +351,32 @@ Front emphasis is part of the base region's single fragment evaluation. Let
 ```text
 h = smoothstep(0, 1, segment_t)
 front_gain = mix(g0, g1, h)
+```
+
+For the compatible single-zone branch:
+
+```text
 effective_halo_intensity = min(0.35, base_halo_intensity + 0.10 * front_gain)
 ```
 
-The effective value replaces `halo_intensity` in §4.3. Core width, core color,
-core alpha, halo hue, halo radius, and halo falloff remain identical to the
-base contour. Front emphasis therefore provides a small continuous local aura
-modulation without whitening, a second core, an independent marker, or another
-OVER contribution.
+For the zoned branch:
+
+```text
+effective_core_luminance_lift = min(
+    0.90,
+    base_core_luminance_lift + 0.20 * front_gain,
+)
+effective_inner_aura_intensity = min(
+    1.00,
+    base_inner_aura_intensity + 0.25 * front_gain,
+)
+```
+
+The zoned outer halo is not front-modulated. Core width, core alpha, source hue,
+both radii, and both falloff rules remain identical to the base contour. Front
+emphasis therefore continuously brightens only the thin core and saturated
+near-field aura along the supplied arc-length range, without a second core,
+independent marker, abrupt range end, or another OVER contribution.
 
 ---
 
@@ -375,6 +455,10 @@ direction or closes by repeating its first point.
 **INV-358-LOCAL-HALO:** Halo coverage is bounded by the admitted logical radius
 around each supplied segment. It cannot brighten unrelated scene content.
 
+**INV-358-ZONED-MATERIAL:** Zoned core, inner-aura, and outer-halo coverage are
+three regions of one analytic fragment evaluation. Inner and outer aura combine
+by `max`; they never accumulate as independently blended geometry.
+
 **INV-358-MULTIPLE-FRONTS:** Zero, one, and multiple front ranges are ordinary
 values of the same API and rendering path.
 
@@ -398,7 +482,7 @@ or circle. It is always a positive-length range on supplied contour segments.
 
 **FORBID-358-FRONT-OVERLAY:** A front must not emit another stroke, quad, core,
 or independently blended layer. Its only renderer effect is the documented
-hue-preserving halo-intensity modulation.
+compatible halo modulation or zoned core/inner-aura modulation.
 
 **FORBID-358-HIDDEN-PACKING:** Shader behavior must not depend on undocumented
 float bits, negative sentinels, NaNs, padding, or color-channel overloading.
@@ -417,19 +501,21 @@ The repository provides one native black-background example that shows:
 2. a two-point line, an open sampled curve, a closed square, and a sampled
    closed circle;
 3. restrained cyan/teal and amber colors;
-4. very-subtle, subtle, and medium restrained halo settings whose core widths
-   match the adjacent ordinary strokes;
+4. subtle, balanced, and strong bounded zoned materials whose core widths match
+   the adjacent ordinary strokes;
 5. zero, one, and multiple supplied fronts; and
 6. example-local moving front locations without exposing animation or time to
    the luminous API.
 
-The example displays its current halo radius, halo intensity, falloff, fixed
-core alpha, front strength, and front half-extent. It provides `SUBTLE`,
-`BALANCED`, and `STRONG` live presets plus direct bounded controls for halo
-radius/intensity and front strength/half-extent. `BALANCED` is the startup
-default and must read as unmistakably luminous beside the same ordinary stroke
-at normal window size without broad blur, a thicker core, white fronts, or join
-hotspots.
+The example displays its current core luminance lift, inner-aura radius and
+intensity, outer-halo radius/intensity/falloff, fixed core alpha, front strength,
+and front half-extent. It provides `SUBTLE`, `BALANCED`, and `STRONG` live
+presets plus direct bounded controls for both aura zones, core lift, and front
+strength/half-extent. `BALANCED` is the startup default and must read as
+unmistakably luminous beside the same ordinary stroke at normal window size:
+a thin pale source, rich cyan/amber near-field, and faint wider separation from
+black, without broad fog, a thicker core, marker-like white fronts, tubes, or
+join hotspots.
 
 Live tuning changes retained paint state only. They must neither request a
 structural screen rebuild nor restart the moving-front phase. If the framework
@@ -450,12 +536,12 @@ Implementation is conforming only with executed proof of:
 2. stable front range shifting/clamping, bounded knot generation, continuous
    endpoint gain, and deterministic multi-segment lowering, including endpoint,
    overlapping, and multiple-front cases;
-3. exact `params1`, `params2`, and `contour_gains` packing;
+3. exact `params1`, `params2`, `params3`, and `contour_gains` packing;
 4. candidate-quad expansion by core half-width plus halo radius plus AA pad;
 5. complementary single-owner clipping at straight, corner, and explicitly
    closed joints, with no joint hotspot;
-6. hue-preserving front modulation with unchanged core width/color/alpha and no
-   front overlay geometry;
+6. exact compatible single-zone output plus zoned core/inner-aura front
+   modulation with unchanged core width/alpha and no front overlay geometry;
 7. `u32` shape indices and correct multi-surface rebasing;
 8. ordinary `LineNode`/`PolylineNode` continuing through their unchanged path
    route when no luminous node exists;

@@ -17,8 +17,9 @@ struct VertexInput {
     @location(3) params0: vec4<f32>,
     @location(4) params1: vec4<f32>,
     @location(5) params2: vec4<f32>,
-    @location(6) contour_gains: vec2<f32>,
-    @location(7) shape_type: u32,
+    @location(6) params3: vec4<f32>,
+    @location(7) contour_gains: vec2<f32>,
+    @location(8) shape_type: u32,
 }
 
 struct VertexOutput {
@@ -28,8 +29,9 @@ struct VertexOutput {
     @location(2) @interpolate(flat) params0: vec4<f32>,
     @location(3) @interpolate(flat) params1: vec4<f32>,
     @location(4) @interpolate(flat) params2: vec4<f32>,
-    @location(5) @interpolate(flat) contour_gains: vec2<f32>,
-    @location(6) @interpolate(flat) shape_type: u32,
+    @location(5) @interpolate(flat) params3: vec4<f32>,
+    @location(6) @interpolate(flat) contour_gains: vec2<f32>,
+    @location(7) @interpolate(flat) shape_type: u32,
 }
 
 const SHAPE_CIRCLE: u32 = 0u;
@@ -47,6 +49,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.params0 = input.params0;
     output.params1 = input.params1;
     output.params2 = input.params2;
+    output.params3 = input.params3;
     output.contour_gains = input.contour_gains;
     output.shape_type = input.shape_type;
     return output;
@@ -141,32 +144,74 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let sd = shape_distance(input);
     let aa = pixel_aa();
     let core = 1.0 - smoothstep(-aa, aa, sd);
-    var coverage = core;
+    let outside = max(sd, 0.0);
+    let zoned = (
+        input.params3.x > 0.0 ||
+        input.params3.y > 0.0 ||
+        input.params3.z > 0.0
+    );
+    var front_gain = 0.0;
+    if (input.shape_type == SHAPE_LUMINOUS_CONTOUR) {
+        front_gain = luminous_contour_front_gain(input);
+    }
 
+    var core_luminance_lift = input.params3.x;
+    var inner_aura_intensity = input.params3.z;
     let halo_radius = input.params1.y;
     var halo_intensity = input.params1.z;
     if (input.shape_type == SHAPE_LUMINOUS_CONTOUR) {
-        halo_intensity = min(
-            0.35,
-            halo_intensity + 0.10 * luminous_contour_front_gain(input),
-        );
+        if (zoned) {
+            core_luminance_lift = min(0.90, core_luminance_lift + 0.20 * front_gain);
+            inner_aura_intensity = min(1.0, inner_aura_intensity + 0.25 * front_gain);
+        } else {
+            halo_intensity = min(0.35, halo_intensity + 0.10 * front_gain);
+        }
     }
+
+    var outer = 0.0;
     if (halo_radius > 0.0 && halo_intensity > 0.0) {
-        let outside = max(sd, 0.0);
         let t = clamp(1.0 - outside / halo_radius, 0.0, 1.0);
         let halo_edge = 1.0 - smoothstep(
             max(halo_radius - aa, 0.0),
             halo_radius + aa,
             outside,
         );
-        let halo = halo_intensity * pow(t, input.params1.w) * halo_edge;
-        coverage = core + (1.0 - core) * halo;
+        outer = halo_intensity * pow(t, input.params1.w) * halo_edge;
     }
 
-    if (coverage <= 0.0 || input.color.a <= 0.0) {
+    if (!zoned) {
+        let coverage = core + (1.0 - core) * outer;
+        if (coverage <= 0.0 || input.color.a <= 0.0) {
+            discard;
+        }
+        let alpha = input.color.a * coverage;
+        return vec4<f32>(input.color.rgb * alpha, alpha);
+    }
+
+    let inner_aura_radius = input.params3.y;
+    var inner = 0.0;
+    if (inner_aura_radius > 0.0 && inner_aura_intensity > 0.0) {
+        let t = clamp(1.0 - outside / inner_aura_radius, 0.0, 1.0);
+        let aura_edge = 1.0 - smoothstep(
+            max(inner_aura_radius - aa, 0.0),
+            inner_aura_radius + aa,
+            outside,
+        );
+        inner = inner_aura_intensity * pow(t, 2.0) * aura_edge;
+    }
+    let aura = max(inner, outer);
+    let core_alpha = input.color.a * core;
+    let aura_alpha = input.color.a * (1.0 - core) * aura;
+    let alpha = core_alpha + aura_alpha;
+    if (alpha <= 0.0) {
         discard;
     }
 
-    let alpha = input.color.a * coverage;
-    return vec4<f32>(input.color.rgb * alpha, alpha);
+    let lifted_core_rgb = mix(
+        input.color.rgb,
+        vec3<f32>(1.0),
+        core_luminance_lift,
+    );
+    let rgb = lifted_core_rgb * core_alpha + input.color.rgb * aura_alpha;
+    return vec4<f32>(rgb, alpha);
 }
