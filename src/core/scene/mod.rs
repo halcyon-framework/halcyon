@@ -453,6 +453,11 @@ pub use crate::core::paint::ShadowMode;
 /// SPEC-R-012-v2: Re-export gradient types from paint module
 pub use crate::core::paint::{ColorStop, GradientDef, GradientKind};
 
+/// SPEC-HAL-358: Re-export the checked luminous-contour paint model.
+pub use crate::core::paint::{
+    LuminousContourAppearance, LuminousContourError, LuminousContourFront, LuminousContourFronts,
+};
+
 /// Scene graph node types
 #[derive(Debug, Clone)]
 pub enum SceneNode {
@@ -484,6 +489,8 @@ pub enum SceneNode {
     Line(LineNode),
     /// Polyline (connected line segments)
     Polyline(PolylineNode),
+    /// SPEC-HAL-358: Explicit luminous line/polyline contour.
+    LuminousContour(LuminousContourNode),
     // SPEC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
     /// Arbitrary vector path (filled)
     Path(PathNode),
@@ -529,6 +536,7 @@ impl SceneNode {
             SceneNode::Ellipse(n) => n.key,
             SceneNode::Line(n) => n.key,
             SceneNode::Polyline(n) => n.key,
+            SceneNode::LuminousContour(n) => n.key,
             SceneNode::Path(n) => n.key,
             SceneNode::ScrollbarV(n) => n.key,
             SceneNode::ScrollbarH(n) => n.key,
@@ -558,6 +566,7 @@ impl SceneNode {
             SceneNode::Ellipse(_) => SceneNodeKind::Ellipse,
             SceneNode::Line(_) => SceneNodeKind::Line,
             SceneNode::Polyline(_) => SceneNodeKind::Polyline,
+            SceneNode::LuminousContour(_) => SceneNodeKind::LuminousContour,
             SceneNode::Path(_) => SceneNodeKind::Path,
             SceneNode::ScrollbarV(_) => SceneNodeKind::ScrollbarV,
             SceneNode::ScrollbarH(_) => SceneNodeKind::ScrollbarH,
@@ -1066,6 +1075,53 @@ impl PolylineNode {
     pub fn with_z_index(mut self, z_index: ZIndex) -> Self {
         self.z_index = z_index;
         self
+    }
+}
+
+/// SPEC-HAL-358: Checked immutable luminous-contour render data.
+#[derive(Debug, Clone)]
+pub struct LuminousContourNode {
+    points: Arc<[Point]>,
+    core_width: f32,
+    color: Color,
+    appearance: LuminousContourAppearance,
+    fronts: LuminousContourFronts,
+    total_length: f32,
+    z_index: ZIndex,
+    key: Option<SceneNodeKey>,
+}
+
+impl LuminousContourNode {
+    pub fn points(&self) -> &Arc<[Point]> {
+        &self.points
+    }
+
+    pub const fn core_width(&self) -> f32 {
+        self.core_width
+    }
+
+    pub const fn color(&self) -> Color {
+        self.color
+    }
+
+    pub const fn appearance(&self) -> LuminousContourAppearance {
+        self.appearance
+    }
+
+    pub const fn fronts(&self) -> LuminousContourFronts {
+        self.fronts
+    }
+
+    pub const fn total_length(&self) -> f32 {
+        self.total_length
+    }
+
+    pub const fn z_index(&self) -> ZIndex {
+        self.z_index
+    }
+
+    pub const fn key(&self) -> Option<SceneNodeKey> {
+        self.key
     }
 }
 
@@ -2010,6 +2066,75 @@ impl SceneBuilder {
         }));
     }
 
+    /// SPEC-HAL-358: Validate and push one luminous line/polyline contour.
+    pub fn push_luminous_contour(
+        &mut self,
+        points: Arc<[Point]>,
+        core_width: f32,
+        color: Color,
+        appearance: LuminousContourAppearance,
+        fronts: LuminousContourFronts,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), LuminousContourError> {
+        if !(2..=paint::MAX_LUMINOUS_CONTOUR_POINTS).contains(&points.len()) {
+            return Err(LuminousContourError::InvalidPointCount);
+        }
+        if !core_width.is_finite() || !(0.25..=4.0).contains(&core_width) {
+            return Err(LuminousContourError::InvalidCoreWidth);
+        }
+        if ![color.r, color.g, color.b, color.a]
+            .into_iter()
+            .all(|channel| channel.is_finite() && (0.0..=1.0).contains(&channel))
+        {
+            return Err(LuminousContourError::InvalidColor);
+        }
+
+        let mut total_length = 0.0;
+        for point in points.iter() {
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Err(LuminousContourError::NonFinitePoint);
+            }
+        }
+        for segment in points.windows(2) {
+            let length = segment[0].distance(segment[1]);
+            if !length.is_finite() || length <= 0.0 {
+                return Err(LuminousContourError::DegenerateSegment);
+            }
+            total_length += length;
+            if !total_length.is_finite() {
+                return Err(LuminousContourError::NonFiniteTotalLength);
+            }
+        }
+        if total_length <= 0.0 {
+            return Err(LuminousContourError::NonFiniteTotalLength);
+        }
+
+        for front in fronts.iter() {
+            if front.distance() > total_length {
+                return Err(LuminousContourError::FrontBeyondContour);
+            }
+            if front.half_extent() < core_width {
+                return Err(LuminousContourError::FrontNarrowerThanCore);
+            }
+        }
+
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.nodes
+            .push(SceneNode::LuminousContour(LuminousContourNode {
+                points,
+                core_width,
+                color,
+                appearance,
+                fronts,
+                total_length,
+                z_index,
+                key,
+            }));
+        Ok(())
+    }
+
     /// SPEC-R-004 Stage 15/16/18: Push a path node with fill color and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path(
@@ -2838,6 +2963,27 @@ impl PaintSink for SceneBuilder {
         self.push_polyline(points, width, color.into(), z_index, key);
     }
 
+    fn push_luminous_contour(
+        &mut self,
+        points: Arc<[Point]>,
+        core_width: f32,
+        color: paint::Color,
+        appearance: LuminousContourAppearance,
+        fronts: LuminousContourFronts,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) -> Result<(), LuminousContourError> {
+        self.push_luminous_contour(
+            points,
+            core_width,
+            color.into(),
+            appearance,
+            fronts,
+            z_index,
+            key,
+        )
+    }
+
     #[cfg(debug_assertions)]
     fn push_text_probe(
         &mut self,
@@ -2856,6 +3002,217 @@ impl PaintSink for SceneBuilder {
             color.into(),
             z_index,
             key,
+        );
+    }
+}
+
+#[cfg(test)]
+mod luminous_contour_scene_tests {
+    use super::*;
+
+    fn appearance() -> LuminousContourAppearance {
+        LuminousContourAppearance::try_new(8.0, 0.45, 2.0).unwrap()
+    }
+
+    fn assert_rejected(
+        points: Arc<[Point]>,
+        core_width: f32,
+        color: Color,
+        fronts: LuminousContourFronts,
+        expected: LuminousContourError,
+    ) {
+        let mut builder = SceneBuilder::new();
+        assert_eq!(
+            builder
+                .push_luminous_contour(points, core_width, color, appearance(), fronts, 1, None,),
+            Err(expected)
+        );
+        assert!(builder.build().root.is_empty());
+    }
+
+    #[test]
+    fn luminous_contour_scene_admission_preserves_shared_geometry() {
+        let points: Arc<[Point]> = Arc::from([
+            Point::new(10.0, 20.0),
+            Point::new(30.0, 20.0),
+            Point::new(30.0, 35.0),
+        ]);
+        let fronts =
+            LuminousContourFronts::try_from_slice(&[
+                LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()
+            ])
+            .unwrap();
+        let mut builder = SceneBuilder::new();
+        builder
+            .push_luminous_contour(
+                points.clone(),
+                2.0,
+                Color::from_linear(0.1, 0.4, 0.8, 1.0),
+                appearance(),
+                fronts,
+                3,
+                None,
+            )
+            .unwrap();
+        let scene = builder.build();
+
+        let SceneNode::LuminousContour(node) = &scene.root[0] else {
+            panic!("expected luminous contour node");
+        };
+        assert!(Arc::ptr_eq(&points, node.points()));
+        assert_eq!(node.total_length(), 35.0);
+        assert_eq!(node.fronts(), fronts);
+    }
+
+    #[test]
+    fn luminous_contour_scene_admission_is_transactional_on_invalid_input() {
+        let points: Arc<[Point]> = Arc::from([Point::new(1.0, 1.0), Point::new(1.0, 1.0)]);
+        let mut builder = SceneBuilder::new();
+        assert_eq!(
+            builder.push_luminous_contour(
+                points,
+                2.0,
+                Color::WHITE,
+                appearance(),
+                LuminousContourFronts::empty(),
+                1,
+                None,
+            ),
+            Err(LuminousContourError::DegenerateSegment)
+        );
+        assert!(builder.build().root.is_empty());
+    }
+
+    #[test]
+    fn luminous_contour_scene_rejects_front_geometry_mismatch() {
+        let points: Arc<[Point]> = Arc::from([Point::new(0.0, 0.0), Point::new(10.0, 0.0)]);
+        let too_far =
+            LuminousContourFronts::try_from_slice(&[
+                LuminousContourFront::try_new(10.5, 3.0, 1.0).unwrap()
+            ])
+            .unwrap();
+        let mut builder = SceneBuilder::new();
+        assert_eq!(
+            builder.push_luminous_contour(
+                points,
+                2.0,
+                Color::WHITE,
+                appearance(),
+                too_far,
+                1,
+                None,
+            ),
+            Err(LuminousContourError::FrontBeyondContour)
+        );
+    }
+
+    #[test]
+    fn luminous_contour_scene_admission_covers_geometry_color_and_width_boundaries() {
+        let line = || Arc::<[Point]>::from(vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)]);
+
+        for width in [0.25, 4.0] {
+            let mut builder = SceneBuilder::new();
+            assert!(
+                builder
+                    .push_luminous_contour(
+                        line(),
+                        width,
+                        Color::from_linear(0.0, 1.0, 0.5, 1.0),
+                        appearance(),
+                        LuminousContourFronts::empty(),
+                        1,
+                        None,
+                    )
+                    .is_ok()
+            );
+        }
+
+        assert_rejected(
+            Arc::<[Point]>::from(vec![Point::new(0.0, 0.0)]),
+            1.0,
+            Color::WHITE,
+            LuminousContourFronts::empty(),
+            LuminousContourError::InvalidPointCount,
+        );
+        let too_many = (0..=paint::MAX_LUMINOUS_CONTOUR_POINTS)
+            .map(|index| Point::new(index as f32, 0.0))
+            .collect::<Vec<_>>();
+        assert_rejected(
+            Arc::<[Point]>::from(too_many),
+            1.0,
+            Color::WHITE,
+            LuminousContourFronts::empty(),
+            LuminousContourError::InvalidPointCount,
+        );
+        assert_rejected(
+            Arc::<[Point]>::from(vec![Point::new(0.0, 0.0), Point::new(f32::NAN, 1.0)]),
+            1.0,
+            Color::WHITE,
+            LuminousContourFronts::empty(),
+            LuminousContourError::NonFinitePoint,
+        );
+        for width in [0.24, 4.01, f32::INFINITY] {
+            assert_rejected(
+                line(),
+                width,
+                Color::WHITE,
+                LuminousContourFronts::empty(),
+                LuminousContourError::InvalidCoreWidth,
+            );
+        }
+        for color in [
+            Color::from_linear(-0.01, 0.0, 0.0, 1.0),
+            Color::from_linear(0.0, 0.0, 0.0, 1.01),
+            Color::from_linear(0.0, f32::NAN, 0.0, 1.0),
+        ] {
+            assert_rejected(
+                line(),
+                1.0,
+                color,
+                LuminousContourFronts::empty(),
+                LuminousContourError::InvalidColor,
+            );
+        }
+
+        let max_points = (0..paint::MAX_LUMINOUS_CONTOUR_POINTS)
+            .map(|index| Point::new(index as f32, 0.0))
+            .collect::<Vec<_>>();
+        let mut builder = SceneBuilder::new();
+        assert!(
+            builder
+                .push_luminous_contour(
+                    Arc::<[Point]>::from(max_points),
+                    1.0,
+                    Color::WHITE,
+                    appearance(),
+                    LuminousContourFronts::empty(),
+                    1,
+                    None,
+                )
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn luminous_contour_scene_rejects_non_finite_lengths_and_narrow_fronts() {
+        assert_rejected(
+            Arc::<[Point]>::from(vec![Point::new(-f32::MAX, 0.0), Point::new(f32::MAX, 0.0)]),
+            1.0,
+            Color::WHITE,
+            LuminousContourFronts::empty(),
+            LuminousContourError::DegenerateSegment,
+        );
+        let narrow =
+            LuminousContourFronts::try_from_slice(&[
+                LuminousContourFront::try_new(5.0, 2.0, 1.0).unwrap()
+            ])
+            .unwrap();
+        assert_rejected(
+            Arc::<[Point]>::from(vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)]),
+            3.0,
+            Color::WHITE,
+            narrow,
+            LuminousContourError::FrontNarrowerThanCore,
         );
     }
 }

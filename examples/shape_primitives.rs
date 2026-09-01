@@ -131,6 +131,7 @@ fn main() {
             SceneNode::Ellipse(_) => "Ellipse",
             SceneNode::Line(_) => "Line",
             SceneNode::Polyline(_) => "Polyline",
+            SceneNode::LuminousContour(_) => "LuminousContour",
             SceneNode::Rect(_) => "Rect",
             SceneNode::BorderRect(_) => "BorderRect",
             SceneNode::RoundedRect(_) => "RoundedRect",

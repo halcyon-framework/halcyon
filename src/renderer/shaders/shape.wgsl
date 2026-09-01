@@ -92,7 +92,22 @@ fn shape_distance(input: VertexOutput) -> f32 {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let sd = shape_distance(input);
     let aa = pixel_aa();
-    let coverage = 1.0 - smoothstep(-aa, aa, sd);
+    let core = 1.0 - smoothstep(-aa, aa, sd);
+    var coverage = core;
+
+    let halo_radius = input.params1.y;
+    let halo_intensity = input.params1.z;
+    if (halo_radius > 0.0 && halo_intensity > 0.0) {
+        let outside = max(sd, 0.0);
+        let t = clamp(1.0 - outside / halo_radius, 0.0, 1.0);
+        let halo_edge = 1.0 - smoothstep(
+            max(halo_radius - aa, 0.0),
+            halo_radius + aa,
+            outside,
+        );
+        let halo = halo_intensity * pow(t, input.params1.w) * halo_edge;
+        coverage = core + (1.0 - core) * halo;
+    }
 
     if (coverage <= 0.0 || input.color.a <= 0.0) {
         discard;

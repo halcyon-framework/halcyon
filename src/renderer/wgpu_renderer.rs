@@ -2,6 +2,7 @@
 
 use crate::compositor::SurfaceId;
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
+use crate::core::paint::visit_luminous_contour_front_segments;
 use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
@@ -3956,14 +3957,14 @@ impl WgpuRenderer {
 
     fn push_shape_quad(
         vertices: &mut Vec<ShapeVertex>,
-        indices: &mut Vec<u16>,
+        indices: &mut Vec<u32>,
         rect: RectF,
         color: [f32; 4],
         params0: [f32; 4],
         params1: [f32; 4],
         shape_type: ShapeType,
     ) {
-        let base = vertices.len() as u16;
+        let base = vertices.len() as u32;
         let p0 = [rect.x, rect.y];
         let p1 = [rect.x + rect.width, rect.y];
         let p2 = [rect.x + rect.width, rect.y + rect.height];
@@ -3985,9 +3986,41 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
     }
 
+    fn push_luminous_contour_segment(
+        vertices: &mut Vec<ShapeVertex>,
+        indices: &mut Vec<u32>,
+        a: crate::core::math::Point,
+        b: crate::core::math::Point,
+        core_width: f32,
+        color: [f32; 4],
+        halo_radius: f32,
+        halo_intensity: f32,
+        halo_falloff: f32,
+        scroll_offset: (f32, f32),
+    ) {
+        const AA_PAD: f32 = 1.0;
+        let a = crate::core::math::Point::new(a.x - scroll_offset.0, a.y - scroll_offset.1);
+        let b = crate::core::math::Point::new(b.x - scroll_offset.0, b.y - scroll_offset.1);
+        let half_width = core_width * 0.5;
+        let extent = half_width + halo_radius + AA_PAD;
+        let min_x = a.x.min(b.x) - extent;
+        let min_y = a.y.min(b.y) - extent;
+        let max_x = a.x.max(b.x) + extent;
+        let max_y = a.y.max(b.y) + extent;
+        Self::push_shape_quad(
+            vertices,
+            indices,
+            RectF::new(min_x, min_y, max_x - min_x, max_y - min_y),
+            color,
+            [a.x, a.y, b.x, b.y],
+            [half_width, halo_radius, halo_intensity, halo_falloff],
+            ShapeType::Polyline,
+        );
+    }
+
     fn build_shape_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
-    ) -> (Vec<ShapeVertex>, Vec<u16>) {
+    ) -> (Vec<ShapeVertex>, Vec<u32>) {
         const AA_PAD: f32 = 1.0;
 
         let mut vertices = Vec::new();
@@ -4092,6 +4125,57 @@ impl WgpuRenderer {
                         );
                     }
                 }
+                PrimitiveData::LuminousContour {
+                    points,
+                    core_width,
+                    color,
+                    appearance,
+                    fronts,
+                    total_length,
+                    scroll_offset,
+                } if color.a >= 0.001 => {
+                    let base_color = [color.r, color.g, color.b, color.a];
+                    for segment in points.windows(2) {
+                        Self::push_luminous_contour_segment(
+                            &mut vertices,
+                            &mut indices,
+                            segment[0],
+                            segment[1],
+                            *core_width,
+                            base_color,
+                            appearance.halo_radius(),
+                            appearance.halo_intensity(),
+                            appearance.halo_falloff(),
+                            *scroll_offset,
+                        );
+                    }
+                    visit_luminous_contour_front_segments(
+                        points,
+                        *total_length,
+                        fronts,
+                        |a, b, intensity| {
+                            let lift = 0.32 * intensity;
+                            let front_color = [
+                                color.r + (1.0 - color.r) * lift,
+                                color.g + (1.0 - color.g) * lift,
+                                color.b + (1.0 - color.b) * lift,
+                                color.a * intensity,
+                            ];
+                            Self::push_luminous_contour_segment(
+                                &mut vertices,
+                                &mut indices,
+                                a,
+                                b,
+                                *core_width,
+                                front_color,
+                                appearance.halo_radius(),
+                                (appearance.halo_intensity() + 0.25 * intensity).min(1.0),
+                                appearance.halo_falloff(),
+                                *scroll_offset,
+                            );
+                        },
+                    );
+                }
                 _ => {}
             }
         }
@@ -4099,7 +4183,7 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    fn update_shape_gpu_buffers(&mut self, vertices: &[ShapeVertex], indices: &[u16]) {
+    fn update_shape_gpu_buffers(&mut self, vertices: &[ShapeVertex], indices: &[u32]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
 
@@ -4124,7 +4208,7 @@ impl WgpuRenderer {
 
             self.shape_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Shape Index Buffer"),
-                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                size: (new_index_capacity as usize * std::mem::size_of::<u32>()) as u64,
                 usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
@@ -5598,7 +5682,7 @@ impl WgpuRenderer {
         let mut global_shape_vertex_offset: u32 = 0;
         let mut global_shape_index_offset: u32 = 0;
         let mut all_shape_vertices: Vec<ShapeVertex> = Vec::new();
-        let mut all_shape_indices: Vec<u16> = Vec::new();
+        let mut all_shape_indices: Vec<u32> = Vec::new();
         let mut global_text_quad_offset: u32 = 0;
         let mut global_path_draw_offset: usize = 0;
 
@@ -5979,7 +6063,7 @@ impl WgpuRenderer {
                 let surf_shape_vertex_count = surf_shape_verts.len() as u32;
                 let surf_shape_index_count = surf_shape_idxs.len() as u32;
                 all_shape_vertices.extend(surf_shape_verts);
-                Self::extend_rebased_u16_indices(
+                Self::extend_rebased_u32_indices(
                     &mut all_shape_indices,
                     surf_shape_idxs,
                     global_shape_vertex_offset,
@@ -6327,6 +6411,7 @@ impl WgpuRenderer {
                 PrimitiveData::Ellipse { .. } => {}
                 PrimitiveData::Line { .. } => {}
                 PrimitiveData::Polyline { .. } => {}
+                PrimitiveData::LuminousContour { .. } => {}
                 PrimitiveData::Shadow { .. } => {} // SPEC-R-013-v2: separate shadow buffers
                 PrimitiveData::GradientRect { .. } => {} // SPEC-R-012-v2: separate gradient buffers
                 PrimitiveData::ColorPickerSv { .. } => {} // SPEC-HAL-272: separate SV buffers
@@ -7044,5 +7129,60 @@ mod tests {
         assert_eq!(vertices[0].params0, [10.0, 20.0, 5.0, 0.0]);
         assert_eq!(vertices[4].params0, [0.0, 0.0, 10.0, 0.0]);
         assert_eq!(vertices[4].params1[0], 1.0);
+    }
+
+    #[test]
+    fn luminous_contour_shape_buffers_pack_halo_and_contour_local_fronts() {
+        use crate::core::math::Point;
+        use crate::core::paint::{
+            LuminousContourAppearance, LuminousContourFront, LuminousContourFronts,
+        };
+        use crate::renderer::batcher::{ClipState, DrawBatchKey, FlatPrimitive};
+
+        let appearance = LuminousContourAppearance::try_new(6.0, 0.4, 2.0).unwrap();
+        let fronts =
+            LuminousContourFronts::try_from_slice(&[
+                LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()
+            ])
+            .unwrap();
+        let primitive = FlatPrimitive {
+            key: DrawBatchKey::shape(0, ShapeType::Polyline as u8, 0),
+            data: PrimitiveData::LuminousContour {
+                points: Arc::from([Point::new(10.0, 20.0), Point::new(30.0, 20.0)]),
+                core_width: 2.0,
+                color: Color::from_linear(0.1, 0.2, 0.4, 1.0),
+                appearance,
+                fronts,
+                total_length: 20.0,
+                scroll_offset: (3.0, 5.0),
+            },
+            clip_state: ClipState::none(),
+            order_key: 0,
+        };
+
+        let (vertices, indices) =
+            WgpuRenderer::build_shape_buffers_from_surface_primitives(&[primitive]);
+
+        assert_eq!(vertices.len(), 8);
+        assert_eq!(indices.len(), 12);
+        assert_eq!(vertices[0].position, [-1.0, 7.0]);
+        assert_eq!(vertices[0].params0, [7.0, 15.0, 27.0, 15.0]);
+        assert_eq!(vertices[0].params1, [1.0, 6.0, 0.4, 2.0]);
+        assert_eq!(vertices[4].params0, [19.0, 15.0, 27.0, 15.0]);
+        assert_eq!(vertices[4].params1, [1.0, 6.0, 0.6, 2.0]);
+        assert!((vertices[4].color[0] - 0.3304).abs() < 0.0001);
+        assert!((vertices[4].color[1] - 0.4048).abs() < 0.0001);
+        assert!((vertices[4].color[2] - 0.5536).abs() < 0.0001);
+        assert_eq!(vertices[4].color[3], 0.8);
+    }
+
+    #[test]
+    fn luminous_contour_shape_indices_rebase_beyond_u16_capacity() {
+        let mut rebased = Vec::new();
+        WgpuRenderer::extend_rebased_u32_indices(&mut rebased, vec![0, 1, 2, 2, 3, 0], 70_000);
+        assert_eq!(
+            rebased,
+            vec![70_000, 70_001, 70_002, 70_002, 70_003, 70_000]
+        );
     }
 }

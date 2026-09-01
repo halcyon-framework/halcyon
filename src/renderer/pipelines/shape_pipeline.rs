@@ -31,8 +31,9 @@ pub struct ShapeVertex {
     pub color: [f32; 4],
     /// Circle/Ellipse: center/radius. Line/Polyline: one segment start/end.
     pub params0: [f32; 4],
-    /// Line/Polyline: half-width in x. Remaining lanes reserved. Polylines are
-    /// expanded into per-segment vertices by the renderer integration pass.
+    /// Line/Polyline: `[half_width, halo_radius, halo_intensity, halo_falloff]`.
+    /// Ordinary shapes keep the last three lanes at zero. Polylines are expanded
+    /// into per-segment vertices by the renderer integration pass.
     pub params1: [f32; 4],
     pub shape_type: u32,
     _pad: [u32; 3],

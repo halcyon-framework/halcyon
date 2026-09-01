@@ -195,7 +195,7 @@ pub(super) fn encode_batches_for_scope<'a>(
                     if current_pipeline != Some(PipelineId::Shape) {
                         pass.set_pipeline(pipeline);
                         pass.set_vertex_buffer(0, vb.slice(..));
-                        pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                        pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                         pass.set_bind_group(
                             0,
                             render_resources.rect_globals_bind_group,

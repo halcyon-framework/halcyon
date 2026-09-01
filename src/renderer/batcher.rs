@@ -45,7 +45,12 @@
 
 use crate::compositor::{SceneKey, SurfaceId};
 use crate::core::math::{Point, RectF};
-use crate::core::scene::{Color, ImageTextureSource, SceneNode, TextBackgroundSpan, ZIndex};
+use crate::core::paint::{
+    LuminousContourAppearance, LuminousContourFronts, visit_luminous_contour_front_segments,
+};
+use crate::core::scene::{
+    Color, ImageTextureSource, LuminousContourNode, SceneNode, TextBackgroundSpan, ZIndex,
+};
 use crate::renderer::custom_render_prepare::CustomRenderPresentationBindings;
 use crate::renderer::mesh_cache::{MeshCache, MeshCacheKey, PixelSnapMode};
 use crate::renderer::path::{
@@ -55,6 +60,7 @@ use crate::renderer::path::{
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 // ============================================================================
 // SPEC-R-004 Stage 18: Path Sort Key for Deterministic Ordering
@@ -556,6 +562,16 @@ pub enum PrimitiveData {
         points: Vec<crate::core::math::Point>,
         width: f32,
         color: Color,
+    },
+    /// SPEC-HAL-358: Shared contour geometry plus inline front ranges.
+    LuminousContour {
+        points: Arc<[Point]>,
+        core_width: f32,
+        color: Color,
+        appearance: LuminousContourAppearance,
+        fronts: LuminousContourFronts,
+        total_length: f32,
+        scroll_offset: (f32, f32),
     },
     /// SPEC-R-013-v2: Shadow effect (drop, inner, ring)
     Shadow {
@@ -1489,6 +1505,30 @@ impl Batcher {
         }
     }
 
+    /// SPEC-HAL-358: Route an explicit luminous contour through ShapePipeline.
+    pub fn add_luminous_contour(&mut self, node: &LuminousContourNode) {
+        if node.color().a < 0.001 {
+            return;
+        }
+        let clip_state = self.clip_state();
+        let key = DrawBatchKey::shape(clip_state.hash, 3, node.z_index());
+        let order_key = self.next_order_key();
+        self.primitives.push(FlatPrimitive {
+            key,
+            data: PrimitiveData::LuminousContour {
+                points: node.points().clone(),
+                core_width: node.core_width(),
+                color: node.color(),
+                appearance: node.appearance(),
+                fronts: node.fronts(),
+                total_length: node.total_length(),
+                scroll_offset: self.current_scroll(),
+            },
+            clip_state,
+            order_key,
+        });
+    }
+
     /// Add a generic shape primitive (placeholder for future expansion)
     ///
     /// TODO (Stage 2+): This method will be expanded as more shape types are added
@@ -2011,6 +2051,7 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
+            SceneNode::LuminousContour(node) => self.add_luminous_contour(node),
             // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
                 // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
@@ -2501,6 +2542,18 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
             let segment_count = points.len().saturating_sub(1) as u32;
             (segment_count * 4, segment_count * 6)
         }
+        PrimitiveData::LuminousContour {
+            points,
+            fronts,
+            total_length,
+            ..
+        } => {
+            let base_segments = points.len().saturating_sub(1) as u32;
+            let front_segments =
+                visit_luminous_contour_front_segments(points, *total_length, fronts, |_, _, _| {});
+            let segment_count = base_segments + front_segments;
+            (segment_count * 4, segment_count * 6)
+        }
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
         PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
         PrimitiveData::ColorPickerSv { .. } => (4, 6), // SPEC-HAL-272: One quad per SV square
@@ -2712,6 +2765,74 @@ mod tests {
         assert_eq!(primitive_vertex_index_count(&ellipse), (4, 6));
         assert_eq!(primitive_vertex_index_count(&line), (4, 6));
         assert_eq!(primitive_vertex_index_count(&polyline), (8, 12));
+    }
+
+    #[test]
+    fn luminous_contour_routes_only_to_shape_and_counts_front_subsegments() {
+        let points: Arc<[Point]> = Arc::from([
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+        ]);
+        let appearance = LuminousContourAppearance::try_new(7.0, 0.4, 2.0).unwrap();
+        let fronts = LuminousContourFronts::try_from_slice(&[
+            crate::core::paint::LuminousContourFront::try_new(10.0, 3.0, 0.8).unwrap(),
+        ])
+        .unwrap();
+        let mut builder = crate::core::scene::SceneBuilder::new();
+        builder
+            .push_luminous_contour(
+                points.clone(),
+                2.0,
+                Color::WHITE,
+                appearance,
+                fronts,
+                4,
+                None,
+            )
+            .unwrap();
+        let scene = builder.build();
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+        let clip = RectF::new(1.0, 2.0, 30.0, 40.0);
+        batcher.push_clip(clip, None);
+        batcher.push_scroll((3.0, 5.0));
+        batcher.flatten_scene(&scene.root, &mut MeshCache::new(), 2.0, 0);
+
+        assert!(batcher.path_draws().is_empty());
+        assert_eq!(batcher.primitives().len(), 1);
+        let primitive = &batcher.primitives()[0];
+        assert_eq!(primitive.key.pipeline, PipelineId::Shape);
+        assert_eq!(primitive.key.shape_type_id, Some(3));
+        assert_eq!(primitive.key.z_layer, 4);
+        assert_eq!(primitive.key.clip_hash, primitive.clip_state.hash);
+        assert_eq!(primitive.clip_state.rect, clip);
+        let PrimitiveData::LuminousContour {
+            points: lowered_points,
+            scroll_offset,
+            ..
+        } = &primitive.data
+        else {
+            panic!("expected luminous contour primitive");
+        };
+        assert!(Arc::ptr_eq(&points, lowered_points));
+        assert_eq!(*scroll_offset, (3.0, 5.0));
+        assert_eq!(primitive_vertex_index_count(&primitive.data), (16, 24));
+    }
+
+    #[test]
+    fn ordinary_polyline_keeps_its_path_route_when_luminous_support_exists() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+        batcher.add_polyline(
+            vec![Point::new(0.0, 0.0), Point::new(10.0, 0.0)],
+            2.0,
+            Color::WHITE,
+            1,
+        );
+
+        assert!(batcher.primitives().is_empty());
+        assert_eq!(batcher.path_draws().len(), 1);
     }
 
     #[test]

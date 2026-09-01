@@ -56,4 +56,6 @@ pub enum SceneNodeKind {
     RadialGauge = 19,
     /// SPEC-HAL-354: Engine-owned retained fragment boundary.
     RetainedFragment = 20,
+    /// SPEC-HAL-358: Explicit luminous line/polyline contour.
+    LuminousContour = 21,
 }

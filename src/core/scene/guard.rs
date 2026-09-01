@@ -39,9 +39,10 @@
 mod tests {
     use super::super::{
         BorderRectNode, CircleNode, ClipNode, Color, EllipseNode, ImageNode, LayerNode, LineNode,
-        PathNode, PolylineNode, RectNode, RoundedCorners, RoundedRectNode, SceneBuilder,
-        SceneFrame, SceneGraph, SceneNode, ScrollNode, ScrollbarHNode, ScrollbarVNode,
-        TextBackgroundSpan, TextNode, TextQuad, TextQuadBatch,
+        LuminousContourAppearance, LuminousContourFronts, LuminousContourNode, PathNode,
+        PolylineNode, RectNode, RoundedCorners, RoundedRectNode, SceneBuilder, SceneFrame,
+        SceneGraph, SceneNode, ScrollNode, ScrollbarHNode, ScrollbarVNode, TextBackgroundSpan,
+        TextNode, TextQuad, TextQuadBatch,
     };
     use crate::core::math::{Point, RectF};
     use crate::core::scene_identity::SceneNodeKey;
@@ -96,6 +97,7 @@ mod tests {
     impl NoForbiddenScene for &'static str {}
     impl NoForbiddenScene for Instant {}
     impl<T> NoForbiddenScene for Vec<T> {}
+    impl<T: ?Sized> NoForbiddenScene for std::sync::Arc<T> {}
     impl<T> NoForbiddenScene for Option<T> {}
     impl<K, V> NoForbiddenScene for std::collections::HashMap<K, V> {}
     impl<T> NoForbiddenScene for std::collections::HashSet<T> {}
@@ -114,6 +116,9 @@ mod tests {
     impl NoForbiddenScene for EllipseNode {}
     impl NoForbiddenScene for LineNode {}
     impl NoForbiddenScene for PolylineNode {}
+    impl NoForbiddenScene for LuminousContourNode {}
+    impl NoForbiddenScene for LuminousContourAppearance {}
+    impl NoForbiddenScene for LuminousContourFronts {}
     impl NoForbiddenScene for PathNode {}
     impl NoForbiddenScene for ScrollbarVNode {}
     impl NoForbiddenScene for ScrollbarHNode {}
@@ -219,6 +224,17 @@ mod tests {
         assert_no_forbidden::<f32>(); // offsets
         assert_no_forbidden::<Vec<SceneNode>>();
         assert_no_forbidden::<u32>(); // ZIndex
+        assert_no_forbidden::<Option<SceneNodeKey>>();
+    }
+
+    #[test]
+    fn luminous_contour_node_fields_no_forbidden() {
+        assert_no_forbidden::<std::sync::Arc<[Point]>>();
+        assert_no_forbidden::<f32>();
+        assert_no_forbidden::<Color>();
+        assert_no_forbidden::<LuminousContourAppearance>();
+        assert_no_forbidden::<LuminousContourFronts>();
+        assert_no_forbidden::<u32>();
         assert_no_forbidden::<Option<SceneNodeKey>>();
     }
 

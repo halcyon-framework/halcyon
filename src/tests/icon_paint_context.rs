@@ -1,10 +1,14 @@
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::core::icon::IconId;
 use crate::core::icons::builtin_registry;
 use crate::core::math::RectF;
-use crate::core::paint::{Color, PaintSink, RoundedCorners, TextBackgroundSpan, ZIndex};
+use crate::core::paint::{
+    Color, LuminousContourAppearance, LuminousContourError, LuminousContourFronts, PaintSink,
+    RoundedCorners, TextBackgroundSpan, ZIndex,
+};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
 use crate::core::theme::Theme;
@@ -298,6 +302,19 @@ impl PaintSink for IconTrackingSink {
         _z_index: ZIndex,
         _key: Option<SceneNodeKey>,
     ) {
+    }
+
+    fn push_luminous_contour(
+        &mut self,
+        _points: Arc<[crate::core::math::Point]>,
+        _core_width: f32,
+        _color: Color,
+        _appearance: LuminousContourAppearance,
+        _fronts: LuminousContourFronts,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) -> Result<(), LuminousContourError> {
+        Ok(())
     }
 
     fn set_current_painting_widget(&mut self, _widget_id: u64) {}
