@@ -466,7 +466,6 @@ fn build_column(x: f32, width: f32, rows: [f32; 4]) -> [ContourGeometry; 4] {
 
 struct LuminousContoursScreen {
     needs_rebuild: bool,
-    built: bool,
     placeholder: Label,
     tuning: Rc<Cell<ExampleTuning>>,
 }
@@ -475,7 +474,6 @@ impl LuminousContoursScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
-            built: false,
             placeholder: Label::new(""),
             tuning: Rc::new(Cell::new(ExampleTuning::default())),
         }
@@ -541,10 +539,6 @@ impl LuminousContoursScreen {
 
 impl Screen for LuminousContoursScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        if self.built {
-            return &mut self.placeholder;
-        }
-        self.built = true;
         cx.mount_child(Box::new(LuminousContoursDemo::new(self.tuning.clone())));
         &mut self.placeholder
     }
@@ -557,7 +551,7 @@ impl Screen for LuminousContoursScreen {
         std::mem::take(&mut self.needs_rebuild)
     }
 
-    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         let FusedInputEvent::KeyDown {
             key_code,
             repeat: false,
@@ -567,7 +561,6 @@ impl Screen for LuminousContoursScreen {
             return false;
         };
         if self.apply_tuning_key(*key_code) {
-            cx.invalidate();
             return true;
         }
         false
@@ -577,14 +570,68 @@ impl Screen for LuminousContoursScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
+    use halcyon::core::event::{Modifiers, WindowId};
+    use halcyon::core::theme::Theme;
+    use halcyon::core::widget_tree::WidgetTree;
+
+    fn mounted_child_count(screen: &mut LuminousContoursScreen) -> usize {
+        let mut app = AppContext::new(Theme::dark());
+        let mut tree = WidgetTree::new();
+        let parent_node = tree.create_root(Box::new(Label::new("")), None, 0);
+        {
+            let mut cx = ScreenFrameContext {
+                app: &mut app,
+                tree: &mut tree,
+                parent_node,
+            };
+            let _ = screen.build(&mut cx);
+        }
+        tree.children(parent_node).len()
+    }
 
     #[test]
-    fn retained_screen_build_flag_is_consumed_once() {
+    fn requested_screen_rebuild_mounts_exactly_one_root_child_again() {
         let mut screen = LuminousContoursScreen::new();
         assert!(screen.take_rebuild_flag());
         assert!(!screen.take_rebuild_flag());
+        assert_eq!(mounted_child_count(&mut screen), 1);
+
         screen.mark_rebuild();
         assert!(screen.take_rebuild_flag());
+        assert_eq!(mounted_child_count(&mut screen), 1);
+    }
+
+    #[test]
+    fn routed_tuning_key_updates_retained_paint_without_requesting_rebuild() {
+        let mut screen = LuminousContoursScreen::new();
+        assert!(screen.take_rebuild_flag());
+        let mut app = AppContext::new(Theme::dark());
+        let mut screens = ScreenStack::new();
+        let mut modals = ModalStack::new();
+        let event = FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: KeyCode::Character(']'),
+            modifiers: Modifiers::default(),
+            repeat: false,
+        };
+
+        {
+            let mut cx = ScreenContext {
+                app: &mut app,
+                screens: &mut screens,
+                modals: &mut modals,
+                tree: None,
+            };
+            assert!(screen.handle_input(&event, &mut cx));
+        }
+
+        assert_eq!(screen.tuning.get().halo_radius, 3.0);
+        assert!(!app.take_invalidate_requested());
+        assert!(!screen.take_rebuild_flag());
     }
 
     #[test]

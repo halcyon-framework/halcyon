@@ -431,6 +431,11 @@ default and must read as unmistakably luminous beside the same ordinary stroke
 at normal window size without broad blur, a thicker core, white fronts, or join
 hotspots.
 
+Live tuning changes retained paint state only. They must neither request a
+structural screen rebuild nor restart the moving-front phase. If the framework
+does request a legitimate screen rebuild, the example must mount exactly one
+root child again.
+
 The example must resize in logical coordinates, run on the normal native app
 path, preserve framework Escape ownership, and expose renderer cadence evidence
 under the existing `render-audit` feature.
