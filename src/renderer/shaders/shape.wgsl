@@ -16,7 +16,9 @@ struct VertexInput {
     @location(2) color: vec4<f32>,
     @location(3) params0: vec4<f32>,
     @location(4) params1: vec4<f32>,
-    @location(5) shape_type: u32,
+    @location(5) params2: vec4<f32>,
+    @location(6) contour_gains: vec2<f32>,
+    @location(7) shape_type: u32,
 }
 
 struct VertexOutput {
@@ -25,13 +27,16 @@ struct VertexOutput {
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) @interpolate(flat) params0: vec4<f32>,
     @location(3) @interpolate(flat) params1: vec4<f32>,
-    @location(4) @interpolate(flat) shape_type: u32,
+    @location(4) @interpolate(flat) params2: vec4<f32>,
+    @location(5) @interpolate(flat) contour_gains: vec2<f32>,
+    @location(6) @interpolate(flat) shape_type: u32,
 }
 
 const SHAPE_CIRCLE: u32 = 0u;
 const SHAPE_ELLIPSE: u32 = 1u;
 const SHAPE_LINE: u32 = 2u;
 const SHAPE_POLYLINE: u32 = 3u;
+const SHAPE_LUMINOUS_CONTOUR: u32 = 4u;
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
@@ -41,6 +46,8 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.color = input.color;
     output.params0 = input.params0;
     output.params1 = input.params1;
+    output.params2 = input.params2;
+    output.contour_gains = input.contour_gains;
     output.shape_type = input.shape_type;
     return output;
 }
@@ -81,22 +88,69 @@ fn shape_distance(input: VertexOutput) -> f32 {
         return sd_ellipse(p, p0.xy, p0.zw);
     }
 
-    if (input.shape_type == SHAPE_LINE || input.shape_type == SHAPE_POLYLINE) {
+    if (
+        input.shape_type == SHAPE_LINE ||
+        input.shape_type == SHAPE_POLYLINE ||
+        input.shape_type == SHAPE_LUMINOUS_CONTOUR
+    ) {
         return sd_segment(p, p0.xy, p0.zw, p1.x);
     }
 
     return 1.0;
 }
 
+fn luminous_contour_owns_fragment(input: VertexOutput) -> bool {
+    let start_normal = input.params2.xy;
+    let end_normal = input.params2.zw;
+    if (
+        dot(start_normal, start_normal) > 0.0 &&
+        dot(input.world_pos - input.params0.xy, start_normal) <= 0.0
+    ) {
+        return false;
+    }
+    if (
+        dot(end_normal, end_normal) > 0.0 &&
+        dot(input.world_pos - input.params0.zw, end_normal) > 0.0
+    ) {
+        return false;
+    }
+    return true;
+}
+
+fn luminous_contour_front_gain(input: VertexOutput) -> f32 {
+    let segment = input.params0.zw - input.params0.xy;
+    let denominator = max(dot(segment, segment), 0.0001);
+    let segment_t = clamp(
+        dot(input.world_pos - input.params0.xy, segment) / denominator,
+        0.0,
+        1.0,
+    );
+    let eased_t = smoothstep(0.0, 1.0, segment_t);
+    return mix(input.contour_gains.x, input.contour_gains.y, eased_t);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    if (
+        input.shape_type == SHAPE_LUMINOUS_CONTOUR &&
+        !luminous_contour_owns_fragment(input)
+    ) {
+        discard;
+    }
+
     let sd = shape_distance(input);
     let aa = pixel_aa();
     let core = 1.0 - smoothstep(-aa, aa, sd);
     var coverage = core;
 
     let halo_radius = input.params1.y;
-    let halo_intensity = input.params1.z;
+    var halo_intensity = input.params1.z;
+    if (input.shape_type == SHAPE_LUMINOUS_CONTOUR) {
+        halo_intensity = min(
+            0.35,
+            halo_intensity + 0.10 * luminous_contour_front_gain(input),
+        );
+    }
     if (halo_radius > 0.0 && halo_intensity > 0.0) {
         let outside = max(sd, 0.0);
         let t = clamp(1.0 - outside / halo_radius, 0.0, 1.0);

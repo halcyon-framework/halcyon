@@ -46,7 +46,7 @@
 use crate::compositor::{SceneKey, SurfaceId};
 use crate::core::math::{Point, RectF};
 use crate::core::paint::{
-    LuminousContourAppearance, LuminousContourFronts, visit_luminous_contour_front_segments,
+    LuminousContourAppearance, LuminousContourFronts, visit_luminous_contour_regions,
 };
 use crate::core::scene::{
     Color, ImageTextureSource, LuminousContourNode, SceneNode, TextBackgroundSpan, ZIndex,
@@ -57,6 +57,7 @@ use crate::renderer::path::{
     Path, PathDebugMode, PathDraw, PathMesh, StrokeCap, StrokeJoin, StrokeParams,
     tessellate_and_snap,
 };
+use crate::renderer::pipelines::shape_pipeline::ShapeType;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -1511,7 +1512,11 @@ impl Batcher {
             return;
         }
         let clip_state = self.clip_state();
-        let key = DrawBatchKey::shape(clip_state.hash, 3, node.z_index());
+        let key = DrawBatchKey::shape(
+            clip_state.hash,
+            ShapeType::LuminousContour as u8,
+            node.z_index(),
+        );
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,
@@ -2548,10 +2553,8 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
             total_length,
             ..
         } => {
-            let base_segments = points.len().saturating_sub(1) as u32;
-            let front_segments =
-                visit_luminous_contour_front_segments(points, *total_length, fronts, |_, _, _| {});
-            let segment_count = base_segments + front_segments;
+            let segment_count =
+                visit_luminous_contour_regions(points, *total_length, fronts, |_| {});
             (segment_count * 4, segment_count * 6)
         }
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
@@ -2768,13 +2771,13 @@ mod tests {
     }
 
     #[test]
-    fn luminous_contour_routes_only_to_shape_and_counts_front_subsegments() {
+    fn luminous_contour_routes_only_to_shape_and_counts_single_owner_regions() {
         let points: Arc<[Point]> = Arc::from([
             Point::new(0.0, 0.0),
             Point::new(10.0, 0.0),
             Point::new(10.0, 10.0),
         ]);
-        let appearance = LuminousContourAppearance::try_new(7.0, 0.4, 2.0).unwrap();
+        let appearance = LuminousContourAppearance::try_new(5.0, 0.12, 3.5).unwrap();
         let fronts = LuminousContourFronts::try_from_slice(&[
             crate::core::paint::LuminousContourFront::try_new(10.0, 3.0, 0.8).unwrap(),
         ])
@@ -2803,7 +2806,10 @@ mod tests {
         assert_eq!(batcher.primitives().len(), 1);
         let primitive = &batcher.primitives()[0];
         assert_eq!(primitive.key.pipeline, PipelineId::Shape);
-        assert_eq!(primitive.key.shape_type_id, Some(3));
+        assert_eq!(
+            primitive.key.shape_type_id,
+            Some(ShapeType::LuminousContour as u8)
+        );
         assert_eq!(primitive.key.z_layer, 4);
         assert_eq!(primitive.key.clip_hash, primitive.clip_state.hash);
         assert_eq!(primitive.clip_state.rect, clip);
@@ -2817,7 +2823,7 @@ mod tests {
         };
         assert!(Arc::ptr_eq(&points, lowered_points));
         assert_eq!(*scroll_offset, (3.0, 5.0));
-        assert_eq!(primitive_vertex_index_count(&primitive.data), (16, 24));
+        assert_eq!(primitive_vertex_index_count(&primitive.data), (40, 60));
     }
 
     #[test]

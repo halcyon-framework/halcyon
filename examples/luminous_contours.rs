@@ -2,12 +2,18 @@
 //!
 //! Run:
 //! `cargo run --release --features render-audit --example luminous_contours`
+//!
+//! Live tuning: `1`/`2`/`3` presets, `[`/`]` halo radius, `-`/`=` halo
+//! intensity, `,`/`.` front strength, `N`/`M` front half-extent. Framework
+//! Escape ownership is unchanged.
 
+use std::cell::Cell;
 use std::f32::consts::TAU;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
+use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::paint::{
@@ -33,6 +39,79 @@ fn main() {
 struct ContourGeometry {
     points: Arc<[Point]>,
     length: f32,
+}
+
+const CORE_WIDTH: f32 = 1.0;
+const CORE_ALPHA: f32 = 0.84;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExamplePreset {
+    Subtle,
+    Balanced,
+    Strong,
+    Custom,
+}
+
+impl ExamplePreset {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Subtle => "SUBTLE",
+            Self::Balanced => "BALANCED",
+            Self::Strong => "STRONG",
+            Self::Custom => "CUSTOM",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ExampleTuning {
+    preset: ExamplePreset,
+    halo_radius: f32,
+    halo_intensity: f32,
+    halo_falloff: f32,
+    front_strength: f32,
+    front_half_extent: f32,
+}
+
+impl ExampleTuning {
+    const fn subtle() -> Self {
+        Self {
+            preset: ExamplePreset::Subtle,
+            halo_radius: 1.5,
+            halo_intensity: 0.045,
+            halo_falloff: 5.0,
+            front_strength: 0.45,
+            front_half_extent: 14.0,
+        }
+    }
+
+    const fn balanced() -> Self {
+        Self {
+            preset: ExamplePreset::Balanced,
+            halo_radius: 2.75,
+            halo_intensity: 0.17,
+            halo_falloff: 3.25,
+            front_strength: 0.75,
+            front_half_extent: 18.0,
+        }
+    }
+
+    const fn strong() -> Self {
+        Self {
+            preset: ExamplePreset::Strong,
+            halo_radius: 4.0,
+            halo_intensity: 0.22,
+            halo_falloff: 2.75,
+            front_strength: 1.0,
+            front_half_extent: 22.0,
+        }
+    }
+}
+
+impl Default for ExampleTuning {
+    fn default() -> Self {
+        Self::balanced()
+    }
 }
 
 impl ContourGeometry {
@@ -61,6 +140,7 @@ struct LuminousContoursDemo {
     phase: f32,
     ordinary: [ContourGeometry; 4],
     luminous: [ContourGeometry; 4],
+    tuning: Rc<Cell<ExampleTuning>>,
     #[cfg(feature = "render-audit")]
     audit_elapsed: f32,
     #[cfg(feature = "render-audit")]
@@ -70,13 +150,14 @@ struct LuminousContoursDemo {
 }
 
 impl LuminousContoursDemo {
-    fn new() -> Self {
+    fn new(tuning: Rc<Cell<ExampleTuning>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
             size: Size::zero(),
             phase: 0.0,
             ordinary: std::array::from_fn(|_| ContourGeometry::empty()),
             luminous: std::array::from_fn(|_| ContourGeometry::empty()),
+            tuning,
             #[cfg(feature = "render-audit")]
             audit_elapsed: 0.0,
             #[cfg(feature = "render-audit")]
@@ -96,7 +177,7 @@ impl LuminousContoursDemo {
         let column_width = width * 0.34;
         let left_x = width * 0.09;
         let right_x = width * 0.57;
-        let rows = [height * 0.18, height * 0.39, height * 0.62, height * 0.83];
+        let rows = [height * 0.26, height * 0.45, height * 0.65, height * 0.84];
 
         self.ordinary = build_column(left_x, column_width, rows);
         self.luminous = build_column(right_x, column_width, rows);
@@ -110,6 +191,15 @@ impl LuminousContoursDemo {
     fn fronts<const N: usize>(fronts: [LuminousContourFront; N]) -> LuminousContourFronts {
         LuminousContourFronts::try_from_slice(&fronts)
             .expect("example front count stays inside SPEC-HAL-358 bounds")
+    }
+
+    fn appearance(tuning: ExampleTuning) -> LuminousContourAppearance {
+        LuminousContourAppearance::try_new(
+            tuning.halo_radius,
+            tuning.halo_intensity,
+            tuning.halo_falloff,
+        )
+        .expect("example tuning stays inside SPEC-HAL-358 bounds")
     }
 
     #[cfg(feature = "render-audit")]
@@ -181,46 +271,58 @@ impl Widget for LuminousContoursDemo {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         cx.scene.push_rect(rect, Color::from_hex(0x020407), 0, None);
 
-        let ordinary_colors = [
-            Color::from_srgb(0.18, 0.70, 0.78, 0.78),
-            Color::from_srgb(0.12, 0.54, 0.62, 0.70),
-            Color::from_srgb(0.78, 0.50, 0.14, 0.76),
-            Color::from_srgb(0.12, 0.60, 0.70, 0.72),
+        let colors = [
+            Color::from_srgb(0.18, 0.74, 0.80, CORE_ALPHA),
+            Color::from_srgb(0.10, 0.66, 0.72, CORE_ALPHA),
+            Color::from_srgb(0.90, 0.52, 0.16, CORE_ALPHA),
+            Color::from_srgb(0.12, 0.72, 0.80, CORE_ALPHA),
         ];
         for (index, geometry) in self.ordinary.iter().enumerate() {
-            cx.scene.push_polyline(
-                geometry.points.to_vec(),
-                if index == 0 { 1.25 } else { 1.0 },
-                ordinary_colors[index],
-                1,
-                None,
-            );
+            cx.scene
+                .push_polyline(geometry.points.to_vec(), CORE_WIDTH, colors[index], 1, None);
         }
 
-        let low = LuminousContourAppearance::try_new(7.0, 0.24, 2.4)
-            .expect("constant luminous appearance");
-        let medium = LuminousContourAppearance::try_new(12.0, 0.43, 2.0)
-            .expect("constant luminous appearance");
-        let colors = [
-            Color::from_srgb(0.16, 0.84, 0.92, 0.95),
-            Color::from_srgb(0.08, 0.72, 0.78, 0.94),
-            Color::from_srgb(1.0, 0.58, 0.13, 0.96),
-            Color::from_srgb(0.12, 0.80, 0.90, 0.96),
-        ];
+        let tuning = self.tuning.get();
+        let appearance = Self::appearance(tuning);
         let moving = |geometry: &ContourGeometry, offset: f32| {
             (self.phase + offset).fract() * geometry.length
         };
+        let front_intensity = |base: f32| (base * tuning.front_strength).clamp(0.0, 1.0);
         let front_sets = [
             LuminousContourFronts::empty(),
-            Self::fronts([Self::front(moving(&self.luminous[1], 0.0), 14.0, 0.82)]),
+            Self::fronts([Self::front(
+                moving(&self.luminous[1], 0.0),
+                tuning.front_half_extent,
+                front_intensity(0.90),
+            )]),
             Self::fronts([
-                Self::front(moving(&self.luminous[2], 0.0), 12.0, 0.88),
-                Self::front(moving(&self.luminous[2], 0.5), 9.0, 0.58),
+                Self::front(
+                    moving(&self.luminous[2], 0.0),
+                    tuning.front_half_extent,
+                    front_intensity(1.0),
+                ),
+                Self::front(
+                    moving(&self.luminous[2], 0.5),
+                    tuning.front_half_extent,
+                    front_intensity(0.60),
+                ),
             ]),
             Self::fronts([
-                Self::front(moving(&self.luminous[3], 0.0), 16.0, 0.92),
-                Self::front(moving(&self.luminous[3], 0.33), 10.0, 0.64),
-                Self::front(moving(&self.luminous[3], 0.67), 8.0, 0.48),
+                Self::front(
+                    moving(&self.luminous[3], 0.0),
+                    tuning.front_half_extent,
+                    front_intensity(1.0),
+                ),
+                Self::front(
+                    moving(&self.luminous[3], 0.33),
+                    tuning.front_half_extent,
+                    front_intensity(0.65),
+                ),
+                Self::front(
+                    moving(&self.luminous[3], 0.67),
+                    tuning.front_half_extent,
+                    front_intensity(0.45),
+                ),
             ]),
         ];
 
@@ -228,9 +330,9 @@ impl Widget for LuminousContoursDemo {
             cx.scene
                 .push_luminous_contour(
                     geometry.points.clone(),
-                    if index == 0 { 1.5 } else { 1.25 },
+                    CORE_WIDTH,
                     colors[index],
-                    if index < 2 { low } else { medium },
+                    appearance,
                     front_sets[index],
                     2,
                     None,
@@ -246,6 +348,52 @@ impl Widget for LuminousContoursDemo {
         );
         cx.scene
             .push_rect(divider, Color::from_srgb(0.15, 0.23, 0.28, 0.55), 3, None);
+
+        let heading_color = Color::from_srgb(0.56, 0.68, 0.73, 0.92);
+        let detail_color = Color::from_srgb(0.42, 0.54, 0.59, 0.82);
+        let ordinary_heading = cx.text_engine.shape("ORDINARY STROKE", 13.0);
+        cx.text_engine.draw(
+            &ordinary_heading,
+            rect.x + rect.width * 0.09,
+            rect.y + 30.0,
+            heading_color,
+            cx.scene,
+        );
+        let luminous_heading = cx.text_engine.shape("LUMINOUS CONTOUR", 13.0);
+        cx.text_engine.draw(
+            &luminous_heading,
+            rect.x + rect.width * 0.57,
+            rect.y + 30.0,
+            heading_color,
+            cx.scene,
+        );
+        let values = format!(
+            "{}  halo radius {:.2}px  intensity {:.3}  falloff {:.2}  core alpha {:.2} fixed  front {:.2} / {:.0}px",
+            tuning.preset.name(),
+            tuning.halo_radius,
+            tuning.halo_intensity,
+            tuning.halo_falloff,
+            CORE_ALPHA,
+            tuning.front_strength,
+            tuning.front_half_extent,
+        );
+        let values_run = cx.text_engine.shape(&values, 11.0);
+        cx.text_engine.draw(
+            &values_run,
+            rect.x + rect.width * 0.09,
+            rect.y + 57.0,
+            detail_color,
+            cx.scene,
+        );
+        let controls = "1/2/3 presets    [ ] radius    - = intensity    , . front strength    N M front radius";
+        let controls_run = cx.text_engine.shape(controls, 11.0);
+        cx.text_engine.draw(
+            &controls_run,
+            rect.x + rect.width * 0.09,
+            rect.y + 78.0,
+            detail_color,
+            cx.scene,
+        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -320,6 +468,7 @@ struct LuminousContoursScreen {
     needs_rebuild: bool,
     built: bool,
     placeholder: Label,
+    tuning: Rc<Cell<ExampleTuning>>,
 }
 
 impl LuminousContoursScreen {
@@ -328,7 +477,65 @@ impl LuminousContoursScreen {
             needs_rebuild: true,
             built: false,
             placeholder: Label::new(""),
+            tuning: Rc::new(Cell::new(ExampleTuning::default())),
         }
+    }
+
+    fn apply_tuning_key(&mut self, key_code: KeyCode) -> bool {
+        let mut tuning = self.tuning.get();
+        match key_code {
+            KeyCode::Character('1') => tuning = ExampleTuning::subtle(),
+            KeyCode::Character('2') => tuning = ExampleTuning::balanced(),
+            KeyCode::Character('3') => tuning = ExampleTuning::strong(),
+            KeyCode::Character('[') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.halo_radius -= 0.25;
+            }
+            KeyCode::Character(']') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.halo_radius += 0.25;
+            }
+            KeyCode::Character('-') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.halo_intensity -= 0.01;
+            }
+            KeyCode::Character('=') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.halo_intensity += 0.01;
+            }
+            KeyCode::Character(',') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.front_strength -= 0.05;
+            }
+            KeyCode::Character('.') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.front_strength += 0.05;
+            }
+            KeyCode::Character('n' | 'N') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.front_half_extent -= 1.0;
+            }
+            KeyCode::Character('m' | 'M') => {
+                tuning.preset = ExamplePreset::Custom;
+                tuning.front_half_extent += 1.0;
+            }
+            _ => return false,
+        }
+        tuning.halo_radius = tuning.halo_radius.clamp(0.0, 8.0);
+        tuning.halo_intensity = tuning.halo_intensity.clamp(0.0, 0.25);
+        tuning.front_strength = tuning.front_strength.clamp(0.0, 1.0);
+        tuning.front_half_extent = tuning.front_half_extent.clamp(2.0, 32.0);
+        self.tuning.set(tuning);
+        tracing::info!(
+            preset = tuning.preset.name(),
+            halo_radius = tuning.halo_radius,
+            halo_intensity = tuning.halo_intensity,
+            halo_falloff = tuning.halo_falloff,
+            front_strength = tuning.front_strength,
+            front_half_extent = tuning.front_half_extent,
+            "SPEC-HAL-358 example tuning"
+        );
+        true
     }
 }
 
@@ -338,7 +545,7 @@ impl Screen for LuminousContoursScreen {
             return &mut self.placeholder;
         }
         self.built = true;
-        cx.mount_child(Box::new(LuminousContoursDemo::new()));
+        cx.mount_child(Box::new(LuminousContoursDemo::new(self.tuning.clone())));
         &mut self.placeholder
     }
 
@@ -350,7 +557,19 @@ impl Screen for LuminousContoursScreen {
         std::mem::take(&mut self.needs_rebuild)
     }
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        let FusedInputEvent::KeyDown {
+            key_code,
+            repeat: false,
+            ..
+        } = event
+        else {
+            return false;
+        };
+        if self.apply_tuning_key(*key_code) {
+            cx.invalidate();
+            return true;
+        }
         false
     }
 }
@@ -370,7 +589,7 @@ mod tests {
 
     #[test]
     fn contour_geometry_reuses_allocations_until_logical_size_changes() {
-        let mut demo = LuminousContoursDemo::new();
+        let mut demo = LuminousContoursDemo::new(Rc::new(Cell::new(ExampleTuning::default())));
         demo.rebuild_geometry(Size::new(800.0, 600.0));
         let initial = demo.luminous[0].points.clone();
 
@@ -380,5 +599,22 @@ mod tests {
         demo.rebuild_geometry(Size::new(960.0, 720.0));
         assert!(!Arc::ptr_eq(&initial, &demo.luminous[0].points));
         assert_eq!(demo.size, Size::new(960.0, 720.0));
+    }
+
+    #[test]
+    fn tuning_keys_are_bounded_and_do_not_claim_framework_escape() {
+        let mut screen = LuminousContoursScreen::new();
+        assert!(screen.apply_tuning_key(KeyCode::Character('3')));
+        assert_eq!(screen.tuning.get(), ExampleTuning::strong());
+        for _ in 0..32 {
+            assert!(screen.apply_tuning_key(KeyCode::Character(']')));
+            assert!(screen.apply_tuning_key(KeyCode::Character('=')));
+            assert!(screen.apply_tuning_key(KeyCode::Character('m')));
+        }
+        assert_eq!(screen.tuning.get().preset, ExamplePreset::Custom);
+        assert_eq!(screen.tuning.get().halo_radius, 8.0);
+        assert_eq!(screen.tuning.get().halo_intensity, 0.25);
+        assert_eq!(screen.tuning.get().front_half_extent, 32.0);
+        assert!(!screen.apply_tuning_key(KeyCode::Escape));
     }
 }

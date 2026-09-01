@@ -3011,7 +3011,7 @@ mod luminous_contour_scene_tests {
     use super::*;
 
     fn appearance() -> LuminousContourAppearance {
-        LuminousContourAppearance::try_new(8.0, 0.45, 2.0).unwrap()
+        LuminousContourAppearance::try_new(5.0, 0.12, 4.0).unwrap()
     }
 
     fn assert_rejected(

@@ -237,8 +237,10 @@ Vector shapes batch extremely well.
 
 No multi-pass.
 
-SPEC-HAL-358 front emphasis is additional contour-local analytic segment data
-inside this same pass, not another pass or a marker primitive.
+SPEC-HAL-358 front emphasis is continuous contour-local shader data inside this
+same pass, not another pass or a marker primitive. Candidate segment bounds use
+documented complementary ownership planes so an ordinary adjacent join has one
+coverage owner rather than repeated premultiplied-OVER accumulation.
 
 ---
 

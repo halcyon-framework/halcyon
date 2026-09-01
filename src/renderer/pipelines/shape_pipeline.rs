@@ -16,6 +16,7 @@ pub enum ShapeType {
     Ellipse = 1,
     Line = 2,
     Polyline = 3,
+    LuminousContour = 4,
 }
 
 /// Vertex format for analytic SDF shape rendering.
@@ -35,12 +36,16 @@ pub struct ShapeVertex {
     /// Ordinary shapes keep the last three lanes at zero. Polylines are expanded
     /// into per-segment vertices by the renderer integration pass.
     pub params1: [f32; 4],
+    /// Luminous contours: start/end ownership-plane normals. Ordinary shapes use zero.
+    pub params2: [f32; 4],
+    /// Luminous contours: front gain at the analytic region start/end.
+    pub contour_gains: [f32; 2],
     pub shape_type: u32,
-    _pad: [u32; 3],
+    _pad: u32,
 }
 
 impl ShapeVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 8] = [
         wgpu::VertexAttribute {
             offset: 0,
             shader_location: 0,
@@ -69,6 +74,16 @@ impl ShapeVertex {
         wgpu::VertexAttribute {
             offset: 64,
             shader_location: 5,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+        wgpu::VertexAttribute {
+            offset: 80,
+            shader_location: 6,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 88,
+            shader_location: 7,
             format: wgpu::VertexFormat::Uint32,
         },
     ];
@@ -95,8 +110,31 @@ impl ShapeVertex {
             color,
             params0,
             params1,
+            params2: [0.0; 4],
+            contour_gains: [0.0; 2],
             shape_type: shape_type as u32,
-            _pad: [0; 3],
+            _pad: 0,
+        }
+    }
+
+    pub fn new_luminous_contour(
+        position: [f32; 2],
+        color: [f32; 4],
+        params0: [f32; 4],
+        params1: [f32; 4],
+        params2: [f32; 4],
+        contour_gains: [f32; 2],
+    ) -> Self {
+        Self {
+            position,
+            local_pos: position,
+            color,
+            params0,
+            params1,
+            params2,
+            contour_gains,
+            shape_type: ShapeType::LuminousContour as u32,
+            _pad: 0,
         }
     }
 }
@@ -229,6 +267,7 @@ mod tests {
         assert_eq!(ShapeType::Ellipse as u8, 1);
         assert_eq!(ShapeType::Line as u8, 2);
         assert_eq!(ShapeType::Polyline as u8, 3);
+        assert_eq!(ShapeType::LuminousContour as u8, 4);
     }
 
     #[test]
@@ -240,14 +279,14 @@ mod tests {
     #[test]
     fn test_shape_vertex_layout() {
         let desc = ShapeVertex::desc();
-        assert_eq!(desc.array_stride, 80);
+        assert_eq!(desc.array_stride, 96);
         assert_eq!(desc.step_mode, wgpu::VertexStepMode::Vertex);
-        assert_eq!(desc.attributes.len(), 6);
+        assert_eq!(desc.attributes.len(), 8);
         assert_eq!(
-            desc.attributes[5],
+            desc.attributes[7],
             wgpu::VertexAttribute {
-                offset: 64,
-                shader_location: 5,
+                offset: 88,
+                shader_location: 7,
                 format: wgpu::VertexFormat::Uint32,
             }
         );
@@ -267,7 +306,25 @@ mod tests {
         assert_eq!(vertex.position, [1.0, 2.0]);
         assert_eq!(vertex.local_pos, [3.0, 4.0]);
         assert_eq!(vertex.shape_type, 3);
-        assert_eq!(vertex._pad, [0; 3]);
+        assert_eq!(vertex.params2, [0.0; 4]);
+        assert_eq!(vertex.contour_gains, [0.0; 2]);
+        assert_eq!(vertex._pad, 0);
+    }
+
+    #[test]
+    fn luminous_shape_vertex_has_explicit_ownership_and_gain_lanes() {
+        let vertex = ShapeVertex::new_luminous_contour(
+            [1.0, 2.0],
+            [0.1, 0.2, 0.3, 0.4],
+            [1.0, 2.0, 5.0, 6.0],
+            [0.5, 3.0, 0.08, 4.0],
+            [1.0, 0.0, 0.0, 1.0],
+            [0.25, 0.75],
+        );
+
+        assert_eq!(vertex.params2, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(vertex.contour_gains, [0.25, 0.75]);
+        assert_eq!(vertex.shape_type, ShapeType::LuminousContour as u32);
     }
 
     #[test]

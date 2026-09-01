@@ -356,6 +356,9 @@ pub const LAYER_OVERLAY: ZIndex = 1000;
 
 pub const MAX_LUMINOUS_CONTOUR_POINTS: usize = 16_385;
 pub const MAX_LUMINOUS_CONTOUR_FRONTS: usize = 8;
+const LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS: usize = 8;
+const MAX_LUMINOUS_CONTOUR_SEGMENT_KNOTS: usize =
+    2 + MAX_LUMINOUS_CONTOUR_FRONTS * (LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS + 1);
 
 /// Checked screen-space halo appearance for a luminous contour.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -371,13 +374,13 @@ impl LuminousContourAppearance {
         halo_intensity: f32,
         halo_falloff: f32,
     ) -> Result<Self, LuminousContourError> {
-        if !halo_radius.is_finite() || !(0.0..=24.0).contains(&halo_radius) {
+        if !halo_radius.is_finite() || !(0.0..=8.0).contains(&halo_radius) {
             return Err(LuminousContourError::InvalidHaloRadius);
         }
-        if !halo_intensity.is_finite() || !(0.0..=1.0).contains(&halo_intensity) {
+        if !halo_intensity.is_finite() || !(0.0..=0.25).contains(&halo_intensity) {
             return Err(LuminousContourError::InvalidHaloIntensity);
         }
-        if !halo_falloff.is_finite() || !(1.0..=8.0).contains(&halo_falloff) {
+        if !halo_falloff.is_finite() || !(2.0..=8.0).contains(&halo_falloff) {
             return Err(LuminousContourError::InvalidHaloFalloff);
         }
         Ok(Self {
@@ -512,9 +515,9 @@ pub enum LuminousContourError {
 impl fmt::Display for LuminousContourError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
-            Self::InvalidHaloRadius => "halo radius must be finite and in 0..=24 logical pixels",
-            Self::InvalidHaloIntensity => "halo intensity must be finite and in 0..=1",
-            Self::InvalidHaloFalloff => "halo falloff must be finite and in 1..=8",
+            Self::InvalidHaloRadius => "halo radius must be finite and in 0..=8 logical pixels",
+            Self::InvalidHaloIntensity => "halo intensity must be finite and in 0..=0.25",
+            Self::InvalidHaloFalloff => "halo falloff must be finite and in 2..=8",
             Self::InvalidFrontDistance => "front distance must be finite and non-negative",
             Self::InvalidFrontHalfExtent => {
                 "front half extent must be finite and in 2..=32 logical pixels"
@@ -544,42 +547,179 @@ impl fmt::Display for LuminousContourError {
 
 impl std::error::Error for LuminousContourError {}
 
-/// Visit the exact contour subsegments covered by each front, in caller order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LuminousContourRegion {
+    pub start: Point,
+    pub end: Point,
+    pub start_ownership_normal: Point,
+    pub end_ownership_normal: Point,
+    pub start_gain: f32,
+    pub end_gain: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ResolvedLuminousContourFront {
+    start: f32,
+    end: f32,
+    center: f32,
+    intensity: f32,
+}
+
+fn resolve_luminous_contour_fronts(
+    total_length: f32,
+    fronts: &LuminousContourFronts,
+) -> [Option<ResolvedLuminousContourFront>; MAX_LUMINOUS_CONTOUR_FRONTS] {
+    let mut resolved = [None; MAX_LUMINOUS_CONTOUR_FRONTS];
+    for (index, front) in fronts.iter().enumerate() {
+        let target_length = (front.half_extent() * 2.0).min(total_length);
+        let start =
+            (front.distance() - front.half_extent()).clamp(0.0, total_length - target_length);
+        let end = start + target_length;
+        resolved[index] = Some(ResolvedLuminousContourFront {
+            start,
+            end,
+            center: (start + end) * 0.5,
+            intensity: front.intensity(),
+        });
+    }
+    resolved
+}
+
+fn luminous_contour_front_gain(
+    distance: f32,
+    fronts: &[Option<ResolvedLuminousContourFront>; MAX_LUMINOUS_CONTOUR_FRONTS],
+) -> f32 {
+    fronts.iter().flatten().fold(0.0, |gain, front| {
+        let half_extent = (front.end - front.start) * 0.5;
+        let triangular = (1.0 - (distance - front.center).abs() / half_extent).clamp(0.0, 1.0);
+        let smooth = triangular * triangular * (3.0 - 2.0 * triangular);
+        gain.max(front.intensity * smooth)
+    })
+}
+
+fn luminous_contour_unit_direction(a: Point, b: Point) -> Point {
+    let inverse_length = 1.0 / a.distance(b);
+    Point::new((b.x - a.x) * inverse_length, (b.y - a.y) * inverse_length)
+}
+
+fn luminous_contour_join_normal(incoming: Point, outgoing: Point) -> Point {
+    let x = incoming.x + outgoing.x;
+    let y = incoming.y + outgoing.y;
+    let length_squared = x * x + y * y;
+    if length_squared <= 1.0e-6 {
+        return Point::new(0.0, 0.0);
+    }
+    let inverse_length = 1.0 / length_squared.sqrt();
+    Point::new(x * inverse_length, y * inverse_length)
+}
+
+fn luminous_contour_interpolate(a: Point, b: Point, t: f32) -> Point {
+    Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+}
+
+/// Visit the single-owner analytic regions for a complete luminous contour.
 ///
-/// The return value is the number of emitted subsegments. Batching and GPU
-/// lowering both use this function so their counts cannot diverge.
-pub(crate) fn visit_luminous_contour_front_segments(
+/// The return value is the number of emitted regions. Batching and GPU lowering
+/// both use this function so their counts cannot diverge.
+pub(crate) fn visit_luminous_contour_regions(
     points: &[Point],
     total_length: f32,
     fronts: &LuminousContourFronts,
-    mut visitor: impl FnMut(Point, Point, f32),
+    mut visitor: impl FnMut(LuminousContourRegion),
 ) -> u32 {
+    let resolved_fronts = resolve_luminous_contour_fronts(total_length, fronts);
+    let source_segment_count = points.len() - 1;
+    let closed = points[0] == points[points.len() - 1];
     let mut emitted = 0u32;
-    for front in fronts.iter() {
-        let target_length = (front.half_extent() * 2.0).min(total_length);
-        let range_start =
-            (front.distance() - front.half_extent()).clamp(0.0, total_length - target_length);
-        let range_end = range_start + target_length;
-        let mut segment_start = 0.0;
+    let mut source_start_distance = 0.0;
 
-        for segment in points.windows(2) {
-            let a = segment[0];
-            let b = segment[1];
-            let length = a.distance(b);
-            let segment_end = segment_start + length;
-            let overlap_start = range_start.max(segment_start);
-            let overlap_end = range_end.min(segment_end);
+    for source_index in 0..source_segment_count {
+        let source_start = points[source_index];
+        let source_end = points[source_index + 1];
+        let source_length = source_start.distance(source_end);
+        let source_end_distance = source_start_distance + source_length;
+        let source_direction = luminous_contour_unit_direction(source_start, source_end);
 
-            if overlap_end > overlap_start {
-                let start_t = (overlap_start - segment_start) / length;
-                let end_t = (overlap_end - segment_start) / length;
-                let start = Point::new(a.x + (b.x - a.x) * start_t, a.y + (b.y - a.y) * start_t);
-                let end = Point::new(a.x + (b.x - a.x) * end_t, a.y + (b.y - a.y) * end_t);
-                visitor(start, end, front.intensity());
-                emitted += 1;
+        let source_start_normal = if source_index > 0 {
+            luminous_contour_join_normal(
+                luminous_contour_unit_direction(points[source_index - 1], source_start),
+                source_direction,
+            )
+        } else if closed {
+            luminous_contour_join_normal(
+                luminous_contour_unit_direction(
+                    points[source_segment_count - 1],
+                    points[source_segment_count],
+                ),
+                source_direction,
+            )
+        } else {
+            Point::new(0.0, 0.0)
+        };
+
+        let source_end_normal = if source_index + 1 < source_segment_count {
+            luminous_contour_join_normal(
+                source_direction,
+                luminous_contour_unit_direction(source_end, points[source_index + 2]),
+            )
+        } else if closed {
+            luminous_contour_join_normal(
+                source_direction,
+                luminous_contour_unit_direction(points[0], points[1]),
+            )
+        } else {
+            Point::new(0.0, 0.0)
+        };
+
+        let mut knots = [0.0; MAX_LUMINOUS_CONTOUR_SEGMENT_KNOTS];
+        knots[0] = source_start_distance;
+        knots[1] = source_end_distance;
+        let mut knot_count = 2usize;
+        for front in resolved_fronts.iter().flatten() {
+            for knot_index in 0..=LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS {
+                let t = knot_index as f32 / LUMINOUS_CONTOUR_FRONT_KNOT_INTERVALS as f32;
+                let knot = front.start + (front.end - front.start) * t;
+                if knot > source_start_distance && knot < source_end_distance {
+                    knots[knot_count] = knot;
+                    knot_count += 1;
+                }
             }
-            segment_start = segment_end;
         }
+
+        knots[..knot_count].sort_by(f32::total_cmp);
+        let mut unique_count = 1usize;
+        for knot_index in 1..knot_count {
+            if knots[knot_index] != knots[unique_count - 1] {
+                knots[unique_count] = knots[knot_index];
+                unique_count += 1;
+            }
+        }
+
+        for region_index in 0..unique_count - 1 {
+            let start_distance = knots[region_index];
+            let end_distance = knots[region_index + 1];
+            let start_t = (start_distance - source_start_distance) / source_length;
+            let end_t = (end_distance - source_start_distance) / source_length;
+            visitor(LuminousContourRegion {
+                start: luminous_contour_interpolate(source_start, source_end, start_t),
+                end: luminous_contour_interpolate(source_start, source_end, end_t),
+                start_ownership_normal: if region_index == 0 {
+                    source_start_normal
+                } else {
+                    source_direction
+                },
+                end_ownership_normal: if region_index + 1 == unique_count - 1 {
+                    source_end_normal
+                } else {
+                    source_direction
+                },
+                start_gain: luminous_contour_front_gain(start_distance, &resolved_fronts),
+                end_gain: luminous_contour_front_gain(end_distance, &resolved_fronts),
+            });
+            emitted += 1;
+        }
+
+        source_start_distance = source_end_distance;
     }
     emitted
 }
@@ -976,16 +1116,20 @@ mod luminous_contour_tests {
         LuminousContourFront::try_new(distance, half_extent, 0.75).unwrap()
     }
 
+    fn assert_close(actual: f32, expected: f32) {
+        assert!((actual - expected).abs() < 0.0001, "{actual} != {expected}");
+    }
+
     #[test]
     fn luminous_contour_appearance_and_fronts_reject_out_of_range_values() {
-        assert!(LuminousContourAppearance::try_new(0.0, 0.0, 1.0).is_ok());
-        assert!(LuminousContourAppearance::try_new(24.0, 1.0, 8.0).is_ok());
+        assert!(LuminousContourAppearance::try_new(0.0, 0.0, 2.0).is_ok());
+        assert!(LuminousContourAppearance::try_new(8.0, 0.25, 8.0).is_ok());
         assert_eq!(
-            LuminousContourAppearance::try_new(-0.1, 0.5, 2.0),
+            LuminousContourAppearance::try_new(-0.1, 0.2, 2.0),
             Err(LuminousContourError::InvalidHaloRadius)
         );
         assert_eq!(
-            LuminousContourAppearance::try_new(24.1, 0.5, 2.0),
+            LuminousContourAppearance::try_new(8.1, 0.2, 2.0),
             Err(LuminousContourError::InvalidHaloRadius)
         );
         assert_eq!(
@@ -997,19 +1141,19 @@ mod luminous_contour_tests {
             Err(LuminousContourError::InvalidHaloIntensity)
         );
         assert_eq!(
-            LuminousContourAppearance::try_new(8.0, 1.1, 2.0),
+            LuminousContourAppearance::try_new(8.0, 0.26, 2.0),
             Err(LuminousContourError::InvalidHaloIntensity)
         );
         assert_eq!(
-            LuminousContourAppearance::try_new(8.0, 0.5, 0.9),
+            LuminousContourAppearance::try_new(8.0, 0.2, 1.9),
             Err(LuminousContourError::InvalidHaloFalloff)
         );
         assert_eq!(
-            LuminousContourAppearance::try_new(8.0, 0.5, 8.1),
+            LuminousContourAppearance::try_new(8.0, 0.2, 8.1),
             Err(LuminousContourError::InvalidHaloFalloff)
         );
         assert_eq!(
-            LuminousContourAppearance::try_new(8.0, 0.5, f32::INFINITY),
+            LuminousContourAppearance::try_new(8.0, 0.2, f32::INFINITY),
             Err(LuminousContourError::InvalidHaloFalloff)
         );
 
@@ -1060,49 +1204,78 @@ mod luminous_contour_tests {
     fn luminous_contour_endpoint_front_shifts_inward_to_keep_its_length() {
         let points = [Point::new(0.0, 0.0), Point::new(20.0, 0.0)];
         let fronts = LuminousContourFronts::try_from_slice(&[front(20.0, 4.0)]).unwrap();
-        let mut segments = Vec::new();
+        let mut regions = Vec::new();
         let count =
-            visit_luminous_contour_front_segments(&points, 20.0, &fronts, |a, b, intensity| {
-                segments.push((a, b, intensity))
-            });
+            visit_luminous_contour_regions(&points, 20.0, &fronts, |region| regions.push(region));
 
-        assert_eq!(count, 1);
+        assert_eq!(count, 9);
+        assert_eq!(regions[0].start, Point::new(0.0, 0.0));
+        assert_eq!(regions[0].end, Point::new(12.0, 0.0));
+        assert_eq!(regions.last().unwrap().end, Point::new(20.0, 0.0));
+        assert_eq!(regions[0].start_ownership_normal, Point::new(0.0, 0.0));
         assert_eq!(
-            segments,
-            vec![(Point::new(12.0, 0.0), Point::new(20.0, 0.0), 0.75)]
+            regions.last().unwrap().end_ownership_normal,
+            Point::new(0.0, 0.0)
         );
+        assert_close(regions[4].end_gain, 0.75);
+        assert_close(regions.last().unwrap().end_gain, 0.0);
+        for pair in regions.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+            assert_close(pair[0].end_gain, pair[1].start_gain);
+            assert_eq!(pair[0].end_ownership_normal, pair[1].start_ownership_normal);
+        }
     }
 
     #[test]
-    fn luminous_contour_front_crosses_segments_without_allocating_a_point_path() {
+    fn luminous_contour_corner_and_close_joints_have_one_shared_ownership_plane() {
         let points = [
             Point::new(0.0, 0.0),
-            Point::new(5.0, 0.0),
-            Point::new(5.0, 5.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+            Point::new(0.0, 10.0),
+            Point::new(0.0, 0.0),
         ];
+        let mut regions = Vec::new();
+        let count = visit_luminous_contour_regions(
+            &points,
+            40.0,
+            &LuminousContourFronts::empty(),
+            |region| regions.push(region),
+        );
+
+        assert_eq!(count, 4);
+        for index in 0..regions.len() {
+            let next = (index + 1) % regions.len();
+            assert_eq!(
+                regions[index].end_ownership_normal,
+                regions[next].start_ownership_normal
+            );
+            assert_ne!(regions[index].end_ownership_normal, Point::new(0.0, 0.0));
+        }
+        let diagonal = 0.5_f32.sqrt();
+        assert_close(regions[0].end_ownership_normal.x, diagonal);
+        assert_close(regions[0].end_ownership_normal.y, diagonal);
+    }
+
+    #[test]
+    fn luminous_contour_overlapping_fronts_combine_by_max_with_continuous_gain() {
+        let points = [Point::new(0.0, 0.0), Point::new(20.0, 0.0)];
         let fronts = LuminousContourFronts::try_from_slice(&[
-            front(5.0, 2.0),
-            LuminousContourFront::try_new(10.0, 2.0, 0.5).unwrap(),
+            LuminousContourFront::try_new(10.0, 4.0, 0.6).unwrap(),
+            LuminousContourFront::try_new(10.0, 4.0, 0.8).unwrap(),
         ])
         .unwrap();
-        let mut segments = Vec::new();
-        let count =
-            visit_luminous_contour_front_segments(&points, 10.0, &fronts, |a, b, intensity| {
-                segments.push((a, b, intensity))
-            });
+        let mut regions = Vec::new();
+        visit_luminous_contour_regions(&points, 20.0, &fronts, |region| regions.push(region));
 
-        assert_eq!(count, 3);
-        assert_eq!(
-            segments[0],
-            (Point::new(3.0, 0.0), Point::new(5.0, 0.0), 0.75)
-        );
-        assert_eq!(
-            segments[1],
-            (Point::new(5.0, 0.0), Point::new(5.0, 2.0), 0.75)
-        );
-        assert_eq!(
-            segments[2],
-            (Point::new(5.0, 1.0), Point::new(5.0, 5.0), 0.5)
-        );
+        let centre = regions
+            .iter()
+            .find(|region| region.end == Point::new(10.0, 0.0))
+            .expect("front centre knot");
+        assert_close(centre.end_gain, 0.8);
+        for pair in regions.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+            assert_close(pair[0].end_gain, pair[1].start_gain);
+        }
     }
 }

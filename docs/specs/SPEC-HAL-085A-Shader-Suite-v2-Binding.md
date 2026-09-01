@@ -286,21 +286,24 @@ Active analytic SDF module for the constrained SPEC-R-003 primitive set.
   * `@location(2)` color: `vec4<f32>`
   * `@location(3)` params0: `vec4<f32>`
   * `@location(4)` params1: `vec4<f32>`
-  * `@location(5)` shape type: `u32`
+  * `@location(5)` params2: `vec4<f32>`
+  * `@location(6)` contour gains: `vec2<f32>`
+  * `@location(7)` shape type: `u32`
 * Shape IDs:
   * `0` circle
   * `1` ellipse
   * `2` line segment
   * `3` polyline segment
+  * `4` luminous contour segment
 * Line/polyline `params1` lanes:
   * `x`: core half-width in logical pixels
   * `y`: luminous halo radius beyond the core edge in logical pixels
   * `z`: luminous halo intensity
   * `w`: luminous halo falloff exponent
-* Existing ordinary analytic shape data keeps the exact packing
-  `[half_width, 0.0, 0.0, 0.0]`. SPEC-HAL-358 front emphasis is represented by
-  additional contour-local segment quads using the same documented lanes; it
-  does not add a shape ID or hide a flag in float bits, padding, or color.
+* Existing ordinary analytic shape data keeps the exact `params1` packing
+  `[half_width, 0.0, 0.0, 0.0]`, with zero `params2` and contour gains.
+  SPEC-HAL-358 defines the bounded ownership-plane and front-gain meanings for
+  shape ID `4`; it does not hide a flag in float bits, padding, or color.
 * Output MUST be premultiplied alpha after SDF coverage modulation
 * Renderer primitive-buffer generation and draw routing remain separate from this shader-binding contract
 

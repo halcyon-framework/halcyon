@@ -31,8 +31,9 @@
 SPEC-HAL-085A, SPEC-HAL-266, SPEC-R-003, SPEC-R-004
 **Extends:** the SPEC-R-003 constrained line/polyline family and the
 SPEC-HAL-085A shape-pipeline parameter contract
-**Implementation status:** Not implemented by adoption; conformance requires
-live source and executed §10 proof
+**Implementation status:** The single-owner implementation and automated
+conformance proof are present. Final appearance calibration remains subject to
+the visual owner-review boundary in §10.
 
 This SPEC authorizes one bounded rendering capability. It does not establish
 implemented truth until the source and proof named below exist.
@@ -85,11 +86,12 @@ pub struct LuminousContourAppearance {
 }
 ```
 
-`try_new(halo_radius, halo_intensity, halo_falloff)` admits only:
+`try_new(halo_radius, halo_intensity, halo_falloff)` admits only the restrained
+range needed around an ordinary thin stroke:
 
-- finite `halo_radius` in `0.0..=24.0` logical pixels;
-- finite `halo_intensity` in `0.0..=1.0`; and
-- finite `halo_falloff` in `1.0..=8.0`.
+- finite `halo_radius` in `0.0..=8.0` logical pixels;
+- finite `halo_intensity` in `0.0..=0.25`; and
+- finite `halo_falloff` in `2.0..=8.0`.
 
 The contour's existing `Color` supplies the linear core/halo hue and alpha.
 The contour's `core_width` supplies the crisp core width. No second halo color,
@@ -167,24 +169,44 @@ Its optional `SceneNodeKey` obeys the unchanged SPEC-HAL-083 identity rules.
 
 ---
 
-## 3. Mechanical Front-Range Lowering
+## 3. Mechanical Coverage and Front Lowering
 
-Halcyon resolves each admitted front into zero or more ordered subsegments of
-the supplied contour. Resolution is pure and deterministic:
+Halcyon resolves one ordered set of coverage regions for the whole admitted
+contour. Resolution is pure and deterministic:
 
-1. compute the shifted/clamped arc-length range;
-2. visit source segments in input order;
-3. intersect each segment's cumulative arc interval with the front range;
-4. linearly interpolate the two subsegment endpoints; and
-5. emit only positive-length finite subsegments.
+1. compute every front's shifted/clamped arc-length range;
+2. add nine uniformly spaced arc-length knots, including both endpoints, for
+   every range;
+3. visit source segments in input order and split them at contained knots;
+4. at every emitted endpoint compute the maximum of all admitted front bell
+   samples, where one sample is `intensity * smoothstep(0, 1, triangular)` and
+   `triangular` is one at the resolved range centre and zero at its endpoints;
+5. emit only positive-length finite subsegments; and
+6. interpolate adjacent endpoint samples in the shader with
+   `smoothstep(0, 1, segment_t)` so value and first derivative remain continuous
+   across every emitted boundary.
 
 The implementation uses one shared visitor for count calculation and GPU
-vertex generation. It must not allocate a second point list or allow batch
-counts and emitted geometry to use different lowering algorithms.
+vertex generation. Its bounded scratch storage is inline; it must not allocate
+a second point list or allow batch counts and emitted geometry to use different
+lowering algorithms.
 
-Multiple fronts remain independent and are lowered in caller order. Overlap is
-legal and composes through the existing premultiplied OVER rule. Halcyon does
-not merge fronts or infer that two locations describe one event.
+Front overlap combines by `max` before rendering, never by drawing another
+layer. Halcyon does not infer that two locations describe one event; `max` is
+only the bounded visual-energy rule for this paint primitive.
+
+At each non-reversing source joint, adjacent analytic segment regions use one
+shared ownership plane through the supplied point. The plane normal is the
+normalized sum of the incoming and outgoing unit directions. The preceding
+region owns the non-positive half and the following region owns the positive
+half. Internal front-knot splits use the segment direction as the ownership
+normal. Open contour endpoints keep the ordinary round capsule cap. Thus an
+ordinary straight, curved, or corner joint contributes coverage exactly once.
+
+An exact retrace or non-adjacent self-intersection is repeated caller geometry,
+not a joint. It retains ordinary premultiplied OVER composition. Eliminating
+that overlap would require path-union/topology authority deliberately excluded
+by this SPEC.
 
 ---
 
@@ -192,13 +214,15 @@ not merge fronts or infer that two locations describe one event.
 
 ### 4.1 Existing pipeline only
 
-`LuminousContour` uses `ShapeType::Polyline` (`shape_type = 3`) in the existing
-`ShapePipeline`. It introduces no shader module, entry point, bind group,
-texture, sampler, render target, or post-process pass.
+`LuminousContour` uses `ShapeType::LuminousContour` (`shape_type = 4`) in the
+existing `ShapePipeline`. It introduces no shader module, entry point, bind
+group, texture, sampler, render target, or post-process pass. Existing shape IDs
+remain unchanged.
 
-Each source or resolved-front segment emits one expanded quad. Shape indices
-are `u32` so activating the formerly scaffolded shape path cannot wrap aggregate
-multi-surface vertex bases at `u16::MAX`.
+Each resolved coverage region emits one expanded candidate quad. The fragment
+shader clips that candidate to its documented start/end ownership half-planes
+before evaluating coverage. Shape indices are `u32` so aggregate multi-surface
+vertex bases cannot wrap at `u16::MAX`.
 
 ### 4.2 Stable parameter packing
 
@@ -207,13 +231,26 @@ For a luminous segment, `ShapeVertex::params1` means:
 ```text
 x = core half-width in logical pixels
 y = halo radius beyond the core edge in logical pixels
-z = halo intensity in [0, 1]
-w = halo falloff exponent in [1, 8]
+z = base halo intensity in [0, 0.25]
+w = halo falloff exponent in [2, 8]
 ```
 
+`ShapeVertex::params2` contains the two finite ownership-plane normals:
+
+```text
+xy = start ownership normal, or (0, 0) for an open start cap
+zw = end ownership normal, or (0, 0) for an open end cap
+```
+
+`ShapeVertex::contour_gains` contains the front gain at the region start and
+end. All four vertices of one candidate quad carry the same two values. The
+shader derives longitudinal `segment_t` analytically from `params0`; no vertex
+interpolation or hidden flag determines ownership.
+
 Ordinary existing analytic shape test data retains
-`[half_width, 0.0, 0.0, 0.0]`. No flag is hidden in float bits, signs, NaNs,
-shape IDs, colors, or unused padding.
+`params1 = [half_width, 0.0, 0.0, 0.0]`, zero `params2`, and zero
+`contour_gains`. No flag is hidden in float bits, signs, NaNs, colors, or unused
+padding.
 
 The quad expands by:
 
@@ -246,18 +283,20 @@ output = (color.rgb * alpha, alpha)
 
 ### 4.4 Front appearance
 
-Front emphasis emits additional contour-local subsegment quads after the base
-contour quads. For front intensity `f`:
+Front emphasis is part of the base region's single fragment evaluation. Let
+`g0` and `g1` be the endpoint gains from §3:
 
 ```text
-front_rgb = mix(base_rgb, vec3(1), 0.32 * f)
-front_alpha = base_alpha * f
-front_halo_intensity = min(1, base_halo_intensity + 0.25 * f)
+h = smoothstep(0, 1, segment_t)
+front_gain = mix(g0, g1, h)
+effective_halo_intensity = min(0.35, base_halo_intensity + 0.10 * front_gain)
 ```
 
-Core width, halo radius, and halo falloff remain identical to the base contour.
-Front emphasis therefore raises local energy without changing cross-contour
-thickness or emitting a marker circle.
+The effective value replaces `halo_intensity` in §4.3. Core width, core color,
+core alpha, halo hue, halo radius, and halo falloff remain identical to the
+base contour. Front emphasis therefore provides a small continuous local aura
+modulation without whitening, a second core, an independent marker, or another
+OVER contribution.
 
 ---
 
@@ -324,8 +363,14 @@ authority.
 front association returns `LuminousContourError` before a node enters the
 SceneGraph. No clamp, truncation, NaN sentinel, or partial node is permitted.
 
-**INV-358-ONE-PASS:** All luminous base and front quads use the existing shape
-render pass and premultiplied OVER target composition.
+**INV-358-ONE-PASS:** Every resolved luminous coverage region uses the existing
+shape render pass and premultiplied OVER target composition. Front emphasis
+does not emit a second render primitive.
+
+**INV-358-SINGLE-OWNER-JOIN:** Every admitted non-reversing adjacent joint is
+partitioned by complementary ownership half-planes. It cannot accumulate
+multiple core or halo contributions merely because the contour changes
+direction or closes by repeating its first point.
 
 **INV-358-LOCAL-HALO:** Halo coverage is bounded by the admitted logical radius
 around each supplied segment. It cannot brighten unrelated scene content.
@@ -351,6 +396,10 @@ out-of-range halo/front values or expand geometry beyond the admitted radius.
 **FORBID-358-FRONT-MARKER:** A front must not lower to an independent thick dot
 or circle. It is always a positive-length range on supplied contour segments.
 
+**FORBID-358-FRONT-OVERLAY:** A front must not emit another stroke, quad, core,
+or independently blended layer. Its only renderer effect is the documented
+hue-preserving halo-intensity modulation.
+
 **FORBID-358-HIDDEN-PACKING:** Shader behavior must not depend on undocumented
 float bits, negative sentinels, NaNs, padding, or color-channel overloading.
 
@@ -368,10 +417,19 @@ The repository provides one native black-background example that shows:
 2. a two-point line, an open sampled curve, a closed square, and a sampled
    closed circle;
 3. restrained cyan/teal and amber colors;
-4. low and medium halo settings;
+4. very-subtle, subtle, and medium restrained halo settings whose core widths
+   match the adjacent ordinary strokes;
 5. zero, one, and multiple supplied fronts; and
 6. example-local moving front locations without exposing animation or time to
    the luminous API.
+
+The example displays its current halo radius, halo intensity, falloff, fixed
+core alpha, front strength, and front half-extent. It provides `SUBTLE`,
+`BALANCED`, and `STRONG` live presets plus direct bounded controls for halo
+radius/intensity and front strength/half-extent. `BALANCED` is the startup
+default and must read as unmistakably luminous beside the same ordinary stroke
+at normal window size without broad blur, a thicker core, white fronts, or join
+hotspots.
 
 The example must resize in logical coordinates, run on the normal native app
 path, preserve framework Escape ownership, and expose renderer cadence evidence
@@ -384,19 +442,23 @@ under the existing `render-audit` feature.
 Implementation is conforming only with executed proof of:
 
 1. all appearance, geometry, color, front, and capacity validation boundaries;
-2. stable front range shifting/clamping and deterministic multi-segment
-   lowering, including endpoint and multiple-front cases;
-3. exact `params1 = [half_width, radius, intensity, falloff]` packing;
-4. quad expansion by core half-width plus halo radius plus AA pad;
-5. front overlays retaining the base core width/radius/falloff and following
-   contour subsegments rather than marker circles;
-6. `u32` shape indices and correct multi-surface rebasing;
-7. ordinary `LineNode`/`PolylineNode` continuing through their unchanged path
+2. stable front range shifting/clamping, bounded knot generation, continuous
+   endpoint gain, and deterministic multi-segment lowering, including endpoint,
+   overlapping, and multiple-front cases;
+3. exact `params1`, `params2`, and `contour_gains` packing;
+4. candidate-quad expansion by core half-width plus halo radius plus AA pad;
+5. complementary single-owner clipping at straight, corner, and explicitly
+   closed joints, with no joint hotspot;
+6. hue-preserving front modulation with unchanged core width/color/alpha and no
+   front overlay geometry;
+7. `u32` shape indices and correct multi-surface rebasing;
+8. ordinary `LineNode`/`PolylineNode` continuing through their unchanged path
    route when no luminous node exists;
-8. clip, scroll, z-order, resize, and DPR integration through the existing
+9. clip, scroll, z-order, resize, and DPR integration through the existing
    renderer contracts;
-9. the dedicated native example and render-audit cadence evidence; and
-10. one package check after focused tests.
+10. the dedicated native example, native visual capture, and render-audit
+    cadence evidence; and
+11. one package check after focused tests.
 
 Visual owner review remains the acceptance boundary for the final intensity,
 radius, and front-emphasis calibration. A green test cannot prove taste.
@@ -410,8 +472,9 @@ This SPEC does not authorize:
 - reveal/progress/timeline state or Eidos-specific concepts;
 - full-screen bloom, HDR, offscreen blur, or post-processing;
 - arbitrary path effects, Bezier stroking, SVG, or a generic vector framework;
+- topological path union or de-duplication of explicit retraces and
+  non-adjacent self-intersections;
 - 3D luminous geometry, emissive materials, scene lights, or depth-aware halos;
 - texture-backed contours, gradients, dashes, labels, picking, or interaction;
 - consumer-writable GPU buffers or a persistent contour resource API; or
 - inference of topology, closure, semantics, or front locations.
-

@@ -2,7 +2,7 @@
 
 use crate::compositor::SurfaceId;
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
-use crate::core::paint::visit_luminous_contour_front_segments;
+use crate::core::paint::{LuminousContourRegion, visit_luminous_contour_regions};
 use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use crate::platform::native_font_backend::NativeFontBackend;
@@ -3986,11 +3986,10 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
     }
 
-    fn push_luminous_contour_segment(
+    fn push_luminous_contour_region(
         vertices: &mut Vec<ShapeVertex>,
         indices: &mut Vec<u32>,
-        a: crate::core::math::Point,
-        b: crate::core::math::Point,
+        region: LuminousContourRegion,
         core_width: f32,
         color: [f32; 4],
         halo_radius: f32,
@@ -3999,23 +3998,47 @@ impl WgpuRenderer {
         scroll_offset: (f32, f32),
     ) {
         const AA_PAD: f32 = 1.0;
-        let a = crate::core::math::Point::new(a.x - scroll_offset.0, a.y - scroll_offset.1);
-        let b = crate::core::math::Point::new(b.x - scroll_offset.0, b.y - scroll_offset.1);
+        let a = crate::core::math::Point::new(
+            region.start.x - scroll_offset.0,
+            region.start.y - scroll_offset.1,
+        );
+        let b = crate::core::math::Point::new(
+            region.end.x - scroll_offset.0,
+            region.end.y - scroll_offset.1,
+        );
         let half_width = core_width * 0.5;
         let extent = half_width + halo_radius + AA_PAD;
         let min_x = a.x.min(b.x) - extent;
         let min_y = a.y.min(b.y) - extent;
         let max_x = a.x.max(b.x) + extent;
         let max_y = a.y.max(b.y) + extent;
-        Self::push_shape_quad(
-            vertices,
-            indices,
-            RectF::new(min_x, min_y, max_x - min_x, max_y - min_y),
-            color,
-            [a.x, a.y, b.x, b.y],
-            [half_width, halo_radius, halo_intensity, halo_falloff],
-            ShapeType::Polyline,
-        );
+        let params0 = [a.x, a.y, b.x, b.y];
+        let params1 = [half_width, halo_radius, halo_intensity, halo_falloff];
+        let params2 = [
+            region.start_ownership_normal.x,
+            region.start_ownership_normal.y,
+            region.end_ownership_normal.x,
+            region.end_ownership_normal.y,
+        ];
+        let contour_gains = [region.start_gain, region.end_gain];
+        let positions = [
+            [min_x, min_y],
+            [max_x, min_y],
+            [max_x, max_y],
+            [min_x, max_y],
+        ];
+        let base = vertices.len() as u32;
+        for position in positions {
+            vertices.push(ShapeVertex::new_luminous_contour(
+                position,
+                color,
+                params0,
+                params1,
+                params2,
+                contour_gains,
+            ));
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
     }
 
     fn build_shape_buffers_from_surface_primitives(
@@ -4135,12 +4158,11 @@ impl WgpuRenderer {
                     scroll_offset,
                 } if color.a >= 0.001 => {
                     let base_color = [color.r, color.g, color.b, color.a];
-                    for segment in points.windows(2) {
-                        Self::push_luminous_contour_segment(
+                    visit_luminous_contour_regions(points, *total_length, fronts, |region| {
+                        Self::push_luminous_contour_region(
                             &mut vertices,
                             &mut indices,
-                            segment[0],
-                            segment[1],
+                            region,
                             *core_width,
                             base_color,
                             appearance.halo_radius(),
@@ -4148,33 +4170,7 @@ impl WgpuRenderer {
                             appearance.halo_falloff(),
                             *scroll_offset,
                         );
-                    }
-                    visit_luminous_contour_front_segments(
-                        points,
-                        *total_length,
-                        fronts,
-                        |a, b, intensity| {
-                            let lift = 0.32 * intensity;
-                            let front_color = [
-                                color.r + (1.0 - color.r) * lift,
-                                color.g + (1.0 - color.g) * lift,
-                                color.b + (1.0 - color.b) * lift,
-                                color.a * intensity,
-                            ];
-                            Self::push_luminous_contour_segment(
-                                &mut vertices,
-                                &mut indices,
-                                a,
-                                b,
-                                *core_width,
-                                front_color,
-                                appearance.halo_radius(),
-                                (appearance.halo_intensity() + 0.25 * intensity).min(1.0),
-                                appearance.halo_falloff(),
-                                *scroll_offset,
-                            );
-                        },
-                    );
+                    });
                 }
                 _ => {}
             }
@@ -7132,21 +7128,21 @@ mod tests {
     }
 
     #[test]
-    fn luminous_contour_shape_buffers_pack_halo_and_contour_local_fronts() {
+    fn luminous_contour_shape_buffers_pack_single_owner_regions_and_front_gains() {
         use crate::core::math::Point;
         use crate::core::paint::{
             LuminousContourAppearance, LuminousContourFront, LuminousContourFronts,
         };
         use crate::renderer::batcher::{ClipState, DrawBatchKey, FlatPrimitive};
 
-        let appearance = LuminousContourAppearance::try_new(6.0, 0.4, 2.0).unwrap();
+        let appearance = LuminousContourAppearance::try_new(5.0, 0.10, 4.0).unwrap();
         let fronts =
             LuminousContourFronts::try_from_slice(&[
                 LuminousContourFront::try_new(20.0, 4.0, 0.8).unwrap()
             ])
             .unwrap();
         let primitive = FlatPrimitive {
-            key: DrawBatchKey::shape(0, ShapeType::Polyline as u8, 0),
+            key: DrawBatchKey::shape(0, ShapeType::LuminousContour as u8, 0),
             data: PrimitiveData::LuminousContour {
                 points: Arc::from([Point::new(10.0, 20.0), Point::new(30.0, 20.0)]),
                 core_width: 2.0,
@@ -7163,17 +7159,18 @@ mod tests {
         let (vertices, indices) =
             WgpuRenderer::build_shape_buffers_from_surface_primitives(&[primitive]);
 
-        assert_eq!(vertices.len(), 8);
-        assert_eq!(indices.len(), 12);
-        assert_eq!(vertices[0].position, [-1.0, 7.0]);
-        assert_eq!(vertices[0].params0, [7.0, 15.0, 27.0, 15.0]);
-        assert_eq!(vertices[0].params1, [1.0, 6.0, 0.4, 2.0]);
-        assert_eq!(vertices[4].params0, [19.0, 15.0, 27.0, 15.0]);
-        assert_eq!(vertices[4].params1, [1.0, 6.0, 0.6, 2.0]);
-        assert!((vertices[4].color[0] - 0.3304).abs() < 0.0001);
-        assert!((vertices[4].color[1] - 0.4048).abs() < 0.0001);
-        assert!((vertices[4].color[2] - 0.5536).abs() < 0.0001);
-        assert_eq!(vertices[4].color[3], 0.8);
+        assert_eq!(vertices.len(), 36);
+        assert_eq!(indices.len(), 54);
+        assert_eq!(vertices[0].position, [0.0, 8.0]);
+        assert_eq!(vertices[0].params0, [7.0, 15.0, 19.0, 15.0]);
+        assert_eq!(vertices[0].params1, [1.0, 5.0, 0.10, 4.0]);
+        assert_eq!(vertices[0].params2, [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(vertices[0].contour_gains, [0.0, 0.0]);
+        assert_eq!(vertices[16].params0, [22.0, 15.0, 23.0, 15.0]);
+        assert!((vertices[16].contour_gains[1] - 0.8).abs() < 0.0001);
+        assert_eq!(vertices[16].color, [0.1, 0.2, 0.4, 1.0]);
+        assert_eq!(vertices[16].shape_type, ShapeType::LuminousContour as u32);
+        assert_eq!(vertices[32].params2, [1.0, 0.0, 0.0, 0.0]);
     }
 
     #[test]
