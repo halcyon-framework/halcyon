@@ -1020,6 +1020,23 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
+    /// SPEC-R-004: Push a stroked path with explicit width, joins, and caps.
+    ///
+    /// `PathCommand::Close` remains distinct from an open polyline whose final
+    /// point repeats its first point, so closed contours receive joins instead
+    /// of endpoint caps. Stroke tessellation and mesh ownership stay behind the
+    /// paint boundary.
+    fn push_stroked_path(
+        &mut self,
+        _path: crate::renderer::path::Path,
+        _stroke: crate::renderer::path::StrokeParams,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+        panic!("SPEC-R-004: this PaintSink does not support stroked paths")
+    }
+
     /// Push an icon from its definition, scaled to `size` logical pixels and translated to `(x, y)`.
     fn push_icon(
         &mut self,

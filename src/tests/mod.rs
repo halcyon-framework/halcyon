@@ -34,6 +34,7 @@
 //! - `listview_data_contract`: ListView data contract wiring verification
 //! - `listview_closed_composite_lock`: SPEC-HAL-192 forbidden API source scan
 //! - `navigation_projection_boundary_guard`: SPEC-HAL-246/248 projection boundary enforcement
+//! - `path_paint_context`: closed stroked paths through the object-safe PaintSink boundary
 //! - `treeview_smoke`: TreeView skeleton validation (second substrate consumer)
 //! - `tree_substrate`: SPEC-HAL-251/254 TreeSubstrate projection/expansion invariants
 //! - `tree`: Tree model (substrate + focus + navigation) tests
@@ -87,6 +88,7 @@ mod navigation_frame_projection;
 mod navigation_projection_boundary_guard;
 mod order_book_cadence;
 mod overlay_domain_coordinator;
+mod path_paint_context;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.
 // mod listview_data_contract;

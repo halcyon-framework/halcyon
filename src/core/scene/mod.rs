@@ -2158,6 +2158,39 @@ impl SceneBuilder {
         }));
     }
 
+    /// SPEC-R-004: Build and push a stroked path while retaining true `Close`
+    /// semantics. The produced vectors move directly into the scene mesh.
+    pub fn push_stroked_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        stroke: crate::renderer::path::StrokeParams,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        let Some(stroke_mesh) = path.build_stroke_mesh(stroke) else {
+            return;
+        };
+        let mesh = crate::renderer::path::PathMesh {
+            vertices: stroke_mesh.vertices,
+            indices: stroke_mesh.indices,
+            bounds: stroke_mesh.bounds,
+        };
+
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+
+        self.nodes.push(SceneNode::Path(PathNode {
+            path,
+            mesh: Some(mesh),
+            color,
+            is_stroke: true,
+            debug: None,
+            z_index,
+            key,
+        }));
+    }
+
     /// SPEC-R-004 Stage 15/16/18: Push a path node with pre-computed mesh, fill color, and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path_with_mesh(
@@ -2863,6 +2896,17 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) {
         self.push_path(path, color.into(), z_index, key);
+    }
+
+    fn push_stroked_path(
+        &mut self,
+        path: crate::renderer::path::Path,
+        stroke: crate::renderer::path::StrokeParams,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        SceneBuilder::push_stroked_path(self, path, stroke, color.into(), z_index, key);
     }
 
     fn push_icon(
