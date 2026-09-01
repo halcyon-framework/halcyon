@@ -7,6 +7,8 @@
 **Non-goals:** Geometry semantics, clipping policy, widget behavior
 **Amended by:** SPEC-HAL-263A (Adopted / Binding; Image-only input-association and modulation correction to §6.4; §7 remains unchanged)
 **Extended by:** SPEC-HAL-355 (Adopted / Binding; separate admitted 3D shader pipeline under §10 without changing the renderer-owned 2D shader suite)
+**Extended by:** SPEC-HAL-358 (Adopted / Binding; bounded luminous-contour
+parameter use inside the existing Shape pipeline)
 
 ---
 
@@ -290,6 +292,15 @@ Active analytic SDF module for the constrained SPEC-R-003 primitive set.
   * `1` ellipse
   * `2` line segment
   * `3` polyline segment
+* Line/polyline `params1` lanes:
+  * `x`: core half-width in logical pixels
+  * `y`: luminous halo radius beyond the core edge in logical pixels
+  * `z`: luminous halo intensity
+  * `w`: luminous halo falloff exponent
+* Existing ordinary analytic shape data keeps the exact packing
+  `[half_width, 0.0, 0.0, 0.0]`. SPEC-HAL-358 front emphasis is represented by
+  additional contour-local segment quads using the same documented lanes; it
+  does not add a shape ID or hide a flag in float bits, padding, or color.
 * Output MUST be premultiplied alpha after SDF coverage modulation
 * Renderer primitive-buffer generation and draw routing remain separate from this shader-binding contract
 

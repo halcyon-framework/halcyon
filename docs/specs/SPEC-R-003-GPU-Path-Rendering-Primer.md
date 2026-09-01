@@ -5,6 +5,8 @@
 **Status:** Stage 2A Implemented
 **Scope:** Conceptual boundaries for future vector primitives
 **Purpose:** Define what Halcyon *may* support regarding shapes, paths, and GPU vector rendering — without implementing full path rendering.
+**Extended by:** SPEC-HAL-358 (Adopted / Binding; explicit bounded luminous
+line/polyline appearance in the existing analytic shape pass)
 
 ---
 
@@ -194,6 +196,13 @@ For polylines:
 Max guaranteed performance thickness: **<= 4px**
 Higher thickness allowed, but AA precision decreases.
 
+### 6.4 Luminous Contour Extension
+
+SPEC-HAL-358 admits one explicit luminous appearance for checked line/polyline
+contours. It remains inside the constrained analytic segment model, uses the
+existing shape pass, and does not authorize arbitrary path effects, blur,
+bloom, tessellation, inferred topology, or consumer temporal semantics.
+
 ---
 
 ## 7. Integration With Existing Pipelines
@@ -227,6 +236,9 @@ Vector shapes batch extremely well.
 * AA smoothing
 
 No multi-pass.
+
+SPEC-HAL-358 front emphasis is additional contour-local analytic segment data
+inside this same pass, not another pass or a marker primitive.
 
 ---
 
