@@ -15,7 +15,9 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{
+    LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
+};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -37,9 +39,10 @@ use std::cell::Cell;
 const ROW_HEIGHT: f32 = 24.0;
 /// SPEC-HAL-271 pattern: popup reveal duration in milliseconds.
 const POPUP_REVEAL_MS: f32 = 25.0;
-// Popup text z-layer: high z ensures popup text+backgrounds render after normal text
-// in the text pass, covering labels beneath the popup.
-const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
+const POPUP_SURFACE_LAYER: ZIndex = LAYER_OVERLAY + 1;
+const POPUP_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 2;
+const POPUP_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 3;
+const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 4;
 
 /// Which zone of the popup had focus when commit was triggered.
 /// Drives `CommitSource` from the event path, NOT from state inspection.
@@ -1420,7 +1423,7 @@ impl Widget for ComboBox {
             widget_id: tree_widget_id,
         });
 
-        // Popup border (overlay rect — thin stroke, doesn't occlude interior text).
+        // Popup border (overlay rect — thin stroke, above surface, rows, and chrome).
         // Uses push_border_rect (radius=0) because rounded borders route through the
         // path pipeline, which the overlay pass does not render.
         let one_px = cx.one_px();
@@ -1428,7 +1431,7 @@ impl Widget for ComboBox {
             popup_rect,
             cx.theme.colors.borders.default,
             one_px,
-            LAYER_OVERLAY,
+            POPUP_BORDER_LAYER,
             None,
         );
 
@@ -1447,7 +1450,7 @@ impl Widget for ComboBox {
                 height: popup_height,
                 color: popup_bg,
             }],
-            POPUP_TEXT_LAYER - 1,
+            POPUP_SURFACE_LAYER,
             None,
         );
 
@@ -1548,7 +1551,7 @@ impl Widget for ComboBox {
                     sb_layout.track.height,
                 ),
                 cx.theme.colors.scrollbars.track,
-                LAYER_OVERLAY + 1,
+                POPUP_CHROME_LAYER,
                 None,
             );
 
@@ -1561,7 +1564,7 @@ impl Widget for ComboBox {
                     sb_layout.thumb.height,
                 ),
                 self.scrollbar_v.thumb_color(&cx.theme.colors),
-                LAYER_OVERLAY + 1,
+                POPUP_CHROME_LAYER,
                 None,
             );
         }
@@ -2182,27 +2185,38 @@ mod text_z_order_tests {
     use super::*;
     use crate::core::app::RetainedSceneTestHarness;
     use crate::core::icon::IconRegistry;
-    use crate::core::scene::{SceneNode, TextNode};
+    use crate::core::scene::{BorderRectNode, RectNode, SceneNode, TextNode};
     use crate::core::theme::Theme;
     use crate::core::widget_tree::WidgetTree;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 
-    fn collect_text<'a>(nodes: &'a [SceneNode], texts: &mut Vec<&'a TextNode>) {
+    fn collect<'a>(
+        nodes: &'a [SceneNode],
+        texts: &mut Vec<&'a TextNode>,
+        rects: &mut Vec<&'a RectNode>,
+        borders: &mut Vec<&'a BorderRectNode>,
+    ) {
         for node in nodes {
             match node {
                 SceneNode::Text(text) => texts.push(text),
-                SceneNode::RetainedFragment(fragment) => collect_text(&fragment.children, texts),
-                SceneNode::Clip(clip) => collect_text(&clip.children, texts),
-                SceneNode::Layer(layer) => collect_text(&layer.children, texts),
-                SceneNode::Scroll(scroll) => collect_text(&scroll.children, texts),
+                SceneNode::Rect(rect) => rects.push(rect),
+                SceneNode::BorderRect(border) => borders.push(border),
+                SceneNode::RetainedFragment(fragment) => {
+                    collect(&fragment.children, texts, rects, borders)
+                }
+                SceneNode::Clip(clip) => collect(&clip.children, texts, rects, borders),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, rects, borders),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects, borders),
                 _ => {}
             }
         }
     }
 
     #[test]
-    fn explicit_text_z_open_combo_popup_places_rows_above_its_opaque_background() {
-        let mut combo = ComboBox::simple(vec!["Visible popup row".to_string()]);
+    fn explicit_text_z_open_combo_popup_preserves_strict_local_ladder() {
+        let mut options = vec!["Visible popup row".to_string()];
+        options.extend((1..=8).map(|index| format!("Option {index}")));
+        let mut combo = ComboBox::simple(options);
         combo.open_popup();
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(combo), None, 0);
@@ -2218,7 +2232,9 @@ mod text_z_order_tests {
         );
 
         let mut texts = Vec::new();
-        collect_text(&frame.scene_root, &mut texts);
+        let mut rects = Vec::new();
+        let mut borders = Vec::new();
+        collect(&frame.scene_root, &mut texts, &mut rects, &mut borders);
         let row = texts
             .iter()
             .find(|text| text.text == "Visible popup row")
@@ -2226,9 +2242,21 @@ mod text_z_order_tests {
         assert_eq!(row.z_index, POPUP_TEXT_LAYER);
         assert!(
             texts.iter().any(|text| {
-                text.z_index == POPUP_TEXT_LAYER - 1 && !text.backgrounds.is_empty()
+                text.z_index == POPUP_SURFACE_LAYER && !text.backgrounds.is_empty()
             })
         );
-        assert!(POPUP_TEXT_LAYER - 1 < row.z_index);
+        assert!(
+            rects.iter().any(|rect| rect.z_index == POPUP_CHROME_LAYER),
+            "a scrolling popup must paint its scrollbar above row backgrounds"
+        );
+        assert!(
+            borders
+                .iter()
+                .any(|border| border.z_index == POPUP_BORDER_LAYER),
+            "the popup must retain a visible border above its opaque surface"
+        );
+        assert!(POPUP_SURFACE_LAYER < POPUP_TEXT_LAYER);
+        assert!(POPUP_TEXT_LAYER < POPUP_CHROME_LAYER);
+        assert!(POPUP_CHROME_LAYER < POPUP_BORDER_LAYER);
     }
 }
