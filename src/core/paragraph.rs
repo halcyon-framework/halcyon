@@ -817,12 +817,14 @@ impl ParagraphLayoutEngine {
                         let remaining_runs = vec![after];
                         let mut remaining_lines =
                             Self::break_and_assemble(text, remaining_runs, params);
-                        if let Some(first) = remaining_lines.first_mut() {
-                            // Prepend to current line runs
-                            current_line_runs.extend(first.runs.drain(..));
+                        if let Some(last) = remaining_lines.pop() {
+                            // Completed recursive lines keep their source order.
+                            // Retain only the last line so a following run can
+                            // still join it when space remains.
+                            lines.extend(remaining_lines);
+                            current_line_runs.extend(last.runs);
                             current_line_width = current_line_runs.iter().map(|r| r.width).sum();
                         }
-                        lines.extend(remaining_lines.into_iter().skip(1));
                     }
                 }
                 RunLineResult::HardBreak(before_break, after_break) => {
@@ -1135,7 +1137,9 @@ enum RunLineResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::text_engine::TextEngine;
     use crate::platform::font_manager::FontWeight as FmFontWeight;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 
     fn make_test_shaper() -> Option<TextShaper> {
         // Load Inter font for testing
@@ -1228,6 +1232,38 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(!lines[0].runs.is_empty());
         assert!(lines[0].width > 0.0);
+    }
+
+    #[test]
+    fn paragraph_line_order_preserves_recursive_soft_wrap_sequence() {
+        const TEXT: &str = "The left half of the image is visible. Its right half is covered by an orange rectangle.";
+
+        let text_engine = FontManagerTextEngine::new();
+        let shaper = text_engine
+            .shaper()
+            .expect("the production text engine must expose its canonical shaper");
+        let para = Paragraph::new(TEXT, TextStyle::default().with_size(23.0));
+        let params = LayoutParams {
+            max_width: 371.0,
+            scale: 1.0,
+            ..Default::default()
+        };
+
+        let lines = ParagraphLayoutEngine::layout(&para, &shaper, &params);
+        let line_texts: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                let mut ranges: Vec<_> = line.runs.iter().map(|run| run.range.clone()).collect();
+                ranges.sort_by_key(|range| range.start);
+                ranges
+                    .into_iter()
+                    .map(|range| &TEXT[range])
+                    .collect::<String>()
+            })
+            .collect();
+
+        assert!(line_texts.len() >= 3);
+        assert_eq!(line_texts.concat(), TEXT);
     }
 
     #[test]

@@ -583,3 +583,63 @@ impl Widget for TextBlock {
         "TextBlock"
     }
 }
+
+#[cfg(test)]
+mod line_sequence_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::icon::IconRegistry;
+    use crate::core::scene::{SceneNode, TextNode};
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    const TEXT: &str =
+        "The left half of the image is visible. Its right half is covered by an orange rectangle.";
+
+    fn collect_text<'a>(nodes: &'a [SceneNode], texts: &mut Vec<&'a TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => texts.push(text),
+                SceneNode::RetainedFragment(fragment) => collect_text(&fragment.children, texts),
+                SceneNode::Clip(clip) => collect_text(&clip.children, texts),
+                SceneNode::Layer(layer) => collect_text(&layer.children, texts),
+                SceneNode::Scroll(scroll) => collect_text(&scroll.children, texts),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_line_order_reaches_text_block_paint_in_source_order() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(TextBlock::new(TEXT).with_size(23.0)), None, 0);
+        let mut text_engine = FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let frame = harness.frame(
+            &mut tree,
+            root,
+            Constraints {
+                min_width: 371.0,
+                max_width: 371.0,
+                min_height: 0.0,
+                max_height: 200.0,
+            },
+            &Theme::dark(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+        );
+
+        let mut texts = Vec::new();
+        collect_text(&frame.scene_root, &mut texts);
+        let painted_lines: Vec<_> = texts.iter().map(|text| text.text.as_str()).collect();
+
+        assert!(painted_lines.len() >= 3);
+        assert_eq!(painted_lines.concat(), TEXT);
+        assert!(
+            texts
+                .windows(2)
+                .all(|pair| { pair[0].position.y < pair[1].position.y })
+        );
+    }
+}
