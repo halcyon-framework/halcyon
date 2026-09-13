@@ -1,224 +1,157 @@
-# SPEC-PM-006: **Rendering Pre-Flight Checklist**
+# SPEC-PM-006: Rendering Pre-Flight Checklist
 
-### *Mandatory Process for Any Widget That Paints Visual Elements*
+### Mandatory process for any widget that paints overlapping visual elements
 
 **Author:** JC
 **Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Status:** Permanent Process Document (Binding)
-**Applies To:** Every task authored for CC that involves `paint()`, `paint_overlay()`, or any rendering code.
+**Applies to:** Every task involving `paint()`, `paint_overlay()`, scene paint
+data, or renderer ordering
+**Amended:** 2026-09-13 by SPEC-HAL-359
 
 ---
 
 # 1. Purpose
 
-This document exists because the same rendering bug has occurred **seven times** across ColorPicker, RangeSlider Bar, and TimePicker development. The bug class is always the same: **cross-pipeline z-ordering failure** — elements painted via different GPU pipelines render in pipeline dispatch order, not z-index order.
-
-This SPEC establishes a **mandatory pre-flight checklist** that must be included in every CC task that involves widget rendering. CC must read this document before writing any `paint()` or `paint_overlay()` code.
-
----
-
-# 2. The Bug (Memorize This)
-
-Halcyon's renderer dispatches pipelines in this fixed order per render pass:
-
-```
-Shadow → Gradient → ColorPickerSv → RadialGauge → Rect → Image → Path → Text
-```
-
-**Z-index values only sort within a single pipeline.** A `push_rect` at z=10 will ALWAYS render before a `push_rounded_rect` at z=1 because Rect pipeline dispatches before Path pipeline.
-
-This means:
-- `push_rect` (Rect pipeline) renders BEFORE `push_rounded_rect` (Path pipeline)
-- `push_rounded_rect` (Path pipeline) renders AFTER `push_rect` (Rect pipeline)
-- Gradient fills render BEFORE Rect elements
-- All of the above render BEFORE Text
-
-**If you mix pipelines within a single visual unit, z-ordering WILL break.**
+This document prevents the recurring cross-pipeline ordering class. Halcyon now
+executes strictly different Z values across pipelines under SPEC-HAL-359. Paint
+authors still own explicit Z allocation, equal-Z discipline, correct primitive
+selection, and intentional overlay scope.
 
 ---
 
-# 3. The Rule
+# 2. Current Renderer Contract
 
-### RULE 1: Single Pipeline Per Visual Unit
+Within one compositor surface:
 
-Every distinct visual unit (widget background, popup, overlay panel) must use **exactly one pipeline** for all its non-text elements.
+1. all visible ordinary batches, paths, images, and text are executed by
+   ascending `ZIndex` across pipeline families;
+2. a strictly larger Z value composes later and therefore above an overlapping
+   smaller-Z item under its admitted blend mode;
+3. `z < LAYER_OVERLAY` belongs to the main pass and
+   `z >= LAYER_OVERLAY` belongs to the overlay pass for every primitive family,
+   including Path and Text; and
+4. equal Z values across distinct clips, batch keys, pipelines, or primitive
+   families have no semantic layering order.
 
-| If you need... | Use ONLY... | Never mix with... |
-|----------------|-------------|-------------------|
-| Square corners | `push_rect`, `push_border_rect` | `push_rounded_rect` |
-| Rounded corners | `push_rounded_rect`, `push_border_rounded_rect` | `push_rect` |
-| Gradient fill | `paint_linear_gradient` | `push_rect` for elements that must layer with it |
-| Radial gauge | `push_radial_gauge` | anything else |
-
-### RULE 2: Overlay Content Pipeline Consistency
-
-`paint_overlay()` content follows the same rule. The popup background, popup border, popup content fill, and any indicators MUST all use the same pipeline.
-
-If the popup uses `push_rect` for background, ALL elements inside the popup must also use `push_rect`.
-
-### RULE 3: Text Is Safe In Main Pass Only
-
-Text (`push_text_with_backgrounds`, `text_engine.draw`) renders in the main pass text section AFTER all main-pass shape pipelines. Within the main pass, text can be mixed with shape primitives safely.
-
-**HOWEVER:** The overlay pass has NO text section (see Rule 5). Text at `LAYER_OVERLAY` z-values still renders in the main pass, so overlay-pass shapes will cover it. See Rule 5 for the correct pattern for popup content.
-
-### RULE 4: DecorationStack Is Mixed-Pipeline
-
-`DecorationStack` uses `push_rounded_rect` internally. Do NOT use DecorationStack if other elements in the same visual unit use `push_rect`. Either use DecorationStack for everything, or `push_rect` for everything.
-
-### RULE 5: Overlay Pass Has No Text Rendering
-
-The overlay render pass dispatches shape pipelines (Shadow, Gradient, ColorPickerSv, RadialGauge, Rect, Image) but **NOT the text pipeline**. All text renders in the main pass regardless of z-layer.
-
-This means: if a popup overlay uses `push_rect` for backgrounds (overlay pass), any `push_text_with_backgrounds` content (main pass) will be covered by the overlay rects.
-
-**For popup overlay content: ALL elements must go through the text pipeline.** Use `TextBackgroundSpan` for solid backgrounds, and `push_text_with_backgrounds` for text. This keeps everything in the main pass text section where z-ordering works. This is how `DatePickerField` works.
-
-**Exception:** Dedicated shader pipelines (ColorPickerSv, RadialGauge) DO have overlay pass sections and work correctly in overlays.
+The deterministic equal-Z implementation tie order exists only to make output
+repeatable. It is not paint authority. SPEC-PM-007 therefore remains binding:
+anything that must visibly sit above another overlapping item MUST use a
+strictly larger Z value.
 
 ---
 
-# 4. Checklist (Include in Every Rendering Task)
+# 3. Rules
 
-CC must answer these questions before writing paint code:
+### RULE 1: Use the owner-correct primitive
 
-```
-□ 1. Which pipeline does the BACKGROUND use?
-      → push_rect = Rect pipeline
-      → push_rounded_rect = Path pipeline
-      → DecorationStack = Path pipeline (internally uses rounded rect)
+Choose the primitive and pipeline that owns the required geometry/material:
 
-□ 2. Do ALL foreground elements (fill, indicators, handles, highlights)
-      use the SAME pipeline as the background?
-      → If NO: change them to match. Square corners are acceptable.
+| Required visual | Owner-correct operation |
+|-----------------|-------------------------|
+| Square fill/border | `push_rect`, `push_border_rect` |
+| Rounded fill/border | rounded/SDF/path operation defined by its widget authority |
+| Gradient | the admitted gradient paint operation |
+| Image | `push_image` or target-bound image publication |
+| Text | layout-owned text engine operation |
+| Text selection/caret background | `TextBackgroundSpan` within that text run |
 
-□ 3. Does paint_overlay() exist?
-      → If YES: does the overlay popup background use the same pipeline
-        as all overlay content?
+Do not change a visual into a different pipeline merely to work around ordering.
 
-□ 4. Is any element using gradient pipeline (paint_linear_gradient)?
-      → If YES: everything else must also use Path pipeline or be
-        independent (no z-ordering dependency with gradient elements).
+### RULE 2: Allocate strict Z for every real overlap relation
 
-□ 5. After all paint code is written, grep the paint method for mixed calls:
-      → If both `push_rect` AND `push_rounded_rect` appear in the same
-        method: THIS IS A BUG. Fix before proceeding.
+For every pair of overlapping items, state which must be above. Give that item
+a strictly larger Z value. This applies even when both items use the same
+pipeline and is mandatory when clips or pipelines differ.
 
-□ 6. Is this widget used inside a popup overlay (embedded mode)?
-      → If YES: ALL visual output (backgrounds, highlights, text) MUST go
-        through the text pipeline (`push_text_with_backgrounds` + `TextBackgroundSpan`).
-        Do NOT use `push_rect` for backgrounds — the overlay pass covers main-pass text.
-        Follow the DatePickerWidget pattern.
+### RULE 3: Equal Z does not mean insertion order
 
-□ 7. Is `TextBackgroundSpan` used as a solid background in a NON-overlay context?
-      → If YES and the widget is NOT embedded in a popup: prefer `push_rect` instead.
-        TextBackgroundSpan is the correct tool ONLY for popup overlay backgrounds
-        (where everything must be in the text pipeline) and inline text highlights.
+Do not depend on emission order, clip hash, texture identity, pipeline enum
+value, or pipeline family for equal-Z layering. If order matters, change Z.
+
+### RULE 4: Overlay is selected by each item's own Z
+
+All visual elements of an overlay must use overlay-range Z values. Text at an
+overlay-range Z executes in the overlay pass; it no longer needs a main-pass
+workaround. An overlay blocker/background must remain below its content by
+strict Z.
+
+### RULE 5: Text backgrounds remain text-native
+
+`TextBackgroundSpan` is for selection, caret, or another background that is
+intrinsically part of one text run. It renders before the glyphs of that run.
+Do not use it to rasterize or impersonate an unrelated panel solely to obtain
+ordering.
+
+---
+
+# 4. Required Checklist
+
+Before completing rendering work, answer:
+
+```text
+□ 1. Which admitted primitive owns each visual element?
+□ 2. Which pairs can overlap, and which item must be above each pair?
+□ 3. Does every required above/below relation use strictly different Z values?
+□ 4. Do any equal-Z items cross clip states or pipelines?
+     If yes, confirm that no visual order is required; otherwise allocate Z.
+□ 5. Does every popup/overlay item use z >= LAYER_OVERLAY?
+□ 6. Are TextBackgroundSpan values intrinsic to their text run rather than an
+     ordering workaround?
+□ 7. Does behavioral proof exercise the real DrawPlan -> Compile -> Execute
+     path for every newly introduced cross-pipeline overlap?
 ```
 
 ---
 
-# 5. Quick Reference: What Goes Where
+# 5. Common Mistakes and Correct Fixes
 
-| Primitive Call | Pipeline | Renders In Order |
-|---------------|----------|-----------------|
-| `push_rect` | Rect | 5th |
-| `push_border_rect` | Rect | 5th |
-| `push_rounded_rect` | Path | 7th |
-| `push_border_rounded_rect` | Path | 7th |
-| `paint_linear_gradient` | Gradient | 3rd |
-| `paint_vertical_gradient` | Gradient | 3rd |
-| `paint_radial_gradient` | Gradient | 3rd |
-| `push_radial_gauge` | RadialGauge | 4th |
-| `push_color_picker_sv` | ColorPickerSv | 3rd |
-| `push_image` | Image | 6th |
-| `TextBackgroundSpan` | Text | 8th (always last — do NOT use for solid backgrounds!) |
-| `text_engine.draw` | Text | 8th (always last) |
+### Mistake: same-Z background and foreground
 
-Elements within the SAME pipeline respect z-index ordering.
-Elements in DIFFERENT pipelines render in pipeline dispatch order regardless of z-index.
-
----
-
-# 6. Common Mistakes and Fixes
-
-### Mistake: Rounded background + rect indicators
 ```rust
-// BROKEN — background is Path pipeline, indicators are Rect pipeline
-cx.scene.push_rounded_rect(bg_rect, bg_color, corners, 1, None);  // Path
-cx.scene.push_rect(indicator_rect, ind_color, 5, None);           // Rect — renders BEFORE bg!
+scene.push_rect(background, bg, 0, None);
+scene.push_rounded_rect(indicator, fg, radius, 0, None);
 ```
 
-**Fix:** Use `push_rect` for background too (accept square corners), OR use `push_rounded_rect` for indicators.
+The pipeline choice is not the defect. The missing strict layer relation is.
+Keep the owner-correct primitives and assign the indicator a larger Z value.
 
-### Mistake: DecorationStack + manual push_rect
+### Mistake: main-range text inside an overlay
+
 ```rust
-// BROKEN — DecorationStack uses Path pipeline internally
-stack.paint(cx.scene, rect, state, 1);                            // Path
-cx.scene.push_rect(fill_rect, fill_color, 3, None);              // Rect — renders BEFORE stack!
+scene.push_rect(popup, bg, LAYER_OVERLAY + 1, None);
+text_engine.draw(label, LAYER_CONTENT);
 ```
 
-**Fix:** Don't mix DecorationStack with `push_rect`. Use all-DecorationStack or all-`push_rect`.
+The label belongs to main scope and is correctly below the popup. Use an
+overlay-range Z for the label and a strictly larger value than its blocker.
 
-### Mistake: Popup background rounded + popup content rect
-```rust
-// BROKEN in paint_overlay:
-cx.scene.push_rounded_rect(popup_bg, bg_color, corners, z, None); // Path
-cx.scene.push_rect(column_highlight, hl_color, z+1, None);       // Rect — renders BEFORE popup bg!
-```
+### Mistake: using text quads as a generic panel
 
-**Fix:** Use `push_rect` for popup background too.
-
-### Mistake: push_rect for popup overlay backgrounds (main-pass only widgets)
-```rust
-// BROKEN — push_rect goes to overlay pass, but text stays in main pass
-// paint_overlay:
-cx.scene.push_rect(popup_rect, bg_color, LAYER_OVERLAY + 1, None);  // Overlay pass
-// picker paint (embedded):
-cx.scene.push_text_with_backgrounds(&run, x, y, color, vec![], LAYER_OVERLAY + 4, None);  // Main pass — covered by overlay rect!
-```
-
-**Fix:** Use `TextBackgroundSpan` for popup backgrounds (keeps everything in text pipeline / main pass). This is the DatePicker pattern. When embedded in a popup, ALL content must go through the text pipeline.
-
-### Mistake: push_rect inside embedded widget paint
-```rust
-// BROKEN — embedded widget uses push_rect for highlight, but text is in main pass
-fn paint(&self, ...) {
-    cx.scene.push_rect(highlight, color, LAYER_OVERLAY + 3, None);  // Overlay pass
-    cx.scene.push_text_with_backgrounds(&run, x, y, ..., LAYER_OVERLAY + 4, None);  // Main pass — covered!
-}
-```
-
-**Fix:** When `self.embedded == true`, use `TextBackgroundSpan` for backgrounds/highlights, not `push_rect`. Follow DatePickerWidget's pattern: skip shape backgrounds when embedded, rely on popup blocker + text-pipeline backgrounds only.
+Do not encode a popup or widget surface as `TextBackgroundSpan` merely because
+the content contains text. Paint the panel with its owner-correct primitive and
+use strict Z.
 
 ---
 
-# 7. Enforcement
+# 6. Enforcement
 
-This checklist MUST be referenced in the "Do NOT" section of every CC task that involves rendering. The standard phrasing:
-
-```
-## Do NOT
-- Mix push_rect and push_rounded_rect in the same paint method (see SPEC-PM-006)
-- Use DecorationStack alongside push_rect calls (see SPEC-PM-006)
-- Use push_rect for backgrounds/highlights in embedded popup widgets (overlay pass has no text — see SPEC-PM-006 Rule 5)
-- Skip the rendering pipeline checklist (SPEC-PM-006 §4)
-```
-
-If a task does not include this reference and involves painting, the task is incomplete.
+Rendering changes are incomplete unless their review identifies primitive
+owners and overlapping Z relations. Any new cross-pipeline overlap requires a
+behavioral test unless an existing owner-level test already exercises the exact
+route. Source-string scans do not prove visible ordering.
 
 ---
 
-# 8. History
+# 7. History
 
-| Occurrence | Widget | Bug | Root Cause |
-|-----------|--------|-----|-----------|
-| 1 | ColorPicker overlay | SV quad covered indicators | ColorPickerSv pipeline before Rect in overlay pass |
-| 2 | RangeSlider Bar | Fill covered grips | `push_rounded_rect` (fill) after `push_rect` (grips) |
-| 3 | RangeSlider Bar | Background covered fill | `push_rounded_rect` (bg) after `push_rect` (fill) |
-| 4 | RangeSlider Bar | Grips invisible (alpha) | Misdiagnosed as color — was actually pipeline ordering |
-| 5 | RangeSlider Pill | Same class as #2/#3 | Pill used rounded rect, mixed with rect elements |
-| 6 | Radial gauge | Not rendering | Coordinate space mismatch (physical vs logical) |
-| 7 | TimePicker popup | Popup content invisible | Picker at LAYER_CONTENT, backdrop at LAYER_OVERLAY |
-| 8 | TimePicker popup | Background covers content | `TextBackgroundSpan` (text pipeline) covers `push_rect` (rect pipeline) |
-| 9 | TimePicker popup | push_rect popup bg covers text | Overlay pass has NO text rendering; text always in main pass; overlay rect covers main-pass text |
+Before SPEC-HAL-359, Execute grouped pipelines and forced all Path and Text work
+after ordinary batches. At that time distinct Z values could not express
+cross-pipeline order, so this document required single-pipeline visual units and
+text-pipeline popup backgrounds as workarounds. Those workarounds are retired.
+
+The historical incidents remain useful evidence: ColorPicker, RangeSlider,
+TimePicker, and popup implementations repeatedly lost indicators, fills,
+borders, or text because pipeline dispatch order overrode Z. SPEC-HAL-359 fixes
+that renderer defect as a class. SPEC-PM-007's strict-Z/equal-Z discipline is
+not retired because equal-Z clip and batch ties still carry no visual meaning.

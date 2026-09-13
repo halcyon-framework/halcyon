@@ -5,7 +5,7 @@
 **Author:** Halcyon Architect
 **Status:** Binding — Phase Boundary Enforcement: COMPLETE
 **Version:** 2.0
-**Amended by:** SPEC-HAL-295A (Adopted / Binding; narrow custom offscreen authority correction to INV-RG-011, §K, and AUTH-084-3)
+**Amended by:** SPEC-HAL-295A (Adopted / Binding; narrow custom offscreen authority correction to INV-RG-011, §K, and AUTH-084-3); SPEC-HAL-359 (Adopted / Binding; per-surface cross-pipeline Z execution clarification to INV-RG-010)
 
 **Depends On:**
 
@@ -210,6 +210,12 @@ RenderGraph consumes compositor output as **immutable render intent**.
 * Any operation that would violate INV-COMP-NO-LIES (SPEC-HAL-150)
 
 Violation equals compositor authority breach.
+
+> **Adopted clarification:** SPEC-HAL-359 requires Compile to preserve admitted
+> primitive Z order across pipeline-specific lowering in one immutable
+> per-surface command schedule. Execute following that schedule is faithful
+> consumption of compositor/render intent; grouping by pipeline in a way that
+> overrides strictly different Z values is forbidden reinterpretation.
 
 ---
 

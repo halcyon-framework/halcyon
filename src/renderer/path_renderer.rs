@@ -132,6 +132,48 @@ impl PathRenderer {
         }
     }
 
+    /// SPEC-HAL-359: Encode one contiguous range from the frame-global path
+    /// command list. Compile owns the exact range; Execute performs no search.
+    pub(crate) fn encode_draw_range<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        globals_bg: &'a wgpu::BindGroup,
+        clips_bg: &'a wgpu::BindGroup,
+        globals_offset: u32,
+        clips_offset: u32,
+        range: std::ops::Range<usize>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        let Some(commands) = self.batch.draw_commands.get(range) else {
+            debug_assert!(false, "SPEC-HAL-359: scheduled path range is out of bounds");
+            return;
+        };
+        let (Some(vertex_buffer), Some(index_buffer), Some(instance_buffer)) = (
+            self.pipeline.vertex_buffer(),
+            self.pipeline.index_buffer(),
+            self.pipeline.instance_buffer(),
+        ) else {
+            return;
+        };
+
+        pass.set_pipeline(self.pipeline.render_pipeline());
+        pass.set_bind_group(0, globals_bg, &[globals_offset]);
+        pass.set_bind_group(1, clips_bg, &[clips_offset]);
+        pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        pass.set_vertex_buffer(1, instance_buffer.slice(..));
+        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+
+        for command in commands {
+            pass.draw_indexed(
+                command.start_index..(command.start_index + command.index_count),
+                0,
+                command.instance_id..(command.instance_id + 1),
+            );
+        }
+    }
+
     /// Get readonly access to the pipeline (for bind group creation).
     pub fn pipeline(&self) -> &crate::renderer::pipelines::path_pipeline::PathPipeline {
         &self.pipeline

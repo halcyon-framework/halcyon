@@ -22,7 +22,7 @@ use crate::core::math::{RectF, snap_to_physical};
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
 use crate::renderer::batcher::{FrameBatches, PipelineId, PrimitiveData};
-use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
+use crate::renderer::compiled_draw_plan::{MultiTargetRenderOutput, SurfaceDrawCommand};
 use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
 use crate::renderer::draw_plan::{GradientVertex, RectVertex, ShadowVertex};
 use crate::renderer::glyph_atlas::GlyphAtlas;
@@ -5944,12 +5944,16 @@ impl WgpuRenderer {
                 };
 
                 // Build text quads for this surface
-                let text_quads =
+                let (text_quads, text_draw_commands) =
                     self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
                 let text_quad_offset = global_text_quad_offset;
                 let text_quad_count = text_quads.len() as u32;
                 let path_draw_offset = global_path_draw_offset;
-                let path_draw_count = frame_batches.paths.len();
+                let path_draw_count = frame_batches
+                    .paths
+                    .iter()
+                    .filter(|path| !path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty())
+                    .count();
 
                 // Prepare rounded clips for this surface
                 let rounded_clip_offsets =
@@ -6097,6 +6101,7 @@ impl WgpuRenderer {
                         text_quads,
                         text_quad_offset,
                         path_draw_offset,
+                        draw_commands: text_draw_commands,
                         clear_color,
                         rounded_clip_offsets,
                         shadow_params_offsets,
@@ -6124,6 +6129,7 @@ impl WgpuRenderer {
                         text_quads: Vec::new(),
                         text_quad_offset: global_text_quad_offset,
                         path_draw_offset: global_path_draw_offset,
+                        draw_commands: Vec::new(),
                         clear_color: wgpu::Color::BLACK,
                         rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets: HashMap::new(),
@@ -6229,6 +6235,42 @@ impl WgpuRenderer {
                 .iter()
                 .position(|batch| batch.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
                 .unwrap_or(surface_compiled.frame_batches.batches.len());
+
+            // SPEC-HAL-359: Compile one immutable per-surface execution schedule
+            // after every admission/revalidation step that can remove a batch.
+            // Equal-Z ordering deliberately preserves the historical broad
+            // family order; semantic overlap requires distinct Z values.
+            let mut draw_commands = std::mem::take(&mut surface_compiled.draw_commands);
+            draw_commands.extend(
+                surface_compiled
+                    .frame_batches
+                    .batches
+                    .iter()
+                    .enumerate()
+                    .map(|(batch_index, batch)| SurfaceDrawCommand::Batch {
+                        z_index: batch.key.z_layer,
+                        batch_index,
+                    }),
+            );
+            let mut executable_path_index = 0usize;
+            for path in &surface_compiled.frame_batches.paths {
+                if path.mesh.vertices.is_empty() || path.mesh.indices.is_empty() {
+                    continue;
+                }
+                draw_commands.push(SurfaceDrawCommand::Path {
+                    z_index: path.z_index,
+                    path_index: executable_path_index,
+                });
+                executable_path_index += 1;
+            }
+            draw_commands.sort_by_key(|command| {
+                (
+                    command.z_index(),
+                    command.tie_rank(),
+                    command.source_index(),
+                )
+            });
+            surface_compiled.draw_commands = draw_commands;
         }
 
         // ========================================================================
@@ -6472,8 +6514,9 @@ impl WgpuRenderer {
         &mut self,
         primitives: &[crate::renderer::batcher::FlatPrimitive],
         scale_factor: f32,
-    ) -> Vec<TextQuad> {
+    ) -> (Vec<TextQuad>, Vec<SurfaceDrawCommand>) {
         let mut text_quads = Vec::new();
+        let mut draw_commands = Vec::new();
         let mut metrics_cache = std::collections::HashMap::new();
 
         for prim in primitives.iter() {
@@ -6485,6 +6528,7 @@ impl WgpuRenderer {
                 backgrounds,
             } = &prim.data
             {
+                let quad_start = text_quads.len() as u32;
                 // Get effective clip rect from primitive's clip state
                 let current_clip = if prim.clip_state.is_none() {
                     None
@@ -6599,10 +6643,19 @@ impl WgpuRenderer {
                         });
                     }
                 }
+
+                let quad_count = text_quads.len() as u32 - quad_start;
+                if quad_count > 0 {
+                    draw_commands.push(SurfaceDrawCommand::Text {
+                        z_index: prim.key.z_layer,
+                        quad_start,
+                        quad_count,
+                    });
+                }
             }
         }
 
-        text_quads
+        (text_quads, draw_commands)
     }
 
     fn encode_compiled_target(
@@ -6677,6 +6730,7 @@ impl WgpuRenderer {
             text_quads: &surface_compiled.text_quads,
             text_quad_offset: surface_compiled.text_quad_offset,
             path_draw_offset: surface_compiled.path_draw_offset,
+            draw_commands: &surface_compiled.draw_commands,
         };
         let render_resources = RenderResources {
             rect_pipeline: &self.rect_pipeline,

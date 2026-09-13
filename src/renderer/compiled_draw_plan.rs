@@ -36,6 +36,53 @@ use crate::renderer::render_graph::{AttachmentHandle, RenderGraphTopology};
 use crate::renderer::render_target::TargetDescriptor;
 use std::collections::HashMap;
 
+/// SPEC-HAL-359: One immutable per-surface execution command.
+///
+/// Commands retain the admitted cross-pipeline Z order after Compile has
+/// lowered each primitive family into its pipeline-specific GPU buffers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SurfaceDrawCommand {
+    Batch {
+        z_index: u32,
+        batch_index: usize,
+    },
+    Path {
+        z_index: u32,
+        path_index: usize,
+    },
+    Text {
+        z_index: u32,
+        quad_start: u32,
+        quad_count: u32,
+    },
+}
+
+impl SurfaceDrawCommand {
+    pub(crate) const fn z_index(self) -> u32 {
+        match self {
+            Self::Batch { z_index, .. }
+            | Self::Path { z_index, .. }
+            | Self::Text { z_index, .. } => z_index,
+        }
+    }
+
+    pub(crate) const fn tie_rank(self) -> u8 {
+        match self {
+            Self::Batch { .. } => 0,
+            Self::Path { .. } => 1,
+            Self::Text { .. } => 2,
+        }
+    }
+
+    pub(crate) const fn source_index(self) -> usize {
+        match self {
+            Self::Batch { batch_index, .. } => batch_index,
+            Self::Path { path_index, .. } => path_index,
+            Self::Text { quad_start, .. } => quad_start as usize,
+        }
+    }
+}
+
 /// SPEC-HAL-084: Compile phase output containing GPU-ready data.
 ///
 /// **Note:** This generic struct is retained for type-level contract enforcement.
@@ -166,6 +213,8 @@ pub struct SurfaceCompiledData {
     pub(crate) text_quad_offset: u32,
     /// Offset, in path draws, into the frame-global path renderer batch.
     pub(crate) path_draw_offset: usize,
+    /// SPEC-HAL-359: Immutable cross-pipeline execution order for this surface.
+    pub(crate) draw_commands: Vec<SurfaceDrawCommand>,
     /// Clear color for this surface.
     pub(crate) clear_color: wgpu::Color,
     /// Rounded clip offsets for this surface.

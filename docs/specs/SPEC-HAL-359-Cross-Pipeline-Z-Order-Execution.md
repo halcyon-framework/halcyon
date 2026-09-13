@@ -1,0 +1,217 @@
+# SPEC-HAL-359: Cross-Pipeline Z-Order Execution
+
+## Pre-Flight
+
+- Governing SPEC and read status: SPEC-HAL-002, SPEC-HAL-002A,
+  SPEC-HAL-005, SPEC-HAL-027, SPEC-HAL-040, SPEC-HAL-064, SPEC-HAL-066,
+  SPEC-HAL-081A, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150,
+  SPEC-HAL-163, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-278, SPEC-PM-006,
+  SPEC-PM-007, and SPEC-R-021 read before writing this authority: YES
+- Widget policy: N/A — renderer-owned ordering of already-admitted paint data
+- Interaction added and policy authority: NO
+- Applicable FORBID rules: FORBID-359-PIPELINE-ORDER,
+  FORBID-359-EQUAL-Z-SEMANTICS, FORBID-359-TEXT-SCOPE,
+  FORBID-359-EXECUTE-REBUILD, and FORBID-359-CROSS-SURFACE-SORT
+- Existing framework mechanism inspected: `DrawBatchKey`, `PathSortKey`,
+  per-surface `DrawPlan`, `SurfaceCompiledData`, RenderGraph main/overlay passes,
+  text-quad lowering, path command lowering, and image registration validation
+- Reinvention risk: adds no scene graph, retained ordering graph, pipeline merger,
+  widget exception, Eidos-specific path, or compositor policy
+- Demo/example compliance: N/A
+
+**Author:** JC
+**Status:** Adopted / Binding
+**Date:** 2026-09-13
+**Layer:** 2D SceneGraph compile/execute ordering
+**Owner:** Halcyon renderer
+**Depends on:** SPEC-HAL-002, SPEC-HAL-027, SPEC-HAL-081A,
+SPEC-HAL-084, SPEC-HAL-150, SPEC-HAL-163, SPEC-PM-006, SPEC-PM-007
+**Amends:** SPEC-HAL-027 Rule 3, SPEC-HAL-084 INV-RG-010 execution
+clarification, SPEC-HAL-278 INV-278-A4, and SPEC-PM-006
+**Implementation status:** Implemented with owner-local behavioral GPU proof
+
+---
+
+## 1. Problem and Authority Decision
+
+Halcyon admits a `ZIndex` on ordinary scene primitives, but the former Execute
+path submitted all non-text batches, then all paths, then all text. Distinct Z
+values therefore stopped being authoritative when two overlapping primitives
+used different pipelines. `LAYER_OVERLAY` also routed only ordinary batches;
+text remained in the main pass regardless of its admitted Z value.
+
+The binding correction is:
+
+```text
+surface-scoped immutable DrawPlan
+    -> pipeline-specific Compile lowering
+    -> one immutable SurfaceDrawCommand schedule
+       ordered by admitted ZIndex
+    -> main or overlay scope selected by each command's ZIndex
+    -> Execute follows the schedule without rebuilding or reinterpreting it
+```
+
+The schedule is renderer execution data. It does not change SceneGraph,
+compositor, layout, widget, or consumer authority.
+
+---
+
+## 2. Admitted Ordering Semantics
+
+### 2.1 Strictly different Z values
+
+Within one compositor base surface, every visible ordinary 2D draw item is
+ordered first by ascending `ZIndex`, across all admitted pipeline families:
+
+- rectangle and dedicated analytic batches;
+- registered or target-bound images;
+- tessellated paths; and
+- text runs, including their text-native background spans.
+
+A strictly larger `ZIndex` executes later and therefore composes above an
+overlapping item with a smaller `ZIndex` under the item's admitted blend mode.
+This rule is independent of pipeline identity and clip hash.
+
+**INV-359-STRICT-Z:** If `a.z_index < b.z_index` on the same surface, no
+pipeline-family dispatch grouping may execute `b` before `a`.
+
+### 2.2 Equal Z values
+
+Equal Z values do not express semantic front/back order across different batch
+keys, pipelines, clip states, images, paths, or text runs. Execute remains
+deterministic by retaining the existing family-local keys and this broad tie
+order:
+
+```text
+ordinary batch -> path -> text
+```
+
+That tie order is an implementation determinism rule, not producer-facing
+layering authority. A producer that requires one overlapping item above
+another MUST assign a strictly larger Z value as required by SPEC-PM-007.
+
+**INV-359-EQUAL-Z:** Insertion order, clip hash, pipeline enum value, texture
+identity, and the deterministic family tie order MUST NOT be treated as visual
+layering semantics.
+
+### 2.3 Surface and compositor boundary
+
+The schedule is complete only for one `SurfaceId`. Surface-to-surface order
+remains the compositor's immutable `SurfaceStackSnapshot` authority under
+SPEC-HAL-081A and SPEC-HAL-150. Halcyon MUST NOT merge draw commands across
+surfaces into one visual Z space.
+
+---
+
+## 3. Main and Overlay Scope
+
+`LAYER_OVERLAY` is a command-scope threshold:
+
+- `z_index < LAYER_OVERLAY` executes in the main pass; and
+- `z_index >= LAYER_OVERLAY` executes in the overlay pass.
+
+This applies equally to batches, paths, and text. Text is not main-only, and
+paths are not appended after all ordinary batches.
+
+The renderer-owned background prepass may prepare a derived text resource. It
+does not publish visible presentation, define Z order, or authorize reordering
+the main/overlay command schedule.
+
+**INV-359-SCOPE:** Every scheduled item is visible in exactly one of the main
+or overlay scopes selected from its own admitted Z value.
+
+---
+
+## 4. Text Run Integrity
+
+One admitted text primitive lowers to one contiguous text run. Its zero or more
+`TextBackgroundSpan` quads execute before its glyph quads inside that run. The
+run as a whole occupies the text primitive's Z value in the cross-pipeline
+schedule.
+
+This preserves text-native selection/caret composition without making
+`TextBackgroundSpan` a workaround for unrelated popup or shape ordering.
+Empty text runs emit no visible command.
+
+---
+
+## 5. Compile and Execute Lifecycle
+
+Compile owns the schedule because only Compile knows the final executable
+batch set and the frame-global text/path buffer ranges.
+
+For each surface, Compile MUST:
+
+1. lower pipeline-specific GPU data;
+2. complete same-frame resource and pipeline revalidation;
+3. remove any rejected non-executable batch under its owning failure contract;
+4. construct commands referencing only retained batches, non-empty path draws,
+   and successfully emitted text quads; and
+5. sort the commands by the rules in §2.
+
+Path offsets count executable non-empty path draws, not source entries that
+lowered to no GPU command. Text offsets count emitted quads.
+
+Execute consumes the immutable schedule and pre-created resources only. It
+MUST NOT read SceneGraph, inspect widget state, rebuild ordering, create GPU
+resources, perform buffer writes, or consult compositor mutable state.
+
+**INV-359-FINAL-PLAN:** Every command index and range refers to the final
+executable per-surface data after Compile validation.
+
+---
+
+## 6. Invariants and Prohibitions
+
+- **INV-359-OWNER:** Halcyon renderer owns mechanical cross-pipeline execution;
+  producers own intentional Z allocation.
+- **INV-359-DETERMINISM:** Identical admitted per-surface input produces the
+  same command schedule.
+- **INV-359-TEXT-RUN:** Text backgrounds and glyphs remain one ordered run.
+- **INV-359-PHASE:** The schedule is immutable Compile output consumed by
+  RenderGraph Execute.
+- **FORBID-359-PIPELINE-ORDER:** A fixed pipeline-family dispatch sequence MUST
+  NOT override strictly different Z values.
+- **FORBID-359-EQUAL-Z-SEMANTICS:** Halcyon and consumers MUST NOT infer visual
+  order from equal-Z tie mechanics.
+- **FORBID-359-TEXT-SCOPE:** Text MUST NOT be forced into the main pass when its
+  admitted Z belongs to overlay scope.
+- **FORBID-359-EXECUTE-REBUILD:** Execute MUST NOT reconstruct or mutate the
+  schedule.
+- **FORBID-359-CROSS-SURFACE-SORT:** The renderer MUST NOT flatten compositor
+  surfaces into a shared primitive Z ordering.
+
+---
+
+## 7. Required Proof
+
+Acceptance requires actual compile/encode/GPU-readback behavior proving:
+
+1. text below an opaque rectangle is fully covered;
+2. text above that rectangle remains visibly present;
+3. the same two directions hold in overlay scope;
+4. rectangle/rectangle strict-Z behavior remains unchanged;
+5. image below rectangle and image above rectangle both follow strict Z;
+6. text and image registration survive same-compile pipeline revalidation;
+7. path offsets and scheduled indices refer only to executable path commands;
+   and
+8. one package check plus renderer-owner diagnostics are green.
+
+Proof MUST exercise the real DrawPlan -> Compile -> RenderGraph Execute path.
+Source-string guards and consumer-side rearrangement are insufficient.
+
+---
+
+## 8. Deliberately Excluded Authority
+
+This SPEC does not add:
+
+- semantic ordering for equal Z values;
+- insertion-order layering across batch or clip boundaries;
+- cross-surface or cross-window primitive sorting;
+- a retained scene/ordering graph or arbitrary render-pass graph;
+- a pipeline merger or producer-selected GPU pipeline;
+- a new blend mode, transparency model, LCD-text algorithm, or glyph layout;
+- depth ordering between 2D primitives and contents of an offscreen 3D image;
+- automatic Z allocation for widgets; or
+- any Eidos- or consumer-specific rendering rule.

@@ -1,10 +1,10 @@
 //! SPEC-HAL-084: Overlay Pass Executor
 //!
-//! Renders overlay batches above text, preserving main pass content.
+//! Renders overlay-scope commands in immutable cross-pipeline Z order.
 
 use crate::renderer::render_graph::executor::{PassContext, PassDrawScope};
 use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
-use crate::renderer::render_graph::passes::pipeline_dispatch::encode_batches_for_scope;
+use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_for_scope;
 use crate::renderer::render_graph::resources::AttachmentHandle;
 
 /// Executor for overlay batches at or above the overlay layer.
@@ -22,8 +22,12 @@ impl OverlayPassExecutor {
 
 impl PassExecutor for OverlayPassExecutor {
     fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
-        let overlay_start = ctx.draw_data.frame_batches.overlay_start_batch_idx;
-        if overlay_start >= ctx.draw_data.frame_batches.batches.len() {
+        if !ctx
+            .draw_data
+            .draw_commands
+            .iter()
+            .any(|command| PassDrawScope::Overlay.contains_z(command.z_index()))
+        {
             return Ok(());
         }
 
@@ -61,14 +65,13 @@ impl PassExecutor for OverlayPassExecutor {
                 constants.physical_width,
                 constants.physical_height,
             );
-            encode_batches_for_scope(
+            encode_draw_commands_for_scope(
                 &mut overlay_pass,
                 constants,
                 draw_data,
                 render_resources,
                 buffers,
                 PassDrawScope::Overlay,
-                true,
             );
         }
 

@@ -4,6 +4,7 @@
 
 **Author:** JC
 **Status:** Implemented
+**Amended by:** SPEC-HAL-359 (binding cross-pipeline Z execution)
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
@@ -72,18 +73,23 @@ All styles produce identical values. Callbacks fire identically.
 
 `SliderDomain` (min, max, step) and anchor snap points are identical across all styles. Anchors do not apply to Radial.
 
-### INV-278-A4: Pipeline Segregation (Critical)
+### INV-278-A4: Owner-Correct Pipeline and Strict Z
 
-**Each display style must use exactly ONE render pipeline for ALL its visual elements.**
+Each visual element uses the pipeline that owns its geometry and appearance.
+Every required overlap relation uses strictly different Z values. SPEC-HAL-359
+executes those values across pipeline families; equal-Z pipeline or clip order
+remains non-semantic under SPEC-PM-007.
 
 | Style | Pipeline | Primitives |
 |-------|----------|-----------|
-| Track | Mixed (DecorationStack) | Existing behavior |
-| Bar | Rect pipeline ONLY | `push_rect`, `push_border_rect` |
-| Pill | Path pipeline ONLY | `push_rounded_rect`, `push_border_rounded_rect` |
-| Radial | Radial gauge pipeline ONLY | `push_radial_gauge` |
+| Track | Mixed (DecorationStack) | Existing owner-correct behavior |
+| Bar | Rect | `push_rect`, `push_border_rect` |
+| Pill | Path | `push_rounded_rect`, `push_border_rounded_rect` |
+| Radial | Radial gauge | `push_radial_gauge` |
 
-**Mixing pipelines within a style causes z-ordering bugs.** Z values only sort within a single pipeline. Six bugs were caused by cross-pipeline z-ordering during implementation.
+The former single-pipeline workaround is retired. Mixing pipelines is valid
+when each primitive is owner-correct and every visual front/back relation has a
+strict Z allocation.
 
 ---
 
@@ -188,8 +194,8 @@ Bugs encountered and documented for future reference:
 2. **`compile_multi` no-op arms** — prevent rect offset adjustment on dedicated pipelines
 3. **Globals struct mismatch** — shader struct must match exact byte layout (80 bytes)
 4. **DPI scale_factor** — buffer builders must account for scale (or use logical coords with view_proj)
-5. **Cross-pipeline z-ordering** — z values only sort within a single pipeline; root cause of INV-278-A4
-6. **Overlay pass ordering** — dedicated pipelines render before rect pipeline in overlay pass
+5. **Cross-pipeline z-ordering (retired defect)** — SPEC-HAL-359 now executes strict Z globally within each surface
+6. **Overlay pass ordering (retired defect)** — every primitive family routes by its own overlay-range Z
 7. **Coordinate space** — view_proj expects logical coordinates; physical-space params cause invisible rendering
 
 ---

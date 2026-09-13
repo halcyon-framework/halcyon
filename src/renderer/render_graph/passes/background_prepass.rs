@@ -66,7 +66,11 @@ impl PassExecutor for BackgroundPrepassExecutor {
                 .frame_batches
                 .paths
                 .iter()
-                .filter(|p| p.scene_key.get() == ctx.draw_data.target.scene_key)
+                .filter(|p| {
+                    p.scene_key.get() == ctx.draw_data.target.scene_key
+                        && !p.mesh.vertices.is_empty()
+                        && !p.mesh.indices.is_empty()
+                })
                 .count();
             if !ctx.draw_data.text_quads.is_empty() && bg_rect_batch_count + bg_path_count == 0 {
                 debug_assert!(
@@ -124,7 +128,17 @@ impl PassExecutor for BackgroundPrepassExecutor {
             bg_pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
             let target = draw_data.target;
             let path_start = draw_data.path_draw_offset;
-            let path_end = path_start + draw_data.frame_batches.paths.len();
+            let path_end = path_start
+                + draw_data
+                    .draw_commands
+                    .iter()
+                    .filter(|command| {
+                        matches!(
+                            command,
+                            crate::renderer::compiled_draw_plan::SurfaceDrawCommand::Path { .. }
+                        )
+                    })
+                    .count();
             render_resources.path_renderer.encode_draws_filtered(
                 &mut bg_pass,
                 render_resources.path_globals_bind_group,

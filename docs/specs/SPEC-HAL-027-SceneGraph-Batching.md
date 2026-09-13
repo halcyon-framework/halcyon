@@ -3,6 +3,7 @@
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Partially Implemented
+**Amended by:** SPEC-HAL-359 (binding cross-pipeline Z execution)
 **Scope:** Rendering / Scene Graph
 **Purpose:** Reduce GPU draw calls, batch compatible primitives, and create a stable render pipeline for Halcyon's high-frequency trading UI.
 
@@ -14,10 +15,11 @@
 
 Existing modules/files:
 - `src/renderer/batcher.rs` — Batcher, DrawBatchKey, FrameBatches, clip stack
-- `src/renderer/wgpu_renderer.rs` — Integrates batcher for rect and text batching
+- `src/renderer/wgpu_renderer.rs` — pipeline-specific lowering and immutable
+  per-surface cross-pipeline execution schedule
+- `src/renderer/render_graph/passes/` — schedule-driven main/overlay execution
 
 Not yet implemented:
-- Image batching
 - Advanced instancing
 - Layer-based compositing
 
@@ -118,14 +120,20 @@ Any change to clip stack → new batch starts.
 
 ### Rule 3 — Z-order preserved
 
-Batches must not reorder nodes across Z-layers.
+Batches, paths, images, and text runs must not reorder nodes across Z-layers.
+SPEC-HAL-359 requires Compile to retain one per-surface execution schedule after
+pipeline-specific lowering. Execute follows that schedule across pipeline
+families; batching may reduce state changes only where it preserves the order.
 
 Z is resolved like:
 
 ```
 for layer in sorted_layers:
-    batch nodes within layer
+    execute owner-correct pipeline commands within layer
 ```
+
+Equal-Z order across different batch keys, clips, or pipelines remains
+non-semantic under SPEC-PM-007.
 
 ### Rule 4 — Text always goes through glyph atlas
 

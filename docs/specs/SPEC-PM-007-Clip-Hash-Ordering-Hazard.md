@@ -6,7 +6,7 @@
 **Status:** Post-Mortem + Permanent Rule
 **Severity:** P0 — Caused 2+ months of visible flicker in ListView
 **Applies to:** All widgets that paint at the same z_index across different clip states
-**Amended:** 2026-07-05 — reconciled with the `90bf3812` ListView body ruling that normal column separators remain above row-state overlays.
+**Amended:** 2026-07-05 — reconciled with the `90bf3812` ListView body ruling that normal column separators remain above row-state overlays; 2026-09-13 — SPEC-HAL-359 made strictly different Z values executable across pipeline families without giving equal-Z ties semantic order.
 
 ---
 

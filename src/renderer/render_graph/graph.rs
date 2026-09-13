@@ -102,6 +102,7 @@ impl RenderGraph {
                     text_quads: draw_data.text_quads,
                     text_quad_offset: draw_data.text_quad_offset,
                     path_draw_offset: draw_data.path_draw_offset,
+                    draw_commands: draw_data.draw_commands,
                 },
                 render_resources: RenderResources {
                     rect_pipeline: render_resources.rect_pipeline,

@@ -8,6 +8,7 @@ use super::topology::RenderGraphTopology;
 use crate::core::math::{RectF, Size};
 use crate::core::scene::{Color, TextQuad};
 use crate::renderer::batcher::{DrawBatch, FrameBatches};
+use crate::renderer::compiled_draw_plan::SurfaceDrawCommand;
 use crate::renderer::path::PathDraw;
 use crate::renderer::pipelines::text_pipeline::TextPipeline;
 use crate::renderer::pixel_coverage::{
@@ -89,16 +90,20 @@ impl FrameConstants {
 pub enum PassDrawScope {
     /// Background prepass draws all non-text target batches into the text background.
     Background = 1,
-    /// Main pass draws target batches below the overlay layer, then text.
+    /// Main pass draws every command below the overlay layer in admitted Z order.
     MainUnderlay = 2,
-    /// Overlay pass draws target batches at or above the overlay layer.
+    /// Overlay pass draws every command at or above the overlay layer in admitted Z order.
     Overlay = 3,
 }
 
 impl PassDrawScope {
-    /// Text is rendered once, between underlay and overlay batches.
-    pub const fn renders_text(self) -> bool {
-        matches!(self, Self::MainUnderlay)
+    /// Whether a command's Z index belongs to this pass scope.
+    pub const fn contains_z(self, z_index: u32) -> bool {
+        match self {
+            Self::Background => true,
+            Self::MainUnderlay => z_index < crate::core::paint::LAYER_OVERLAY,
+            Self::Overlay => z_index >= crate::core::paint::LAYER_OVERLAY,
+        }
     }
 }
 
@@ -185,6 +190,8 @@ pub struct FrameDrawData<'a> {
     pub text_quad_offset: u32,
     /// Offset into the frame-global path draw command list.
     pub path_draw_offset: usize,
+    /// SPEC-HAL-359: Cross-pipeline commands for this target in admitted Z order.
+    pub(crate) draw_commands: &'a [SurfaceDrawCommand],
 }
 
 /// Renderer-owned resources passed to executors.
