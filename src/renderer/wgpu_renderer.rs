@@ -487,6 +487,12 @@ enum GpuUpdate {
 ///
 /// Owns all GPU handles for an image texture: Texture + TextureView + BindGroup.
 /// Single `image_textures: HashMap<u64, ImageTextureEntry>` is the source of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageSampling {
+    Linear,
+    Nearest,
+}
+
 struct ImageTextureEntry {
     /// Owned texture handle. Some when renderer owns the texture
     /// (register_image_texture / register_image_rgba8_srgb).
@@ -494,6 +500,7 @@ struct ImageTextureEntry {
     #[allow(dead_code)]
     _texture: Option<wgpu::Texture>,
     view: wgpu::TextureView,
+    sampling: ImageSampling,
     bind_group: wgpu::BindGroup,
 }
 
@@ -2382,10 +2389,22 @@ impl WgpuRenderer {
         );
         self.image_pipeline = image_pipeline;
         self.image_bind_group_layout = image_bind_group_layout;
-        // SPEC-HAL-263 Section 10: Device loss / format change invalidates all GPU resources.
-        // Clear entire image_textures — textures and bind groups are both invalid.
-        // Callers must re-register via register_image_rgba8_srgb().
-        self.image_textures.clear();
+        // SPEC-HAL-263B: Registration identity and sampling policy survive
+        // same-device pipeline revalidation. Only layout-derived bind groups
+        // are replaced here.
+        for entry in self.image_textures.values_mut() {
+            let sampler = match entry.sampling {
+                ImageSampling::Linear => &self.image_sampler,
+                ImageSampling::Nearest => &self.nearest_sampler,
+            };
+            entry.bind_group = Self::create_image_bind_group(
+                &self.device,
+                &self.image_bind_group_layout,
+                &entry.view,
+                sampler,
+                &self.rounded_clip_buffer,
+            );
+        }
         // INV-VMP-008: Device loss invalidates all cached meshes.
         self.mesh_cache.clear();
 
@@ -4459,6 +4478,7 @@ impl WgpuRenderer {
             ImageTextureEntry {
                 _texture: Some(texture),
                 view,
+                sampling: ImageSampling::Linear,
                 bind_group,
             },
         );
@@ -4488,6 +4508,7 @@ impl WgpuRenderer {
             ImageTextureEntry {
                 _texture: None,
                 view,
+                sampling: ImageSampling::Linear,
                 bind_group,
             },
         );
@@ -4513,6 +4534,7 @@ impl WgpuRenderer {
             ImageTextureEntry {
                 _texture: None,
                 view,
+                sampling: ImageSampling::Nearest,
                 bind_group,
             },
         );
@@ -5929,32 +5951,6 @@ impl WgpuRenderer {
                 let path_draw_offset = global_path_draw_offset;
                 let path_draw_count = frame_batches.paths.len();
 
-                // INV-IMG-005 (Compile-Phase Texture Validation):
-                // Every Image batch must reference a registered texture.
-                // Debug: panic. Release: warn + skip batch.
-                for batch in &frame_batches.batches {
-                    if batch.key.pipeline != PipelineId::Image {
-                        continue;
-                    }
-                    if let Some(tex_id) = batch.key.texture_id {
-                        if !self.image_textures.contains_key(&tex_id) {
-                            #[cfg(debug_assertions)]
-                            panic!(
-                                "INV-IMG-005: Image batch references texture_id={} which is not registered. \
-                                 Register the texture before submitting ImageNodes to the scene.",
-                                tex_id
-                            );
-                            #[cfg(not(debug_assertions))]
-                            {
-                                tracing::warn!(
-                                    texture_id = tex_id,
-                                    "INV-IMG-005: Skipping image batch — texture_id not registered"
-                                );
-                            }
-                        }
-                    }
-                }
-
                 // Prepare rounded clips for this surface
                 let rounded_clip_offsets =
                     self.prepare_rounded_clips(&frame_batches, logical_w, logical_h);
@@ -6193,6 +6189,47 @@ impl WgpuRenderer {
 
         // SPEC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
+
+        // SPEC-HAL-263B / INV-IMG-005: Validate the final executable state,
+        // after same-compile pipeline and bind-group revalidation. In release,
+        // remove rejected image batches rather than leaving Execute to discover
+        // the missing registration.
+        for target in &target_descriptors {
+            let Some(surface_compiled) = surface_data.get_mut(&target.surface_id) else {
+                continue;
+            };
+            surface_compiled.frame_batches.batches.retain(|batch| {
+                if batch.key.pipeline != PipelineId::Image {
+                    return true;
+                }
+
+                let texture_id = batch.key.texture_id;
+                if texture_id.is_some_and(|id| self.image_textures.contains_key(&id)) {
+                    return true;
+                }
+
+                #[cfg(debug_assertions)]
+                panic!(
+                    "INV-IMG-005: Image batch references texture_id={texture_id:?} which is not registered. \
+                     Register the texture before submitting ImageNodes to the scene."
+                );
+
+                #[cfg(not(debug_assertions))]
+                {
+                    tracing::warn!(
+                        texture_id = ?texture_id,
+                        "INV-IMG-005: Skipping image batch — texture_id not registered"
+                    );
+                    false
+                }
+            });
+            surface_compiled.frame_batches.overlay_start_batch_idx = surface_compiled
+                .frame_batches
+                .batches
+                .iter()
+                .position(|batch| batch.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
+                .unwrap_or(surface_compiled.frame_batches.batches.len());
+        }
 
         // ========================================================================
         // SPEC-HAL-163: TRANSITIONAL COMPATIBILITY LAYER

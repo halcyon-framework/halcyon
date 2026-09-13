@@ -5,6 +5,7 @@
 **Depends on:** SPEC-HAL-002, SPEC-HAL-027, SPEC-HAL-040, SPEC-HAL-045, SPEC-HAL-081A, SPEC-HAL-083, SPEC-HAL-084, SPEC-HAL-150, SPEC-HAL-158
 **Replaces:** Inert image scaffolding in SceneGraph / Batcher / Shader layer
 **Amended by:** SPEC-HAL-263A (Adopted / Binding; literal correction to §3.2, with §§4.2–4.3, 6.1, 7.1, 8, and 12 read subject to its Image alpha contract)
+**Amended by:** SPEC-HAL-263B (Adopted / Binding; literal lifetime and revalidation correction to §§5.2, 7.1, 9.1, and 10)
 
 ---
 
@@ -150,12 +151,15 @@ No deferred GC. No arena-based epoch tracking for image textures.
 
 ## **5.2 Compile-Phase Handling (INV-IMG-005)**
 
-If compile encounters an unregistered or never-registered `texture_id`:
+After same-compile pipeline and bind-group revalidation, every executable Image
+batch must reference a currently registered texture and bind group.
+
+If Compile encounters an unregistered or never-registered `texture_id`:
 
 * Debug build → panic with `INV-IMG-005` message.
-* Release build → skip batch (no draw).
+* Release build → remove the batch from the executable per-surface batch list.
 
-No placeholder rendering.
+No placeholder rendering. Execute is not a fallback validation phase.
 
 ---
 
@@ -190,13 +194,15 @@ No clip buffer usage.
 
 ## **7.1 Ownership**
 
-Bind groups are owned inside `ImageTextureEntry` (one per registered texture).
+`ImageTextureEntry` owns or retains the registered texture view, its explicit
+Linear/Nearest sampling policy, and the current derived bind group.
 
-No separate bind group cache map. `image_textures.len()` == number of bind groups.
+No separate bind-group cache map. `image_textures.len()` equals the number of
+registered Image identities and bind groups.
 
-Created once at registration time. Not per-frame. Not per-surface.
-
-On device loss: `image_textures.clear()`. Caller must re-register.
+Registration identity remains alive until explicit unregistration or actual
+renderer/device destruction. Same-device pipeline revalidation preserves every
+registration and atomically rebuilds its bind group against the current layout.
 
 ---
 
@@ -226,7 +232,9 @@ Color derived from `tint`.
 
 Responsibilities:
 
-* Validate texture existence (INV-IMG-005).
+* Revalidate pipeline layouts and rebuild derived Image bind groups while
+  preserving registered texture/view identity and sampling policy.
+* Validate final executable texture existence (INV-IMG-005).
 * Prepare rounded clip UBO entries for image batches using the same
   dynamic offset model as Rect pipeline.
 * Upload image vertex/index data to GPU buffers.
@@ -245,15 +253,20 @@ No texture upload.
 
 ---
 
-# **10. Device Lost Policy**
+# **10. Device Loss and Pipeline Revalidation**
 
-On `SurfaceError::Lost` / pipeline revalidation:
+Actual device loss invalidates the complete renderer/device resource set;
+recovery may require producer re-registration after renderer reconstruction.
 
-* Surface BG invalidated (existing behavior).
-* `image_textures.clear()` — all entries (Texture + View + BindGroup) dropped.
-* Caller must re-register textures via `register_image_rgba8_srgb()`.
+Ordinary same-device pipeline revalidation, including glyph-atlas growth,
+target scale-factor change, or surface-format pipeline replacement:
 
-No partial preservation. No automatic recreation.
+* preserves every registered Image texture/view identity;
+* preserves each registration's Linear/Nearest sampling policy; and
+* rebuilds every Image bind group against the replacement layout before
+  marking the generation validated.
+
+No caller re-registration is required for ordinary pipeline revalidation.
 
 ---
 
