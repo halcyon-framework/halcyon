@@ -101,7 +101,14 @@ impl Widget for SignalLabel {
         let font_size = self.font_size.unwrap_or(cx.theme.typography.font_size);
         let run = cx.text_engine.shape(&self.cached_text, font_size);
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
-        cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            rect.x,
+            rect.y,
+            color,
+            halcyon::core::paint::LAYER_CONTENT,
+            cx.scene,
+        );
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

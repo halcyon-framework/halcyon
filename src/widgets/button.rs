@@ -9,7 +9,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_FOCUS, RoundedCorners};
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -383,8 +383,14 @@ impl Widget for Button {
 
                 // Use controls.text for proper contrast (ignores label's color)
                 let text_color = cx.theme.colors.controls.text;
-                cx.text_engine
-                    .draw(&run, label_x, label_y, text_color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    label_x,
+                    label_y,
+                    text_color,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
 
                 // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
                 draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);

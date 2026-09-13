@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan, ZIndex};
 use crate::core::sliding_window::SlidingWindow;
 use crate::core::text_selection::{find_word_boundaries, hit_test_run, x_for_offset};
 use crate::core::widget::{
@@ -28,6 +28,8 @@ use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crossbeam_channel::Receiver;
+
+const CONSOLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 1;
 
 // ─── Text Model (SPEC-HAL-305 §3) ────────────────────────
 
@@ -1257,8 +1259,14 @@ fn paint_wrapped_entry(
             }
 
             if backgrounds.is_empty() {
-                cx.text_engine
-                    .draw(&run, x, y + text_y_offset, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    x,
+                    y + text_y_offset,
+                    color,
+                    CONSOLE_TEXT_LAYER,
+                    cx.scene,
+                );
             } else {
                 cx.text_engine.draw_with_backgrounds(
                     &run,
@@ -1266,6 +1274,7 @@ fn paint_wrapped_entry(
                     y + text_y_offset,
                     color,
                     backgrounds,
+                    CONSOLE_TEXT_LAYER,
                     cx.scene,
                 );
             }
@@ -1516,7 +1525,7 @@ impl Widget for Console {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
+            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
     }
 
     fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
@@ -2417,8 +2426,14 @@ impl Widget for ConsoleBody {
                         });
 
                         if backgrounds.is_empty() {
-                            cx.text_engine
-                                .draw(&run, x, y + text_y_offset, color, cx.scene);
+                            cx.text_engine.draw(
+                                &run,
+                                x,
+                                y + text_y_offset,
+                                color,
+                                CONSOLE_TEXT_LAYER,
+                                cx.scene,
+                            );
                         } else {
                             cx.text_engine.draw_with_backgrounds(
                                 &run,
@@ -2426,6 +2441,7 @@ impl Widget for ConsoleBody {
                                 y + text_y_offset,
                                 color,
                                 backgrounds,
+                                CONSOLE_TEXT_LAYER,
                                 cx.scene,
                             );
                         }
@@ -2542,8 +2558,14 @@ impl Widget for ConsoleBody {
                     }
 
                     if backgrounds.is_empty() {
-                        cx.text_engine
-                            .draw(&run, x, y + text_y_offset, color, cx.scene);
+                        cx.text_engine.draw(
+                            &run,
+                            x,
+                            y + text_y_offset,
+                            color,
+                            CONSOLE_TEXT_LAYER,
+                            cx.scene,
+                        );
                     } else {
                         cx.text_engine.draw_with_backgrounds(
                             &run,
@@ -2551,6 +2573,7 @@ impl Widget for ConsoleBody {
                             y + text_y_offset,
                             color,
                             backgrounds,
+                            CONSOLE_TEXT_LAYER,
                             cx.scene,
                         );
                     }
@@ -2616,5 +2639,87 @@ impl WidgetDowncast for ConsoleBody {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod text_z_order_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::icon::IconRegistry;
+    use crate::core::scene::{RectNode, SceneNode, TextNode};
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    fn collect<'a>(
+        nodes: &'a [SceneNode],
+        texts: &mut Vec<&'a TextNode>,
+        rects: &mut Vec<&'a RectNode>,
+    ) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => texts.push(text),
+                SceneNode::Rect(rect) => rects.push(rect),
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, rects),
+                SceneNode::Clip(clip) => collect(&clip.children, texts, rects),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, rects),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_z_console_text_is_above_owner_background() {
+        let console = Console::new();
+        console.push_text("visible console text", None);
+        let body = console.create_body();
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(console), None, 0);
+        let scroll_area = tree.add_child(
+            root,
+            Box::new(ScrollArea::new_unwired().with_scrollbars(false)),
+            None,
+            0,
+        );
+        let body = tree.add_child(scroll_area, Box::new(body), None, 0);
+        tree.node_mut(scroll_area)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+        tree.node_mut(root)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Console>()
+            .unwrap()
+            .set_scroll_area(scroll_area);
+
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let frame = harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(320.0, 120.0)),
+            &Theme::default(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+        );
+
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        collect(&frame.scene_root, &mut texts, &mut rects);
+        let text = texts
+            .iter()
+            .find(|text| text.text == "visible console text")
+            .expect("console body must paint its line");
+        assert_eq!(text.z_index, CONSOLE_TEXT_LAYER);
+        assert!(rects.iter().any(|rect| rect.z_index == 0));
+        assert!(rects.iter().all(|rect| rect.z_index < text.z_index));
     }
 }

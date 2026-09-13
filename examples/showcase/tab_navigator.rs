@@ -120,6 +120,7 @@ impl ItemPainter for AssetTilePainter {
             rect.x + 8.0,
             rect.y + 8.0,
             cx.theme.colors.typography.primary,
+            LAYER_CONTENT + 3,
             cx.scene,
         );
 
@@ -134,6 +135,7 @@ impl ItemPainter for AssetTilePainter {
             rect.x + 8.0,
             rect.y + 46.0,
             cx.theme.colors.typography.secondary,
+            LAYER_CONTENT + 3,
             cx.scene,
         );
     }

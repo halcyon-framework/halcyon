@@ -146,6 +146,7 @@ impl ItemPainter for MockPainter {
             rect.x + 8.0,
             rect.y + 8.0,
             cx.theme.colors.typography.primary,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
 

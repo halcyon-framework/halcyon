@@ -439,8 +439,8 @@ pub const LAYER_FOCUS: ZIndex = 5;
 /// INV-PAINT-LAYERS-FOCUS: Above focus indicators
 pub const LAYER_SCROLLBAR: ZIndex = 7;
 
-/// Layer for system overlays rendered AFTER text (caret, tooltips, popups, dialogs).
-/// Value 1000 ensures overlay rects are drawn after all other content including text.
+/// Base of the reserved system-overlay band (caret, tooltips, popups, dialogs).
+/// Each overlay owner assigns explicit strict Z values to its text, fills, and chrome.
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
 /// Scene node ID for scene graph

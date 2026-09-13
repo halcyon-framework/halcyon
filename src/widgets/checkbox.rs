@@ -10,6 +10,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -643,8 +644,14 @@ impl Widget for Checkbox {
             } else {
                 theme.colors.typography.primary
             };
-            cx.text_engine
-                .draw(&run, label_x, label_y, text_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                label_x,
+                label_y,
+                text_color,
+                LAYER_CONTENT + 2,
+                cx.scene,
+            );
         }
 
         // Focus ring: lighten borders.focus so it stays visible against the

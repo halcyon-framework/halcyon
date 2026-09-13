@@ -601,5 +601,12 @@ impl Widget for SpatialViewportSurface {
 
 fn paint_text(cx: &mut PaintContext, text: &str, x: f32, y: f32, font_size: f32, color: Color) {
     let run = cx.text_engine.shape(text, font_size);
-    cx.text_engine.draw(&run, x, y, color, cx.scene);
+    cx.text_engine.draw(
+        &run,
+        x,
+        y,
+        color,
+        halcyon::core::paint::LAYER_CONTENT,
+        cx.scene,
+    );
 }

@@ -6,7 +6,7 @@
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::{Color, LAYER_CONTENT, ZIndex};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::order_book::BookSideKind;
@@ -17,6 +17,8 @@ use crate::widgets::order_book::{
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+
+const ORDER_BOOK_TEXT_LAYER: ZIndex = LAYER_CONTENT + 7;
 
 pub struct OrderBookBody {
     id: WidgetInternalId,
@@ -141,20 +143,38 @@ impl Widget for OrderBookBody {
             let run = cx
                 .text_engine
                 .shape(&format_price(&state.config, level.price), font_size);
-            cx.text_engine
-                .draw(&run, col_price_left, text_y, price_c, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                col_price_left,
+                text_y,
+                price_c,
+                ORDER_BOOK_TEXT_LAYER,
+                cx.scene,
+            );
 
             let atxt = format_qty(&state.config, level.quantity);
             let (aw, _) = cx.text_engine.measure(&atxt, font_size);
             let run = cx.text_engine.shape(&atxt, font_size);
-            cx.text_engine
-                .draw(&run, col_amount_right - aw, text_y, amount_c, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                col_amount_right - aw,
+                text_y,
+                amount_c,
+                ORDER_BOOK_TEXT_LAYER,
+                cx.scene,
+            );
 
             let ttxt = format_total(&state.config, cum);
             let (tw, _) = cx.text_engine.measure(&ttxt, font_size);
             let run = cx.text_engine.shape(&ttxt, font_size);
-            cx.text_engine
-                .draw(&run, col_total_right - tw, text_y, text_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                col_total_right - tw,
+                text_y,
+                text_color,
+                ORDER_BOOK_TEXT_LAYER,
+                cx.scene,
+            );
 
             // Hover: blue tint + left edge bar (reads through red/green bars)
             if state.hovered_row == Some(display_i) {
@@ -219,6 +239,7 @@ impl Widget for OrderBookBody {
             rect.x + (rect.width - stw) / 2.0,
             y + (spread_h - font_size) / 2.0,
             spread_color,
+            ORDER_BOOK_TEXT_LAYER,
             cx.scene,
         );
 
@@ -233,6 +254,7 @@ impl Widget for OrderBookBody {
             rect.x + pct_pad,
             y + (spread_h - font_size) / 2.0,
             dim_text,
+            ORDER_BOOK_TEXT_LAYER,
             cx.scene,
         );
 
@@ -244,6 +266,7 @@ impl Widget for OrderBookBody {
             rect.x + rect.width - apw - pct_pad,
             y + (spread_h - font_size) / 2.0,
             dim_text,
+            ORDER_BOOK_TEXT_LAYER,
             cx.scene,
         );
 
@@ -294,20 +317,38 @@ impl Widget for OrderBookBody {
             let run = cx
                 .text_engine
                 .shape(&format_price(&state.config, level.price), font_size);
-            cx.text_engine
-                .draw(&run, col_price_left, text_y, price_c, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                col_price_left,
+                text_y,
+                price_c,
+                ORDER_BOOK_TEXT_LAYER,
+                cx.scene,
+            );
 
             let atxt = format_qty(&state.config, level.quantity);
             let (aw, _) = cx.text_engine.measure(&atxt, font_size);
             let run = cx.text_engine.shape(&atxt, font_size);
-            cx.text_engine
-                .draw(&run, col_amount_right - aw, text_y, amount_c, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                col_amount_right - aw,
+                text_y,
+                amount_c,
+                ORDER_BOOK_TEXT_LAYER,
+                cx.scene,
+            );
 
             let ttxt = format_total(&state.config, bid_cum);
             let (tw, _) = cx.text_engine.measure(&ttxt, font_size);
             let run = cx.text_engine.shape(&ttxt, font_size);
-            cx.text_engine
-                .draw(&run, col_total_right - tw, text_y, text_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                col_total_right - tw,
+                text_y,
+                text_color,
+                ORDER_BOOK_TEXT_LAYER,
+                cx.scene,
+            );
 
             let row_idx = ask_count + 1 + display_i;
             if state.hovered_row == Some(row_idx) {
@@ -440,5 +481,89 @@ impl WidgetDowncast for OrderBookBody {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::icon::IconRegistry;
+    use crate::core::layout::Constraints;
+    use crate::core::scene::{RectNode, SceneNode, TextNode};
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::model::order_book::{BookLevel, BookSide, LevelClassification};
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::widgets::order_book::OrderBook;
+
+    fn side(price: f64) -> BookSide {
+        BookSide {
+            levels: vec![BookLevel {
+                price,
+                quantity: 2.0,
+                cumulative: 2.0,
+                order_count: None,
+                classification: LevelClassification::Normal,
+                metadata: Vec::new(),
+            }],
+        }
+    }
+
+    fn collect<'a>(
+        nodes: &'a [SceneNode],
+        texts: &mut Vec<&'a TextNode>,
+        rects: &mut Vec<&'a RectNode>,
+    ) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => texts.push(text),
+                SceneNode::Rect(rect) => rects.push(rect),
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, rects),
+                SceneNode::Clip(clip) => collect(&clip.children, texts, rects),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, rects),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_z_order_book_row_text_is_above_every_fill() {
+        let book = OrderBook::new()
+            .with_asks(side(101.0))
+            .with_bids(side(99.0));
+        let body = book.create_body();
+        {
+            let mut state = body.state.borrow_mut();
+            state.row_h = state.config.row_height;
+            state.spread_h = state.config.row_height;
+            state.hovered_row = Some(0);
+        }
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(body), None, 0);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let frame = harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(360.0, 57.0)),
+            &Theme::default(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+        );
+
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        collect(&frame.scene_root, &mut texts, &mut rects);
+        assert!(!texts.is_empty());
+        assert!(
+            texts
+                .iter()
+                .all(|text| text.z_index == ORDER_BOOK_TEXT_LAYER)
+        );
+        let highest_fill = rects.iter().map(|rect| rect.z_index).max().unwrap();
+        assert!(highest_fill < ORDER_BOOK_TEXT_LAYER);
     }
 }

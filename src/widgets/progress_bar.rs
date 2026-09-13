@@ -20,6 +20,7 @@
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
@@ -114,8 +115,14 @@ impl ProgressBar {
             } else {
                 theme.colors.typography.primary
             };
-            cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                label_y,
+                text_color,
+                LAYER_CONTENT + 2,
+                cx.scene,
+            );
         }
     }
 

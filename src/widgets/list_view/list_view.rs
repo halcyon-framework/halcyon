@@ -166,11 +166,12 @@ impl Default for HeaderCellVisualState {
     }
 }
 
-const DRAG_GHOST_SHADOW_LAYER: ZIndex = LAYER_OVERLAY - 4;
-const DRAG_GHOST_SURFACE_LAYER: ZIndex = LAYER_OVERLAY - 3;
-const DRAG_GHOST_ROW_LAYER: ZIndex = LAYER_OVERLAY - 2;
-const DRAG_GHOST_CHROME_LAYER: ZIndex = LAYER_OVERLAY - 1;
-const DRAG_GHOST_BORDER_LAYER: ZIndex = LAYER_OVERLAY;
+const DRAG_GHOST_SHADOW_LAYER: ZIndex = LAYER_OVERLAY;
+const DRAG_GHOST_SURFACE_LAYER: ZIndex = LAYER_OVERLAY + 1;
+const DRAG_GHOST_ROW_LAYER: ZIndex = LAYER_OVERLAY + 2;
+const DRAG_GHOST_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 3;
+const DRAG_GHOST_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 4;
+const DRAG_GHOST_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 5;
 const HEADER_CHROME_LAYER: ZIndex = LAYER_SCROLLBAR + 1;
 const HEADER_TEXT_LAYER: ZIndex = HEADER_CHROME_LAYER + 1;
 const HEADER_SEPARATOR_LAYER: ZIndex = HEADER_TEXT_LAYER + 1;
@@ -1791,6 +1792,7 @@ impl<S: DataSource> ListView<S> {
                 text_viewport.x,
                 text_y,
                 t.colors.typography.primary,
+                DRAG_GHOST_TEXT_LAYER,
                 cx.scene,
             );
         }
@@ -2681,8 +2683,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.scene
                     .push_rect(shadow_rect, shadow_color, DRAG_GHOST_SHADOW_LAYER, None);
 
-                // Ghost background: fully opaque elevated surface.
-                // Stays below LAYER_OVERLAY so the text pass remains above it.
+                // Ghost background: fully opaque elevated overlay surface.
                 let ghost_bg_color = cx.theme.colors.surfaces.level3;
                 cx.scene.push_rect(
                     ghost_full_rect,
@@ -2711,6 +2712,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         ghost_x + text_padding,
                         text_y,
                         cx.theme.colors.typography.primary,
+                        DRAG_GHOST_TEXT_LAYER,
                         cx.scene,
                     );
                     cx.scene.end_clip();
@@ -2805,6 +2807,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             ghost_x + text_padding,
                             text_y,
                             text_color,
+                            DRAG_GHOST_TEXT_LAYER,
                             cx.scene,
                         );
                         cx.scene.end_clip();
@@ -3630,8 +3633,9 @@ mod drag_proxy_tests {
         assert!(DRAG_GHOST_SHADOW_LAYER < DRAG_GHOST_SURFACE_LAYER);
         assert!(DRAG_GHOST_SURFACE_LAYER < DRAG_GHOST_ROW_LAYER);
         assert!(DRAG_GHOST_ROW_LAYER < DRAG_GHOST_CHROME_LAYER);
-        assert!(DRAG_GHOST_CHROME_LAYER < DRAG_GHOST_BORDER_LAYER);
-        assert_eq!(DRAG_GHOST_BORDER_LAYER, LAYER_OVERLAY);
+        assert!(DRAG_GHOST_CHROME_LAYER < DRAG_GHOST_TEXT_LAYER);
+        assert!(DRAG_GHOST_TEXT_LAYER < DRAG_GHOST_BORDER_LAYER);
+        assert_eq!(DRAG_GHOST_SHADOW_LAYER, LAYER_OVERLAY);
     }
 
     #[test]

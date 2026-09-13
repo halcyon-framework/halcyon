@@ -791,8 +791,14 @@ impl Widget for PropertyEditor {
                     );
                 let text_y = baseline_y - metrics.ascent;
                 let text_x = visual_x + text_padding;
-                cx.text_engine
-                    .draw(&run, text_x, text_y, header_text_color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    text_y,
+                    header_text_color,
+                    LAYER_CONTENT,
+                    cx.scene,
+                );
             }
 
             cx.scene.end_clip();

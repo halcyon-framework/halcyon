@@ -630,14 +630,21 @@ impl Widget for TimelineCanvas {
                             let run = cx.text_engine.shape(label, font_size);
                             let ty = bar.y + (bar.height - run.height) / 2.0;
                             if label_fits_inside(run.width, bar.width, pad) {
-                                cx.text_engine
-                                    .draw(&run, bar.x + pad, ty, label_inside, cx.scene);
+                                cx.text_engine.draw(
+                                    &run,
+                                    bar.x + pad,
+                                    ty,
+                                    label_inside,
+                                    LAYER_CONTENT + 1,
+                                    cx.scene,
+                                );
                             } else {
                                 cx.text_engine.draw(
                                     &run,
                                     bar.x + bar.width + pad,
                                     ty,
                                     label_outside,
+                                    LAYER_CONTENT + 1,
                                     cx.scene,
                                 );
                             }
@@ -718,8 +725,14 @@ impl Widget for TimelineCanvas {
             }
             if let Some(label) = &m.label {
                 let run = cx.text_engine.shape(label, font_size);
-                cx.text_engine
-                    .draw(&run, mx + 3.0, rect.y + 2.0, label_secondary, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    mx + 3.0,
+                    rect.y + 2.0,
+                    label_secondary,
+                    LAYER_CONTENT + 1,
+                    cx.scene,
+                );
             }
         }
 

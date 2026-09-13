@@ -645,8 +645,14 @@ impl CellMechanicsSubstrate {
                         theme.typography.baseline_offset,
                     );
                 let text_y = baseline_y - metrics.ascent;
-                cx.text_engine
-                    .draw(&run, cell_inner_x, text_y, badge_color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    cell_inner_x,
+                    text_y,
+                    badge_color,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
                 render_text = false;
             }
             PropertyValue::String(_)
@@ -672,8 +678,14 @@ impl CellMechanicsSubstrate {
                         theme.typography.baseline_offset,
                     );
                 let text_y = baseline_y - metrics.ascent;
-                cx.text_engine
-                    .draw(&run, content_x, text_y, value_color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    content_x,
+                    text_y,
+                    value_color,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
             }
         }
 
@@ -1487,6 +1499,7 @@ mod drag_reorder_editor_parking_tests {
             _x: f32,
             _y: f32,
             _color: Color,
+            _z_index: crate::core::paint::ZIndex,
             _sink: &mut dyn PaintSink,
         ) {
         }
@@ -1498,9 +1511,10 @@ mod drag_reorder_editor_parking_tests {
             y: f32,
             color: Color,
             _backgrounds: Vec<TextBackgroundSpan>,
+            z_index: crate::core::paint::ZIndex,
             sink: &mut dyn PaintSink,
         ) {
-            self.draw(run, x, y, color, sink);
+            self.draw(run, x, y, color, z_index, sink);
         }
     }
 

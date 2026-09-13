@@ -5,6 +5,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::runtime::actions::{Action, ActionId, ActionRegistry};
@@ -269,6 +270,7 @@ impl Widget for ActionPalette {
                 input_rect.x + padding_m,
                 input_rect.y + padding_m,
                 text_color,
+                LAYER_CONTENT + 1,
                 cx.scene,
             );
         }
@@ -301,6 +303,7 @@ impl Widget for ActionPalette {
                 row_rect.x + padding_m,
                 row_rect.y + spacing_s,
                 text_color,
+                LAYER_CONTENT + 1,
                 cx.scene,
             );
         }

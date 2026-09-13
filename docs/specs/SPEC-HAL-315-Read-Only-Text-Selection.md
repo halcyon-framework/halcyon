@@ -352,10 +352,10 @@ impl Widget for MyWidget {
                 cx.theme.colors.selection.background,
             );
             cx.text_engine.draw_with_backgrounds(
-                &run, text_x, text_y, text_color, spans, cx.scene,
+                &run, text_x, text_y, text_color, spans, text_z, cx.scene,
             );
         } else {
-            cx.text_engine.draw(&run, text_x, text_y, text_color, cx.scene);
+            cx.text_engine.draw(&run, text_x, text_y, text_color, text_z, cx.scene);
         }
     }
 

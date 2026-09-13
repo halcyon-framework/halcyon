@@ -2,6 +2,7 @@
 
 Status: Implemented
 Author: JC
+Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.
 
 Depends on:
 
@@ -66,7 +67,15 @@ pub trait TextEngine {
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);
     fn metrics(&mut self, text: &str, font_size: f32) -> TextMetrics;
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun;
-    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, builder: &mut SceneBuilder);
+    fn draw(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        z_index: ZIndex,
+        builder: &mut SceneBuilder,
+    );
 
     /// Optional access to the underlying TextShaper.
     /// Engines that own a shaper (like FontManagerTextEngine) override this.
@@ -220,7 +229,9 @@ The layout function performs four stages:
    - Compute line position: `(rect.x + x_offset, rect.y + cumulative_y)`
 2. For each Line, extract text substring via run ranges
 3. Re-shape substring via `cx.text_engine.shape(&line_text, font_size)`
-4. Draw via `cx.text_engine.draw(&run, x, y, color, scene)`
+4. Draw via `cx.text_engine.draw(&run, x, y, color, z_index, scene)`, where the
+   layout-owning widget supplies an explicit Z value strictly above every
+   overlapping primitive that the text must cover (SPEC-HAL-359 / SPEC-PM-007)
 5. Advance cumulative_y by `line.height`
 
 **Note**: No glyph runs are stored in the widget. Shaping occurs at paint time for each line. This accepts redundant shaping for architectural integrity.

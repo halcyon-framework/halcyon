@@ -434,6 +434,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                     badge_x + 5.0,
                     badge_y + 2.0,
                     cx.theme.colors.typography.inverse,
+                    LAYER_CONTENT + 13,
                     cx.scene,
                 );
             }

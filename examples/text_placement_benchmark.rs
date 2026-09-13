@@ -22,7 +22,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Alignment, Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
+use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
@@ -277,6 +277,7 @@ impl Widget for InspectorRow {
             label_rect.x,
             label_text_top_y,
             t.colors.typography.primary,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
 
@@ -307,6 +308,7 @@ impl Widget for InspectorRow {
                     text_x,
                     control_text_top_y,
                     t.colors.typography.primary,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }
@@ -336,6 +338,7 @@ impl Widget for InspectorRow {
                     control_rect.x + padding_x,
                     control_text_top_y,
                     t.colors.typography.primary,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }
@@ -357,8 +360,14 @@ impl Widget for InspectorRow {
 
                 // Draw tag text
                 let text_x = tag_rect.x + tag_padding;
-                cx.text_engine
-                    .draw(&tag_run, text_x, control_text_top_y, Color::WHITE, cx.scene);
+                cx.text_engine.draw(
+                    &tag_run,
+                    text_x,
+                    control_text_top_y,
+                    Color::WHITE,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
             }
             ControlType::IconText(text) => {
                 // Draw icon placeholder (square)
@@ -380,6 +389,7 @@ impl Widget for InspectorRow {
                     text_x,
                     control_text_top_y,
                     t.colors.typography.primary,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }

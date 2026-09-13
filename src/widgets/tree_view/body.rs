@@ -917,8 +917,14 @@ impl Widget for TreeViewBody {
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
                         let text_y = row_y + (row_height - run.height) / 2.0;
-                        cx.text_engine
-                            .draw(&run, text_x, text_y, text_color, cx.scene);
+                        cx.text_engine.draw(
+                            &run,
+                            text_x,
+                            text_y,
+                            text_color,
+                            LAYER_CONTENT,
+                            cx.scene,
+                        );
                     }
                     cx.scene.end_clip();
                     #[cfg(debug_assertions)]

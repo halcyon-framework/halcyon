@@ -299,8 +299,14 @@ fn paint_linear_gauge_horizontal(
                 } else {
                     ty + tick_len + 2.0
                 };
-                cx.text_engine
-                    .draw(&run, lx, ly, cx.theme.colors.gauge.tick_label, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    lx,
+                    ly,
+                    cx.theme.colors.gauge.tick_label,
+                    LAYER_CONTENT + 6,
+                    cx.scene,
+                );
             }
             if i < total && cfg.tick_marks.minor_per_major > 0 {
                 let mc = cfg.tick_marks.minor_per_major;
@@ -375,6 +381,7 @@ fn paint_linear_gauge_horizontal(
             tx,
             text_y_base + 4.0,
             cx.theme.colors.typography.primary,
+            LAYER_CONTENT + 6,
             cx.scene,
         );
     }
@@ -393,6 +400,7 @@ fn paint_linear_gauge_horizontal(
             tx,
             text_y_base + 4.0 + off,
             cx.theme.colors.typography.muted,
+            LAYER_CONTENT + 6,
             cx.scene,
         );
     }
@@ -521,6 +529,7 @@ fn paint_linear_gauge_vertical(
                         tx - run.width - 2.0,
                         ty - run.height * 0.5,
                         cx.theme.colors.gauge.tick_label,
+                        LAYER_CONTENT + 6,
                         cx.scene,
                     );
                 }
@@ -545,6 +554,7 @@ fn paint_linear_gauge_vertical(
                         tx + tick_len + 2.0,
                         ty - run.height * 0.5,
                         cx.theme.colors.gauge.tick_label,
+                        LAYER_CONTENT + 6,
                         cx.scene,
                     );
                 }
@@ -606,8 +616,14 @@ fn paint_linear_gauge_vertical(
         let run = cx.text_engine.shape(&text, font_size);
         let tx = bar_rect.x + (bar_w - run.width) * 0.5;
         let ty = bar_rect.y + bar_rect.height + 4.0;
-        cx.text_engine
-            .draw(&run, tx, ty, cx.theme.colors.typography.primary, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            tx,
+            ty,
+            cx.theme.colors.typography.primary,
+            LAYER_CONTENT + 6,
+            cx.scene,
+        );
     }
     if let Some(label) = &cfg.label {
         let font_size = cx.theme.typography.font_size;
@@ -617,8 +633,14 @@ fn paint_linear_gauge_vertical(
         let line_h = metrics.ascent + metrics.descent.abs();
         let offset = if cfg.show_value { line_h + 4.0 } else { 0.0 };
         let ty = bar_rect.y + bar_rect.height + 4.0 + offset;
-        cx.text_engine
-            .draw(&run, tx, ty, cx.theme.colors.typography.muted, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            tx,
+            ty,
+            cx.theme.colors.typography.muted,
+            LAYER_CONTENT + 6,
+            cx.scene,
+        );
     }
 }
 

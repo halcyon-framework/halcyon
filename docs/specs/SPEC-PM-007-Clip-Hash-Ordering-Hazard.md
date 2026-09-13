@@ -6,7 +6,7 @@
 **Status:** Post-Mortem + Permanent Rule
 **Severity:** P0 — Caused 2+ months of visible flicker in ListView
 **Applies to:** All widgets that paint at the same z_index across different clip states
-**Amended:** 2026-07-05 — reconciled with the `90bf3812` ListView body ruling that normal column separators remain above row-state overlays; 2026-09-13 — SPEC-HAL-359 made strictly different Z values executable across pipeline families without giving equal-Z ties semantic order.
+**Amended:** 2026-07-05 — reconciled with the `90bf3812` ListView body ruling that normal column separators remain above row-state overlays; 2026-09-13 — SPEC-HAL-359 made strictly different Z values executable across pipeline families without giving equal-Z ties semantic order and required every visible `TextEngine` draw to admit an explicit producer-owned Z value.
 
 ---
 
@@ -102,6 +102,12 @@ even if the primitives are in the same clip context. This
 prevents the bug from reappearing if clip structure changes
 during refactoring.
 
+Visible text is not exempt. Every layout-owned `TextEngine::draw*` call MUST
+name its Z value, and text that must cover an overlapping background, fill,
+image, path, or row-state repaint MUST use a strictly larger value. A text
+backend default, call order, or historical text-last pipeline sequence is not
+layering authority.
+
 ### Specific Affected Patterns
 
 1. **Column separators painted inside nested clips with
@@ -161,6 +167,10 @@ repaint MUST still remain below any primitive that must visually
 sit above it, such as normal column separators or interaction
 resize separators in ListView body.
 
+**INV-PM-007-5:** Every visible `TextEngine` draw admits an explicit Z value.
+The producer's local paint contract, not the text backend or pipeline family,
+places that run relative to every overlapping primitive.
+
 ---
 
 # 5. Forbidden Behaviors
@@ -195,7 +205,9 @@ content or same-z cross-clip ordering hazards.
 | TreeView body row state and separators | src/widgets/tree_view/body.rs | AUDIT: row fills at z=0, guides/content/separators strictly above; no confirmed same-z cross-clip row-state symptom |
 | TreeView footer separators and top border | src/widgets/tree_view/footer.rs | VIOLATION: background, separators, border, and active separators all at `LAYER_CONTENT` across clip boundary |
 | DisclosureToggle | src/widgets/disclosure_toggle.rs | INVESTIGATE: child widget, may not be affected |
-| OrderBook separators | order_book/ | AUDIT |
+| OrderBook row backgrounds, bars, hover tint, and text | src/widgets/order_book_body.rs | FIX: explicit strict local ordering; text remains above every overlapping fill |
+| Console owner background, span backgrounds, and text | src/widgets/console.rs | FIX: owner background below content; text above span fills |
+| PropertyEditor band/data backgrounds and labels | src/widgets/property_editor/body.rs | FIX: explicit text content layer above row and band fills |
 | Any widget with nested clips | all | AUDIT per rule |
 
 ---

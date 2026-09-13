@@ -6,6 +6,7 @@
 **Owner:** Core Architecture
 **Audience:** Widget, Renderer
 **Applies To:** Any widget with paint_overlay that renders text
+**Amended:** 2026-09-13 — SPEC-HAL-359 and the explicit `TextEngine` Z boundary remove the hidden content-layer default while preserving the overlay producer's strict-layer obligation.
 
 ---
 
@@ -22,11 +23,14 @@ Also known as:
 
 ## 1. Summary of the Failure
 
-Widgets rendering text inside `paint_overlay()` using
-`cx.text_engine.draw()` produce invisible text. The text
-pipeline's `draw()` method emits text nodes at z=0
-(LAYER_CONTENT), which is behind the overlay background
-blocker. The text is painted but occluded.
+Historically, widgets rendering text inside `paint_overlay()` through
+`cx.text_engine.draw()` produced invisible text because the engine silently
+emitted every run at z=0, behind the overlay background blocker. The text was
+painted but occluded.
+
+The current `TextEngine` contract requires an explicit producer-owned
+`ZIndex`. The remaining pathology is a producer choosing a main-range value or
+a value that is not strictly above its overlapping overlay blocker.
 
 This failure appeared in ColorPickerField's OK/Cancel
 button labels, which were invisible despite correct
@@ -36,44 +40,38 @@ positioning and colors.
 
 ## 2. Root Cause
 
-The overlay paint context operates at z-indices
-LAYER_OVERLAY (100) and above. The standard text drawing
-path (`cx.text_engine.draw()`) emits text at the default
-content layer, not at the caller's overlay z-index. The
-text exists but is buried under the overlay background.
+The old standard text path erased the caller's layer choice and emitted at a
+hidden content value. That API defect is removed by SPEC-HAL-359. Overlay
+owners still own the complete local ladder: surface, blocker, text, border,
+and foreground chrome must each use explicit strict values where they overlap.
 
 ---
 
 ## 3. Prevention Rules
 
-**RULE-PM-011-1: All overlay text MUST use
-push_text_with_backgrounds.**
+**RULE-PM-011-1: All overlay text MUST use an explicit overlay-range Z.**
 
-Never use `cx.text_engine.draw()` inside `paint_overlay()`.
-Always use:
+`TextEngine::draw*` is valid inside `paint_overlay()` only with an explicit
+overlay-range value selected by that overlay owner:
 ```rust
-cx.scene.push_text_with_backgrounds(
-    &run, x, y, color,
-    vec![],                    // or with background spans
-    LAYER_OVERLAY + 2,         // must be overlay z-index
-    None,
-);
+cx.text_engine.draw(&run, x, y, color, overlay_text_z, cx.scene);
 ```
 
-**RULE-PM-011-2: Overlay text z-index MUST be
-LAYER_OVERLAY + 2.**
+Direct `PaintSink::push_text_with_backgrounds` remains valid when the owner
+needs text-native backgrounds; it has the same explicit-Z obligation.
 
-LAYER_OVERLAY + 2 is the proven working z-index for overlay
-text (used by DatePickerWidget's embedded text). Higher
-values (e.g., +3, +4) may fail depending on batcher text
-batch boundaries. Always use +2 unless a specific higher
-layer is verified to work.
+**RULE-PM-011-2: Overlay text Z MUST be strictly above every overlapping
+blocker.**
 
-**RULE-PM-011-3: Popup background blocker MUST be at
-LAYER_OVERLAY + 1.**
+There is no universal `LAYER_OVERLAY + 2` text value. The overlay owner names
+its local ladder, and strictly different Z values are executable across
+pipeline families under SPEC-HAL-359. Equal-Z ties remain non-semantic.
 
-The background blocker (TextBackgroundSpan technique)
-must be at LAYER_OVERLAY + 1, below overlay text at +2.
+**RULE-PM-011-3: A popup blocker MUST be overlay-range and strictly below the
+text it covers.**
+
+The exact offset belongs to the popup's declared local ladder; neither call
+order nor pipeline family supplies the relation.
 
 ---
 
@@ -87,8 +85,8 @@ must be at LAYER_OVERLAY + 1, below overlay text at +2.
 
 ## 5. Forbidden Patterns
 
-FORBID-PM-011-1: `cx.text_engine.draw()` inside any
-`paint_overlay()` implementation.
+FORBID-PM-011-1: `cx.text_engine.draw*()` inside `paint_overlay()` with a
+main-range, implicit, or backend-selected Z value.
 
-FORBID-PM-011-2: Overlay text at z-index below
-LAYER_OVERLAY + 1 (will be behind background blocker).
+FORBID-PM-011-2: Overlay text at a Z value equal to or below an overlapping
+background blocker.

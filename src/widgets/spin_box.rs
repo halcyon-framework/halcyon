@@ -33,6 +33,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::{LAYER_CONTENT, ZIndex};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -41,6 +42,8 @@ use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::text_field::TextField;
+
+const SPIN_BOX_TEXT_LAYER: ZIndex = LAYER_CONTENT + 5;
 
 // ============================================================================
 // State & Events (SPEC-HAL-212)
@@ -812,8 +815,14 @@ impl Widget for SpinBox {
             } else {
                 theme.colors.typography.primary
             };
-            cx.text_engine
-                .draw(&run, text_x, text_y, value_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                text_y,
+                value_color,
+                SPIN_BOX_TEXT_LAYER,
+                cx.scene,
+            );
         }
 
         // SPEC-HAL-208: Paint label text after control
@@ -826,8 +835,14 @@ impl Widget for SpinBox {
             } else {
                 theme.colors.typography.primary
             };
-            cx.text_engine
-                .draw(&run, label_x, label_y, label_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                label_x,
+                label_y,
+                label_color,
+                SPIN_BOX_TEXT_LAYER,
+                cx.scene,
+            );
         }
 
         // Focus ring on the value field area only, not full widget

@@ -1,5 +1,5 @@
 use crate::core::math::RectF;
-use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
+use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
 use crate::core::text_shaper::TextShaper;
 
 /// A single shaped glyph with position information
@@ -78,7 +78,7 @@ pub struct GlyphRun {
 /// # Usage
 /// ```ignore
 /// let text_y = text_top_y_in_rect(&rect, &run);
-/// cx.text_engine.draw(&run, x, text_y, color, scene);
+/// cx.text_engine.draw(&run, x, text_y, color, z_index, scene);
 /// ```
 ///
 /// # FORBIDDEN
@@ -175,7 +175,7 @@ pub fn compute_control_text_top_y(
 /// );
 /// // draw() takes top-of-text-box, so subtract ascent from baseline
 /// let text_top_y = baseline_y - metrics.ascent;
-/// cx.text_engine.draw(&run, x, text_top_y, color, scene);
+/// cx.text_engine.draw(&run, x, text_top_y, color, z_index, scene);
 /// ```
 ///
 /// # CANONICAL HELPER (SPEC-HAL-092 Section 8A)
@@ -241,13 +241,23 @@ pub trait TextEngine {
 
     /// Draw a shaped glyph run into the scene graph
     /// x, y specify the top-left origin position (not baseline).
+    /// `z_index` is required producer authority and is forwarded unchanged.
     /// Baseline-origin semantics will be introduced in the typography overhaul.
-    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, sink: &mut dyn PaintSink);
+    fn draw(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        z_index: ZIndex,
+        sink: &mut dyn PaintSink,
+    );
 
     /// SPEC-EXIT-A1: Draw a shaped glyph run with background spans.
     ///
     /// Background spans are rendered BEFORE glyphs in the text pass, ensuring
     /// selection highlights and carets appear behind text without z-index hacks.
+    /// The producer supplies the shared Z value for that ordered run.
     ///
     /// x, y specify the top-left origin position. Background span offsets are
     /// relative to this position.
@@ -258,6 +268,7 @@ pub trait TextEngine {
         y: f32,
         color: Color,
         backgrounds: Vec<TextBackgroundSpan>,
+        z_index: ZIndex,
         sink: &mut dyn PaintSink,
     );
 

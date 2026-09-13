@@ -1243,8 +1243,14 @@ impl Widget for TreeView {
                 let run = cx.text_engine.shape(title, font_size);
                 let text_y = rect.y + (header_h - run.height) / 2.0;
                 let text_x = visual_x + text_padding;
-                cx.text_engine
-                    .draw(&run, text_x, text_y, header_text_color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    text_y,
+                    header_text_color,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
             }
 
             cx.scene.end_clip();

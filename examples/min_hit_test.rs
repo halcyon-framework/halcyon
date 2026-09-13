@@ -221,6 +221,7 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
         _x: f32,
         _y: f32,
         _color: halcyon::core::paint::Color,
+        _z_index: halcyon::core::paint::ZIndex,
         _sink: &mut dyn halcyon::core::paint::PaintSink,
     ) {
         // No-op for testing
@@ -233,6 +234,7 @@ impl halcyon::core::text_engine::TextEngine for StubTextEngine {
         _y: f32,
         _color: halcyon::core::paint::Color,
         _backgrounds: Vec<halcyon::core::paint::TextBackgroundSpan>,
+        _z_index: halcyon::core::paint::ZIndex,
         _sink: &mut dyn halcyon::core::paint::PaintSink,
     ) {
         // No-op for testing

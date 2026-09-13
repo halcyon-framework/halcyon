@@ -1007,7 +1007,7 @@ impl Widget for List {
                 );
             let text_y = baseline_y - metrics.ascent;
             cx.text_engine
-                .draw(&run, text_x, text_y, text_color, cx.scene);
+                .draw(&run, text_x, text_y, text_color, 2, cx.scene);
         }
     }
 

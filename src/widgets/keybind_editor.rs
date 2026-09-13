@@ -19,6 +19,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::paint::LAYER_CONTENT;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -514,8 +515,14 @@ impl Widget for KeybindEditor {
                 t.colors.typography.primary
             };
             let run = cx.text_engine.shape(&display, font_size);
-            cx.text_engine
-                .draw(&run, text_x, text_top_y, text_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                text_top_y,
+                text_color,
+                LAYER_CONTENT + 2,
+                cx.scene,
+            );
         }
 
         // SPEC-HAL-329 §6.4: conflict line below the value (idle only).
@@ -530,6 +537,7 @@ impl Widget for KeybindEditor {
                     rect.x + geom.padding_x,
                     line_y,
                     t.colors.semantic.warning,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }

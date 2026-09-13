@@ -174,8 +174,14 @@ impl Widget for PropertyEditorFooter {
             let run = cx.text_engine.shape(&label, font_size);
             let text_x = rect.x + rect.width - run.width - text_padding;
             let text_y = rect.y + (rect.height - run.height) / 2.0;
-            cx.text_engine
-                .draw(&run, text_x, text_y, text_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                text_y,
+                text_color,
+                LAYER_CONTENT + 1,
+                cx.scene,
+            );
         }
 
         cx.scene.end_clip();

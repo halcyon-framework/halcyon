@@ -18,7 +18,7 @@ use halcyon::core::event::{Event, EventPhase, FusedInputEvent, KeyCode};
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::paint::{
-    Color, LuminousContourAppearance, LuminousContourFront, LuminousContourFronts,
+    Color, LAYER_CONTENT, LuminousContourAppearance, LuminousContourFront, LuminousContourFronts,
 };
 use halcyon::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
@@ -373,6 +373,7 @@ impl Widget for LuminousContoursDemo {
             rect.x + rect.width * 0.09,
             rect.y + 30.0,
             heading_color,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
         let luminous_heading = cx.text_engine.shape("LUMINOUS CONTOUR", 13.0);
@@ -381,6 +382,7 @@ impl Widget for LuminousContoursDemo {
             rect.x + rect.width * 0.57,
             rect.y + 30.0,
             heading_color,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
         let values = format!(
@@ -405,6 +407,7 @@ impl Widget for LuminousContoursDemo {
             rect.x + rect.width * 0.09,
             rect.y + 57.0,
             detail_color,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
         let outer_values_run = cx.text_engine.shape(&outer_values, 11.0);
@@ -413,6 +416,7 @@ impl Widget for LuminousContoursDemo {
             rect.x + rect.width * 0.09,
             rect.y + 76.0,
             detail_color,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
         let controls =
@@ -423,6 +427,7 @@ impl Widget for LuminousContoursDemo {
             rect.x + rect.width * 0.09,
             rect.y + 97.0,
             detail_color,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
         let more_controls =
@@ -433,6 +438,7 @@ impl Widget for LuminousContoursDemo {
             rect.x + rect.width * 0.09,
             rect.y + 116.0,
             detail_color,
+            LAYER_CONTENT + 2,
             cx.scene,
         );
     }

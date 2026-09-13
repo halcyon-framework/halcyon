@@ -3679,8 +3679,14 @@ impl Plot {
             );
 
             let run = cx.text_engine.shape(&text, font_size);
-            cx.text_engine
-                .draw(&run, label_x, label_y, label_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                label_x,
+                label_y,
+                label_color,
+                crate::core::paint::LAYER_CONTENT + 1,
+                cx.scene,
+            );
         }
 
         // X-axis labels (bottom edge)
@@ -3726,8 +3732,14 @@ impl Plot {
             );
 
             let run = cx.text_engine.shape(&text, font_size);
-            cx.text_engine
-                .draw(&run, label_x, label_y, label_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                label_x,
+                label_y,
+                label_color,
+                crate::core::paint::LAYER_CONTENT + 1,
+                cx.scene,
+            );
         }
     }
 
@@ -4054,7 +4066,14 @@ impl Plot {
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
-                cx.text_engine.draw(&run, tag_x, text_y, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    tag_x,
+                    text_y,
+                    color,
+                    crate::core::paint::LAYER_CONTENT + 1,
+                    cx.scene,
+                );
             }
         }
 
@@ -4112,7 +4131,14 @@ impl Plot {
                 };
 
                 let run = cx.text_engine.shape(&line.text, font_size);
-                cx.text_engine.draw(&run, text_x, text_y, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    text_y,
+                    color,
+                    crate::core::paint::LAYER_CONTENT + 1,
+                    cx.scene,
+                );
             }
         }
 
@@ -4162,7 +4188,14 @@ impl Plot {
                 let (text_w, _) = cx.text_engine.measure(label, font_size);
                 let text_x = center_x - text_w / 2.0;
                 let run = cx.text_engine.shape(label, font_size);
-                cx.text_engine.draw(&run, text_x, center_y, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    center_y,
+                    color,
+                    crate::core::paint::LAYER_CONTENT + 1,
+                    cx.scene,
+                );
             }
         }
     }
@@ -4180,8 +4213,14 @@ impl Plot {
         // Static info lines (always visible)
         for line in &self.chart_info {
             let run = cx.text_engine.shape(line, font_size);
-            cx.text_engine
-                .draw(&run, text_x, text_y, title_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                text_x,
+                text_y,
+                title_color,
+                crate::core::paint::LAYER_CONTENT + 1,
+                cx.scene,
+            );
             text_y += line_h;
         }
 
@@ -4245,7 +4284,14 @@ impl Plot {
                                         let val = $value;
                                         let lbl_run = cx.text_engine.shape(lbl, font_size);
                                         let (lw, _) = cx.text_engine.measure(lbl, font_size);
-                                        cx.text_engine.draw(&lbl_run, x, text_y, $lc, cx.scene);
+                                        cx.text_engine.draw(
+                                            &lbl_run,
+                                            x,
+                                            text_y,
+                                            $lc,
+                                            crate::core::paint::LAYER_CONTENT + 1,
+                                            cx.scene,
+                                        );
                                         let val_run = cx.text_engine.shape(val, font_size);
                                         let (vw, _) = cx.text_engine.measure(val, font_size);
                                         cx.text_engine.draw(
@@ -4253,6 +4299,7 @@ impl Plot {
                                             x + lw,
                                             text_y,
                                             $vc,
+                                            crate::core::paint::LAYER_CONTENT + 1,
                                             cx.scene,
                                         );
                                         x += lw + vw + gap;
@@ -4354,6 +4401,7 @@ impl Plot {
             label_x + padding_x,
             label_y + padding_y,
             text_color,
+            label_layer + 1,
             cx.scene,
         );
 
@@ -4391,6 +4439,7 @@ impl Plot {
             label_x + padding_x,
             label_y + padding_y,
             text_color,
+            label_layer + 1,
             cx.scene,
         );
     }
@@ -4560,8 +4609,14 @@ impl Widget for Plot {
                 let color = self.color_scheme.tool_color;
                 let font_size = 11.0;
                 let run = cx.text_engine.shape(&label, font_size);
-                cx.text_engine
-                    .draw(&run, rect.x + lx, rect.y + ly, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    rect.x + lx,
+                    rect.y + ly,
+                    color,
+                    crate::core::paint::LAYER_CONTENT + 1,
+                    cx.scene,
+                );
             }
         }
     }

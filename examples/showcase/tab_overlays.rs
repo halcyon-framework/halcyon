@@ -41,6 +41,8 @@ use std::rc::Rc;
 
 use super::*;
 
+const CHILD_WINDOW_TEXT_LAYER: ZIndex = 7;
+
 /// Display-only tooltip target. Renders as a flat control cell and registers a
 /// tooltip trigger over its painted rect (SPEC-HAL-226A). No input handling.
 struct TooltipTarget {
@@ -850,6 +852,7 @@ impl ShowcaseScreen {
             header_rect.x + 8.0,
             header_rect.y + (header_rect.height - title_run.height) * 0.5,
             cx.theme.colors.typography.primary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
 
@@ -868,6 +871,7 @@ impl ShowcaseScreen {
             route_rect.x + 6.0,
             route_rect.y + (route_rect.height - route_label.height) * 0.5,
             cx.theme.colors.typography.muted,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
         let route_text = format!(
@@ -880,6 +884,7 @@ impl ShowcaseScreen {
             route_rect.x + 64.0,
             route_rect.y + (route_rect.height - route_run.height) * 0.5,
             cx.theme.colors.typography.secondary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
 
@@ -898,6 +903,7 @@ impl ShowcaseScreen {
             content_x,
             value_label_y,
             cx.theme.colors.typography.primary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
         let field_rect = RectF::new(content_x, value_label_y + label_h, content_w, field_h)
@@ -911,6 +917,7 @@ impl ShowcaseScreen {
             field_rect.x + 8.0,
             field_rect.y + (field_rect.height - value_run.height) * 0.5,
             cx.theme.colors.typography.primary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
         cx.scene.end_clip();
@@ -922,6 +929,7 @@ impl ShowcaseScreen {
             content_x,
             payload_label_y,
             cx.theme.colors.typography.primary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
         let payload_rect = RectF::new(content_x, payload_label_y + label_h, content_w, payload_h)
@@ -936,6 +944,7 @@ impl ShowcaseScreen {
             payload_rect.x + 8.0,
             payload_rect.y + (payload_rect.height - payload_run.height) * 0.5,
             cx.theme.colors.typography.secondary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
         cx.scene.end_clip();
@@ -958,6 +967,7 @@ impl ShowcaseScreen {
             footer_rect.x + 8.0,
             footer_rect.y + (footer_rect.height - hint_run.height) * 0.5,
             cx.theme.colors.typography.secondary,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
 
@@ -1022,6 +1032,7 @@ impl ShowcaseScreen {
             cancel_rect.x + (cancel_rect.width - cancel_run.width) * 0.5,
             cancel_rect.y + (cancel_rect.height - cancel_run.height) * 0.5,
             cx.theme.colors.controls.text,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
         let confirm_run = cx.text_engine.shape("Confirm", 11.0);
@@ -1030,6 +1041,7 @@ impl ShowcaseScreen {
             confirm_rect.x + (confirm_rect.width - confirm_run.width) * 0.5,
             confirm_rect.y + (confirm_rect.height - confirm_run.height) * 0.5,
             cx.theme.colors.typography.inverse,
+            CHILD_WINDOW_TEXT_LAYER,
             cx.scene,
         );
 

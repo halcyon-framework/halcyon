@@ -2,10 +2,12 @@
 
 use crate::core::layout::{Constraints, LayoutResult, Padding};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::Color;
+use crate::core::paint::{Color, LAYER_CONTENT, ZIndex};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+
+const GROUPBOX_LABEL_TEXT_LAYER: ZIndex = LAYER_CONTENT + 4;
 
 /// GroupBox widget - fieldset-style container with inline caption
 ///
@@ -357,8 +359,14 @@ impl Widget for GroupBox {
                 );
             }
             let run = cx.text_engine.shape(&self.label, label_font_size);
-            cx.text_engine
-                .draw(&run, label_x, label_y, label_color, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                label_x,
+                label_y,
+                label_color,
+                GROUPBOX_LABEL_TEXT_LAYER,
+                cx.scene,
+            );
             return;
         }
 
@@ -468,8 +476,14 @@ impl Widget for GroupBox {
 
         // 7. Draw label text (on top of chip + border, not clipped)
         let run = cx.text_engine.shape(&self.label, label_font_size);
-        cx.text_engine
-            .draw(&run, label_x, label_y, label_color, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            label_x,
+            label_y,
+            label_color,
+            GROUPBOX_LABEL_TEXT_LAYER,
+            cx.scene,
+        );
 
         // Children are painted by tree traversal
     }
@@ -484,5 +498,67 @@ impl Widget for GroupBox {
 
     fn debug_type_name(&self) -> &'static str {
         "GroupBox"
+    }
+}
+
+#[cfg(test)]
+mod text_z_order_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::icon::IconRegistry;
+    use crate::core::scene::{RectNode, SceneNode, TextNode};
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    fn collect<'a>(
+        nodes: &'a [SceneNode],
+        texts: &mut Vec<&'a TextNode>,
+        rects: &mut Vec<&'a RectNode>,
+    ) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => texts.push(text),
+                SceneNode::Rect(rect) => rects.push(rect),
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, rects),
+                SceneNode::Clip(clip) => collect(&clip.children, texts, rects),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, rects),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_z_groupbox_caption_is_above_its_opaque_chip() {
+        let groupbox = GroupBox::empty("Visible group caption")
+            .with_border(1.0, Color::WHITE)
+            .with_background(Color::BLACK);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(groupbox), None, 0);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let frame = harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(320.0, 96.0)),
+            &Theme::dark(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+        );
+
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        collect(&frame.scene_root, &mut texts, &mut rects);
+        let caption = texts
+            .iter()
+            .find(|text| text.text == "Visible group caption")
+            .expect("groupbox must paint its caption");
+        assert_eq!(caption.z_index, GROUPBOX_LABEL_TEXT_LAYER);
+        assert!(rects.iter().any(|rect| rect.z_index == 5));
+        assert!(
+            rects.iter().all(|rect| rect.z_index < caption.z_index),
+            "every groupbox fill and border must remain below its caption"
+        );
     }
 }

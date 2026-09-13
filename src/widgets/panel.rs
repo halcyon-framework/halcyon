@@ -6,11 +6,13 @@ use crate::core::layout::{
     shrink_constraints,
 };
 use crate::core::math::RectF;
-use crate::core::paint::{Color, ShadowMode};
+use crate::core::paint::{Color, LAYER_CONTENT, ShadowMode, ZIndex};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+
+const PANEL_TITLE_TEXT_LAYER: ZIndex = LAYER_CONTENT + 3;
 
 /// Framed container with border and background
 pub struct Panel {
@@ -249,6 +251,7 @@ impl Widget for Panel {
                 title_x,
                 title_y,
                 cx.theme.colors.typography.primary,
+                PANEL_TITLE_TEXT_LAYER,
                 cx.scene,
             );
 

@@ -82,6 +82,7 @@ impl Widget for TooltipLabel {
             rect.x,
             y,
             cx.theme.colors.typography.primary,
+            halcyon::core::paint::LAYER_CONTENT,
             cx.scene,
         );
 

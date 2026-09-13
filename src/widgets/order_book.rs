@@ -8,7 +8,7 @@
 use crate::core::event::{Event, EventPhase, KeyCode};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::Color;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -495,7 +495,7 @@ impl Widget for OrderBook {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, LAYER_CONTENT, None);
+            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
     }
 
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {

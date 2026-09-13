@@ -11,7 +11,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
+use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -447,7 +447,7 @@ impl Slider {
             let (w, _) = cx.text_engine.measure(label_text, font_size);
             label_w = w;
             cx.text_engine
-                .draw(&run, label_x, label_y, text_color, cx.scene);
+                .draw(&run, label_x, label_y, text_color, LAYER_CONTENT, cx.scene);
         }
 
         // SPEC-HAL-210 INV-C2 (revised): Value label may be editable.
@@ -537,6 +537,7 @@ impl Slider {
                     centered_x,
                     baseline_y - metrics.ascent,
                     text_color,
+                    LAYER_CONTENT + 3,
                     cx.scene,
                 );
             }

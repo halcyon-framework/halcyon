@@ -652,8 +652,14 @@ impl Widget for PropertyEditorBody {
                                 theme.typography.baseline_offset,
                             );
                         let text_y = baseline_y - metrics.ascent;
-                        cx.text_engine
-                            .draw(&run, text_x, text_y, list_colors.text, cx.scene);
+                        cx.text_engine.draw(
+                            &run,
+                            text_x,
+                            text_y,
+                            list_colors.text,
+                            LAYER_CONTENT,
+                            cx.scene,
+                        );
                     }
                     cx.scene.end_clip();
                 }
@@ -806,8 +812,14 @@ impl Widget for PropertyEditorBody {
                                     theme.typography.baseline_offset,
                                 );
                             let text_y = baseline_y - metrics.ascent;
-                            cx.text_engine
-                                .draw(&run, text_x, text_y, text_color, cx.scene);
+                            cx.text_engine.draw(
+                                &run,
+                                text_x,
+                                text_y,
+                                text_color,
+                                LAYER_CONTENT,
+                                cx.scene,
+                            );
                         }
                         cx.scene.end_clip();
                     }
@@ -1512,5 +1524,116 @@ fn pe_intent_from_edit_outcome(outcome: EditOutcome) -> Option<PEIntent> {
             }))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod text_z_order_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::icon::IconRegistry;
+    use crate::core::scene::{RectNode, SceneNode, TextNode};
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::engines::cell_source::{CellSource, PropertyValue};
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::widgets::property_editor::{PropertyDataSource, PropertyEditor, PropertyNode};
+    use crate::widgets::scroll_area::ScrollArea;
+
+    struct SectionSource;
+
+    impl CellSource for SectionSource {
+        fn cell(&self, _row_id: u64, _column_id: ColumnId) -> Option<Cell> {
+            None
+        }
+
+        fn commit_cell(
+            &mut self,
+            _row_id: u64,
+            _column_id: ColumnId,
+            _new_value: PropertyValue,
+        ) -> bool {
+            false
+        }
+
+        fn revision(&self) -> u64 {
+            0
+        }
+    }
+
+    impl PropertyDataSource for SectionSource {
+        fn nodes(&self) -> Vec<PropertyNode> {
+            vec![PropertyNode {
+                node_id: 1,
+                label: "Section".to_string(),
+                parent_id: None,
+                kind: PropertyNodeKind::Section,
+            }]
+        }
+    }
+
+    fn collect<'a>(
+        nodes: &'a [SceneNode],
+        texts: &mut Vec<&'a TextNode>,
+        rects: &mut Vec<&'a RectNode>,
+    ) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => texts.push(text),
+                SceneNode::Rect(rect) => rects.push(rect),
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, rects),
+                SceneNode::Clip(clip) => collect(&clip.children, texts, rects),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, rects),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_z_property_section_label_is_above_band_fill() {
+        let mut editor = PropertyEditor::new();
+        editor.add_name_column("Property");
+        editor.set_data_source(Rc::new(RefCell::new(SectionSource)));
+        let body = editor.create_body_widget();
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(editor), None, 0);
+        let scroll_area = tree.add_child(
+            root,
+            Box::new(ScrollArea::new_unwired().with_scrollbars(false)),
+            None,
+            0,
+        );
+        let body = tree.add_child(scroll_area, Box::new(body), None, 0);
+        tree.node_mut(scroll_area)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(body);
+
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let frame = harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(360.0, 160.0)),
+            &Theme::default(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+        );
+
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        collect(&frame.scene_root, &mut texts, &mut rects);
+        let section = texts
+            .iter()
+            .find(|text| text.text == "Section")
+            .expect("property editor body must paint the section label");
+        assert_eq!(section.z_index, LAYER_CONTENT);
+        assert!(rects.iter().any(|rect| rect.z_index == LAYER_CONTENT - 1));
+        assert!(LAYER_CONTENT - 1 < section.z_index);
     }
 }

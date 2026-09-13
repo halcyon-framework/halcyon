@@ -36,7 +36,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TextBackgroundSpan};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
@@ -1303,6 +1303,7 @@ impl Widget for TextField {
                     fresh_text_x,
                     fresh_text_top_y,
                     t.colors.typography.primary,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             } else {
@@ -1359,6 +1360,7 @@ impl Widget for TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     backgrounds,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }
@@ -1369,8 +1371,14 @@ impl Widget for TextField {
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.typography.muted;
                 color.a = t.typography.placeholder_opacity;
-                cx.text_engine
-                    .draw(&run, placeholder_x, text_top_y, color, cx.scene);
+                cx.text_engine.draw(
+                    &run,
+                    placeholder_x,
+                    text_top_y,
+                    color,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
             }
 
             // Draw caret via text pipeline for cross-pipeline z-order
@@ -1390,6 +1398,7 @@ impl Widget for TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }
@@ -1411,6 +1420,7 @@ impl Widget for TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }

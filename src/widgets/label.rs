@@ -165,8 +165,15 @@ impl Widget for Label {
                     c
                 };
                 let spans = selection_spans(&run, start, end, run.height, 0.0, highlight_color);
-                cx.text_engine
-                    .draw_with_backgrounds(&run, rect.x, rect.y, color, spans, cx.scene);
+                cx.text_engine.draw_with_backgrounds(
+                    &run,
+                    rect.x,
+                    rect.y,
+                    color,
+                    spans,
+                    crate::core::paint::LAYER_CONTENT,
+                    cx.scene,
+                );
                 if needs_clip {
                     cx.scene.end_clip();
                 }
@@ -174,7 +181,14 @@ impl Widget for Label {
             }
         }
 
-        cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            rect.x,
+            rect.y,
+            color,
+            crate::core::paint::LAYER_CONTENT,
+            cx.scene,
+        );
 
         if needs_clip {
             cx.scene.end_clip();

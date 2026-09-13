@@ -953,12 +953,24 @@ impl Widget for AlignedOrderBook {
                     BookSideKind::Ask => rect.x + rect.width - quantity_width - 4.0,
                 };
                 if price_width + 8.0 <= half_width {
-                    cx.text_engine
-                        .draw(&price_run, price_x, text_y, color, cx.scene);
+                    cx.text_engine.draw(
+                        &price_run,
+                        price_x,
+                        text_y,
+                        color,
+                        LAYER_CONTENT + 4,
+                        cx.scene,
+                    );
                 }
                 if price_width + quantity_width + 12.0 <= half_width {
-                    cx.text_engine
-                        .draw(&quantity_run, quantity_x, text_y, text_color, cx.scene);
+                    cx.text_engine.draw(
+                        &quantity_run,
+                        quantity_x,
+                        text_y,
+                        text_color,
+                        LAYER_CONTENT + 4,
+                        cx.scene,
+                    );
                 }
             }
         }
@@ -990,8 +1002,14 @@ impl Widget for AlignedOrderBook {
                 format_qty(&self.config, summary.quantity)
             );
             let run = cx.text_engine.shape(&text, self.config.font_size);
-            cx.text_engine
-                .draw(&run, rect.x + 4.0, y + 2.0, secondary, cx.scene);
+            cx.text_engine.draw(
+                &run,
+                rect.x + 4.0,
+                y + 2.0,
+                secondary,
+                LAYER_CONTENT + 11,
+                cx.scene,
+            );
         }
     }
 

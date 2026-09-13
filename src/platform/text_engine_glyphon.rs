@@ -392,9 +392,16 @@ impl TextEngine for GlyphonTextEngine {
         run
     }
 
-    fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, sink: &mut dyn PaintSink) {
-        // Draw text with no backgrounds
-        sink.push_text_with_backgrounds(run, x, y, color, Vec::new(), 0, None);
+    fn draw(
+        &mut self,
+        run: &GlyphRun,
+        x: f32,
+        y: f32,
+        color: Color,
+        z_index: crate::core::paint::ZIndex,
+        sink: &mut dyn PaintSink,
+    ) {
+        sink.push_text_with_backgrounds(run, x, y, color, Vec::new(), z_index, None);
     }
 
     fn draw_with_backgrounds(
@@ -404,9 +411,47 @@ impl TextEngine for GlyphonTextEngine {
         y: f32,
         color: Color,
         backgrounds: Vec<TextBackgroundSpan>,
+        z_index: crate::core::paint::ZIndex,
         sink: &mut dyn PaintSink,
     ) {
         // SPEC-EXIT-A1: Push text with background spans for selection/caret
-        sink.push_text_with_backgrounds(run, x, y, color, backgrounds, 0, None);
+        sink.push_text_with_backgrounds(run, x, y, color, backgrounds, z_index, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::scene::{SceneBuilder, SceneNode};
+
+    fn assert_single_text_z(scene: SceneBuilder, expected: crate::core::paint::ZIndex) {
+        let graph = scene.build();
+        assert_eq!(graph.root.len(), 1);
+        let SceneNode::Text(text) = &graph.root[0] else {
+            panic!("expected a text node");
+        };
+        assert_eq!(text.z_index, expected);
+    }
+
+    #[test]
+    fn explicit_text_z_draw_entry_points_forward() {
+        let mut engine = GlyphonTextEngine::new();
+        let run = engine.shape("z", 12.0);
+
+        let mut plain = SceneBuilder::new();
+        engine.draw(&run, 0.0, 0.0, Color::WHITE, 37, &mut plain);
+        assert_single_text_z(plain, 37);
+
+        let mut with_backgrounds = SceneBuilder::new();
+        engine.draw_with_backgrounds(
+            &run,
+            0.0,
+            0.0,
+            Color::WHITE,
+            Vec::new(),
+            41,
+            &mut with_backgrounds,
+        );
+        assert_single_text_z(with_backgrounds, 41);
     }
 }

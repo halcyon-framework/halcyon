@@ -375,6 +375,7 @@ impl Widget for TextBlock {
                                     line_y,
                                     color,
                                     vec![bg],
+                                    crate::core::paint::LAYER_CONTENT,
                                     cx.scene,
                                 );
                                 cumulative_y += line.height;
@@ -384,7 +385,14 @@ impl Widget for TextBlock {
                         }
                     }
 
-                    cx.text_engine.draw(&run, line_x, line_y, color, cx.scene);
+                    cx.text_engine.draw(
+                        &run,
+                        line_x,
+                        line_y,
+                        color,
+                        crate::core::paint::LAYER_CONTENT,
+                        cx.scene,
+                    );
                 }
             }
 

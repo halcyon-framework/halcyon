@@ -9,6 +9,7 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
+use halcyon::core::paint::LAYER_CONTENT;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::form_binder::{ChangeWriter, FormBinder};
@@ -102,6 +103,7 @@ impl Widget for DraggableItem {
             text_x,
             text_y,
             cx.theme.colors.typography.primary,
+            LAYER_CONTENT,
             cx.scene,
         );
     }
@@ -176,6 +178,7 @@ impl Widget for DraggableItem {
             text_x,
             text_y,
             cx.theme.colors.typography.primary.with_alpha(0.9 * alpha),
+            LAYER_OVERLAY + 11,
             cx.scene,
         );
     }

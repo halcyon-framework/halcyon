@@ -50,6 +50,7 @@ impl TextEngine for ToastTestTextEngine {
         _x: f32,
         _y: f32,
         _color: Color,
+        _z_index: crate::core::paint::ZIndex,
         _sink: &mut dyn PaintSink,
     ) {
     }
@@ -61,6 +62,7 @@ impl TextEngine for ToastTestTextEngine {
         _y: f32,
         _color: Color,
         _backgrounds: Vec<TextBackgroundSpan>,
+        _z_index: crate::core::paint::ZIndex,
         _sink: &mut dyn PaintSink,
     ) {
     }

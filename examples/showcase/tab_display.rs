@@ -5,7 +5,7 @@ use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameConte
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::paint::{Color, RoundedCorners};
+use halcyon::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
@@ -137,6 +137,7 @@ impl Widget for ShapePrimitivePreview {
                 x,
                 label_y,
                 cx.theme.colors.typography.secondary,
+                LAYER_CONTENT + 1,
                 cx.scene,
             );
         }

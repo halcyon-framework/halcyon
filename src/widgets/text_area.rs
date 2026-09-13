@@ -80,7 +80,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{LAYER_SCROLLBAR, RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{LAYER_CONTENT, LAYER_SCROLLBAR, RoundedCorners, TextBackgroundSpan};
 use crate::core::scroll_container::ScrollContainer;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
 use crate::core::text_edit_delegate as delegate;
@@ -1871,6 +1871,7 @@ impl Widget for TextArea {
                             // layout cache is not rebuilt on a theme-only repaint).
                             t.colors.typography.primary,
                             backgrounds,
+                            LAYER_CONTENT + 2,
                             cx.scene,
                         );
                         emit_text_count += 1;
@@ -1919,6 +1920,7 @@ impl Widget for TextArea {
                     text_viewport.x - scroll_x,
                     text_top_y,
                     color,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
                 emit_text_count += 1;
@@ -3723,6 +3725,7 @@ mod tests {
             _x: f32,
             _y: f32,
             _color: Color,
+            _z_index: crate::core::paint::ZIndex,
             _sink: &mut dyn PaintSink,
         ) {
         }
@@ -3734,6 +3737,7 @@ mod tests {
             _y: f32,
             _color: Color,
             _backgrounds: Vec<TextBackgroundSpan>,
+            _z_index: crate::core::paint::ZIndex,
             _sink: &mut dyn PaintSink,
         ) {
         }

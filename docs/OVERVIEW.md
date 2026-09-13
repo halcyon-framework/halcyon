@@ -153,7 +153,7 @@ cx.scene.push_icon(definition, x, y, size, color, z_index);
 
 ```rust
 let run = cx.text_engine.shape("Hello", font_size);
-cx.text_engine.draw(&run, x, y, color, cx.scene);
+cx.text_engine.draw(&run, x, y, color, z_index, cx.scene);
 let (width, height) = cx.text_engine.measure("Hello", font_size);
 let metrics = cx.text_engine.font_metrics(font_size);
 ```

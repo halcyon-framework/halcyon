@@ -1168,6 +1168,7 @@ impl Widget for ComboBox {
                     text_viewport.x,
                     text_y,
                     t.colors.typography.primary,
+                    LAYER_CONTENT + 2,
                     cx.scene,
                 );
             }
@@ -1189,7 +1190,7 @@ impl Widget for ComboBox {
                     ghost_y,
                     t.colors.typography.muted,
                     vec![],
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 2,
                     None,
                 );
             }
@@ -2173,5 +2174,61 @@ impl Widget for ComboBox {
         if self.popup_open.get() {
             self.close_without_commit();
         }
+    }
+}
+
+#[cfg(test)]
+mod text_z_order_tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::icon::IconRegistry;
+    use crate::core::scene::{SceneNode, TextNode};
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    fn collect_text<'a>(nodes: &'a [SceneNode], texts: &mut Vec<&'a TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => texts.push(text),
+                SceneNode::RetainedFragment(fragment) => collect_text(&fragment.children, texts),
+                SceneNode::Clip(clip) => collect_text(&clip.children, texts),
+                SceneNode::Layer(layer) => collect_text(&layer.children, texts),
+                SceneNode::Scroll(scroll) => collect_text(&scroll.children, texts),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_text_z_open_combo_popup_places_rows_above_its_opaque_background() {
+        let mut combo = ComboBox::simple(vec!["Visible popup row".to_string()]);
+        combo.open_popup();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(combo), None, 0);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text_engine = FontManagerTextEngine::new();
+        let frame = harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(240.0, 120.0)),
+            &Theme::dark(),
+            &mut text_engine,
+            &IconRegistry::new(&[]),
+        );
+
+        let mut texts = Vec::new();
+        collect_text(&frame.scene_root, &mut texts);
+        let row = texts
+            .iter()
+            .find(|text| text.text == "Visible popup row")
+            .expect("an open combo box must paint its popup row");
+        assert_eq!(row.z_index, POPUP_TEXT_LAYER);
+        assert!(
+            texts.iter().any(|text| {
+                text.z_index == POPUP_TEXT_LAYER - 1 && !text.backgrounds.is_empty()
+            })
+        );
+        assert!(POPUP_TEXT_LAYER - 1 < row.z_index);
     }
 }

@@ -200,10 +200,24 @@ fn readout_text_region(
     cx.scene.begin_clip(rect, None);
     let y = rect.y + ((rect.height - run.height) * 0.5).max(0.0);
     if highlight_spans.is_empty() {
-        cx.text_engine.draw(&run, rect.x, y, color, cx.scene);
+        cx.text_engine.draw(
+            &run,
+            rect.x,
+            y,
+            color,
+            crate::core::paint::LAYER_CONTENT + 1,
+            cx.scene,
+        );
     } else {
-        cx.text_engine
-            .draw_with_backgrounds(&run, rect.x, y, color, highlight_spans, cx.scene);
+        cx.text_engine.draw_with_backgrounds(
+            &run,
+            rect.x,
+            y,
+            color,
+            highlight_spans,
+            crate::core::paint::LAYER_CONTENT + 1,
+            cx.scene,
+        );
     }
     cx.scene.end_clip();
 }

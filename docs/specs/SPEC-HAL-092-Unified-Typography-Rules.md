@@ -384,7 +384,7 @@ let baseline_y = rect.y + compute_control_text_baseline_y(
 );
 // draw() takes top-of-text-box, so subtract ascent from baseline
 let text_top_y = baseline_y - metrics.ascent;
-cx.text_engine.draw(&run, x, text_top_y, color, scene);
+cx.text_engine.draw(&run, x, text_top_y, color, text_z, scene);
 ```
 
 ### 8A.4 Deprecation

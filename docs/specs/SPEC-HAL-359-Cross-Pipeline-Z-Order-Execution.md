@@ -6,7 +6,7 @@
   SPEC-HAL-005, SPEC-HAL-027, SPEC-HAL-040, SPEC-HAL-064, SPEC-HAL-066,
   SPEC-HAL-081A, SPEC-HAL-084, SPEC-HAL-085A, SPEC-HAL-150,
   SPEC-HAL-163, SPEC-HAL-263, SPEC-HAL-263A, SPEC-HAL-278, SPEC-PM-006,
-  SPEC-PM-007, and SPEC-R-021 read before writing this authority: YES
+  SPEC-PM-007, SPEC-PM-011, and SPEC-R-021 read before writing this authority: YES
 - Widget policy: N/A — renderer-owned ordering of already-admitted paint data
 - Interaction added and policy authority: NO
 - Applicable FORBID rules: FORBID-359-PIPELINE-ORDER,
@@ -25,9 +25,10 @@
 **Layer:** 2D SceneGraph compile/execute ordering
 **Owner:** Halcyon renderer
 **Depends on:** SPEC-HAL-002, SPEC-HAL-027, SPEC-HAL-081A,
-SPEC-HAL-084, SPEC-HAL-150, SPEC-HAL-163, SPEC-PM-006, SPEC-PM-007
+SPEC-HAL-084, SPEC-HAL-150, SPEC-HAL-163, SPEC-PM-006, SPEC-PM-007,
+SPEC-PM-011
 **Amends:** SPEC-HAL-027 Rule 3, SPEC-HAL-084 INV-RG-010 execution
-clarification, SPEC-HAL-278 INV-278-A4, and SPEC-PM-006
+clarification, SPEC-HAL-278 INV-278-A4, SPEC-PM-006, and SPEC-PM-011
 **Implementation status:** Implemented with owner-local behavioral GPU proof
 
 ---
@@ -120,6 +121,26 @@ the main/overlay command schedule.
 **INV-359-SCOPE:** Every scheduled item is visible in exactly one of the main
 or overlay scopes selected from its own admitted Z value.
 
+### 2.4 Text producer admission
+
+Layout-owned visible text enters the same producer-owned Z space as every other
+ordinary primitive. Every `TextEngine` drawing entry point MUST require an
+explicit `ZIndex` and MUST forward that exact value to `PaintSink`; a text
+engine MUST NOT substitute a hidden zero, content layer, or backend default.
+
+The widget or other admitted layout owner chooses that value from its local
+paint order. Text that must remain visible over an overlapping fill, image,
+path, row-state tint, or other foreground class MUST use a strictly larger Z
+value. The text-native background spans and glyphs retain one shared Z value
+and their internal background-before-glyph ordering.
+
+This is a producer-admission correction, not a renderer exception. It does not
+authorize scene-level UI text, infer a layer from call order, or restore the
+former fixed text-last dispatch sequence.
+
+**INV-359-EXPLICIT-TEXT-Z:** No visible `TextEngine::draw*` operation admits a
+text run without a producer-supplied `ZIndex`.
+
 ---
 
 ## 4. Text Run Integrity
@@ -168,6 +189,8 @@ executable per-surface data after Compile validation.
 - **INV-359-DETERMINISM:** Identical admitted per-surface input produces the
   same command schedule.
 - **INV-359-TEXT-RUN:** Text backgrounds and glyphs remain one ordered run.
+- **INV-359-EXPLICIT-TEXT-Z:** `TextEngine` forwards the producer's exact
+  required `ZIndex`; no backend chooses an implicit text layer.
 - **INV-359-PHASE:** The schedule is immutable Compile output consumed by
   RenderGraph Execute.
 - **FORBID-359-PIPELINE-ORDER:** A fixed pipeline-family dispatch sequence MUST
@@ -196,6 +219,16 @@ Acceptance requires actual compile/encode/GPU-readback behavior proving:
 7. path offsets and scheduled indices refer only to executable path commands;
    and
 8. one package check plus renderer-owner diagnostics are green.
+
+Producer-boundary acceptance additionally requires:
+
+9. every in-repository `TextEngine` implementation forwards an arbitrary
+   caller-supplied Z value unchanged;
+10. representative composite paint graphs prove text strictly above their
+    overlapping owner-local backgrounds or fills, including Property Editor,
+    Order Book, and Console; and
+11. native Showcase inspection covers the affected tabs without reverting
+    strict cross-pipeline execution.
 
 Proof MUST exercise the real DrawPlan -> Compile -> RenderGraph Execute path.
 Source-string guards and consumer-side rearrangement are insufficient.

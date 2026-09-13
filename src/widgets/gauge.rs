@@ -346,6 +346,7 @@ impl Widget for Gauge {
                     lx - run.width * 0.5,
                     ly - run.height * 0.5,
                     cx.theme.colors.typography.secondary,
+                    LAYER_CONTENT + 3,
                     cx.scene,
                 );
             }
@@ -366,6 +367,7 @@ impl Widget for Gauge {
                 text_x,
                 text_y,
                 cx.theme.colors.typography.primary,
+                LAYER_CONTENT + 3,
                 cx.scene,
             );
 
@@ -379,6 +381,7 @@ impl Widget for Gauge {
                     label_x,
                     label_y,
                     cx.theme.colors.typography.secondary,
+                    LAYER_CONTENT + 3,
                     cx.scene,
                 );
             }
