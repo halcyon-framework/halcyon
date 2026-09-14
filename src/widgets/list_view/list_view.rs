@@ -2920,6 +2920,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // Preserve logical capture/bubble routing for descendant overlays without
+        // treating their coordinates as ListView header or separator interaction.
+        // ListView-owned overlay chrome still arrives here in Target phase.
+        if let Event::Pointer(pe) = event {
+            if cx.pointer_route_is_overlay() && phase != EventPhase::Target {
+                if matches!(pe.kind, PointerEventKind::Move) {
+                    self.clear_header_hover(cx);
+                    if self.core.borrow().hovered_separator.is_some() {
+                        self.core.borrow_mut().hovered_separator = None;
+                        cx.invalidate_paint();
+                    }
+                }
+                return false;
+            }
+        }
+
         // Route events to config overlay if open.
         if self.core.borrow().config_overlay_open {
             if let Some(action) = self

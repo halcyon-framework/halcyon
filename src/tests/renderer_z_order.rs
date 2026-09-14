@@ -5,10 +5,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use crate::compositor::{Compositor, SceneKey, SurfaceId};
 use crate::core::app::RetainedSceneTestHarness;
+use crate::core::event::{
+    FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice,
+    WindowId,
+};
+use crate::core::event_router::EventRouter;
 use crate::core::icon::IconRegistry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
@@ -22,9 +27,10 @@ use crate::renderer::DrawPlanBuilder;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path::Path;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::runtime::binding_registry::BindingRegistry;
 use crate::widgets::ComboBox;
 use crate::widgets::flex::Flex;
-use crate::widgets::list_view::{ListView, RowId};
+use crate::widgets::list_view::{ListView, ListViewBody, RowId};
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{
@@ -510,6 +516,233 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
             "{side} popup border must retain visible contrast against its opaque row background: border={outer:?}, popup={popup:?}"
         );
     }
+}
+
+#[test]
+fn combo_box_overlay_pointer_route_isolated_from_list_view() {
+    const TARGET_WIDTH: f32 = 420.0;
+    const TARGET_HEIGHT: f32 = 280.0;
+
+    let mut list_view = ListView::new(ComboListSource::new(8));
+    let choice = list_view.add_column("Choice", 180.0);
+    list_view.add_column("Category", 220.0);
+    list_view.set_column_combo_options(
+        choice,
+        ["Alpha", "Beta", "Gamma", "Delta"]
+            .into_iter()
+            .map(|value| (value.to_string(), value.to_string()))
+            .collect(),
+    );
+    let horizontal_link = HorizontalScrollLink::new();
+    let horizontal_freeze = Rc::new(Cell::new(false));
+    list_view.set_horizontal_scroll_link(horizontal_link.clone(), horizontal_freeze.clone());
+    let body_widget = list_view.create_body_widget();
+    let footer_widget = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::flexible(1.0));
+    let scroll = tree.add_child(
+        list,
+        Box::new(
+            ScrollArea::new_unwired()
+                .enable_horizontal_scrollbar(true)
+                .with_horizontal_scroll_link(horizontal_link)
+                .with_horizontal_freeze(horizontal_freeze),
+        ),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+    tree.node_mut(scroll)
+        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
+        .expect("ListView ScrollArea")
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer_widget), None, 0);
+
+    let theme = Theme::light();
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let constraints = Constraints::tight(Size::new(TARGET_WIDTH, TARGET_HEIGHT));
+    let icons = IconRegistry::new(&[]);
+    let _initial = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+
+    let combo_node = tree
+        .iter_nodes()
+        .filter_map(|(node_id, node)| {
+            node.widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .map(|_| (node_id, tree.get_absolute_paint_rect(node_id)))
+        })
+        .filter_map(|(node_id, rect)| rect.map(|rect| (node_id, rect)))
+        .min_by(|(_, lhs), (_, rhs)| lhs.y.total_cmp(&rhs.y))
+        .map(|(node_id, _)| node_id)
+        .expect("realized ListView ComboBox");
+    let combo_rect = tree
+        .get_absolute_paint_rect(combo_node)
+        .expect("ComboBox absolute rect");
+
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut bindings = BindingRegistry::new();
+    let control_point = Point::new(
+        combo_rect.x + combo_rect.width * 0.5,
+        combo_rect.y + combo_rect.height * 0.5,
+    );
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: control_point,
+            delta: (0.0, 0.0),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState::default(),
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+    assert!(
+        tree.node(body)
+            .and_then(|node| {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<ListViewBody<ComboListSource>>()
+            })
+            .and_then(ListViewBody::test_hovered_row)
+            .is_some(),
+        "ordinary cell hover must still reach ListViewBody"
+    );
+
+    tree.node_mut(combo_node)
+        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ComboBox>())
+        .expect("ListView ComboBox")
+        .open_popup();
+    tree.mark_paint_dirty(combo_node);
+    let _popup = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+
+    let popup_rect = tree
+        .node(combo_node)
+        .and_then(|node| node.widget.as_any().downcast_ref::<ComboBox>())
+        .expect("ListView ComboBox")
+        .test_popup_local_rect();
+    let popup_row_height = popup_rect.height / 4.0;
+    let beta_point = Point::new(
+        combo_rect.x + popup_rect.x + popup_rect.width * 0.5,
+        combo_rect.y + popup_rect.y + popup_row_height * 1.5,
+    );
+    assert_eq!(
+        tree.hit_test(beta_point.x, beta_point.y)
+            .expect("popup overlay hit")
+            .widget_id,
+        tree.node(combo_node).expect("ComboBox node").id,
+        "popup must own the routed hit"
+    );
+
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerMove {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: beta_point,
+            delta: (0.0, popup_row_height),
+            device: PointerDevice::Mouse,
+            buttons: PointerButtonsState::default(),
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+    assert_eq!(
+        tree.node(combo_node)
+            .and_then(|node| node.widget.as_any().downcast_ref::<ComboBox>())
+            .and_then(ComboBox::test_highlighted_label),
+        Some("Beta"),
+        "popup owner must receive and highlight its hovered option"
+    );
+    assert_eq!(
+        tree.node(body)
+            .and_then(|node| {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<ListViewBody<ComboListSource>>()
+            })
+            .and_then(ListViewBody::test_hovered_row),
+        None,
+        "popup hover must clear and stop covered ListView row hover"
+    );
+
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: beta_point,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: beta_point,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+
+    assert_eq!(
+        tree.node(combo_node)
+            .and_then(|node| node.widget.as_any().downcast_ref::<ComboBox>())
+            .and_then(ComboBox::committed_value_string),
+        Some("Beta".to_string()),
+        "popup click must commit the hovered option"
+    );
+    assert_eq!(
+        tree.node(list)
+            .and_then(|node| {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<ListView<ComboListSource>>()
+            })
+            .and_then(ListView::focused_row),
+        None,
+        "popup click must not project through and select a covered ListView row"
+    );
 }
 
 #[test]

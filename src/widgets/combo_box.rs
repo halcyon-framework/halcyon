@@ -964,6 +964,21 @@ impl ComboBox {
     pub fn set_on_cancelled<F: Fn() + 'static>(&mut self, f: F) {
         self.on_cancelled = Some(Box::new(f));
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_highlighted_label(&self) -> Option<&str> {
+        let highlighted_id = self.highlighted_id?;
+        self.snapshot
+            .items
+            .iter()
+            .find(|(id, _)| *id == highlighted_id)
+            .map(|(_, label)| label.as_str())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_popup_local_rect(&self) -> RectF {
+        self.popup_local_rect.get()
+    }
 }
 
 impl WidgetDowncast for ComboBox {

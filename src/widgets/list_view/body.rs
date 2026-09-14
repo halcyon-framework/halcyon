@@ -275,6 +275,11 @@ impl<S: DataSource> ListViewBody<S> {
             }
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_hovered_row(&self) -> Option<RowId> {
+        self.hovered_row
+    }
 }
 
 #[cfg(test)]
@@ -1165,6 +1170,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Only needs to happen once (check avoids borrow_mut on every event).
         if self.core.borrow().body_widget_id.is_none() {
             self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
+        }
+
+        // A descendant popup remains on this logical event path, but its screen
+        // coordinates must never be reinterpreted as interaction with covered rows.
+        if let Event::Pointer(pe) = event {
+            if cx.pointer_route_is_overlay() && phase != EventPhase::Target {
+                if matches!(pe.kind, PointerEventKind::Move) {
+                    self.core.borrow_mut().pointer_in_expansion_region = false;
+                    if self.hovered_row.take().is_some() {
+                        cx.invalidate_paint();
+                    }
+                }
+                return false;
+            }
         }
 
         let Some(rect) = cx.widget_global_rect() else {

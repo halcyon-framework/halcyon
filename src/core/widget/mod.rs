@@ -1282,6 +1282,11 @@ pub struct EventContext<'a> {
     /// Used by widgets to check capture state before consuming scroll input.
     has_pointer_capture: bool,
 
+    /// Engine-resolved provenance for the pointer event currently being routed.
+    /// Overlay routes remain logically parented in the widget tree, but ancestors
+    /// must not reinterpret their coordinates as underlay interaction.
+    pointer_route_origin: crate::core::event::PointerRouteOrigin,
+
     /// Stage 42G: Request continuous redraws.
     ///
     /// INV-42G-3 (Active Resize Frame Pump): While this is true, the app MUST
@@ -1356,6 +1361,7 @@ impl<'a> EventContext<'a> {
             animation,
             // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
+            pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -1410,6 +1416,7 @@ impl<'a> EventContext<'a> {
             animation,
             // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
+            pointer_route_origin: crate::core::event::PointerRouteOrigin::Regular,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
@@ -1580,6 +1587,21 @@ impl<'a> EventContext<'a> {
     /// Scrollbar drag establishes capture (via capture_pointer()). Wheel scroll does not.
     pub fn has_pointer_capture(&self) -> bool {
         self.has_pointer_capture
+    }
+
+    /// Whether the current pointer route originated in an overlay hit region.
+    ///
+    /// This is crate-internal routing provenance. Composite ancestors use it to
+    /// avoid treating popup coordinates as interaction with covered content.
+    pub(crate) fn pointer_route_is_overlay(&self) -> bool {
+        self.pointer_route_origin == crate::core::event::PointerRouteOrigin::Overlay
+    }
+
+    pub(crate) fn set_pointer_route_origin(
+        &mut self,
+        origin: crate::core::event::PointerRouteOrigin,
+    ) {
+        self.pointer_route_origin = origin;
     }
 
     /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)

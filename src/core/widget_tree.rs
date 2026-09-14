@@ -1,5 +1,5 @@
 use crate::core::authority::{Authority, AuthorityRegistry, IntentBuffers, Projection};
-use crate::core::event::HitTestResult;
+use crate::core::event::{HitTestResult, PointerRouteOrigin};
 use crate::core::hit_test::{
     HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid,
 };
@@ -2033,6 +2033,25 @@ impl WidgetTree {
     /// Viewport accounts for ancestor clipping, so nodes outside their
     /// clipped visible region are not hittable.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
+        self.hit_test_for_routing(x, y).map(|(hit, _)| hit)
+    }
+
+    /// Hit-test for event routing while preserving whether the winning region
+    /// came from the overlay pass or the ordinary widget tree.
+    pub(crate) fn hit_test_for_routing(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(HitTestResult, PointerRouteOrigin)> {
+        if let Some(hit) = self.hit_test_overlay(x, y) {
+            return Some((hit, PointerRouteOrigin::Overlay));
+        }
+
+        self.hit_test_regular(x, y)
+            .map(|hit| (hit, PointerRouteOrigin::Regular))
+    }
+
+    fn hit_test_overlay(&self, x: f32, y: f32) -> Option<HitTestResult> {
         // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
         for overlay in self.overlay_hit_regions.iter().rev() {
@@ -2054,6 +2073,10 @@ impl WidgetTree {
             }
         }
 
+        None
+    }
+
+    fn hit_test_regular(&self, x: f32, y: f32) -> Option<HitTestResult> {
         let root_id = self.root?;
 
         // SPEC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path

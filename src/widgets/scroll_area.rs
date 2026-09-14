@@ -2032,6 +2032,13 @@ impl Widget for ScrollArea {
 
         match event {
             Event::Pointer(pe) => {
+                // A descendant overlay is logically parented through this
+                // ScrollArea, but it is not part of the covered scroll surface.
+                // ScrollArea-owned scrollbar overlays arrive in Target phase.
+                if cx.pointer_route_is_overlay() && phase != EventPhase::Target {
+                    return false;
+                }
+
                 // DEBUG: Trace scrollbar interaction
                 #[cfg(debug_assertions)]
                 {

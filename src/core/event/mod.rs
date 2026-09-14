@@ -460,6 +460,16 @@ pub struct HitTestResult {
     pub absolute_bounds: (f32, f32, f32, f32), // (x, y, width, height)
 }
 
+/// Internal provenance for a routed pointer hit.
+///
+/// Overlay provenance is kept separate from `PointerEvent`: it is resolved by
+/// the engine hit-test authority, not supplied by the platform input source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PointerRouteOrigin {
+    Regular,
+    Overlay,
+}
+
 // ============================================================================
 // SPEC-HAL-009: Focus Manager
 // ============================================================================

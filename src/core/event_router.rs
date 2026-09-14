@@ -20,7 +20,8 @@ use crate::core::drag_drop::DragSession;
 use crate::core::event::{
     CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, GestureArbiter,
     InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent, KeyboardAuthorityMode,
-    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType,
+    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerRouteOrigin,
+    PointerType,
 };
 use crate::core::layout::Axis;
 use crate::core::math::{Point, RectF};
@@ -560,7 +561,9 @@ impl EventRouter {
                 } else {
                     // No capture: normal hit-test routing
                     let (global_x, global_y) = event.global_pos;
-                    if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+                    if let Some((hit_result, route_origin)) =
+                        tree.hit_test_for_routing(global_x, global_y)
+                    {
                         let target_id = hit_result.widget_id;
                         tracing::info!(
                             "PointerDown: hit-test found TreeWidgetId({:?})",
@@ -599,6 +602,7 @@ impl EventRouter {
                             tree,
                             &event_path,
                             event.clone(),
+                            route_origin,
                             None,
                             domain_state,
                             None,
@@ -676,7 +680,9 @@ impl EventRouter {
                     // Proper animation injection happens in route_input_event for PointerMove.
                     if matches!(event.kind, PointerEventKind::Move) {
                         let (global_x, global_y) = event.global_pos;
-                        if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+                        if let Some((hit_result, route_origin)) =
+                            tree.hit_test_for_routing(global_x, global_y)
+                        {
                             let target_id = hit_result.widget_id;
 
                             // SPEC-HAL-038 Stage 7: Update hover state with lifecycle calls
@@ -690,6 +696,7 @@ impl EventRouter {
                                 tree,
                                 &event_path,
                                 event.clone(),
+                                route_origin,
                                 None,
                                 domain_state,
                                 None,
@@ -743,7 +750,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) {
         let (global_x, global_y) = event.global_pos;
-        if let Some(hit_result) = tree.hit_test(global_x, global_y) {
+        if let Some((hit_result, route_origin)) = tree.hit_test_for_routing(global_x, global_y) {
             let target_id = hit_result.widget_id;
 
             // SPEC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
@@ -756,7 +763,15 @@ impl EventRouter {
 
             let event_path = self.build_event_path(tree, target_id);
             // Deprecated method: pass None for text_engine_ptr
-            self.dispatch_pointer_event(tree, &event_path, event, None, domain_state, None);
+            self.dispatch_pointer_event(
+                tree,
+                &event_path,
+                event,
+                route_origin,
+                None,
+                domain_state,
+                None,
+            );
         }
     }
 
@@ -850,6 +865,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
         mut animation: Option<crate::core::animation::AnimationContext<'_>>,
@@ -882,11 +898,12 @@ impl EventRouter {
                                 event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                             );
                         }
-                        self.dispatch_to_widget(
+                        self.dispatch_to_widget_with_pointer_origin(
                             tree,
                             widget_id,
                             &Event::Pointer(local_event),
                             EventPhase::Target,
+                            route_origin,
                             text_engine_ptr,
                             domain_state,
                             animation.take(),
@@ -927,11 +944,12 @@ impl EventRouter {
                     );
                 }
             }
-            if self.dispatch_to_widget(
+            if self.dispatch_to_widget_with_pointer_origin(
                 tree,
                 widget_id,
                 &Event::Pointer(local_event),
                 EventPhase::Capture,
+                route_origin,
                 text_engine_ptr,
                 domain_state,
                 None,
@@ -955,11 +973,12 @@ impl EventRouter {
                 );
             }
         }
-        if self.dispatch_to_widget(
+        if self.dispatch_to_widget_with_pointer_origin(
             tree,
             target_id,
             &Event::Pointer(local_event),
             EventPhase::Target,
+            route_origin,
             text_engine_ptr,
             domain_state,
             animation.take(),
@@ -985,11 +1004,12 @@ impl EventRouter {
                         );
                     }
                 }
-                if self.dispatch_to_widget(
+                if self.dispatch_to_widget_with_pointer_origin(
                     tree,
                     widget_id,
                     &Event::Pointer(local_event),
                     EventPhase::Bubble,
+                    route_origin,
                     text_engine_ptr,
                     domain_state,
                     None,
@@ -1023,6 +1043,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
@@ -1047,11 +1068,12 @@ impl EventRouter {
                     );
                 }
             }
-            if self.dispatch_to_widget(
+            if self.dispatch_to_widget_with_pointer_origin(
                 tree,
                 widget_id,
                 &Event::Pointer(local_event),
                 EventPhase::Capture,
+                route_origin,
                 text_engine_ptr,
                 domain_state,
                 None,
@@ -1073,6 +1095,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         event: PointerEvent,
+        route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
         mut animation: Option<crate::core::animation::AnimationContext<'_>>,
@@ -1102,11 +1125,12 @@ impl EventRouter {
                                 event.global_pos.1 + scroll_offset.1 - abs_rect.y,
                             );
                         }
-                        self.dispatch_to_widget(
+                        self.dispatch_to_widget_with_pointer_origin(
                             tree,
                             widget_id,
                             &Event::Pointer(local_event),
                             EventPhase::Target,
+                            route_origin,
                             text_engine_ptr,
                             domain_state,
                             animation.take(),
@@ -1133,11 +1157,12 @@ impl EventRouter {
                 );
             }
         }
-        if self.dispatch_to_widget(
+        if self.dispatch_to_widget_with_pointer_origin(
             tree,
             target_id,
             &Event::Pointer(local_event),
             EventPhase::Target,
+            route_origin,
             text_engine_ptr,
             domain_state,
             animation.take(),
@@ -1160,11 +1185,12 @@ impl EventRouter {
                         );
                     }
                 }
-                if self.dispatch_to_widget(
+                if self.dispatch_to_widget_with_pointer_origin(
                     tree,
                     widget_id,
                     &Event::Pointer(local_event),
                     EventPhase::Bubble,
+                    route_origin,
                     text_engine_ptr,
                     domain_state,
                     None,
@@ -1185,6 +1211,29 @@ impl EventRouter {
         widget_id: TreeWidgetId,
         event: &Event,
         phase: EventPhase,
+        text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
+        domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+    ) -> bool {
+        self.dispatch_to_widget_with_pointer_origin(
+            tree,
+            widget_id,
+            event,
+            phase,
+            PointerRouteOrigin::Regular,
+            text_engine_ptr,
+            domain_state,
+            animation,
+        )
+    }
+
+    fn dispatch_to_widget_with_pointer_origin<'te>(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        event: &Event,
+        phase: EventPhase,
+        route_origin: PointerRouteOrigin,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
@@ -1239,6 +1288,7 @@ impl EventRouter {
                     self.is_ctrl_double_tap_active(),
                     domain_state.keyboard_mode,
                 );
+                cx.set_pointer_route_origin(route_origin);
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
                 // Process capture/focus requests from widget
@@ -3846,7 +3896,7 @@ impl EventRouter {
                     .current_capture(PointerId::MOUSE);
                 // Hit-test only if not captured
                 let hit_result = if captured_id.is_none() {
-                    tree.hit_test(pos.x, pos.y)
+                    tree.hit_test_for_routing(pos.x, pos.y)
                 } else {
                     None
                 };
@@ -3906,7 +3956,7 @@ impl EventRouter {
                             None,
                         );
                     }
-                } else if let Some(hit_result) = hit_result {
+                } else if let Some((hit_result, route_origin)) = hit_result {
                     // Not captured: hover tracking with animation injection
                     // SPEC-HAL-021 Stage 4: Inject animation for hover enter/leave
                     let target_id = hit_result.widget_id;
@@ -3929,6 +3979,7 @@ impl EventRouter {
                         tree,
                         &event_path,
                         pointer_event,
+                        route_origin,
                         text_engine_ptr,
                         domain_state,
                         None,
@@ -3987,18 +4038,22 @@ impl EventRouter {
                     .pointer_capture_manager
                     .is_captured(PointerId::MOUSE);
 
+                // Hit-test for routing
+                let hit_result = tree.hit_test_for_routing(pos.x, pos.y);
+
                 // Hit-test for focus assignment (primary button, not captured)
                 let focus_hit = if button == PointerButton::Primary && !is_captured {
-                    tree.hit_test(pos.x, pos.y)
+                    hit_result.as_ref().map(|(hit, _)| hit)
                 } else {
                     None
                 };
 
-                // Hit-test for routing
-                let hit_result = tree.hit_test(pos.x, pos.y);
+                let overlay_hit = hit_result
+                    .as_ref()
+                    .is_some_and(|(_, origin)| *origin == PointerRouteOrigin::Overlay);
 
                 // Hit-test for projected routing (virtualized items)
-                let projected_hit = if button == PointerButton::Primary {
+                let projected_hit = if button == PointerButton::Primary && !overlay_hit {
                     tree.hit_test_projected(pos.x, pos.y)
                 } else {
                     None
@@ -4012,7 +4067,7 @@ impl EventRouter {
                 if button == PointerButton::Primary && !is_captured {
                     self.clear_focused_read_only_selection_on_outside_down(
                         tree,
-                        hit_result.as_ref().map(|hr| hr.widget_id),
+                        hit_result.as_ref().map(|(hit, _)| hit.widget_id),
                         domain_state,
                     );
                 }
@@ -4020,7 +4075,7 @@ impl EventRouter {
                 // Focus assignment from HitTest results
                 // SPEC-HAL-038 Stage 7: Only assign focus on Primary button, not during capture
                 // INV-FOCUS-ON-CLICK-ANCESTOR-1: Walk ancestors if target not focusable
-                if let Some(ref hr) = focus_hit {
+                if let Some(hr) = focus_hit {
                     let target_id = hr.widget_id;
                     let focus_target = if self.is_widget_focusable(tree, target_id) {
                         Some(target_id)
@@ -4035,7 +4090,7 @@ impl EventRouter {
                 // ================================================================
                 // SPEC-HAL-157: Capture-First Routing Authority
                 // ================================================================
-                let capture_consumed = if let Some(ref hr) = hit_result {
+                let capture_consumed = if let Some((hr, route_origin)) = hit_result.as_ref() {
                     let target_id = hr.widget_id;
                     let event_path = self.build_event_path(tree, target_id);
 
@@ -4054,6 +4109,7 @@ impl EventRouter {
                         tree,
                         &event_path,
                         capture_event,
+                        *route_origin,
                         text_engine_ptr,
                         domain_state,
                     )
@@ -4158,7 +4214,7 @@ impl EventRouter {
                         domain_state,
                         animation,
                     );
-                } else if let Some(ref hr) = hit_result {
+                } else if let Some((hr, route_origin)) = hit_result.as_ref() {
                     // SPEC-HAL-157: No capture, run target+bubble (capture already ran)
                     let target_id = hr.widget_id;
 
@@ -4182,6 +4238,7 @@ impl EventRouter {
                         tree,
                         &event_path,
                         pointer_event.clone(),
+                        *route_origin,
                         text_engine_ptr,
                         domain_state,
                         animation,
@@ -4217,7 +4274,7 @@ impl EventRouter {
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE);
                 let hit_result = if captured_id.is_none() {
-                    tree.hit_test(pos.x, pos.y)
+                    tree.hit_test_for_routing(pos.x, pos.y)
                 } else {
                     None
                 };
@@ -4256,13 +4313,14 @@ impl EventRouter {
                         domain_state,
                         animation,
                     );
-                } else if let Some(hit_result) = hit_result {
+                } else if let Some((hit_result, route_origin)) = hit_result {
                     // No capture: route through event path
                     let event_path = self.build_event_path(tree, hit_result.widget_id);
                     self.dispatch_pointer_event(
                         tree,
                         &event_path,
                         pointer_event,
+                        route_origin,
                         text_engine_ptr,
                         domain_state,
                         animation,
@@ -4375,13 +4433,16 @@ impl EventRouter {
                             ));
                         }
                     }
-                } else if let Some(hit_result) = tree.hit_test(origin.x, origin.y) {
+                } else if let Some((hit_result, route_origin)) =
+                    tree.hit_test_for_routing(origin.x, origin.y)
+                {
                     let target_id = hit_result.widget_id;
                     let event_path = self.build_event_path(tree, target_id);
                     self.dispatch_pointer_event(
                         tree,
                         &event_path,
                         pointer_event,
+                        route_origin,
                         text_engine_ptr,
                         domain_state,
                         None,
@@ -4626,13 +4687,13 @@ impl EventRouter {
 
                 // ===== PHASE 2: HitTest =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
-                let hit_result = tree.hit_test(pos.x, pos.y);
+                let hit_result = tree.hit_test_for_routing(pos.x, pos.y);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
 
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                if let Some(hit_result) = hit_result {
+                if let Some((hit_result, route_origin)) = hit_result {
                     let target_id = hit_result.widget_id;
                     let event_path = self.build_event_path(tree, target_id);
 
@@ -4673,6 +4734,7 @@ impl EventRouter {
                             tree,
                             &event_path,
                             pointer_event,
+                            route_origin,
                             text_engine_ptr,
                             domain_state,
                             animation.take(),
