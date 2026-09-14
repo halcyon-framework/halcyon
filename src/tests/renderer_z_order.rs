@@ -5,27 +5,63 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::{cell::Cell, rc::Rc};
 
 use crate::compositor::{Compositor, SceneKey, SurfaceId};
-use crate::core::math::{Point, RectF};
+use crate::core::app::RetainedSceneTestHarness;
+use crate::core::icon::IconRegistry;
+use crate::core::layout::{Constraints, FlexParams};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::LAYER_OVERLAY;
-use crate::core::scene::{Color, SceneBuilder, SceneGraph};
+use crate::core::scene::{Color, SceneBuilder, SceneGraph, SceneNode, TextNode};
+use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::theme::Theme;
+use crate::core::widget_tree::WidgetTree;
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::renderer::DrawPlanBuilder;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path::Path;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::widgets::ComboBox;
+use crate::widgets::flex::Flex;
+use crate::widgets::list_view::{ListView, RowId};
+use crate::widgets::scroll_area::ScrollArea;
+use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnScrollDomain};
+use crate::widgets::tabular_view::data_adapter::{
+    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
+    ValueState,
+};
 
 const WIDTH: u32 = 96;
 const HEIGHT: u32 = 64;
 const IMAGE_ID: u64 = 359_001;
 
 fn setup() -> Option<(WgpuRenderer, Compositor, SurfaceId)> {
+    setup_with_size(WIDTH, HEIGHT)
+}
+
+fn setup_with_size(width: u32, height: u32) -> Option<(WgpuRenderer, Compositor, SurfaceId)> {
+    setup_with_size_and_scale(width, height, 1.0)
+}
+
+fn setup_with_size_and_scale(
+    width: u32,
+    height: u32,
+    scale_factor: f32,
+) -> Option<(WgpuRenderer, Compositor, SurfaceId)> {
     let mut renderer = pollster::block_on(WgpuRenderer::new_headless())?;
-    let viewport = RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32);
+    let viewport = RectF::new(0.0, 0.0, width as f32, height as f32);
     let mut compositor = Compositor::new(viewport);
     let surface_id = compositor.create_surface(0, viewport, SceneKey::BASE);
     renderer
-        .register_headless_render_target(surface_id, (WIDTH, HEIGHT), 1.0)
+        .register_headless_render_target(
+            surface_id,
+            (
+                (width as f32 * scale_factor) as u32,
+                (height as f32 * scale_factor) as u32,
+            ),
+            scale_factor,
+        )
         .expect("register SPEC-HAL-359 target");
     Some((renderer, compositor, surface_id))
 }
@@ -47,13 +83,23 @@ fn render_scene(
     surface_id: SurfaceId,
     scene: SceneGraph,
 ) -> Vec<u8> {
+    render_scene_at_scale(renderer, compositor, surface_id, scene, 1.0)
+}
+
+fn render_scene_at_scale(
+    renderer: &mut WgpuRenderer,
+    compositor: &Compositor,
+    surface_id: SurfaceId,
+    scene: SceneGraph,
+    scale_factor: f32,
+) -> Vec<u8> {
     let mut scenes = HashMap::new();
     scenes.insert(surface_id, scene);
     let plan = DrawPlanBuilder::new().build_multi(
         &scenes,
         compositor.snapshot_multi(),
         &mut MeshCache::new(),
-        |_| 1.0,
+        |_| scale_factor,
         0,
     );
     let compiled = renderer
@@ -207,6 +253,263 @@ fn push_full_path(builder: &mut SceneBuilder, color: Color, z_index: u32) {
     path.line_to(0.0, HEIGHT as f32);
     path.close();
     builder.push_path(path, color, z_index, None);
+}
+
+fn find_popup_row(
+    nodes: &[SceneNode],
+    translation: Point,
+) -> Option<(&TextNode, &crate::core::scene::TextBackgroundSpan, Point)> {
+    nodes.iter().find_map(|node| match node {
+        SceneNode::Text(text) if text.z_index == LAYER_OVERLAY + 2 => text
+            .backgrounds
+            .iter()
+            .find(|background| background.width >= 150.0 && background.height <= 24.0)
+            .map(|background| (text, background, translation)),
+        SceneNode::RetainedFragment(fragment) => find_popup_row(&fragment.children, translation),
+        SceneNode::Clip(clip) => find_popup_row(&clip.children, translation),
+        SceneNode::Layer(layer) => find_popup_row(&layer.children, translation),
+        SceneNode::Scroll(scroll) => find_popup_row(
+            &scroll.children,
+            Point::new(
+                translation.x - scroll.offset.0,
+                translation.y - scroll.offset.1,
+            ),
+        ),
+        _ => None,
+    })
+}
+
+fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
+    let offset = ((y * width + x) * 4) as usize;
+    pixels[offset..offset + 4].try_into().expect("RGBA pixel")
+}
+
+struct ComboListSource {
+    rows: Vec<RowId>,
+}
+
+impl ComboListSource {
+    fn new(row_count: usize) -> Self {
+        Self {
+            rows: (0..row_count).map(|_| RowId::new()).collect(),
+        }
+    }
+}
+
+impl DataSource for ComboListSource {
+    fn row_ids(&self) -> &[RowId] {
+        &self.rows
+    }
+
+    fn extent(&self) -> Extent {
+        Extent::Exact(self.rows.len())
+    }
+
+    fn mode(&self) -> UniverseMode {
+        UniverseMode::Snapshot
+    }
+
+    fn read_cell(&self, row: RowId, _column: ColumnId) -> ValueState<CellValue> {
+        if self.rows.contains(&row) {
+            ValueState::Ready(CellValue::String("Alpha".to_string()))
+        } else {
+            ValueState::Missing
+        }
+    }
+
+    fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
+        CellCapabilities {
+            visible: true,
+            readable: true,
+            editable: true,
+            committable: true,
+            redacted: false,
+        }
+    }
+
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        Vec::new()
+    }
+}
+
+fn rgb_distance(lhs: [u8; 4], rhs: [u8; 4]) -> u16 {
+    lhs[..3]
+        .iter()
+        .zip(rhs[..3].iter())
+        .map(|(lhs, rhs)| u16::from(lhs.abs_diff(*rhs)))
+        .sum()
+}
+
+#[test]
+fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
+    const POPUP_WIDTH: u32 = 150;
+    const TARGET_WIDTH: u32 = 360;
+    const TARGET_HEIGHT: u32 = 240;
+
+    let scale_factor = 2.0;
+    let Some((mut renderer, compositor, surface_id)) =
+        setup_with_size_and_scale(TARGET_WIDTH, TARGET_HEIGHT, scale_factor)
+    else {
+        return;
+    };
+
+    let mut list_view = ListView::new(ComboListSource::new(8));
+    list_view.add_column_raw(
+        "Index",
+        Column::new(80.0).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
+    );
+    list_view.add_column("Name", 200.0);
+    list_view.add_column("Description", 400.0);
+    list_view.add_column("Status", 150.0);
+    let choice = list_view.add_column("Choice", 120.0);
+    list_view.add_column("Category", 200.0);
+    list_view.set_column_combo_options(
+        choice,
+        ["Alpha", "Beta", "Gamma", "Delta"]
+            .into_iter()
+            .map(|value| (value.to_string(), value.to_string()))
+            .collect(),
+    );
+    let horizontal_link = HorizontalScrollLink::new();
+    let horizontal_freeze = Rc::new(Cell::new(false));
+    list_view.set_horizontal_scroll_link(horizontal_link.clone(), horizontal_freeze.clone());
+    let body_widget = list_view.create_body_widget();
+    let footer_widget = list_view.create_footer_widget();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::flexible(1.0));
+    let scroll = tree.add_child(
+        list,
+        Box::new(
+            ScrollArea::new_unwired()
+                .enable_horizontal_scrollbar(true)
+                .with_horizontal_scroll_link(horizontal_link)
+                .with_horizontal_freeze(horizontal_freeze),
+        ),
+        None,
+        0,
+    );
+    let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+    tree.node_mut(scroll)
+        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
+        .expect("ListView ScrollArea")
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer_widget), None, 0);
+
+    let theme = Theme::light();
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text_engine = FontManagerTextEngine::new();
+    let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
+    let _initial = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &IconRegistry::new(&[]),
+    );
+    tree.node_mut(scroll)
+        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
+        .expect("ListView ScrollArea")
+        .scroll_to(746.0, 0.0);
+    tree.mark_subtree_paint_dirty(scroll);
+    let _scrolled = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &IconRegistry::new(&[]),
+    );
+    let combo_node = tree
+        .iter_nodes()
+        .filter_map(|(node_id, node)| {
+            node.widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .map(|_| (node_id, tree.get_rect(node_id).expect("ComboBox rect")))
+        })
+        .min_by(|(_, lhs), (_, rhs)| lhs.y.total_cmp(&rhs.y))
+        .map(|(node_id, _)| node_id)
+        .expect("realized ListView ComboBox");
+    tree.node_mut(combo_node)
+        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ComboBox>())
+        .expect("ListView ComboBox")
+        .open_popup();
+    tree.mark_paint_dirty(combo_node);
+
+    let frame = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &IconRegistry::new(&[]),
+    );
+    let (row, row_background, translation) =
+        find_popup_row(&frame.scene_root, Point::new(0.0, 0.0)).expect("open ComboBox popup row");
+    let popup_width = row_background.width;
+    let popup_height = 4.0 * 24.0;
+    assert_eq!(popup_width, POPUP_WIDTH as f32);
+
+    let border_rect = RectF::new(
+        row.position.x + row_background.x_offset + translation.x,
+        row.position.y + row_background.y_offset + translation.y,
+        popup_width,
+        popup_height,
+    );
+    let mut scene = SceneGraph::new();
+    scene.root = frame.scene_root;
+    scene.clear_color = theme.colors.surfaces.base0.into();
+    let pixels = render_scene_at_scale(&mut renderer, &compositor, surface_id, scene, scale_factor);
+
+    let physical_width = (TARGET_WIDTH as f32 * scale_factor) as u32;
+    let x0 = (border_rect.x * scale_factor).round() as u32;
+    let y0 = (border_rect.y * scale_factor).round() as u32;
+    let x1 = ((border_rect.x + border_rect.width) * scale_factor).round() as u32;
+    let y1 = ((border_rect.y + border_rect.height) * scale_factor).round() as u32;
+    let middle_x = (x0 + x1) / 2;
+    let middle_y = (y0 + y1) / 2;
+
+    let edge_bands = [
+        (
+            "left",
+            pixel_at(&pixels, physical_width, x0, middle_y),
+            pixel_at(&pixels, physical_width, x0 + 1, middle_y),
+            pixel_at(&pixels, physical_width, x0 + 2, middle_y),
+        ),
+        (
+            "right",
+            pixel_at(&pixels, physical_width, x1 - 1, middle_y),
+            pixel_at(&pixels, physical_width, x1 - 2, middle_y),
+            pixel_at(&pixels, physical_width, x1 - 3, middle_y),
+        ),
+        (
+            "top",
+            pixel_at(&pixels, physical_width, middle_x, y0),
+            pixel_at(&pixels, physical_width, middle_x, y0 + 1),
+            pixel_at(&pixels, physical_width, middle_x, y0 + 2),
+        ),
+        (
+            "bottom",
+            pixel_at(&pixels, physical_width, middle_x, y1 - 1),
+            pixel_at(&pixels, physical_width, middle_x, y1 - 2),
+            pixel_at(&pixels, physical_width, middle_x, y1 - 3),
+        ),
+    ];
+
+    for (side, outer, inner, popup) in edge_bands {
+        assert_eq!(
+            outer, inner,
+            "{side} popup border must occupy two physical pixels at 2x: outer={outer:?}, inner={inner:?}"
+        );
+        assert!(
+            rgb_distance(outer, popup) >= 180,
+            "{side} popup border must retain visible contrast against its opaque row background: border={outer:?}, popup={popup:?}"
+        );
+    }
 }
 
 #[test]

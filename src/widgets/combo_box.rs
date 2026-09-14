@@ -1423,14 +1423,13 @@ impl Widget for ComboBox {
             widget_id: tree_widget_id,
         });
 
-        // Popup border (overlay rect — thin stroke, above surface, rows, and chrome).
+        // Popup border (overlay rect — emphasized stroke, above surface, rows, and chrome).
         // Uses push_border_rect (radius=0) because rounded borders route through the
         // path pipeline, which the overlay pass does not render.
-        let one_px = cx.one_px();
         cx.scene.push_border_rect(
             popup_rect,
-            cx.theme.colors.borders.default,
-            one_px,
+            cx.theme.colors.borders.strong,
+            1.0,
             POPUP_BORDER_LAYER,
             None,
         );
