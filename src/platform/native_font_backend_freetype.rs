@@ -93,6 +93,9 @@ impl NativeFontBackend for FreeTypeBackend {
     }
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
+        if key.glyph_id == 0 {
+            return None;
+        }
         let glyph_index = key.glyph_id;
         let font_size = key.font_size_scaled as f32 / 100.0;
         // R-010B: 2× oversample for sharper LCD text
@@ -107,28 +110,23 @@ impl NativeFontBackend for FreeTypeBackend {
         let glyph = self.face.glyph();
         let bm = glyph.bitmap();
 
-        let pixel_mode = bm.pixel_mode().ok()?;
-        if pixel_mode != PixelMode::Gray {
-            return None;
-        }
-
         let width = bm.width() as u32;
         let height = bm.rows() as u32;
 
         if width == 0 || height == 0 {
-            // space, etc. minimal bitmap
+            // SPEC-HAL-360: Explicit no-ink metrics, before pixel-format validation.
             let gm = glyph.metrics();
             let advance = gm.horiAdvance as f32 / 64.0;
 
             return Some(GlyphBitmap {
                 key: *key,
-                pixels: vec![0],
+                pixels: Vec::new(),
                 metrics: GlyphMetrics {
                     advance,
                     bearing_x: 0.0,
                     bearing_y: 0.0,
-                    width: 1,
-                    height: 1,
+                    width: 0,
+                    height: 0,
                     ascender: 0.0,
                     descender: 0.0,
                     line_height: 0.0,
@@ -137,6 +135,9 @@ impl NativeFontBackend for FreeTypeBackend {
             });
         }
 
+        if bm.pixel_mode().ok()? != PixelMode::Gray {
+            return None;
+        }
         let pitch = bm.pitch();
         let buffer = bm.buffer();
         let stride = pitch.unsigned_abs() as usize;

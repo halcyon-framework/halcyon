@@ -5,7 +5,7 @@
 **Author:** Halcyon Architect
 **Status:** Binding — Phase Boundary Enforcement: COMPLETE
 **Version:** 2.0
-**Amended by:** SPEC-HAL-295A (Adopted / Binding; narrow custom offscreen authority correction to INV-RG-011, §K, and AUTH-084-3); SPEC-HAL-359 (Adopted / Binding; per-surface cross-pipeline Z execution clarification to INV-RG-010)
+**Amended by:** SPEC-HAL-295A (Adopted / Binding; narrow custom offscreen authority correction to INV-RG-011, §K, and AUTH-084-3); SPEC-HAL-359 (Adopted / Binding; per-surface cross-pipeline Z execution clarification to INV-RG-010); [SPEC-HAL-360](SPEC-HAL-360-Complete-Text-Realization.md) (Adopted / Binding; complete-required text admission and narrow D2 clarification preserving Compile-only GPU writes)
 
 **Depends On:**
 

@@ -313,7 +313,13 @@ fit exists or the atlas is empty.
 
 ### **5.10 Frame Phase Placement**
 
-Atlas lookup occurs in Phase 5 (Scene Build). Rasterization or atlas uploads occur only between frames. No rasterization work is permitted during active frame phases (SPEC-HAL-001).
+As clarified by binding [SPEC-HAL-360](SPEC-HAL-360-Complete-Text-Realization.md),
+ordinary text demand, rasterization, atlas admission, final UV lowering and GPU
+uploads belong to renderer **Compile** under SPEC-HAL-084 GPU Write Isolation
+and SPEC-HAL-359. This supersedes this section's former Scene Build /
+between-frames placement. Build remains CPU-only; Execute performs no atlas or
+other GPU resource writes. Surface completeness and protected atlas residency
+follow SPEC-HAL-360; shaping alone is not realization evidence.
 
 ---
 

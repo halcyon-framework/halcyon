@@ -5,7 +5,7 @@ use std::collections::HashSet;
 #[test]
 fn test_builtin_registry_count() {
     let registry = builtin_registry();
-    assert_eq!(registry.len(), 16);
+    assert_eq!(registry.len(), 17);
 }
 
 #[test]
@@ -25,6 +25,7 @@ fn test_builtin_ids_unique() {
         IconId::FOLDER,
         IconId::FILE,
         IconId::FOLDER_OPEN,
+        IconId::SETTINGS,
     ]
     .to_vec();
 
@@ -32,7 +33,7 @@ fn test_builtin_ids_unique() {
     assert_eq!(
         unique.len(),
         all_ids.len(),
-        "all 12 IconIds must be distinct"
+        "all listed IconIds must be distinct"
     );
 
     // Also verify each exists in registry
@@ -62,6 +63,7 @@ fn test_builtin_lookup_all() {
         IconId::FOLDER,
         IconId::FILE,
         IconId::FOLDER_OPEN,
+        IconId::SETTINGS,
     ];
     for id in &ids {
         let def = registry.get(*id);
@@ -87,6 +89,7 @@ fn test_builtin_viewbox_24() {
         IconId::FOLDER,
         IconId::FILE,
         IconId::FOLDER_OPEN,
+        IconId::SETTINGS,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
@@ -120,6 +123,7 @@ fn test_builtin_path_hash_consistent() {
         IconId::FOLDER,
         IconId::FILE,
         IconId::FOLDER_OPEN,
+        IconId::SETTINGS,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();
@@ -156,6 +160,7 @@ fn test_builtin_paths_nonempty() {
         IconId::FOLDER,
         IconId::FILE,
         IconId::FOLDER_OPEN,
+        IconId::SETTINGS,
     ];
     for id in &ids {
         let def = registry.get(*id).unwrap();

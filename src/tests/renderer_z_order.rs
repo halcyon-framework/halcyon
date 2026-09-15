@@ -14,10 +14,11 @@ use crate::core::event::{
     WindowId,
 };
 use crate::core::event_router::EventRouter;
-use crate::core::icon::IconRegistry;
+use crate::core::icon::{IconId, IconRegistry};
+use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::LAYER_OVERLAY;
+use crate::core::paint::{LAYER_OVERLAY, LAYER_SCROLLBAR};
 use crate::core::scene::{Color, SceneBuilder, SceneGraph, SceneNode, TextNode};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::theme::Theme;
@@ -112,6 +113,22 @@ fn render_scene_at_scale(
         .compile_multi(&plan)
         .expect("compile SPEC-HAL-359 scene")
         .expect("compiled SPEC-HAL-359 target");
+    if let crate::renderer::TextRealizationOutcome::Unavailable(failure) =
+        compiled.text_realization(surface_id).unwrap().outcome()
+    {
+        panic!(
+            "expected complete SPEC-HAL-359 surface: {failure:?}; primitive: {:?}",
+            plan.surface_data[&surface_id].primitives[failure.primitive_index].data
+        );
+    }
+    read_compiled_surface(renderer, &compiled, surface_id).expect("complete SPEC-HAL-359 surface")
+}
+
+fn read_compiled_surface(
+    renderer: &WgpuRenderer,
+    compiled: &crate::renderer::MultiTargetDrawPlan,
+    surface_id: SurfaceId,
+) -> Option<Vec<u8>> {
     let gpu = renderer.gpu_resources();
     let descriptor = compiled
         .get_target(surface_id)
@@ -145,15 +162,13 @@ fn render_scene_at_scale(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let render = renderer
-        .encode_compiled_target_for_test(
-            &compiled,
-            surface_id,
-            &output.create_view(&wgpu::TextureViewDescriptor::default()),
-            &background.create_view(&wgpu::TextureViewDescriptor::default()),
-            (width, height),
-        )
-        .expect("encode SPEC-HAL-359 scene");
+    let render = renderer.encode_compiled_target_for_test(
+        compiled,
+        surface_id,
+        &output.create_view(&wgpu::TextureViewDescriptor::default()),
+        &background.create_view(&wgpu::TextureViewDescriptor::default()),
+        (width, height),
+    )?;
 
     let unpadded_bytes_per_row = width * 4;
     let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
@@ -228,7 +243,254 @@ fn render_scene_at_scale(
     }
     drop(mapped);
     readback.unmap();
-    rgba
+    Some(rgba)
+}
+
+fn text_realization_scene(text: &str) -> SceneGraph {
+    let mut scene = base_scene();
+    scene.push_text_probe(
+        Point::new(4.0, 8.0),
+        text.to_owned(),
+        18.0,
+        Color::WHITE,
+        1,
+        None,
+    );
+    scene.build()
+}
+
+fn compile_text_realization_scenes(
+    renderer: &mut WgpuRenderer,
+    compositor: &Compositor,
+    scenes: HashMap<SurfaceId, SceneGraph>,
+) -> crate::renderer::MultiTargetDrawPlan {
+    let plan = DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    renderer.compile_multi(&plan).unwrap().unwrap()
+}
+
+fn add_text_realization_surface(
+    renderer: &mut WgpuRenderer,
+    compositor: &mut Compositor,
+    z: i32,
+) -> SurfaceId {
+    let id = compositor.create_surface(
+        z,
+        RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        SceneKey::BASE,
+    );
+    renderer
+        .register_headless_render_target(id, (WIDTH, HEIGHT), 1.0)
+        .unwrap();
+    id
+}
+
+#[test]
+fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
+    use crate::renderer::{
+        TextRealizationFailureReason as Reason, TextRealizationOutcome as Outcome,
+    };
+    let (mut renderer, mut compositor, good) = setup().expect("SPEC-HAL-360 GPU required");
+    let bad = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+    let empty = add_text_realization_surface(&mut renderer, &mut compositor, 2);
+    let compiled = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([
+            (good, text_realization_scene("A A")),
+            (bad, text_realization_scene("A\u{10ffff}")),
+        ]),
+    );
+    let result = compiled.text_realization(good).unwrap();
+    assert_eq!(result.surface_id(), good);
+    assert_eq!(result.frame_epoch(), renderer.frame_epoch());
+    assert_eq!(
+        *result.outcome(),
+        Outcome::Complete {
+            primitive_count: 1,
+            glyph_count: 3,
+            no_ink_glyph_count: 1
+        }
+    );
+    assert!(matches!(compiled.text_realization(bad).unwrap().outcome(),
+        Outcome::Unavailable(failure) if failure.reason == Reason::MissingGlyph));
+    assert_eq!(
+        *compiled.text_realization(empty).unwrap().outcome(),
+        Outcome::Complete {
+            primitive_count: 0,
+            glyph_count: 0,
+            no_ink_glyph_count: 0
+        }
+    );
+    assert!(
+        read_compiled_surface(&renderer, &compiled, good)
+            .unwrap()
+            .chunks_exact(4)
+            .any(|p| p[0] > 100)
+    );
+    assert!(read_compiled_surface(&renderer, &compiled, bad).is_none());
+    assert!(
+        read_compiled_surface(&renderer, &compiled, empty)
+            .unwrap()
+            .chunks_exact(4)
+            .all(|p| p[..3] == [0, 0, 0])
+    );
+
+    let only_bad = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([
+            (good, text_realization_scene("\u{10ffff}")),
+            (bad, text_realization_scene("\u{10ffff}")),
+            (empty, text_realization_scene("\u{10ffff}")),
+        ]),
+    );
+    assert!(
+        renderer.render_multi(only_bad).is_empty(),
+        "refusal must precede headless target acquisition"
+    );
+}
+
+#[test]
+fn complete_text_realization_preserves_pixels_across_growth_and_later_surface_pressure() {
+    let (mut renderer, mut compositor, first) = setup().expect("SPEC-HAL-360 GPU required");
+    renderer.set_text_atlas_limits_for_test(64, 512);
+    let control = render_scene(
+        &mut renderer,
+        &compositor,
+        first,
+        text_realization_scene("AB"),
+    );
+    assert_eq!(renderer.text_atlas_size_for_test(), (64, 64));
+    assert!(control.chunks_exact(4).any(|p| p[0] > 100));
+
+    let second = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+    let compiled = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([
+            (first, text_realization_scene("AB")),
+            (
+                second,
+                text_realization_scene("CDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
+            ),
+        ]),
+    );
+    assert!(
+        renderer.text_atlas_size_for_test().0 > 64,
+        "control must exercise actual growth"
+    );
+    assert!(
+        compiled
+            .text_realization(first)
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+    assert!(
+        compiled
+            .text_realization(second)
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+    assert_eq!(
+        read_compiled_surface(&renderer, &compiled, first).unwrap(),
+        control
+    );
+    assert!(
+        read_compiled_surface(&renderer, &compiled, second)
+            .unwrap()
+            .chunks_exact(4)
+            .any(|p| p[0] > 100)
+    );
+}
+
+#[test]
+fn complete_text_realization_preserves_admitted_pixels_during_eviction_and_capacity_refusal() {
+    use crate::renderer::{
+        TextRealizationFailureReason as Reason, TextRealizationOutcome as Outcome,
+    };
+    let (mut renderer, mut compositor, first) = setup().expect("SPEC-HAL-360 GPU required");
+    renderer.set_text_atlas_limits_for_test(64, 64);
+    let control = render_scene(
+        &mut renderer,
+        &compositor,
+        first,
+        text_realization_scene("A"),
+    );
+    render_scene(
+        &mut renderer,
+        &compositor,
+        first,
+        text_realization_scene("Z"),
+    );
+    let (_, z_keys) = renderer.text_engine_mut().shape_with_keys("Z", 18.0);
+    assert!(renderer.text_atlas_contains_for_test(&z_keys[0]));
+
+    let pressure = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+    let independent = add_text_realization_surface(&mut renderer, &mut compositor, 2);
+    let compiled = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([
+            (first, text_realization_scene("A")),
+            (pressure, text_realization_scene("BCDEFGHIJKLMN")),
+            (independent, text_realization_scene("B")),
+        ]),
+    );
+    assert!(
+        matches!(compiled.text_realization(pressure).unwrap().outcome(),
+        Outcome::Unavailable(failure) if failure.reason == Reason::AtlasCapacity)
+    );
+    assert!(
+        !renderer.text_atlas_contains_for_test(&z_keys[0]),
+        "control must actually evict an unprotected glyph"
+    );
+    assert_eq!(
+        read_compiled_surface(&renderer, &compiled, first).unwrap(),
+        control
+    );
+    assert!(read_compiled_surface(&renderer, &compiled, pressure).is_none());
+    assert!(
+        compiled
+            .text_realization(independent)
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+    assert!(
+        read_compiled_surface(&renderer, &compiled, independent)
+            .unwrap()
+            .chunks_exact(4)
+            .any(|p| p[0] > 100)
+    );
+}
+
+#[test]
+fn complete_text_realization_rejects_superseded_plans_and_cleared_atlas() {
+    let (mut renderer, compositor, surface) = setup().expect("SPEC-HAL-360 GPU required");
+    let old = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([(surface, text_realization_scene("A"))]),
+    );
+    let current = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([(surface, text_realization_scene("B"))]),
+    );
+    assert!(read_compiled_surface(&renderer, &old, surface).is_none());
+    assert!(renderer.render_multi(old).is_empty());
+    assert!(read_compiled_surface(&renderer, &current, surface).is_some());
+    renderer.set_scale_factor(surface, 2.0);
+    assert!(read_compiled_surface(&renderer, &current, surface).is_none());
+    assert!(renderer.render_multi(current).is_empty());
 }
 
 fn push_full_rect(builder: &mut SceneBuilder, color: Color, z_index: u32) {
@@ -288,6 +550,20 @@ fn find_popup_row(
 fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     let offset = ((y * width + x) * 4) as usize;
     pixels[offset..offset + 4].try_into().expect("RGBA pixel")
+}
+
+fn visit_scene_nodes(nodes: &[SceneNode], visit: &mut impl FnMut(&SceneNode)) {
+    for node in nodes {
+        visit(node);
+        let children = match node {
+            SceneNode::RetainedFragment(fragment) => &*fragment.children,
+            SceneNode::Clip(clip) => &clip.children,
+            SceneNode::Layer(layer) => &layer.children,
+            SceneNode::Scroll(scroll) => &scroll.children,
+            _ => continue,
+        };
+        visit_scene_nodes(children, visit);
+    }
 }
 
 struct ComboListSource {
@@ -405,6 +681,7 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
     tree.add_child(list, Box::new(footer_widget), None, 0);
 
     let theme = Theme::light();
+    let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
     let mut text_engine = FontManagerTextEngine::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
@@ -414,7 +691,7 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         constraints,
         &theme,
         &mut text_engine,
-        &IconRegistry::new(&[]),
+        &icons,
     );
     tree.node_mut(scroll)
         .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
@@ -427,7 +704,7 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         constraints,
         &theme,
         &mut text_engine,
-        &IconRegistry::new(&[]),
+        &icons,
     );
     let combo_node = tree
         .iter_nodes()
@@ -452,7 +729,47 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         constraints,
         &theme,
         &mut text_engine,
-        &IconRegistry::new(&[]),
+        &icons,
+    );
+    let button_rect = RectF::new(TARGET_WIDTH as f32 - 28.0, 0.0, 24.0, 24.0);
+    let icon_rect = RectF::new(button_rect.x + 4.0, button_rect.y + 4.0, 16.0, 16.0);
+    let icon_color: Color = theme.colors.typography.primary.into();
+    let button_color: Color = theme.colors.surfaces.level3.into();
+    let mut settings_paths = 0;
+    let mut button_present = false;
+    visit_scene_nodes(&frame.scene_root, &mut |node| match node {
+        SceneNode::Text(text) => assert!(
+            !text.text.contains('\u{2699}'),
+            "default ListView settings must not depend on font coverage"
+        ),
+        SceneNode::Rect(rect) if rect.rect == button_rect => {
+            button_present |= rect.color == button_color && rect.z_index == LAYER_SCROLLBAR + 1;
+        }
+        SceneNode::Path(path) if path.z_index == LAYER_SCROLLBAR + 2 => {
+            let bounds = path.path.bounds();
+            if bounds.x >= button_rect.x && bounds.x < button_rect.x + button_rect.width {
+                assert!(bounds.x >= icon_rect.x && bounds.y >= icon_rect.y);
+                assert!(bounds.x + bounds.width <= icon_rect.x + icon_rect.width);
+                assert!(bounds.y + bounds.height <= icon_rect.y + icon_rect.height);
+                assert_eq!(path.color, icon_color);
+                assert!(!path.path.to_mesh().vertices.is_empty());
+                settings_paths += 1;
+            }
+        }
+        _ => {}
+    });
+    assert!(
+        button_present,
+        "the 24x24 settings button must remain present"
+    );
+    assert_eq!(
+        settings_paths,
+        icons
+            .get(IconId::SETTINGS)
+            .expect("built-in settings icon")
+            .layers
+            .len(),
+        "all registered settings layers must reach the retained Path pipeline"
     );
     let (row, row_background, translation) =
         find_popup_row(&frame.scene_root, Point::new(0.0, 0.0)).expect("open ComboBox popup row");
@@ -472,6 +789,38 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
     let pixels = render_scene_at_scale(&mut renderer, &compositor, surface_id, scene, scale_factor);
 
     let physical_width = (TARGET_WIDTH as f32 * scale_factor) as u32;
+    let button_background = pixel_at(
+        &pixels,
+        physical_width,
+        ((button_rect.x + 2.0) * scale_factor) as u32,
+        ((button_rect.y + 2.0) * scale_factor) as u32,
+    );
+    let mut settings_ink = 0;
+    for y in (icon_rect.y * scale_factor) as u32
+        ..((icon_rect.y + icon_rect.height) * scale_factor) as u32
+    {
+        for x in (icon_rect.x * scale_factor) as u32
+            ..((icon_rect.x + icon_rect.width) * scale_factor) as u32
+        {
+            if rgb_distance(pixel_at(&pixels, physical_width, x, y), button_background) >= 100 {
+                settings_ink += 1;
+            }
+        }
+    }
+    assert!(
+        settings_ink >= 30,
+        "settings vector paths must produce visible GPU pixels"
+    );
+    assert_eq!(
+        pixel_at(
+            &pixels,
+            physical_width,
+            ((icon_rect.x + 8.0) * scale_factor) as u32,
+            ((icon_rect.y + 8.0) * scale_factor) as u32,
+        ),
+        button_background,
+        "the gear's center must remain open"
+    );
     let x0 = (border_rect.x * scale_factor).round() as u32;
     let y0 = (border_rect.y * scale_factor).round() as u32;
     let x1 = ((border_rect.x + border_rect.width) * scale_factor).round() as u32;

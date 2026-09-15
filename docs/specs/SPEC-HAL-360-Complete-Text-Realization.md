@@ -1,0 +1,211 @@
+# SPEC-HAL-360 — Complete Text Realization
+
+**Status:** Adopted / Binding
+**Author:** JC
+**Owner:** Halcyon renderer
+**Authority:** Daedalus decision `coord_5ee89830d7b3581e / m000003`,
+2026-09-15, following the owner/source audit in `m000002`.
+The bounded ListView compatibility correction below was adopted in `m000007`
+from the exact proposal and authority audit in `m000006`.
+
+## 1. Scope and authority reconciliation
+
+Normal Halcyon surface rendering requires complete text realization. There is
+no best-effort policy in this contract. A future degraded-text policy requires
+separate adoption and a concrete caller requirement.
+
+This contract extends SPEC-HAL-029 and SPEC-HAL-066 atlas/text preparation,
+SPEC-HAL-084 Compile admission, and SPEC-HAL-359 executable text ordering.
+SPEC-HAL-001 remains foundational; SPEC-HAL-163 surface isolation and the
+Constitution remain unchanged. SPEC-HAL-006 and SPEC-HAL-065 retain Draft
+status; this contract does not activate their font-fallback proposals.
+
+For this text contract, rasterization, atlas mutation, final UV lowering and
+GPU uploads belong exclusively to Compile under binding SPEC-HAL-084 GPU
+Write Isolation and SPEC-HAL-359. This supersedes SPEC-HAL-066 section 5.10's
+between-frames wording and clarifies SPEC-HAL-084 D2's acquired-but-not-written
+wording only for these Compile resource writes. Build remains CPU-only;
+Execute consumes immutable prepared data and performs no resource writes.
+
+SPEC-HAL-295A custom-render preparation reports admitted offscreen image
+publication, not subsequent ordinary text preparation. Its API and Viewport3D
+semantics are unchanged.
+
+## 2. Surface preparation result
+
+INV-TEXT-COMPLETE: A surface is complete only when every requested text primitive
+has been shaped and every resulting glyph is either explicitly classified as
+valid no-ink or realized in valid atlas storage. Empty text and surfaces without
+text are complete. Shaping and measurement alone do not establish realization.
+
+Missing glyph/notdef, unavailable shaping, raster failure, malformed raster
+storage, atlas capacity refusal and lost residency are unavailable outcomes.
+The result identifies the first detected failure in the fixed gather, raster
+classification, atlas admission and final lowering sequence. Each stage visits
+surfaces/primitives/glyphs in deterministic order and records the primitive and,
+where applicable, glyph index. Failure evidence is bounded; it does not retain
+source text, glyph runs, layout references or arbitrary logs.
+
+NativeFontBackend retains its Option-returning public method. An internal
+adapter classifies its result: None is unavailable, glyph zero is missing,
+and a nonzero glyph with zero bitmap dimensions and empty pixels is explicit
+no-ink. Native implementations produce that no-ink representation from their
+glyph metrics. A positive-sized bitmap must have the exact supported storage
+length and matching key/format. An all-zero positive-sized bitmap is not used
+as evidence of no-ink. This does not add shaping, fallback or font selection
+to raster backends.
+
+An immutable outcome is accessible through SurfaceCompiledData and
+MultiTargetDrawPlan for the exact SurfaceId and preparation frame. Complete
+records requested primitive, glyph and no-ink counts. Unavailable records the
+typed failure. Neither result is GPU completion, submission or presentation
+evidence. Retaining a copied result does not extend the compiled plan's lawful
+resource lifetime.
+
+## 3. Atlas working set
+
+INV-TEXT-RESIDENCY: Gather per-surface text demand before final UV lowering.
+Classify each surface's glyph demand before attempting its atlas admission.
+Admission follows compositor surface order and first glyph occurrence order.
+Already admitted surfaces' glyphs and the current candidate surface's existing
+glyphs are protected from LRU eviction. A failed candidate releases its own
+protection; it does not invalidate previously admitted surfaces.
+
+Atlas growth/repacking may occur during working-set admission. Only after all
+surface admission attempts finish may final quads copy UVs from the final atlas.
+No further insertion, growth or eviction occurs for that compiled plan. LRU
+retains its deterministic ordering among unprotected entries. Oversized glyphs
+and a working set that cannot fit the atlas/device limit terminate with typed
+capacity refusal; there is no retry loop without progress or silent glyph loss.
+
+Demand, glyph runs and classification bookkeeping are Compile-local. Compiled
+quads retain only their existing numeric rendering data. A subsequent Compile
+or frame advance invalidates prior compiled resource use. Execute rejects a
+plan from another renderer or a superseded preparation before target acquisition
+or encoding. This guard does not introduce persistent glyph/layout authority.
+
+## 4. Render admission and compatibility
+
+INV-TEXT-ADMISSION: An unavailable surface produces no successful rendering
+output: do not encode or acquire/present its remaining text, backgrounds or
+geometry. Preserve its immutable failure result for composition callers. Other
+complete surfaces remain independently eligible; no cross-surface atomic
+presentation is introduced. Existing acquisition failures remain separate.
+
+Complete surfaces retain SPEC-HAL-359 ordering, contiguous text/background runs,
+clipping and scale behavior. Non-text and empty surfaces retain normal admission.
+The new result API is additive; refusing previously silently degraded text is
+the intentional normal-behavior correction. Release the capability in the next
+Halcyon minor version with a changelog entry.
+
+### 4.1 Default ListView settings affordance
+
+To keep the existing default ListView header admissible under complete-required
+text realization, its settings affordance MUST use one built-in
+`IconId::SETTINGS`, defined once through the existing `IconBuilder` and immutable
+built-in registry, then emitted through `PaintSink::push_icon` into the existing
+Path pipeline. Preserve the 24x24 button rectangle, centering,
+`HEADER_TEXT_LAYER`, `typography.primary` color, clipping, hit geometry and
+interaction. Use a centered 16 logical-pixel icon in the existing button.
+
+This clause authorizes only that producer correction and existing vector-symbol
+mechanism. It does not adopt Proposed SPEC-HAL-264/265/265A, introduce font
+fallback, or alter other icon/widget behavior. Active SPEC-HAL-266 section 3.1
+continues to govern `SceneBuilder::push_icon` position snapping. Binding
+SPEC-HAL-187 and SPEC-HAL-192 retain the ListView ownership and closed-composite
+boundaries; Deprecated SPEC-HAL-118/118A/118B are not restored by this correction.
+
+## 5. Required proof
+
+Use the existing inline unit, internal renderer and public integration test
+surfaces, never examples. Prove no-ink versus missing/raster failure, bounded
+capacity refusal, surface identity, and non-text admission. Exercise the actual
+Compile/encode GPU path with readback: atlas growth after early text, pressure
+from a later surface, and eviction must preserve admitted text pixels. Include
+an over-capacity candidate and a valid independent surface. Preserve the existing
+z/background regression controls. Verify that superseded compiled plans cannot
+encode against newer resource contents. Preparation counts alone are insufficient
+proof of pixel stability.
+The default ListView header must emit the settings affordance through registered
+vector paths without requesting U+2699 text. Prove its retained geometry, layer,
+color and visible GPU pixels while retaining the Retina ListView/ComboBox popup
+border regression control.
+
+## 6. Implementation verification record — 0.198.0-beta
+
+Recorded on 2026-09-15 against base commit
+`50994e272dbbb92c0970949ddc9df205e93bca05`, with the HAL-360 implementation
+applied. Grip verification exercised the macOS/CoreText backend. The updated
+DirectWrite and FreeType implementations were not executed on their platforms.
+
+The following groups all passed in the full library run; groups overlap:
+
+| Proof | Passed |
+| --- | ---: |
+| `complete_text_realization` classification, backend refusal and GPU readback | 6 |
+| `renderer_z_order`, including those GPU tests, SETTINGS/Retina and z/background controls | 9 |
+| `icon_builtins` and `icon_validate` | 13 |
+| `platform::font_manager_text_engine` identity, shaping and native metrics | 12 |
+| `renderer_text_metrics` and `renderer_text_index_width` | 2 |
+
+Executed through Grip `x`:
+
+```text
+verify package halcyon test renderer timeout 1200 detach-after 2
+verify package halcyon check test timeout 1800 detach-after 2
+```
+
+The renderer-filter run reported 246 passed and one staging-test failure.
+The full check passed with zero errors and 55 warnings; its library tests
+reported 2019 passed and nine failed. These aggregate test runs remain red.
+The full library failure prevented subsequent integration-test execution in
+that invocation. Scope disposition is recorded in coordination session
+`coord_5ee89830d7b3581e`, message `m000014`.
+
+### 6.1 Unrelated source-controlled verification debt
+
+Git comparison with the base commit confirms that the failing fixtures and
+their guard/state owners are unchanged. Clean-HEAD executable verification was
+not obtained: the isolated checkout had no approved Grip workspace alias, and
+the authorized disposition forbids bypassing the proxy through CLI or direct
+Cargo for that purpose. Classification therefore rests on source/diff control:
+
+- Four `core::widget_tree::tests::test_SPEC088_clip_node_*` fixtures set rects
+  and compute positions without completing a layout epoch. They fail the
+  unchanged `paint_node` epoch guard before widget paint.
+- `listview_paints_fixed_header_chrome_above_hydrated_body` and
+  `listview_scrollable_cells_remain_inside_content_clip_after_scroll` call
+  `paint_tree` without `PaintPhaseGuard`. The unchanged
+  `header_visual_snapshot` fails before the changed settings paint branch.
+  The fixture's registry construction does execute the added SETTINGS
+  definition, but that local geometry registration does not write layout or
+  paint-phase authority state and neither failing guard reads it.
+- `completed_plot_frame_publishes_reference_and_price_transform_together` and
+  `aligned_book_repaints_when_completed_reference_publication_changes` expect
+  `needs_animation()` after reference publication. The unchanged
+  `AlignedOrderBook` predicate reads only `VisibleDepthScale::settled()`;
+  their publication/scale path does not enter the changed font, atlas, compile
+  or settings mechanisms.
+
+These eight failures are classified as unrelated pre-existing/latent debt for
+this unit with the explicit executable-baseline limitation above. Their guards
+and fixtures are preserved.
+
+### 6.2 HAL-040 proof limitation
+
+`repeated_path_compile_with_frame_advance_bounds_in_flight_staging` passed
+three consecutive isolated runs but failed in the renderer and full-library
+runs. It compares allocation maxima after two unpaced 128-compile headless
+bursts with uncontrolled GPU completion schedules. It never acquires a native
+surface, submits/presents rendered frames or encounters acquisition
+backpressure, so it does not faithfully prove SPEC-HAL-040's implementation
+status requirements for production frame completion and acquisition
+backpressure (lines 25–26 at the base commit).
+
+The existing headless target is compile-only; it cannot supply that native
+presentation lifecycle. Semantic references to native target registration
+lead to application/runtime and example entry points, with no existing
+deterministic native-surface verification harness to reuse. Creating platform
+test infrastructure is outside this unit's authorized scope. The original
+staging test, staging production lifecycle and HAL-040 requirements remain
+unchanged; no production-envelope stabilization proof is claimed here.

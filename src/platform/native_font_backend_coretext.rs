@@ -164,6 +164,9 @@ impl NativeFontBackend for CoreTextBackend {
     }
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
+        if key.glyph_id == 0 {
+            return None;
+        }
         let font_size_logical = key.font_size_scaled as f32 / 100.0;
         // R-010B: 2× oversample for sharper LCD text
         let oversample = 2.0_f32;
@@ -203,16 +206,16 @@ impl NativeFontBackend for CoreTextBackend {
 
         let advance_raw = advances[0].width as f32;
 
-        // Empty glyph check - use grayscale fallback
-        if rect.size.width <= 0.0 || rect.size.height <= 0.0 || glyph_id == 0 {
+        // SPEC-HAL-360: Native empty bounds explicitly classify a no-ink glyph.
+        if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
             // Normalize metrics to canonical physical size (divide by oversample)
             // EXCEPTION: bearing_x/y remain in OVERSAMPLE resolution (glyph_quad normalizes)
             let metrics = GlyphMetrics {
                 advance: advance_raw / oversample,
                 bearing_x: 0.0,
                 bearing_y: ascent_px, // OVERSAMPLE resolution - glyph_quad will normalize
-                width: 1,
-                height: (ascent_px + descent_px) as u32 + 2,
+                width: 0,
+                height: 0,
                 ascender: ascent / oversample,
                 descender: descent / oversample,
                 line_height: line_height / oversample,
@@ -220,7 +223,7 @@ impl NativeFontBackend for CoreTextBackend {
             return Some(GlyphBitmap {
                 key: *key,
                 metrics,
-                pixels: vec![0],
+                pixels: Vec::new(),
                 format: GlyphFormat::Grayscale,
             });
         }

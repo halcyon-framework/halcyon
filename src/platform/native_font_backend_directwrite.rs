@@ -158,6 +158,9 @@ impl NativeFontBackend for DirectWriteBackend {
     }
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
+        if key.glyph_id == 0 {
+            return None;
+        }
         let face = self.font_face.as_ref()?;
         let glyph_index = key.glyph_id as u16;
         let font_size = key.font_size_scaled as f32 / 100.0;
@@ -181,17 +184,17 @@ impl NativeFontBackend for DirectWriteBackend {
         let bb_height = (get_ascent(&fm) + get_descent(&fm)) as f32 * unit_scale;
 
         // Empty glyph (space, etc.)
-        if glyph_index == 0 || bb_width <= 0.0 || bb_height <= 0.0 {
+        if bb_width <= 0.0 || bb_height <= 0.0 {
             let advance = gm.advanceWidth as f32 * unit_scale;
             return Some(GlyphBitmap {
                 key: *key,
-                pixels: vec![0],
+                pixels: Vec::new(),
                 metrics: GlyphMetrics {
                     advance,
                     bearing_x: 0.0,
                     bearing_y: 0.0,
-                    width: 1,
-                    height: 1,
+                    width: 0,
+                    height: 0,
                     ascender: get_ascent(&fm) as f32 * unit_scale,
                     descender: get_descent(&fm) as f32 * unit_scale,
                     line_height: (get_ascent(&fm) as f32

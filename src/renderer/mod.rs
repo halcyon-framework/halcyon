@@ -16,6 +16,7 @@ pub(crate) mod pixel_coverage;
 pub mod render_graph;
 pub mod render_target;
 pub mod staging_pool;
+pub mod text_realization;
 pub mod text_vertex;
 pub mod vertex;
 pub mod wgpu_renderer;
@@ -85,6 +86,10 @@ pub use pixel_coverage::PhysicalExtent;
 pub use render_target::{
     AcquiredTargetGuard, RenderTarget, RenderTargetError, RenderTargetRegistry, SurfaceBundle,
     TargetDescriptor,
+};
+pub use text_realization::{
+    SurfaceTextRealization, TextRealizationFailure, TextRealizationFailureReason,
+    TextRealizationOutcome,
 };
 pub use vertex::{BakedVertex, QuadInstance, QuadVertex};
 

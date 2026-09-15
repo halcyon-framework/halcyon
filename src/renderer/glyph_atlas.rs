@@ -10,7 +10,7 @@ use crate::core::math::{RectF, Size};
 use crate::platform::native_font_backend::GlyphFormat;
 use crate::renderer::FrameEpoch;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.
@@ -450,9 +450,21 @@ pub struct GlyphAtlas {
     glyph_locations: Vec<GlyphLocation>,
     /// Freed atlas rectangles available for max-size eviction reuse
     free_slots: Vec<AtlasSlot>,
+    max_size: u32,
 }
 
 impl GlyphAtlas {
+    #[cfg(test)]
+    pub(crate) fn set_max_size_for_test(&mut self, max_size: u32) {
+        assert!(max_size >= self.width.max(self.height) && max_size <= self.max_size);
+        self.max_size = max_size;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dimensions_for_test(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// Maximum atlas dimension (8192x8192)
     pub const MAX_SIZE: u32 = 8192;
 
@@ -498,6 +510,7 @@ impl GlyphAtlas {
             cpu_data: vec![0; (width * height * 4) as usize],
             glyph_locations: Vec::new(),
             free_slots: Vec::new(),
+            max_size: Self::MAX_SIZE.min(device.limits().max_texture_dimension_2d),
         }
     }
 
@@ -598,16 +611,26 @@ impl GlyphAtlas {
         Some((slot.x, slot.y))
     }
 
-    fn coldest_glyph_key(entries: &HashMap<GlyphKey, CachedAtlasEntry>) -> Option<GlyphKey> {
+    fn coldest_glyph_key(
+        entries: &HashMap<GlyphKey, CachedAtlasEntry>,
+        protected: &HashSet<GlyphKey>,
+    ) -> Option<GlyphKey> {
         entries
             .iter()
+            .filter(|(key, _)| !protected.contains(key))
             .min_by_key(|(key, cached)| {
                 glyph_eviction_sort_key(**key, cached.last_used.load(Ordering::Relaxed))
             })
             .map(|(key, _)| *key)
     }
 
-    fn evict_lru_until_slot(&mut self, w: u32, h: u32, queue: &wgpu::Queue) -> Option<(u32, u32)> {
+    fn evict_lru_until_slot(
+        &mut self,
+        w: u32,
+        h: u32,
+        queue: &wgpu::Queue,
+        protected: &HashSet<GlyphKey>,
+    ) -> Option<(u32, u32)> {
         loop {
             if let Some(pos) = Self::take_reusable_slot(&mut self.free_slots, w, h) {
                 return Some(pos);
@@ -621,14 +644,14 @@ impl GlyphAtlas {
                 return self.packer.alloc(w, h);
             }
 
-            if !self.evict_coldest_glyph(queue) {
+            if !self.evict_coldest_glyph(queue, protected) {
                 return None;
             }
         }
     }
 
-    fn evict_coldest_glyph(&mut self, queue: &wgpu::Queue) -> bool {
-        let Some(key) = Self::coldest_glyph_key(&self.entries) else {
+    fn evict_coldest_glyph(&mut self, queue: &wgpu::Queue, protected: &HashSet<GlyphKey>) -> bool {
+        let Some(key) = Self::coldest_glyph_key(&self.entries, protected) else {
             return false;
         };
 
@@ -795,6 +818,33 @@ impl GlyphAtlas {
         arena: &mut GpuResourceArena,
         epoch: FrameEpoch,
     ) -> Option<AtlasEntry> {
+        self.insert_glyph_protected(
+            key,
+            bitmap,
+            bitmap_format,
+            metrics,
+            oversample,
+            device,
+            queue,
+            arena,
+            epoch,
+            &HashSet::new(),
+        )
+    }
+
+    pub(crate) fn insert_glyph_protected(
+        &mut self,
+        key: GlyphKey,
+        bitmap: &[u8],
+        bitmap_format: GlyphFormat,
+        metrics: GlyphMetrics,
+        oversample: f32,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        arena: &mut GpuResourceArena,
+        epoch: FrameEpoch,
+        protected: &HashSet<GlyphKey>,
+    ) -> Option<AtlasEntry> {
         // Check if already cached
         if let Some(cached) = self.entries.get(&key) {
             cached
@@ -808,8 +858,11 @@ impl GlyphAtlas {
         let src_h = metrics.height;
 
         // Padded dimensions for atlas allocation
-        let dst_w = src_w + ATLAS_PAD_LEFT + ATLAS_PAD_RIGHT;
-        let dst_h = src_h + ATLAS_PAD_TOP + ATLAS_PAD_BOTTOM;
+        let dst_w = src_w.checked_add(ATLAS_PAD_LEFT + ATLAS_PAD_RIGHT)?;
+        let dst_h = src_h.checked_add(ATLAS_PAD_TOP + ATLAS_PAD_BOTTOM)?;
+        if dst_w > self.max_size || dst_h > self.max_size {
+            return None;
+        }
 
         // Try to allocate space using padded dimensions
         let (x, y) = loop {
@@ -821,7 +874,7 @@ impl GlyphAtlas {
                 continue;
             }
 
-            if let Some(pos) = self.evict_lru_until_slot(dst_w, dst_h, queue) {
+            if let Some(pos) = self.evict_lru_until_slot(dst_w, dst_h, queue, protected) {
                 break pos;
             }
 
@@ -965,8 +1018,8 @@ impl GlyphAtlas {
         arena: &mut GpuResourceArena,
         epoch: FrameEpoch,
     ) -> bool {
-        let new_width = (self.width * 2).min(Self::MAX_SIZE);
-        let new_height = (self.height * 2).min(Self::MAX_SIZE);
+        let new_width = (self.width * 2).min(self.max_size);
+        let new_height = (self.height * 2).min(self.max_size);
 
         if new_width == self.width && new_height == self.height {
             // Already at max size
@@ -981,28 +1034,19 @@ impl GlyphAtlas {
             new_height
         );
 
-        // SPEC-HAL-040 Stage 5: Schedule destruction of old texture metadata.
-        // The actual GPU texture will be dropped when self.texture is replaced,
-        // but the metadata destruction is deferred until the epoch matures.
-        arena.schedule_destroy(self.texture_id);
-
         // Create new texture
         let (new_texture, new_view) = Self::create_texture(device, new_width, new_height);
-
-        // SPEC-HAL-040 Stage 5: Register new texture in arena
-        let new_texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
         // Create new CPU buffer (4 bytes per pixel for RGBA)
         let mut new_cpu_data = vec![0u8; (new_width * new_height * 4) as usize];
 
         // Reset packer and re-insert all glyphs
-        self.packer.reset(new_width, new_height);
-        let old_entries = std::mem::take(&mut self.entries);
-        let old_locations = std::mem::take(&mut self.glyph_locations);
-        self.free_slots.clear();
+        let mut new_packer = SkylinePacker::new(new_width, new_height);
+        let mut new_entries = HashMap::new();
+        let mut new_locations = Vec::new();
 
         // Re-pack all glyphs
-        for location in old_locations {
+        for location in &self.glyph_locations {
             let key = location.key;
             let AtlasSlot {
                 x: old_x,
@@ -1011,7 +1055,7 @@ impl GlyphAtlas {
                 h,
             } = location.slot;
 
-            if let Some((new_x, new_y)) = self.packer.alloc(w, h) {
+            if let Some((new_x, new_y)) = new_packer.alloc(w, h) {
                 // Copy from old CPU data to new CPU data (4 bytes per pixel)
                 for row in 0..h {
                     for col in 0..w {
@@ -1027,7 +1071,7 @@ impl GlyphAtlas {
                 }
 
                 // Update entry with new UV coords
-                if let Some(old_entry) = old_entries.get(&key) {
+                if let Some(old_entry) = self.entries.get(&key) {
                     // Apply same UV inset as insert_glyph
                     let inset_px = 0.5_f32;
                     let tex_w = new_width as f32;
@@ -1043,14 +1087,14 @@ impl GlyphAtlas {
                         uv_rect: new_uv_rect,
                         ..old_entry.entry
                     };
-                    self.entries.insert(
+                    new_entries.insert(
                         key,
                         CachedAtlasEntry::new(
                             new_entry,
                             old_entry.last_used.load(Ordering::Relaxed),
                         ),
                     );
-                    self.glyph_locations.push(GlyphLocation {
+                    new_locations.push(GlyphLocation {
                         key,
                         slot: AtlasSlot {
                             x: new_x,
@@ -1060,8 +1104,14 @@ impl GlyphAtlas {
                         },
                     });
                 }
+            } else {
+                return false;
             }
         }
+
+        // Commit the repack only after every retained glyph fits.
+        arena.schedule_destroy(self.texture_id);
+        let new_texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
         // Upload entire new CPU data to GPU
         // Note: atlas dimensions are always powers of 2 >= 1024, so new_width * 4 is always
@@ -1097,6 +1147,10 @@ impl GlyphAtlas {
         self.width = new_width;
         self.height = new_height;
         self.cpu_data = new_cpu_data;
+        self.packer = new_packer;
+        self.entries = new_entries;
+        self.glyph_locations = new_locations;
+        self.free_slots.clear();
 
         true
     }
@@ -1286,7 +1340,17 @@ mod tests {
         entries.insert(newer, CachedAtlasEntry::new(dummy_entry(), 20));
         entries.insert(tie_lower_key, CachedAtlasEntry::new(dummy_entry(), 10));
 
-        assert_eq!(GlyphAtlas::coldest_glyph_key(&entries), Some(tie_lower_key));
+        assert_eq!(
+            GlyphAtlas::coldest_glyph_key(&entries, &HashSet::new()),
+            Some(tie_lower_key)
+        );
+        let mut protected = HashSet::from([tie_lower_key, older]);
+        assert_eq!(
+            GlyphAtlas::coldest_glyph_key(&entries, &protected),
+            Some(newer)
+        );
+        protected.insert(newer);
+        assert_eq!(GlyphAtlas::coldest_glyph_key(&entries, &protected), None);
     }
 
     #[test]

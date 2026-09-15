@@ -56,5 +56,7 @@ pub trait NativeFontBackend {
     ///
     /// The glyph_id in the GlyphKey comes from TextShaper output.
     /// Implementations must use the same font that was used for shaping.
+    /// A valid no-ink glyph has zero width/height and empty pixels (SPEC-HAL-360).
+    /// `None` reports unavailability, never successful no-ink realization.
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap>;
 }

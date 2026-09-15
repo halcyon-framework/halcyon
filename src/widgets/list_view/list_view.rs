@@ -23,6 +23,7 @@ use std::rc::Rc;
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind};
+use crate::core::icon::{IconId, IconSize};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_OVERLAY, LAYER_SCROLLBAR, RoundedCorners, ZIndex};
@@ -2220,17 +2221,17 @@ impl<S: DataSource> ListView<S> {
                 HEADER_SEPARATOR_LAYER,
                 None,
             );
-            let icon_run = cx.text_engine.shape("\u{2699}", font_size);
-            let icon_y = btn_y + (btn_size - icon_run.height) / 2.0;
-            cx.scene.push_text_with_backgrounds(
-                &icon_run,
-                btn_x + (btn_size - icon_run.width) / 2.0,
-                icon_y,
-                cx.theme.colors.typography.primary,
-                Vec::new(),
-                HEADER_TEXT_LAYER,
-                None,
-            );
+            if let Some(icon) = cx.icon_registry.get(IconId::SETTINGS) {
+                let icon_size = IconSize::L.logical_px();
+                cx.scene.push_icon(
+                    icon,
+                    btn_x + (btn_size - icon_size) / 2.0,
+                    btn_y + (btn_size - icon_size) / 2.0,
+                    icon_size,
+                    cx.theme.colors.typography.primary,
+                    HEADER_TEXT_LAYER,
+                );
+            }
         }
 
         let header_border_rect = RectF::new(

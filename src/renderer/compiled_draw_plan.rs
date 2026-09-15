@@ -205,6 +205,7 @@ impl<P: Contract> CompiledDrawPlan<P> {
 /// (no cross-surface dependency).
 #[derive(Debug, Clone)]
 pub struct SurfaceCompiledData {
+    pub(crate) text_realization: crate::renderer::text_realization::SurfaceTextRealization,
     /// Frame batches for this surface only.
     pub(crate) frame_batches: FrameBatches,
     /// Text quads for this surface only.
@@ -227,6 +228,13 @@ pub struct SurfaceCompiledData {
     pub(crate) color_picker_sv_params_offsets: HashMap<u64, u32>,
     /// SPEC-HAL-278: RadialGauge params dynamic uniform offsets
     pub(crate) radial_gauge_params_offsets: HashMap<u64, u32>,
+}
+
+impl SurfaceCompiledData {
+    /// Text preparation evidence for this surface; not a presentation receipt.
+    pub fn text_realization(&self) -> &crate::renderer::text_realization::SurfaceTextRealization {
+        &self.text_realization
+    }
 }
 
 /// SPEC-HAL-081B: Multi-target compile phase output.
@@ -266,6 +274,8 @@ pub struct SurfaceCompiledData {
 /// }
 /// ```
 pub struct MultiTargetDrawPlan {
+    pub(crate) preparation: std::sync::Arc<()>,
+    pub(crate) preparation_epoch: crate::renderer::FrameEpoch,
     // ========================================================================
     // Target Descriptors (one per base surface)
     // ========================================================================
@@ -299,6 +309,17 @@ pub struct MultiTargetDrawPlan {
 }
 
 impl MultiTargetDrawPlan {
+    /// Complete-required text preparation for a surface in this plan. Its
+    /// resource validity ends on the renderer's next Compile or frame advance.
+    pub fn text_realization(
+        &self,
+        id: SurfaceId,
+    ) -> Option<&crate::renderer::text_realization::SurfaceTextRealization> {
+        self.surface_data
+            .get(&id)
+            .map(SurfaceCompiledData::text_realization)
+    }
+
     /// Get the number of render targets.
     pub fn target_count(&self) -> usize {
         self.target_descriptors.len()

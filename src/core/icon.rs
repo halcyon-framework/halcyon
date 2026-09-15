@@ -27,6 +27,7 @@ impl IconId {
     pub const CALENDAR: IconId = IconId(14);
     pub const SELECT_ALL: IconId = IconId(15);
     pub const CLEAR_ALL: IconId = IconId(16);
+    pub const SETTINGS: IconId = IconId(17);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

@@ -5,7 +5,6 @@ use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
 use crate::core::paint::{LuminousContourRegion, visit_luminous_contour_regions};
 use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
-use crate::platform::native_font_backend::NativeFontBackend;
 use wgpu::util::DeviceExt;
 
 #[cfg(target_os = "macos")]
@@ -36,6 +35,9 @@ use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeli
 use crate::renderer::pixel_coverage::PhysicalRect;
 use crate::renderer::pixel_coverage::{PhysicalExtent, PixelCoverageError};
 use crate::renderer::staging_pool::StagingBufferPool;
+use crate::renderer::text_realization::{
+    SurfaceTextDemand, SurfaceTextRealization, TextRealizationFailure, TextRealizationFailureReason,
+};
 use crate::renderer::text_vertex::TextVertex;
 use crate::renderer::vertex::{ImageVertex, SdfRectVertex};
 use bytemuck::{Pod, Zeroable};
@@ -889,6 +891,7 @@ pub struct WgpuRenderer {
     mesh_cache: MeshCache,
     // SPEC-HAL-264: Frame counter for mesh cache LRU eviction
     frame_counter: u64,
+    current_preparation: Option<Arc<()>>,
 
     // SPEC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
@@ -1546,6 +1549,7 @@ impl WgpuRenderer {
             path_clips_slot_stride: PATH_CLIPS_SLOT_SIZE,
             mesh_cache: MeshCache::new(),
             frame_counter: 0,
+            current_preparation: None,
             #[cfg(debug_assertions)]
             rasterization_count: std::cell::Cell::new(0),
             #[cfg(debug_assertions)]
@@ -5134,6 +5138,7 @@ impl WgpuRenderer {
         }
 
         // Invalidate glyph atlas - all glyphs are scale-dependent
+        self.current_preparation = None;
         self.glyph_atlas.clear(&self.queue);
 
         // SPEC-HAL-081B: Per-surface text_bind_groups need recreation (atlas cleared).
@@ -5650,6 +5655,46 @@ impl WgpuRenderer {
             self.compile_consumed.set(false);
         }
 
+        // INV-TEXT-RESIDENCY: All atlas admission precedes final UV lowering.
+        let preparation = Arc::new(());
+        self.current_preparation = Some(preparation.clone());
+        let mut text_demands = HashMap::new();
+        for surface in draw_plan.surface_stack.iter() {
+            let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
+            let demand = if let Some(scene) = draw_plan.surface_data.get(&surface.id) {
+                SurfaceTextDemand::gather(&scene.primitives, &mut self.text_engine, scale)
+            } else {
+                SurfaceTextDemand::default()
+            };
+            text_demands.insert(surface.id, demand);
+        }
+        let mut protected = std::collections::HashSet::new();
+        for surface in draw_plan.surface_stack.iter() {
+            let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
+            let rasterizations = text_demands.get_mut(&surface.id).unwrap().admit(
+                self.text_engine.backend_mut(),
+                scale,
+                &mut self.glyph_atlas,
+                &mut protected,
+                &self.device,
+                &self.queue,
+                &mut self.gpu_arena,
+                self.frame_epoch,
+            );
+            #[cfg(debug_assertions)]
+            self.rasterization_count.set(
+                self.rasterization_count
+                    .get()
+                    .saturating_add(rasterizations),
+            );
+            #[cfg(not(debug_assertions))]
+            let _ = rasterizations;
+        }
+        if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
+            self.pipeline_generation += 1;
+            self.last_atlas_texture_id = self.glyph_atlas.texture_id;
+        }
+
         // SPEC-HAL-163: Build per-surface compiled data
         let mut surface_data: HashMap<SurfaceId, SurfaceCompiledData> = HashMap::new();
 
@@ -5943,9 +5988,21 @@ impl WgpuRenderer {
                     overlay_start_batch_idx,
                 };
 
-                // Build text quads for this surface
-                let (text_quads, text_draw_commands) =
-                    self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
+                let demand = text_demands.get_mut(&surface_id).unwrap();
+                let (text_quads, text_draw_commands) = match self
+                    .build_text_quads_from_surface_primitives(
+                        &scene.primitives,
+                        demand,
+                        scale_factor,
+                    ) {
+                    Ok(prepared) => prepared,
+                    Err(failure) => {
+                        demand.failure = Some(failure);
+                        (Vec::new(), Vec::new())
+                    }
+                };
+                let text_realization =
+                    SurfaceTextRealization::new(surface_id, self.frame_epoch, demand.outcome());
                 let text_quad_offset = global_text_quad_offset;
                 let text_quad_count = text_quads.len() as u32;
                 let path_draw_offset = global_path_draw_offset;
@@ -6097,6 +6154,7 @@ impl WgpuRenderer {
                 surface_data.insert(
                     surface_id,
                     SurfaceCompiledData {
+                        text_realization,
                         frame_batches,
                         text_quads,
                         text_quad_offset,
@@ -6125,6 +6183,11 @@ impl WgpuRenderer {
                 surface_data.insert(
                     surface_id,
                     SurfaceCompiledData {
+                        text_realization: SurfaceTextRealization::new(
+                            surface_id,
+                            self.frame_epoch,
+                            text_demands[&surface_id].outcome(),
+                        ),
                         frame_batches: empty_frame_batches,
                         text_quads: Vec::new(),
                         text_quad_offset: global_text_quad_offset,
@@ -6424,6 +6487,8 @@ impl WgpuRenderer {
         self.last_batches = Some(combined_frame_batches);
 
         Ok(Some(MultiTargetDrawPlan {
+            preparation,
+            preparation_epoch: self.frame_epoch,
             target_descriptors,
             surface_data,
             surface_stack: draw_plan.surface_stack.clone(),
@@ -6511,151 +6576,81 @@ impl WgpuRenderer {
     /// INV-SCENE-001: Each surface's primitives are processed independently.
     /// INV-SIZE-001: Takes scale_factor parameter for per-target rendering.
     fn build_text_quads_from_surface_primitives(
-        &mut self,
+        &self,
         primitives: &[crate::renderer::batcher::FlatPrimitive],
+        demand: &SurfaceTextDemand,
         scale_factor: f32,
-    ) -> (Vec<TextQuad>, Vec<SurfaceDrawCommand>) {
+    ) -> Result<(Vec<TextQuad>, Vec<SurfaceDrawCommand>), TextRealizationFailure> {
+        if let Some(failure) = demand.failure {
+            return Err(failure);
+        }
         let mut text_quads = Vec::new();
         let mut draw_commands = Vec::new();
-        let mut metrics_cache = std::collections::HashMap::new();
-
-        for prim in primitives.iter() {
-            if let PrimitiveData::Text {
+        for run in &demand.runs {
+            let prim = &primitives[run.primitive_index];
+            let PrimitiveData::Text {
                 position,
-                text,
-                font_size,
                 color,
                 backgrounds,
+                ..
             } = &prim.data
-            {
-                let quad_start = text_quads.len() as u32;
-                // Get effective clip rect from primitive's clip state
-                let current_clip = if prim.clip_state.is_none() {
-                    None
-                } else {
-                    Some(prim.clip_state.rect)
-                };
-
-                // SPEC-EXIT-A1: Emit background quads FIRST (selection/caret)
-                // Background quads use downsample_u = -1.0 to signal solid color mode
-                for bg in backgrounds {
-                    let bg_rect = RectF::new(
+            else {
+                unreachable!("text demand is indexed into its frozen surface");
+            };
+            let quad_start = text_quads.len() as u32;
+            let current_clip = (!prim.clip_state.is_none()).then_some(prim.clip_state.rect);
+            for bg in backgrounds {
+                text_quads.push(TextQuad {
+                    pos: RectF::new(
                         position.x + bg.x_offset,
                         position.y + bg.y_offset,
                         bg.width,
                         bg.height,
-                    );
-                    text_quads.push(TextQuad {
-                        pos: bg_rect,
-                        uv: RectF::new(0.0, 0.0, 1.0, 1.0), // Dummy UV (not used)
-                        color: bg.color,
-                        clip_rect: current_clip,
-                        downsample_u: -1.0, // Sentinel: solid color mode
-                    });
+                    ),
+                    uv: RectF::new(0.0, 0.0, 1.0, 1.0),
+                    color: bg.color,
+                    clip_rect: current_clip,
+                    downsample_u: -1.0,
+                });
+            }
+            let quad_params = GlyphToQuadParams {
+                origin_phys_x: (position.x * scale_factor).floor(),
+                origin_phys_y: (position.y * scale_factor).floor(),
+                metrics: run.metrics,
+                scale_factor,
+                color: *color,
+            };
+            for (glyph_index, (glyph, key)) in
+                run.glyph_run.glyphs.iter().zip(&run.keys).enumerate()
+            {
+                if demand.no_ink.contains(key) {
+                    continue;
                 }
-
-                // Shape text using TextShaper (rustybuzz)
-                let (glyph_run, glyph_keys) = self.text_engine.shape_with_keys(text, *font_size);
-
-                // Get font metrics for baseline calculation
-                let metrics_key = (font_size.to_bits(), scale_factor.to_bits());
-                let metrics = if let Some(metrics) = metrics_cache.get(&metrics_key) {
-                    *metrics
-                } else {
-                    let metrics = self.text_engine.metrics_for_scale(*font_size, scale_factor);
-                    metrics_cache.insert(metrics_key, metrics);
-                    metrics
+                let failure = TextRealizationFailure {
+                    primitive_index: run.primitive_index,
+                    glyph_index: Some(glyph_index),
+                    reason: TextRealizationFailureReason::AtlasResidency,
                 };
-
-                // SPEC-066 Fix: single-snap model - snap origin ONCE here
-                let origin_phys_x = (position.x * scale_factor).floor();
-                let origin_phys_y = (position.y * scale_factor).floor();
-
-                // SPEC-HAL-066: Build quad params once per text primitive
-                let quad_params = GlyphToQuadParams {
-                    origin_phys_x,
-                    origin_phys_y,
-                    metrics,
-                    scale_factor,
+                let entry = self.glyph_atlas.get(key).ok_or(failure)?;
+                let quad = build_quad_from_glyph(glyph, &entry, &quad_params).ok_or(failure)?;
+                text_quads.push(TextQuad {
+                    pos: RectF::new(quad.x, quad.y, quad.width, quad.height),
+                    uv: entry.uv_rect,
                     color: *color,
-                };
-
-                // Process each glyph (rasterize if needed, build quads)
-                for (glyph, key) in glyph_run.glyphs.iter().zip(glyph_keys.iter()) {
-                    let atlas_entry = if let Some(entry) = self.glyph_atlas.get(key) {
-                        entry
-                    } else {
-                        // Rasterize glyph via backend
-                        if let Some(bitmap) = self
-                            .text_engine
-                            .backend_mut()
-                            .rasterize_glyph(key, scale_factor)
-                        {
-                            #[cfg(debug_assertions)]
-                            {
-                                let count = self.rasterization_count.get();
-                                self.rasterization_count.set(count + 1);
-                            }
-
-                            // R-010B: 2× oversample for sharper LCD text
-                            let oversample = 2.0_f32;
-                            let epoch = self.frame_epoch;
-                            if let Some(entry) = self.glyph_atlas.insert_glyph(
-                                *key,
-                                &bitmap.pixels,
-                                bitmap.format,
-                                bitmap.metrics,
-                                oversample,
-                                &self.device,
-                                &self.queue,
-                                &mut self.gpu_arena,
-                                epoch,
-                            ) {
-                                // Detect atlas texture change and invalidate
-                                if self.glyph_atlas.texture_id != self.last_atlas_texture_id {
-                                    self.pipeline_generation += 1;
-                                    self.last_atlas_texture_id = self.glyph_atlas.texture_id;
-                                }
-                                entry
-                            } else {
-                                continue;
-                            }
-                        } else {
-                            continue;
-                        }
-                    };
-
-                    // Build quad from glyph
-                    if let Some(glyph_quad) =
-                        build_quad_from_glyph(glyph, &atlas_entry, &quad_params)
-                    {
-                        text_quads.push(TextQuad {
-                            pos: RectF::new(
-                                glyph_quad.x,
-                                glyph_quad.y,
-                                glyph_quad.width,
-                                glyph_quad.height,
-                            ),
-                            uv: atlas_entry.uv_rect,
-                            color: *color,
-                            clip_rect: current_clip,
-                            downsample_u: glyph_quad.downsample_u,
-                        });
-                    }
-                }
-
-                let quad_count = text_quads.len() as u32 - quad_start;
-                if quad_count > 0 {
-                    draw_commands.push(SurfaceDrawCommand::Text {
-                        z_index: prim.key.z_layer,
-                        quad_start,
-                        quad_count,
-                    });
-                }
+                    clip_rect: current_clip,
+                    downsample_u: quad.downsample_u,
+                });
+            }
+            let quad_count = text_quads.len() as u32 - quad_start;
+            if quad_count > 0 {
+                draw_commands.push(SurfaceDrawCommand::Text {
+                    z_index: prim.key.z_layer,
+                    quad_start,
+                    quad_count,
+                });
             }
         }
-
-        (text_quads, draw_commands)
+        Ok((text_quads, draw_commands))
     }
 
     fn encode_compiled_target(
@@ -6676,6 +6671,11 @@ impl WgpuRenderer {
 
         let surface_id = descriptor.surface_id;
         let surface_compiled = compiled.surface_data.get(&surface_id)?;
+        if !self.is_current_preparation(compiled)
+            || !surface_compiled.text_realization().outcome().is_complete()
+        {
+            return None;
+        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -6827,6 +6827,11 @@ impl WgpuRenderer {
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
         use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
 
+        if !self.is_current_preparation(&compiled) {
+            tracing::warn!("SPEC-HAL-360: refusing a superseded or foreign compiled plan");
+            return Vec::new();
+        }
+
         // SPEC-HAL-264: Advance frame counter and evict stale mesh cache entries
         self.frame_counter += 1;
         self.mesh_cache.evict_stale(self.frame_counter, 120, 16);
@@ -6852,6 +6857,14 @@ impl WgpuRenderer {
 
         for descriptor in compiled.target_descriptors.iter() {
             let surface_id = descriptor.surface_id;
+            if !compiled
+                .text_realization(surface_id)
+                .is_some_and(|result| result.outcome().is_complete())
+            {
+                tracing::warn!(?surface_id, outcome = ?compiled.text_realization(surface_id),
+                    "INV-TEXT-ADMISSION: incomplete surface skipped before acquisition");
+                continue;
+            }
 
             // INV-RT-005/008: Acquire the target via Registry before encoding.
             // This is the ONLY place where texture acquisition happens.
@@ -6936,6 +6949,43 @@ impl WgpuRenderer {
         }
 
         outputs
+    }
+
+    fn is_current_preparation(&self, compiled: &crate::renderer::MultiTargetDrawPlan) -> bool {
+        compiled.preparation_epoch == self.frame_epoch
+            && self
+                .current_preparation
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &compiled.preparation))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_text_atlas_limits_for_test(&mut self, initial_size: u32, max_size: u32) {
+        self.gpu_arena.schedule_destroy(self.glyph_atlas.texture_id);
+        self.glyph_atlas = GlyphAtlas::new(
+            &self.device,
+            initial_size,
+            initial_size,
+            &mut self.gpu_arena,
+            self.frame_epoch,
+        );
+        self.glyph_atlas.set_max_size_for_test(max_size);
+        self.last_atlas_texture_id = self.glyph_atlas.texture_id;
+        self.pipeline_generation += 1;
+        self.current_preparation = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_atlas_size_for_test(&self) -> (u32, u32) {
+        self.glyph_atlas.dimensions_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_atlas_contains_for_test(
+        &self,
+        key: &crate::renderer::glyph_atlas::GlyphKey,
+    ) -> bool {
+        self.glyph_atlas.get(key).is_some()
     }
 }
 

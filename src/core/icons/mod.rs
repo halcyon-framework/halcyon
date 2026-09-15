@@ -1,4 +1,4 @@
-//! SPEC-HAL-265 §7: Built-in icon set (16 core icons).
+//! Built-in icon set; SPEC-HAL-360 owns the SETTINGS addition.
 //!
 //! Icons are authored using `IconBuilder` geometric primitives.
 //! Stroke-style icons use thin filled polygons (~1.5px width).
@@ -264,11 +264,43 @@ fn def_clear_all() -> IconDefinition {
         )
 }
 
+fn def_settings() -> IconDefinition {
+    // Each quadrant is one simple contour, including its inner opening.
+    let mut quadrant = [
+        (12.0, 2.0),
+        (13.5, 2.0),
+        (13.5, 4.5),
+        (16.0, 5.5),
+        (18.0, 3.5),
+        (20.5, 6.0),
+        (18.5, 8.0),
+        (19.5, 10.5),
+        (22.0, 10.5),
+        (22.0, 12.0),
+        (16.0, 12.0),
+        (15.0, 9.0),
+        (12.0, 8.0),
+    ];
+    let mut builder = IconBuilder::new(24.0);
+    for _ in 0..4 {
+        builder = builder.layer(LayerRole::Base).polygon(&quadrant);
+        for (x, y) in &mut quadrant {
+            (*x, *y) = (24.0 - *y, *x);
+        }
+    }
+    builder.build(
+        IconId::SETTINGS,
+        "settings",
+        IconRole::Action,
+        IconRenderMode::Fill,
+    )
+}
+
 // ============================================================================
 // Registry
 // ============================================================================
 
-/// Construct the built-in icon registry containing all 16 core icons.
+/// Construct the built-in icon registry containing all 17 core icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
     let defs: &'static [IconDefinition] = Box::leak(Box::new([
@@ -288,6 +320,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_calendar(),
         def_select_all(),
         def_clear_all(),
+        def_settings(),
     ]));
     IconRegistry::new(defs)
 }
