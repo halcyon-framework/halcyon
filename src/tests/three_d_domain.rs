@@ -209,6 +209,7 @@ fn active_metrics(surface: u64, width: u32, height: u32) -> CustomRenderTargetMe
     let logical = RectF::new(0.0, 0.0, width as f32, height as f32);
     CustomRenderTargetMetrics {
         surface_id: SurfaceId::test_id(surface),
+        app_frame_attempt: None,
         final_logical_rect: logical,
         final_logical_viewport: logical,
         target_logical_extent: logical.size(),

@@ -24,6 +24,8 @@ pub enum CustomRenderActivity {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CustomRenderTargetMetrics {
     pub surface_id: SurfaceId,
+    /// Canonical App attempt association; None for noncanonical preparation.
+    pub app_frame_attempt: Option<crate::core::frame_realization::AppFrameAttemptId>,
     pub final_logical_rect: RectF,
     pub final_logical_viewport: RectF,
     pub target_logical_extent: Size,
@@ -168,6 +170,7 @@ pub trait CustomRenderParticipant {
 pub(crate) struct CustomRenderTargetSnapshot {
     surface_id: SurfaceId,
     target: PhysicalTargetMetrics,
+    app_frame_attempt: Option<crate::core::frame_realization::AppFrameAttemptId>,
 }
 
 impl CustomRenderTargetSnapshot {
@@ -187,7 +190,19 @@ impl CustomRenderTargetSnapshot {
             physical_extent.height as f32 / scale_factor,
         );
         let target = PhysicalTargetMetrics::new(logical_extent, physical_extent, scale_factor)?;
-        Ok(Self { surface_id, target })
+        Ok(Self {
+            surface_id,
+            target,
+            app_frame_attempt: None,
+        })
+    }
+
+    pub(crate) fn with_app_frame_attempt(
+        mut self,
+        attempt: crate::core::frame_realization::AppFrameAttemptId,
+    ) -> Self {
+        self.app_frame_attempt = Some(attempt);
+        self
     }
 
     pub(crate) const fn scale_factor(self) -> f32 {
@@ -227,6 +242,7 @@ impl CustomRenderTargetSnapshot {
 
         Ok(CustomRenderTargetMetrics {
             surface_id: self.surface_id,
+            app_frame_attempt: self.app_frame_attempt,
             final_logical_rect,
             final_logical_viewport,
             target_logical_extent: self.target.logical_extent(),

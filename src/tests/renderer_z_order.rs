@@ -357,6 +357,91 @@ fn complete_text_realization_distinguishes_no_ink_missing_and_empty_surfaces() {
 }
 
 #[test]
+fn frame_realization_preserves_exact_multi_surface_compile_without_fabricating_output() {
+    use crate::core::frame_realization::{
+        AppFrameAttempts, AppFrameCompileOutcome, AppFrameRecorder,
+    };
+    use crate::renderer::TextRealizationOutcome;
+    let (mut renderer, mut compositor, good) = setup().expect("SPEC-HAL-361 GPU required");
+    let bad = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+    let empty = add_text_realization_surface(&mut renderer, &mut compositor, -1);
+    let mut attempts = AppFrameAttempts::new();
+    let attempt = attempts.next();
+    let mut recorder = AppFrameRecorder::new(
+        attempt,
+        compositor.snapshot_multi().iter().map(|surface| surface.id),
+    );
+    let compiled = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([
+            (good, text_realization_scene("A A")),
+            (bad, text_realization_scene("A\u{10ffff}")),
+        ]),
+    );
+    let epoch = renderer.frame_epoch();
+    recorder.compiled(&compiled);
+    let _successor = compile_text_realization_scenes(
+        &mut renderer,
+        &compositor,
+        HashMap::from([(good, text_realization_scene("B"))]),
+    );
+    assert!(
+        renderer.render_multi(compiled).is_empty(),
+        "superseded plan has no output"
+    );
+    let receipt = recorder.finish();
+    assert_eq!(receipt.attempt_id(), attempt);
+    assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
+    assert_eq!(
+        receipt
+            .surfaces()
+            .iter()
+            .map(|surface| surface.surface_id())
+            .collect::<Vec<_>>(),
+        vec![empty, good, bad]
+    );
+    assert!(
+        receipt
+            .surface(good)
+            .unwrap()
+            .text_realization()
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+    assert!(matches!(
+        receipt
+            .surface(bad)
+            .unwrap()
+            .text_realization()
+            .unwrap()
+            .outcome(),
+        TextRealizationOutcome::Unavailable(_)
+    ));
+    assert!(matches!(
+        receipt
+            .surface(empty)
+            .unwrap()
+            .text_realization()
+            .unwrap()
+            .outcome(),
+        TextRealizationOutcome::Complete {
+            primitive_count: 0,
+            ..
+        }
+    ));
+    for surface in receipt.surfaces() {
+        let text = surface.text_realization().unwrap();
+        assert_eq!(text.surface_id(), surface.surface_id());
+        assert_eq!(text.frame_epoch(), epoch);
+        assert!(!surface.output_produced());
+        assert!(!surface.submitted());
+        assert!(!surface.presented_called());
+    }
+}
+
+#[test]
 fn complete_text_realization_preserves_pixels_across_growth_and_later_surface_pressure() {
     let (mut renderer, mut compositor, first) = setup().expect("SPEC-HAL-360 GPU required");
     renderer.set_text_atlas_limits_for_test(64, 512);

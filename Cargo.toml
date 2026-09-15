@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.198.0-beta"
+version = "0.199.0-beta"
 edition = "2024"
 
 [features]
@@ -65,6 +65,11 @@ path = "src/bin/wireframe.rs"
 [[bin]]
 name = "playground"
 path = "src/bin/playground.rs"
+
+[[test]]
+name = "app_frame_realization_native"
+path = "tests/app_frame_realization_native.rs"
+harness = false
 
 # Enable test-harness feature for integration tests
 [dev-dependencies]

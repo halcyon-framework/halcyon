@@ -15,6 +15,7 @@ pub mod event;
 pub mod event_router;
 pub mod focus_authority;
 pub mod frame_projection_binding_registry;
+pub mod frame_realization;
 pub mod glyph_quad;
 pub mod hit_test;
 pub mod icon;

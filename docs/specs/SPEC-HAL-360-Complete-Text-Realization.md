@@ -3,6 +3,7 @@
 **Status:** Adopted / Binding
 **Author:** JC
 **Owner:** Halcyon renderer
+**Observation extension:** SPEC-HAL-361 (Adopted / Binding; canonical App attempt/surface receipts without changing renderer Compile identity or text realization authority)
 **Authority:** Daedalus decision `coord_5ee89830d7b3581e / m000003`,
 2026-09-15, following the owner/source audit in `m000002`.
 The bounded ListView compatibility correction below was adopted in `m000007`

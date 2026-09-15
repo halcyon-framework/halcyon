@@ -7,6 +7,7 @@
 **Parent scope read subject to this amendment:** SPEC-HAL-266 §§2, 4, 5, and 8; SPEC-HAL-295 §§4.2–4.3, 4.8, 5, 7, and 13
 **Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-021, SPEC-HAL-024, SPEC-HAL-082, SPEC-HAL-158, SPEC-HAL-266, SPEC-HAL-295, SPEC-HAL-295A, SPEC-HAL-354
 **Extended by:** SPEC-HAL-355 (Adopted / Binding; 3D-viewport specialization of the per-target preparation boundary without changing its authority)
+**Observation extension:** SPEC-HAL-361 (Adopted / Binding; canonical App attempt identity in the existing metrics boundary, with immutable results observed after rendering)
 **Runtime scope:** Canonical `App::run` path
 
 This amendment is adopted and binding. It defines the target-metrics boundary

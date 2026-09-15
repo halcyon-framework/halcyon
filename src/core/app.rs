@@ -9,6 +9,9 @@ use crate::core::frame_projection_binding_registry::{
     FrameProjectionRuntimeAccess, FrameProjectionWindowAccess, NavigationProjectionSource,
     ScreenHostProjectionKey, pull_navigation_frame_projection,
 };
+use crate::core::frame_realization::{
+    AppFrameAttempts, AppFrameCompileOutcome, AppFrameObserver, AppFrameRecorder,
+};
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::{
@@ -4606,6 +4609,7 @@ pub struct AppContext {
     /// SPEC-HAL-295: GPU resources for widgets that perform custom rendering.
     /// None until the renderer is created (populated by App::run).
     gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
+    frame_realization_observer: Option<AppFrameObserver>,
 }
 
 impl AppContext {
@@ -4626,7 +4630,14 @@ impl AppContext {
             pending_child_windows: Vec::new(),
             next_runtime_window_id: 1,
             gpu_resources: None,
+            frame_realization_observer: None,
         }
+    }
+
+    /// Read the latest completed canonical App attempt from an ordinary callback.
+    /// None unless configured with `AppConfig::with_frame_realization_observer`.
+    pub fn frame_realization_observer(&self) -> Option<&AppFrameObserver> {
+        self.frame_realization_observer.as_ref()
     }
 
     /// Set a new theme at runtime. Triggers full tree rebuild next frame.
@@ -7976,6 +7987,7 @@ pub struct AppConfig {
     /// Tower agent orchestrator config. If set, Tower spawns
     /// automatically during App::run.
     pub tower_config: Option<crate::agent::TowerConfig>,
+    frame_realization_observer: Option<AppFrameObserver>,
 }
 
 impl Default for AppConfig {
@@ -7992,6 +8004,7 @@ impl Default for AppConfig {
             _agent_event_rx_for_server: None,
             _agent_action_tx_for_server: None,
             tower_config: None,
+            frame_realization_observer: None,
         }
     }
 }
@@ -8016,6 +8029,14 @@ impl AppConfig {
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
+    }
+
+    /// Observe immutable results of canonical App attempts, retaining only the
+    /// latest snapshot. Does not create an event queue or request frames.
+    pub fn with_frame_realization_observer(mut self) -> (Self, AppFrameObserver) {
+        let observer = AppFrameObserver::new();
+        self.frame_realization_observer = Some(observer.clone());
+        (self, observer)
     }
 
     /// Enable agent channels (event observation + action injection).
@@ -9999,6 +10020,8 @@ impl App {
         gpu.scale_factor = scale_factor;
         let mut app_context = AppContext::new(theme.clone());
         app_context.set_gpu_resources(gpu);
+        app_context.frame_realization_observer = self.config.frame_realization_observer.take();
+        let mut frame_attempts = AppFrameAttempts::new();
         let mut app_root = AppRoot::new(app_context, screen_host);
 
         // SPEC-HAL-333 Rev 4 Class G (INV-G1/G2): macOS projects to the native
@@ -11965,6 +11988,12 @@ impl App {
 
                                 // SPEC-HAL-161: Production frame path must enforce the
                                 // same no-signal-delivery critical section as run_single_frame().
+                                let attempt_id = frame_attempts.next();
+                                let mut frame_recorder = app_root.context.frame_realization_observer()
+                                    .map(|_| AppFrameRecorder::new(
+                                        attempt_id,
+                                        compositor.snapshot_multi().iter().map(|surface| surface.id),
+                                    ));
                                 let _frame_critical_section = FrameCriticalSectionGuard::enter();
                                 let mut tooltip_triggers = Vec::new();
                                 let custom_render_target = if widget_tree
@@ -11977,7 +12006,8 @@ impl App {
                                                 panic!(
                                                     "SPEC-HAL-266A: base target snapshot failed: {error}"
                                                 )
-                                            }),
+                                            })
+                                            .with_app_frame_attempt(attempt_id),
                                     )
                                 } else {
                                     None
@@ -12014,6 +12044,12 @@ impl App {
                                 if scene_outcome.needs_next_frame {
                                     ticker.notify_reason(FrameReason::Animation);
                                     animation_needed = true;
+                                    drop(_frame_critical_section);
+                                    if let Some(mut recorder) = frame_recorder {
+                                        recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
+                                        app_root.context.frame_realization_observer().unwrap()
+                                            .publish(recorder.finish());
+                                    }
                                     return;
                                 }
 
@@ -12232,6 +12268,9 @@ impl App {
                                 let compile_start = Instant::now();
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
+                                        if let Some(recorder) = &mut frame_recorder {
+                                            recorder.compiled(&compiled);
+                                        }
                                         let compile_us = compile_start.elapsed().as_micros();
                                         resize_profiler::add_compile_time_us(compile_us as u64);
 
@@ -12244,7 +12283,14 @@ impl App {
                                         // Platform-layer submission (INV-RG-013) for each target
                                         let submit_start = Instant::now();
                                         for output in outputs {
+                                            let surface_id = output.surface_id;
+                                            if let Some(recorder) = &mut frame_recorder {
+                                                recorder.output_produced(surface_id);
+                                            }
                                             renderer.submit_and_present(output);
+                                            if let Some(recorder) = &mut frame_recorder {
+                                                recorder.submitted_and_presented(surface_id);
+                                            }
                                         }
                                         let submit_us = submit_start.elapsed().as_micros();
                                         resize_profiler::add_submit_time_us(submit_us as u64);
@@ -12264,9 +12310,15 @@ impl App {
                                     }
                                     Ok(None) => {
                                         // Frame skipped (no registered targets)
+                                        if let Some(recorder) = &mut frame_recorder {
+                                            recorder.unavailable(AppFrameCompileOutcome::NoTargets);
+                                        }
                                     }
                                     Err(e) => {
                                         tracing::error!("Multi-surface compile error: {:?}", e);
+                                        if let Some(recorder) = &mut frame_recorder {
+                                            recorder.unavailable(AppFrameCompileOutcome::Failed(e));
+                                        }
                                     }
                                 }
 
@@ -12287,6 +12339,12 @@ impl App {
 
                                 // HAL_PROFILE_RESIZE: Count completed frames
                                 resize_profiler::inc_frame();
+                                }
+
+                                drop(_frame_critical_section);
+                                if let Some(recorder) = frame_recorder {
+                                    app_root.context.frame_realization_observer().unwrap()
+                                        .publish(recorder.finish());
                                 }
 
                                 // Adaptive pacing: update EMA of frame cost

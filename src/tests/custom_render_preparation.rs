@@ -352,6 +352,42 @@ fn participant_index_tracks_insertion_and_removal() {
 }
 
 #[test]
+fn frame_realization_attempt_reaches_preparation_without_invalidating_retained_content() {
+    use crate::core::frame_realization::AppFrameAttempts;
+    let audit = Arc::new(Mutex::new(ProbeAudit::default()));
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ParticipantProbe::new(audit.clone())), None, 0);
+    let constraints = Constraints::tight(Size::new(100.25, 50.5));
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut attempts = AppFrameAttempts::new();
+    let first = attempts.next();
+    let second = attempts.next();
+    frame(
+        &mut harness,
+        &mut tree,
+        root,
+        constraints,
+        target(1, 1.5).with_app_frame_attempt(first),
+    );
+    audit.lock().unwrap().events.clear();
+    let retained = frame(
+        &mut harness,
+        &mut tree,
+        root,
+        constraints,
+        target(1, 1.5).with_app_frame_attempt(second),
+    );
+    assert!(!retained.scene_built);
+    assert!(!retained.visual_changed);
+    let audit = audit.lock().unwrap();
+    assert_eq!(audit.metrics[0].app_frame_attempt, Some(first));
+    assert_eq!(audit.metrics[1].app_frame_attempt, Some(second));
+    assert_eq!(audit.metrics[0].surface_id, audit.metrics[1].surface_id);
+    assert_eq!(audit.allocations[&SurfaceId::test_id(1)], 1);
+    assert_eq!(audit.events, [PhaseEvent::Prepare]);
+}
+
+#[test]
 fn target_resources_are_surface_isolated_idempotent_and_scale_sensitive() {
     let audit = Arc::new(Mutex::new(ProbeAudit::default()));
     let mut tree = WidgetTree::new();
