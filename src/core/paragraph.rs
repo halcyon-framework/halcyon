@@ -780,6 +780,8 @@ impl ParagraphLayoutEngine {
 
         let mut lines: Vec<Line> = Vec::new();
         let mut current_line_runs: Vec<Run> = Vec::new();
+        // A hard break opens a following logical line even when it has no runs yet.
+        let mut current_line_open = false;
         let mut current_line_width: f32 = 0.0;
         let mut last_break_opportunity: Option<BreakOpportunity> = None;
 
@@ -795,11 +797,13 @@ impl ParagraphLayoutEngine {
             match run_result {
                 RunLineResult::FitsEntirely(processed_run) => {
                     current_line_runs.push(processed_run);
+                    current_line_open = true;
                 }
                 RunLineResult::NeedsBreak(before_break, after_break) => {
                     // Emit line with content before break
                     if let Some(before) = before_break {
                         current_line_runs.push(before);
+                        current_line_open = true;
                     }
                     if !current_line_runs.is_empty() {
                         lines.push(Self::assemble_line(
@@ -807,6 +811,7 @@ impl ParagraphLayoutEngine {
                             params.canonical_metrics,
                         ));
                         current_line_runs = Vec::new();
+                        current_line_open = false;
                         current_line_width = 0.0;
                         last_break_opportunity = None;
                     }
@@ -824,6 +829,7 @@ impl ParagraphLayoutEngine {
                             lines.extend(remaining_lines);
                             current_line_runs.extend(last.runs);
                             current_line_width = current_line_runs.iter().map(|r| r.width).sum();
+                            current_line_open = true;
                         }
                     }
                 }
@@ -855,28 +861,34 @@ impl ParagraphLayoutEngine {
                         // a visual line box.
                         lines.push(Line::empty(params.canonical_metrics));
                     }
+                    current_line_open = false;
                     current_line_width = 0.0;
                     last_break_opportunity = None;
 
-                    // Recursively process remaining content (may contain
-                    // more newlines). IMPORTANT: Hard breaks are definitive
-                    // line boundaries — extend with ALL remaining lines.
+                    // Recursively process remaining content (may contain more
+                    // newlines). Completed lines stay closed, while the last
+                    // post-break line remains open for a following styled run.
                     if let Some(after) = after_break {
                         let remaining_runs = vec![after];
-                        let remaining_lines =
+                        let mut remaining_lines =
                             Self::break_and_assemble(text, remaining_runs, params);
-                        lines.extend(remaining_lines);
+                        if let Some(last) = remaining_lines.pop() {
+                            lines.extend(remaining_lines);
+                            current_line_runs.extend(last.runs);
+                            current_line_width = current_line_runs.iter().map(|r| r.width).sum();
+                            current_line_open = true;
+                        }
                     } else {
-                        // L1.INV1: Newline at end of text MUST produce a
-                        // trailing empty line.
-                        lines.push(Line::empty(params.canonical_metrics));
+                        // Preserve the empty logical line after the newline.
+                        // A later run may fill it; function exit emits it once.
+                        current_line_open = true;
                     }
                 }
             }
         }
 
         // Emit final line
-        if !current_line_runs.is_empty() {
+        if current_line_open || !current_line_runs.is_empty() {
             lines.push(Self::assemble_line(
                 current_line_runs,
                 params.canonical_metrics,
@@ -1143,7 +1155,7 @@ mod tests {
 
     fn make_test_shaper() -> Option<TextShaper> {
         // Load Inter font for testing
-        let font_path = "assets/fonts/Inter-Regular.ttf";
+        let font_path = "assets/fonts/InterVariable.ttf";
         let font_data = std::fs::read(font_path).ok()?;
         let font_data = std::sync::Arc::new(font_data);
         TextShaper::from_data(font_data)
@@ -1151,7 +1163,7 @@ mod tests {
 
     /// Create a FontManager with embedded Inter font for testing layout_with_fonts.
     fn make_test_font_manager() -> Option<(FontManager, u64)> {
-        let font_path = "assets/fonts/Inter-Regular.ttf";
+        let font_path = "assets/fonts/InterVariable.ttf";
         let font_data = std::fs::read(font_path).ok()?;
         let font_data = std::sync::Arc::new(font_data);
 

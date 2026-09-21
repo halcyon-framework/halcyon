@@ -88,6 +88,7 @@ mod navigation_frame_projection;
 mod navigation_projection_boundary_guard;
 mod order_book_cadence;
 mod overlay_domain_coordinator;
+mod paragraph_hard_break;
 mod path_paint_context;
 // TODO: These tests call internal ListView methods that were removed during refactoring.
 // Re-enable once ListView internal test APIs are restored or tests are rewritten.
