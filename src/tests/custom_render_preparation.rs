@@ -815,8 +815,6 @@ fn fractional_pixel_coverage_matches_production_image_raster_and_scissor() {
             logical_height: 6.0,
             scale_factor,
             clear_color: Color::TRANSPARENT.into(),
-            background_width: physical_extent.width,
-            background_height: physical_extent.height,
         };
 
         for logical_rect in rects {

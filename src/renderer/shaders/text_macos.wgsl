@@ -44,14 +44,7 @@ var atlas_tex: texture_2d<f32>;
 @group(1) @binding(1)
 var atlas_sampler: sampler;
 
-// Bindings 2-3 declared but unused on macOS (kept for bind group compatibility)
 @group(1) @binding(2)
-var bg_tex: texture_2d<f32>;
-
-@group(1) @binding(3)
-var bg_sampler: sampler;
-
-@group(1) @binding(4)
 var<uniform> text_params: TextParams;
 
 @vertex

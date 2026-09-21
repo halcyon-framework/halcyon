@@ -5,6 +5,7 @@
 **Author:** Halcyon Architect
 **Status:** Complete
 **Version:** 1.0
+**Amended:** 2026-09-21 — Removed the stale text-background attachment sizing cross-reference; current text rendering is grayscale.
 
 **Depends On:**
 
@@ -158,7 +159,7 @@ This invariant governs the relationship between render phases within a single fr
 * SPEC-HAL-020 — No hidden global state principle
 * SPEC-HAL-150 — Render authority boundaries
 * SPEC-HAL-081B — INV-RENDER-SHARED-ATTACHMENT (shared attachment sizing)
-* INV-SCISSOR-001 — text_bg_texture must match physical dimensions (wgpu_renderer.rs)
+* SPEC-HAL-064 / SPEC-HAL-067 — future, not-implemented LCD/subpixel designs; no current text background attachment
 
 ---
 

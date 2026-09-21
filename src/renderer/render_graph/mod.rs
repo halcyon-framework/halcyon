@@ -49,7 +49,7 @@ pub use executor::{
 };
 pub use graph::RenderGraph;
 pub use pass::{PassExecutionError, PassExecutor, RenderPassNode, RenderPassNodeId};
-pub use passes::{BackgroundPrepassExecutor, MainPassExecutor, OverlayPassExecutor};
+pub use passes::{MainPassExecutor, OverlayPassExecutor};
 pub use resources::{
     AttachmentDesc, AttachmentHandle, AttachmentSize, BufferDesc, BufferHandle, ResourceDescriptor,
     ResourceRef,

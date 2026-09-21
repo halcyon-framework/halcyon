@@ -941,19 +941,11 @@ pub struct WgpuRenderer {
     // SPEC-HAL-029: Glyph atlas and text rendering pipeline
     glyph_atlas: GlyphAtlas,
     text_pipeline: TextPipeline,
-    // NOTE: text_bind_group is now per-surface, stored in RenderTargetRegistry.
-    // This is because bg_view (binding 2) differs per surface.
+    text_bind_group: wgpu::BindGroup,
     text_vertex_buffer: Option<wgpu::Buffer>,
     text_index_buffer: Option<wgpu::Buffer>,
     text_vertex_capacity: u32,
     text_index_capacity: u32,
-
-    // SPEC-HAL-064 Phase 5: Background prepass for LCD-AA compositing
-    // NOTE: text_bg_texture/view are now per-surface, stored in RenderTargetRegistry.
-    // This eliminates cross-window coupling and max-size waste.
-    // Dedicated sampler for background (NOT atlas sampler)
-    // Linear filtering, ClampToEdge addressing
-    text_bg_sampler: wgpu::Sampler,
     // R-010: Text globals buffer for gamma-aware rendering
     text_globals_buffer: wgpu::Buffer,
 
@@ -1284,21 +1276,6 @@ impl WgpuRenderer {
         // SPEC-HAL-085: Text pipeline uses shared globals layout
         let text_pipeline = create_text_pipeline(&device, surface_format, &rect_globals_layout);
 
-        // SPEC-HAL-064 Phase 5: Create dedicated background sampler
-        // MUST be separate from atlas sampler - Linear filtering, ClampToEdge
-        // NOTE: text_bg_texture/view are now per-surface (RenderTargetRegistry).
-        // NOTE: text_bind_group is now per-surface (includes per-surface bg_view).
-        let text_bg_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Text Background Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
         // R-010C: Create text globals buffer for per-channel LCD subpixel rendering
         let text_globals = TextGlobalsUniform {
             gamma_r: 1.55,
@@ -1311,6 +1288,12 @@ impl WgpuRenderer {
             contents: bytemuck::bytes_of(&text_globals),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let text_bind_group = Self::create_text_bind_group(
+            &device,
+            &text_pipeline.resources_bind_group_layout,
+            &glyph_atlas,
+            &text_globals_buffer,
+        );
 
         // SPEC-HAL-103 Stage 3: Bootstrap text engine with SystemUI (falls back to Inter)
         // Renderer consumes the engine's identity verbatim - no recomputation
@@ -1615,13 +1598,11 @@ impl WgpuRenderer {
             rounded_clip_aa_radius: 1.0,                  // SPEC-R-020 Stage 12: Default AA radius
             glyph_atlas,
             text_pipeline,
-            // NOTE: text_bind_group is now per-surface (RenderTargetRegistry)
+            text_bind_group,
             text_vertex_buffer: None,
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
-            // SPEC-HAL-064 Phase 5: Background sampler only (texture/view per-surface)
-            text_bg_sampler,
             // R-010: Text globals buffer
             text_globals_buffer,
             path_renderer,
@@ -2226,21 +2207,15 @@ impl WgpuRenderer {
         })
     }
 
-    // NOTE: create_bg_texture removed - BG texture creation is now per-surface
-    // in RenderTargetRegistry::ensure_bg_attachment()
-
-    /// SPEC-HAL-064 Phase 5: Create bind group for text pipeline with 4 bindings.
+    /// Create the renderer-global text resource bind group.
     ///
     /// @binding(0) atlas_tex - glyph atlas texture
     /// @binding(1) atlas_sampler - atlas sampler
-    /// @binding(2) bg_tex - background prepass texture
-    /// @binding(3) bg_sampler - dedicated background sampler
+    /// @binding(2) text_params - gamma parameters
     fn create_text_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         atlas: &GlyphAtlas,
-        bg_view: &wgpu::TextureView,
-        bg_sampler: &wgpu::Sampler,
         text_globals_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2257,39 +2232,13 @@ impl WgpuRenderer {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&atlas.sampler),
                 },
-                // @binding(2) bg_tex
+                // @binding(2) text_globals (R-010)
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(bg_view),
-                },
-                // @binding(3) bg_sampler
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(bg_sampler),
-                },
-                // @binding(4) text_globals (R-010)
-                wgpu::BindGroupEntry {
-                    binding: 4,
                     resource: text_globals_buffer.as_entire_binding(),
                 },
             ],
         })
-    }
-
-    fn needs_pre_rebuild_text_bind_group(
-        bg_recreated: bool,
-        bind_group_missing: bool,
-        pipeline_generation_changed: bool,
-    ) -> bool {
-        !pipeline_generation_changed && (bg_recreated || bind_group_missing)
-    }
-
-    fn needs_post_rebuild_text_bind_group(
-        bg_recreated: bool,
-        bind_group_missing: bool,
-        pipeline_generation_changed: bool,
-    ) -> bool {
-        pipeline_generation_changed || bg_recreated || bind_group_missing
     }
 
     /// SPEC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
@@ -2347,66 +2296,6 @@ impl WgpuRenderer {
         let validate_start = std::time::Instant::now();
         let pipeline_generation_changed =
             self.last_validated_pipeline_generation != self.pipeline_generation;
-
-        // INV-RESIZE-BG-FIRST: ALWAYS ensure BG attachments are sized correctly.
-        // This runs every frame but is cheap (just size comparison) when no resize occurred.
-        // BG attachments are size-dependent; pipelines are format-dependent.
-        // Decoupling these prevents expensive pipeline rebuilds on every resize.
-        let surface_ids: Vec<_> = self.multi_targets.surface_ids().collect();
-        for surface_id in surface_ids {
-            let size_px = self
-                .multi_targets
-                .configured_size_px(surface_id)
-                .unwrap_or((1, 1));
-
-            let bg_start = std::time::Instant::now();
-            let recreated = self
-                .multi_targets
-                .ensure_bg_attachment(surface_id, &self.device, self.surface_format, size_px)
-                .unwrap_or(false);
-            let bg_us = bg_start.elapsed().as_micros();
-
-            // With current pipeline resources, create text bind group if BG was (re)created
-            // or the bind group is missing. If generation changed, rebuild pipelines first.
-            let needs_bind_group = Self::needs_pre_rebuild_text_bind_group(
-                recreated,
-                self.multi_targets.get_text_bind_group(surface_id).is_none(),
-                pipeline_generation_changed,
-            );
-
-            if needs_bind_group {
-                let bind_start = std::time::Instant::now();
-                if let Some(bg_view) = self.multi_targets.get_bg_view(surface_id) {
-                    let bind_group = Self::create_text_bind_group(
-                        &self.device,
-                        &self.text_pipeline.resources_bind_group_layout,
-                        &self.glyph_atlas,
-                        bg_view,
-                        &self.text_bg_sampler,
-                        &self.text_globals_buffer,
-                    );
-                    let _ = self
-                        .multi_targets
-                        .set_text_bind_group(surface_id, bind_group);
-                }
-                let bind_us = bind_start.elapsed().as_micros();
-                tracing::debug!(
-                    surface = surface_id.raw(),
-                    recreated,
-                    bg_us,
-                    bind_us,
-                    size_w = size_px.0,
-                    size_h = size_px.1,
-                    "validate_pipelines: BG recreated + bind group"
-                );
-            } else if bg_us > 10 {
-                tracing::trace!(
-                    surface = surface_id.raw(),
-                    bg_us,
-                    "validate_pipelines: BG check (no recreate)"
-                );
-            }
-        }
 
         // Pipeline/bind group recreation is format-dependent, not size-dependent.
         // Only rebuild when format actually changes.
@@ -2471,6 +2360,12 @@ impl WgpuRenderer {
         // SPEC-HAL-085: Rebuild text pipeline with shared globals layout
         self.text_pipeline =
             create_text_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
+        self.text_bind_group = Self::create_text_bind_group(
+            &self.device,
+            &self.text_pipeline.resources_bind_group_layout,
+            &self.glyph_atlas,
+            &self.text_globals_buffer,
+        );
 
         // SPEC-HAL-263: Rebuild image pipeline with shared globals layout
         let (image_pipeline, image_bind_group_layout) = Self::create_image_pipeline(
@@ -2498,61 +2393,6 @@ impl WgpuRenderer {
         }
         // INV-VMP-008: Device loss invalidates all cached meshes.
         self.mesh_cache.clear();
-
-        // SPEC-HAL-081B: Per-surface BG attachment management
-        // Each surface gets its own BG texture sized to its configured physical size.
-        // This eliminates cross-window coupling and max-size waste.
-        let surface_ids: Vec<_> = self.multi_targets.surface_ids().collect();
-        for surface_id in surface_ids {
-            // Get this surface's configured size
-            let size_px = self
-                .multi_targets
-                .configured_size_px(surface_id)
-                .unwrap_or((1, 1));
-
-            // Ensure BG attachment exists and matches size/format
-            let recreated = self
-                .multi_targets
-                .ensure_bg_attachment(surface_id, &self.device, self.surface_format, size_px)
-                .unwrap_or(false);
-
-            // Pipeline generation changes can replace the text atlas view or bind-group layout.
-            let needs_bind_group = Self::needs_post_rebuild_text_bind_group(
-                recreated,
-                self.multi_targets.get_text_bind_group(surface_id).is_none(),
-                pipeline_generation_changed,
-            );
-
-            if needs_bind_group {
-                if let Some(bg_view) = self.multi_targets.get_bg_view(surface_id) {
-                    let bind_group = Self::create_text_bind_group(
-                        &self.device,
-                        &self.text_pipeline.resources_bind_group_layout,
-                        &self.glyph_atlas,
-                        bg_view,
-                        &self.text_bg_sampler,
-                        &self.text_globals_buffer,
-                    );
-                    let _ = self
-                        .multi_targets
-                        .set_text_bind_group(surface_id, bind_group);
-                }
-            }
-
-            // Debug assertion: per-surface BG matches configured size
-            #[cfg(debug_assertions)]
-            {
-                if let Some(bg_size) = self.multi_targets.get_bg_size(surface_id) {
-                    debug_assert!(
-                        bg_size == size_px,
-                        "INV-RENDER-PER-SURFACE-BG: surface {:?} bg_size {:?} != configured_size {:?}",
-                        surface_id,
-                        bg_size,
-                        size_px
-                    );
-                }
-            }
-        }
 
         // Update tracking
         self.last_surface_format = self.surface_format;
@@ -5086,8 +4926,6 @@ impl WgpuRenderer {
             logical_height,
             scale_factor,
             clear_color: Color::TRANSPARENT,
-            background_width: physical_extent.width,
-            background_height: physical_extent.height,
         };
         let (sx, sy, sw, sh) = constants.clip_rect_to_scissor(logical_clip.as_ref());
         let mut encoder = self
@@ -5637,8 +5475,6 @@ impl WgpuRenderer {
         let configure_us = configure_start.elapsed().as_micros();
 
         // INV-RESIZE-EFFICIENT: Do NOT increment pipeline_generation on resize.
-        // BG attachment resizing is handled by validate_pipelines() via ensure_bg_attachment(),
-        // which is efficient (only recreates when size actually changes).
         // Pipeline recreation is format-dependent, not size-dependent.
 
         let total_us = resize_start.elapsed().as_micros();
@@ -5703,8 +5539,8 @@ impl WgpuRenderer {
         use crate::compositor::Contracted;
         use crate::renderer::compiled_draw_plan::{MultiTargetDrawPlan, SurfaceCompiledData};
         use crate::renderer::render_graph::{
-            AttachmentDesc, AttachmentSize, BackgroundPrepassExecutor, MainPassExecutor,
-            OverlayPassExecutor, RenderGraphBuilder, RenderPassNode, ResourceRef,
+            AttachmentDesc, AttachmentSize, MainPassExecutor, OverlayPassExecutor,
+            RenderGraphBuilder, RenderPassNode, ResourceRef,
         };
         use crate::renderer::render_target::TargetDescriptor;
         use std::collections::HashMap;
@@ -6296,15 +6132,6 @@ impl WgpuRenderer {
         }
 
         let mut render_graph_builder = RenderGraphBuilder::new();
-        let render_graph_background = render_graph_builder.declare_attachment(AttachmentDesc {
-            label: "RenderGraph Background Attachment",
-            size: AttachmentSize::SWAPCHAIN_FULL,
-            format: self.surface_format,
-            samples: 1,
-            clear_color: None,
-            load_op: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-            store_op: wgpu::StoreOp::Store,
-        });
         let render_graph_output = render_graph_builder.declare_attachment(AttachmentDesc {
             label: "RenderGraph Output Attachment",
             size: AttachmentSize::SWAPCHAIN_FULL,
@@ -6314,21 +6141,12 @@ impl WgpuRenderer {
             load_op: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
             store_op: wgpu::StoreOp::Store,
         });
-        let background_pass = render_graph_builder.add_pass(
-            RenderPassNode::new(
-                "background_prepass",
-                Box::new(BackgroundPrepassExecutor::new(render_graph_background)),
-            )
-            .write(ResourceRef::Attachment(render_graph_background)),
-        );
         let main_pass = render_graph_builder.add_pass(
             RenderPassNode::new(
                 "main_pass",
                 Box::new(MainPassExecutor::new(render_graph_output)),
             )
-            .read(ResourceRef::Attachment(render_graph_background))
-            .write(ResourceRef::Attachment(render_graph_output))
-            .depends_on(background_pass),
+            .write(ResourceRef::Attachment(render_graph_output)),
         );
         render_graph_builder.add_pass(
             RenderPassNode::new(
@@ -6552,7 +6370,6 @@ impl WgpuRenderer {
             surface_data,
             surface_stack: draw_plan.surface_stack.clone(),
             render_graph_topology,
-            render_graph_background,
             render_graph_output,
             _phase: Contracted::new(),
         }))
@@ -6717,9 +6534,6 @@ impl WgpuRenderer {
         compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
         descriptor: &crate::renderer::render_target::TargetDescriptor,
         view: &wgpu::TextureView,
-        bg_view: &wgpu::TextureView,
-        bg_size: (u32, u32),
-        text_bind_group: &wgpu::BindGroup,
     ) -> Option<wgpu::CommandBuffer> {
         use crate::core::scene::Color;
         use crate::renderer::render_graph::{
@@ -6747,7 +6561,6 @@ impl WgpuRenderer {
             .map(|surface| surface.scene_key)
             .unwrap_or(0);
         let mut attachments = HashMap::new();
-        attachments.insert(compiled.render_graph_background, bg_view.clone());
         attachments.insert(compiled.render_graph_output, view.clone());
         let constants = FrameConstants {
             viewport_size: [
@@ -6765,8 +6578,6 @@ impl WgpuRenderer {
                 b: surface_compiled.clear_color.b as f32,
                 a: surface_compiled.clear_color.a as f32,
             },
-            background_width: bg_size.0,
-            background_height: bg_size.1,
         };
         let graph = RenderGraph::compile(&compiled.render_graph_topology, constants, attachments);
         let image_bind_groups: HashMap<u64, &wgpu::BindGroup> = self
@@ -6812,7 +6623,7 @@ impl WgpuRenderer {
             path_clips_bind_group: &self.path_clips_bind_group,
             path_renderer: &self.path_renderer,
             text_pipeline: &self.text_pipeline,
-            text_bind_group,
+            text_bind_group: &self.text_bind_group,
         };
         let buffers = PipelineBuffers {
             rect_vertex_buffer: self.vertex_buffer.as_ref(),
@@ -6846,26 +6657,9 @@ impl WgpuRenderer {
         compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
         surface_id: SurfaceId,
         view: &wgpu::TextureView,
-        background_view: &wgpu::TextureView,
-        background_size: (u32, u32),
     ) -> Option<wgpu::CommandBuffer> {
         let descriptor = compiled.get_target(surface_id)?;
-        let text_bind_group = Self::create_text_bind_group(
-            &self.device,
-            &self.text_pipeline.resources_bind_group_layout,
-            &self.glyph_atlas,
-            background_view,
-            &self.text_bg_sampler,
-            &self.text_globals_buffer,
-        );
-        self.encode_compiled_target(
-            compiled,
-            descriptor,
-            view,
-            background_view,
-            background_size,
-            &text_bind_group,
-        )
+        self.encode_compiled_target(compiled, descriptor, view)
     }
 
     /// SPEC-HAL-081B: Render multi-target draw plan.
@@ -6968,23 +6762,8 @@ impl WgpuRenderer {
             let view = surface_output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            let bg_view = self
-                .multi_targets
-                .get_bg_view(surface_id)
-                .expect("INV-RENDER-PER-SURFACE-BG: BG attachment must exist for surface");
-            let bg_size = self.multi_targets.get_bg_size(surface_id).unwrap_or((1, 1));
-            let text_bind_group = self
-                .multi_targets
-                .get_text_bind_group(surface_id)
-                .expect("INV-RENDER-PER-SURFACE-BG: text_bind_group must exist for surface");
-            let Some(command_buffer) = self.encode_compiled_target(
-                &compiled,
-                descriptor,
-                &view,
-                bg_view,
-                bg_size,
-                text_bind_group,
-            ) else {
+            let Some(command_buffer) = self.encode_compiled_target(&compiled, descriptor, &view)
+            else {
                 continue;
             };
 
@@ -7116,8 +6895,6 @@ mod tests {
             logical_height,
             scale_factor,
             clear_color: Color::TRANSPARENT,
-            background_width: physical_width,
-            background_height: physical_height,
         }
         .clip_rect_to_scissor(Some(rect))
     }
@@ -7247,35 +7024,6 @@ mod tests {
             "RadialGaugeParamsUniform is {} bytes, exceeds 256-byte slot",
             size
         );
-    }
-
-    #[test]
-    fn text_bind_group_rebuild_is_deferred_until_pipeline_generation_is_current() {
-        assert!(WgpuRenderer::needs_pre_rebuild_text_bind_group(
-            true, false, false
-        ));
-        assert!(WgpuRenderer::needs_pre_rebuild_text_bind_group(
-            false, true, false
-        ));
-        assert!(!WgpuRenderer::needs_pre_rebuild_text_bind_group(
-            true, true, true
-        ));
-    }
-
-    #[test]
-    fn text_bind_group_rebuild_is_forced_after_pipeline_generation_change() {
-        assert!(WgpuRenderer::needs_post_rebuild_text_bind_group(
-            false, false, true
-        ));
-        assert!(WgpuRenderer::needs_post_rebuild_text_bind_group(
-            true, false, false
-        ));
-        assert!(WgpuRenderer::needs_post_rebuild_text_bind_group(
-            false, true, false
-        ));
-        assert!(!WgpuRenderer::needs_post_rebuild_text_bind_group(
-            false, false, false
-        ));
     }
 
     #[test]

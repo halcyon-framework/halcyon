@@ -3,6 +3,7 @@
 Status: Implemented
 Author: JC
 Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.
+Amended: 2026-09-21 — Retired the unimplemented background-bounds/prepass requirement for the current grayscale renderer.
 
 Depends on:
 
@@ -238,17 +239,17 @@ The layout function performs four stages:
 
 ---
 
-## 7. Renderer Background Bounds Request
+## 7. Renderer Compositing Boundary
 
-Text layout must expose a method:
+Text layout exposes no background-reconstruction bounds API. The former requirement for:
 
 ```rust
 fn text_background_bounds(&self) -> Rect
 ```
 
-Renderer uses this to know the minimal region whose background must be rasterized into the background prepass texture.
+was never implemented and is retired. Current grayscale text rendering consumes glyph coverage, color, clip, and producer-owned Z without a background prepass.
 
-This does NOT change shaping or metrics.
+This does not change shaping or metrics. SPEC-HAL-064 and SPEC-HAL-067 remain future, not-implemented LCD/subpixel designs; any future layout-facing background-reconstruction contract requires new authority rather than being inferred from this retired API.
 
 ---
 

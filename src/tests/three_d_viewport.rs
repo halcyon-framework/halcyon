@@ -69,29 +69,8 @@ fn render_compiled_surface_center_pixel(
         view_formats: &[],
     });
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
-    let background = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("retained composition background"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: gpu.format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let background_view = background.create_view(&wgpu::TextureViewDescriptor::default());
     let render = renderer
-        .encode_compiled_target_for_test(
-            compiled,
-            surface_id,
-            &output_view,
-            &background_view,
-            (width, height),
-        )
+        .encode_compiled_target_for_test(compiled, surface_id, &output_view)
         .expect("compiled surface data must exist");
 
     let unpadded_bytes_per_row = width * 4;

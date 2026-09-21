@@ -152,26 +152,10 @@ fn read_compiled_surface(
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let background = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("SPEC-HAL-359 text background"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: gpu.format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
     let render = renderer.encode_compiled_target_for_test(
         compiled,
         surface_id,
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
-        &background.create_view(&wgpu::TextureViewDescriptor::default()),
-        (width, height),
     )?;
 
     let unpadded_bytes_per_row = width * 4;
@@ -610,6 +594,24 @@ fn push_full_path(builder: &mut SceneBuilder, color: Color, z_index: u32) {
     path.line_to(0.0, HEIGHT as f32);
     path.close();
     builder.push_path(path, color, z_index, None);
+}
+
+#[test]
+fn text_only_surface_renders_without_background_geometry() {
+    let Some((mut renderer, compositor, surface_id)) = setup() else {
+        return;
+    };
+    let mut builder = SceneBuilder::new();
+    push_probe_text(&mut builder, 1);
+
+    let pixels = render_scene(&mut renderer, &compositor, surface_id, builder.build());
+
+    assert!(
+        pixels
+            .chunks_exact(4)
+            .any(|pixel| pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0),
+        "text-only surface must produce visible glyph coverage"
+    );
 }
 
 fn find_popup_row(

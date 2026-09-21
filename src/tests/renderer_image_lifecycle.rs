@@ -121,27 +121,11 @@ fn encode_surface(renderer: &WgpuRenderer, compiled: &MultiTargetDrawPlan, surfa
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
-    let background = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("SPEC-HAL-263B background"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: gpu.format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
     let command = renderer
         .encode_compiled_target_for_test(
             compiled,
             surface_id,
             &output.create_view(&wgpu::TextureViewDescriptor::default()),
-            &background.create_view(&wgpu::TextureViewDescriptor::default()),
-            (width, height),
         )
         .expect("compiled image lifecycle surface");
     gpu.queue.submit(std::iter::once(command));

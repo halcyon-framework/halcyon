@@ -291,8 +291,6 @@ pub struct MultiTargetDrawPlan {
 
     /// RenderGraph topology built from the DrawPlan during compile.
     pub(crate) render_graph_topology: RenderGraphTopology,
-    /// Background attachment handle used by the RenderGraph passes.
-    pub(crate) render_graph_background: AttachmentHandle,
     /// Output attachment handle used by the RenderGraph passes.
     pub(crate) render_graph_output: AttachmentHandle,
 

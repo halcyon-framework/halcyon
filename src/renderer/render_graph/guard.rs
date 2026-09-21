@@ -56,9 +56,6 @@ mod tests {
     use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey};
     use crate::core::math::RectF;
     use crate::core::scene::{Color, SceneGraph};
-    use crate::renderer::batcher::{
-        BufferRange, ClipState, DrawBatch, DrawBatchId, DrawBatchKey, FrameBatches,
-    };
     use crate::renderer::draw_plan::DrawPlan;
     use crate::renderer::draw_plan_builder::DrawPlanBuilder;
     use crate::renderer::mesh_cache::MeshCache;
@@ -81,17 +78,6 @@ mod tests {
             &mut MeshCache::new(),
             |_| 1.0,
             0,
-        )
-    }
-
-    fn make_rect_batch(id: u32, scene_key: SceneKey, z_layer: u32) -> DrawBatch {
-        DrawBatch::new(
-            DrawBatchId(id),
-            DrawBatchKey::rect(0, z_layer),
-            BufferRange::new(0, 4),
-            BufferRange::new(0, 6),
-            ClipState::none(),
-            scene_key,
         )
     }
 
@@ -156,8 +142,6 @@ mod tests {
             viewport_size: [800.0, 600.0],
             physical_width: 800,
             physical_height: 600,
-            background_width: 800,
-            background_height: 600,
             logical_width: 800.0,
             logical_height: 600.0,
             scale_factor: 1.0,
@@ -183,8 +167,6 @@ mod tests {
             viewport_size: [800.0, 600.0],
             physical_width: 800,
             physical_height: 600,
-            background_width: 800,
-            background_height: 600,
             logical_width: 800.0,
             logical_height: 600.0,
             scale_factor: 1.0,
@@ -196,8 +178,6 @@ mod tests {
             viewport_size: _,
             physical_width: _,
             physical_height: _,
-            background_width: _,
-            background_height: _,
             logical_width: _,
             logical_height: _,
             scale_factor: _,
@@ -213,8 +193,6 @@ mod tests {
             viewport_size: [1201.0, 900.0],
             physical_width: 1201,
             physical_height: 900,
-            background_width: 1201,
-            background_height: 900,
             logical_width,
             logical_height: 900.0 / scale_factor,
             scale_factor,
@@ -233,13 +211,11 @@ mod tests {
     fn pass_draw_scope_abi_frozen() {
         fn assert_shape(scope: PassDrawScope) {
             match scope {
-                PassDrawScope::Background => {}
                 PassDrawScope::MainUnderlay => {}
                 PassDrawScope::Overlay => {}
             }
         }
 
-        assert_shape(PassDrawScope::Background);
         assert_shape(PassDrawScope::MainUnderlay);
         assert_shape(PassDrawScope::Overlay);
     }
@@ -313,7 +289,7 @@ mod tests {
         }
 
         assert_shape(PassExecutionError::missing_attachment(
-            "background_prepass",
+            "main_pass",
             AttachmentHandle(0),
         ));
         assert_shape(PassExecutionError::missing_buffer(
@@ -653,66 +629,6 @@ mod tests {
         assert_send_sync::<PassExecutionError>();
     }
 
-    /// Verify target batch ranges match the renderer pass split.
-    #[test]
-    fn target_draw_context_batch_ranges_match_pass_scopes() {
-        let mut batches = FrameBatches::new();
-        batches.batches = vec![
-            make_rect_batch(0, SceneKey::BASE, 0),
-            make_rect_batch(1, SceneKey::new(2), 1),
-            make_rect_batch(2, SceneKey::BASE, 1000),
-            make_rect_batch(3, SceneKey::new(2), 1001),
-        ];
-        batches.overlay_start_batch_idx = 2;
-
-        let target = TargetDrawContext::new(SceneKey::BASE.get(), 64, 128);
-
-        assert_eq!(
-            target.batch_range(&batches, PassDrawScope::Background),
-            0..4
-        );
-        assert_eq!(
-            target.batch_range(&batches, PassDrawScope::MainUnderlay),
-            0..2
-        );
-        assert_eq!(target.batch_range(&batches, PassDrawScope::Overlay), 2..4);
-    }
-
-    /// Verify target batch matching rejects other scene keys and wrong pass scopes.
-    #[test]
-    fn target_draw_context_batch_matching_is_scene_and_scope_scoped() {
-        let mut batches = FrameBatches::new();
-        batches.batches = vec![
-            make_rect_batch(0, SceneKey::BASE, 0),
-            make_rect_batch(1, SceneKey::new(2), 1),
-            make_rect_batch(2, SceneKey::BASE, 1000),
-            make_rect_batch(3, SceneKey::new(2), 1001),
-        ];
-        batches.overlay_start_batch_idx = 2;
-
-        let target = TargetDrawContext::new(SceneKey::BASE.get(), 64, 128);
-
-        assert!(target.batch_matches(
-            &batches,
-            PassDrawScope::MainUnderlay,
-            0,
-            &batches.batches[0],
-        ));
-        assert!(!target.batch_matches(
-            &batches,
-            PassDrawScope::MainUnderlay,
-            1,
-            &batches.batches[1],
-        ));
-        assert!(!target.batch_matches(
-            &batches,
-            PassDrawScope::MainUnderlay,
-            2,
-            &batches.batches[2],
-        ));
-        assert!(target.batch_matches(&batches, PassDrawScope::Overlay, 2, &batches.batches[2],));
-    }
-
     /// Verify path filtering uses target scene keys.
     #[test]
     fn target_draw_context_path_matching_is_scene_scoped() {
@@ -763,8 +679,6 @@ mod tests {
             viewport_size: [800.0, 600.0],
             physical_width: 800,
             physical_height: 600,
-            background_width: 800,
-            background_height: 600,
             logical_width: 800.0,
             logical_height: 600.0,
             scale_factor: 1.0,

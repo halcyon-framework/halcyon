@@ -7,7 +7,7 @@ use super::resources::{AttachmentHandle, BufferHandle};
 use super::topology::RenderGraphTopology;
 use crate::core::math::{RectF, Size};
 use crate::core::scene::{Color, TextQuad};
-use crate::renderer::batcher::{DrawBatch, FrameBatches};
+use crate::renderer::batcher::FrameBatches;
 use crate::renderer::compiled_draw_plan::SurfaceDrawCommand;
 use crate::renderer::path::PathDraw;
 use crate::renderer::pipelines::text_pipeline::TextPipeline;
@@ -15,7 +15,6 @@ use crate::renderer::pixel_coverage::{
     PhysicalExtent, PhysicalTargetMetrics, physical_composition_coverage,
 };
 use std::collections::HashMap;
-use std::ops::Range;
 
 /// Per-frame constants available to all pass executors.
 #[derive(Debug, Clone, Copy)]
@@ -34,10 +33,6 @@ pub struct FrameConstants {
     pub scale_factor: f32,
     /// Clear color for render passes.
     pub clear_color: Color,
-    /// Background attachment width in physical pixels.
-    pub background_width: u32,
-    /// Background attachment height in physical pixels.
-    pub background_height: u32,
 }
 
 impl FrameConstants {
@@ -88,8 +83,6 @@ impl FrameConstants {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PassDrawScope {
-    /// Background prepass draws all non-text target batches into the text background.
-    Background = 1,
     /// Main pass draws every command below the overlay layer in admitted Z order.
     MainUnderlay = 2,
     /// Overlay pass draws every command at or above the overlay layer in admitted Z order.
@@ -100,7 +93,6 @@ impl PassDrawScope {
     /// Whether a command's Z index belongs to this pass scope.
     pub const fn contains_z(self, z_index: u32) -> bool {
         match self {
-            Self::Background => true,
             Self::MainUnderlay => z_index < crate::core::paint::LAYER_OVERLAY,
             Self::Overlay => z_index >= crate::core::paint::LAYER_OVERLAY,
         }
@@ -130,32 +122,6 @@ impl TargetDrawContext {
             globals_offset,
             path_clips_offset,
         }
-    }
-
-    /// Batch index range for this pass scope.
-    pub fn batch_range(self, frame_batches: &FrameBatches, scope: PassDrawScope) -> Range<usize> {
-        let total_batches = frame_batches.batches.len();
-        let overlay_start = frame_batches.overlay_start_batch_idx.min(total_batches);
-
-        match scope {
-            PassDrawScope::Background => 0..total_batches,
-            PassDrawScope::MainUnderlay => 0..overlay_start,
-            PassDrawScope::Overlay => overlay_start..total_batches,
-        }
-    }
-
-    /// Whether a batch belongs to this target and this pass scope.
-    pub fn batch_matches(
-        self,
-        frame_batches: &FrameBatches,
-        scope: PassDrawScope,
-        batch_index: usize,
-        batch: &DrawBatch,
-    ) -> bool {
-        batch.scene_key.get() == self.scene_key
-            && self
-                .batch_range(frame_batches, scope)
-                .contains(&batch_index)
     }
 
     /// Whether a path draw belongs to this target.

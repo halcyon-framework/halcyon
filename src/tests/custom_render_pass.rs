@@ -605,11 +605,8 @@ fn showcase_style_2d_scene_has_no_custom_render_activity() {
         .passes_in_order()
         .map(|pass| pass.name)
         .collect();
-    assert_eq!(
-        pass_names,
-        ["background_prepass", "main_pass", "overlay_pass"]
-    );
-    assert_eq!(compiled.render_graph_topology.pass_count(), 3);
+    assert_eq!(pass_names, ["main_pass", "overlay_pass"]);
+    assert_eq!(compiled.render_graph_topology.pass_count(), 2);
     assert!(
         gpu.pending_registrations
             .lock()

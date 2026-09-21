@@ -1,6 +1,7 @@
 ## **SPEC-HAL-085A — Halcyon Shader Suite v2 (Binding)**
 
 **Status:** Binding
+**Amended:** 2026-09-21 — The current grayscale text resource group excludes unused background bindings; future LCD/subpixel work requires new authority.
 **Supersedes:** SPEC-HAL-085 (Historical)
 **Scope:** Renderer / Shader Interface Contracts
 **Audience:** Renderer, GPU, Pipeline authors
@@ -173,24 +174,24 @@ This format is **authoritative** and intentionally not shared.
 * UV
 * Color
 * Screen-space UV
-* Downsample / LCD control
+* Downsample / coverage control
 
 **Coordinate transform**
 
 * **CPU provides NDC directly**
 * Shader MUST NOT apply `view_proj` to position
 
-This is intentional and required for LCD/subpixel text.
+This is intentional for pixel-stable text placement.
 
 **Bind group 1**
 
-* atlas texture
-* atlas sampler
-* background texture
-* background sampler
-* text parameter UBO
+* `@binding(0)` atlas texture
+* `@binding(1)` atlas sampler
+* `@binding(2)` text parameter UBO
 
-Exact binding count and order are pipeline-defined.
+This three-binding order is the current binding contract for both text shaders. Current rendering consumes grayscale atlas coverage and has no background-reconstruction input.
+
+SPEC-HAL-064 and SPEC-HAL-067 remain future, not-implemented LCD/subpixel designs. A future RGB-coverage or background-reconstruction path is permitted only through new binding authority or an amendment under §10; this contract does not declare that work impossible.
 
 **Alpha**
 
@@ -340,6 +341,7 @@ The following are **explicitly not guaranteed**:
 ## 9. Relationship to Other SPECs
 
 * SPEC-HAL-085: Historical, non-binding
+* SPEC-HAL-064 / SPEC-HAL-067: Future, not-implemented LCD/subpixel designs
 * SPEC-R-020 / SPEC-R-021: Clipping & RoundedRect authority
 * Layout / coordinate SPECs define **what data is fed**, not shader contracts
 

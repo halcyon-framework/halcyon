@@ -20,41 +20,6 @@ impl PipelineDispatchState {
     }
 }
 
-pub(super) fn encode_batches_for_scope<'a>(
-    pass: &mut wgpu::RenderPass<'a>,
-    constants: FrameConstants,
-    draw_data: FrameDrawData<'a>,
-    render_resources: RenderResources<'a>,
-    buffers: PipelineBuffers<'a>,
-    scope: PassDrawScope,
-    include_images: bool,
-) {
-    let target = draw_data.target;
-    let mut state = PipelineDispatchState::default();
-
-    for (batch_idx, batch) in draw_data.frame_batches.batches.iter().enumerate() {
-        if !target.batch_matches(draw_data.frame_batches, scope, batch_idx, batch) {
-            continue;
-        }
-        if batch.key.pipeline == PipelineId::Text {
-            continue;
-        }
-        if batch.key.pipeline == PipelineId::Image && !include_images {
-            continue;
-        }
-
-        encode_batch(
-            pass,
-            constants,
-            draw_data,
-            render_resources,
-            buffers,
-            batch,
-            &mut state,
-        );
-    }
-}
-
 fn encode_batch<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     constants: FrameConstants,
@@ -345,8 +310,6 @@ pub(super) fn encode_draw_commands_for_scope<'a>(
     buffers: PipelineBuffers<'a>,
     scope: PassDrawScope,
 ) {
-    debug_assert!(!matches!(scope, PassDrawScope::Background));
-
     let mut state = PipelineDispatchState::default();
     let mut command_index = 0usize;
     while command_index < draw_data.draw_commands.len() {

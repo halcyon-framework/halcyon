@@ -1,8 +1,9 @@
 # SPEC-HAL-163: Surface-Scoped Scene Partitioning (FOUNDATION)
 
 **Status:** Binding
+**Amended:** 2026-09-21 — Current grayscale text has no background-reconstruction dependency; all surface-isolation invariants remain binding.
 **Layer:** Rendering / Scene Architecture
-**Scope:** Scene construction, background prepass, multi-surface rendering
+**Scope:** Scene construction, derived-resource isolation, multi-surface rendering
 **Depends on:**
 
 * SPEC-HAL-084 (RenderGraph v2)
@@ -19,9 +20,8 @@ surfaces.
 
 This model breaks down immediately when multiple windows are present:
 
-* Text rendering requires a **background prepass** for LCD-AA.
-* Background nodes are currently global.
-* When text exists but no background nodes are present for a surface, rendering panics (`INV-BG-TEXT-COHERENCE`).
+* A global scene allows one surface's nodes to leak into another surface.
+* Surface-specific derived renderer resources can introduce the same hidden cross-surface dependency.
 * Attempting per-window widgets causes multiple layout invocations, violating `SINGLE-LAYOUT-PER-FRAME`.
 
 As a result:
@@ -82,13 +82,16 @@ Frame
 
 ---
 
-### 4.3 Background Prepass Isolation
+### 4.3 Derived Renderer Resource Isolation
 
-* Background prepass is executed **per surface**.
-* Text primitives in a surface **must** have background-affecting nodes in the same surface.
-* Cross-surface background dependency is illegal.
+* Current text rendering is grayscale and does not sample or require a reconstructed background.
+* Text primitives are valid without background-affecting nodes; their co-presence is not a renderer invariant.
+* Any derived renderer resource whose contents depend on a surface must be produced and consumed within that same surface.
+* Cross-surface scene or derived-resource dependency is illegal.
 
-If violated:
+SPEC-HAL-064 and SPEC-HAL-067 remain future, not-implemented LCD/subpixel designs. Reintroducing background reconstruction for such a path requires new binding authority and a surface-scoped integration; this SPEC does not pre-authorize it.
+
+A cross-surface ownership violation is handled as follows:
 
 * Debug: panic
 * Release: skip surface render (implementation-defined, but explicit)
@@ -121,10 +124,10 @@ Renderer guarantees:
 
 ## 6. Failure Rules (Binding)
 
-* Text without background nodes **within the same surface** → invariant violation.
 * Rendering a surface with another surface’s nodes → invariant violation.
+* Binding a surface-specific derived resource produced from another surface → invariant violation.
 * Falling back to a global scene → forbidden.
-* Creating background nodes for a surface implicitly → forbidden.
+* Creating or copying scene nodes implicitly to satisfy a renderer requirement → forbidden.
 
 ---
 
@@ -133,7 +136,7 @@ Renderer guarantees:
 | ID            | Invariant                                      |
 |---------------|------------------------------------------------|
 | INV-SCENE-001 | SceneGraphs are surface-scoped                 |
-| INV-SCENE-002 | No cross-surface background or text dependency |
+| INV-SCENE-002 | No cross-surface scene or derived-resource dependency |
 | INV-SCENE-003 | Layout executes once per frame                 |
 | INV-SCENE-004 | Renderer never sees a mixed scene              |
 | INV-SCENE-005 | Empty surface scenes are valid                 |
@@ -170,7 +173,7 @@ This SPEC's **engine-layer invariants** are satisfied when:
 
 * **INV-SCENE-001**: `DrawPlanBuilder::build_multi` accepts `HashMap<SurfaceId, SceneGraph>`.
   No cloning. No shared SceneGraph instances. Empty scenes are valid.
-* **INV-SCENE-002**: `INV-BG-TEXT-COHERENCE` is enforced per-surface in `DrawPlanBuilder`.
+* **INV-SCENE-002**: Scene data and any surface-specific derived resources remain within their owning surface. Current grayscale text is accepted without background-affecting nodes.
 * **INV-SCENE-003**: `SINGLE-LAYOUT-PER-FRAME` remains enforced (unchanged by this SPEC).
 * **INV-SCENE-004**: Renderer consumes only per-surface compiled data. Transitional combined
   buffers iterate in deterministic `surface_stack` order, not `HashMap::values()`.

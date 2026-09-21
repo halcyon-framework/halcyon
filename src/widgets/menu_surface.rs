@@ -219,7 +219,7 @@ impl MenuSurfaceOverlay {
             None,
         );
 
-        // Full popup background (TextBackgroundSpan in text pass — INV-BG-TEXT-COHERENCE safe)
+        // Full popup background emitted with the text run.
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &bg_run,

@@ -167,13 +167,12 @@ impl GradientVertex {
 ///
 /// Each surface has its own scene data, enforcing:
 /// - INV-SCENE-001: SceneGraphs are surface-scoped
-/// - INV-SCENE-002: No cross-surface background/text dependency
+/// - INV-SCENE-002: No cross-surface scene or derived-resource dependency
 ///
 /// # Invariants
 ///
 /// - No GPU handles — all data is CPU-only
-/// - Background prepass is per-surface
-/// - INV-BG-TEXT-COHERENCE is enforced per-surface
+/// - Surface-owned data never crosses into another surface's plan
 #[derive(Debug, Clone)]
 pub struct SurfaceSceneData {
     /// Flattened primitives from this surface's scene.

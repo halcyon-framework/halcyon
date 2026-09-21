@@ -46,12 +46,6 @@ var atlas_tex: texture_2d<f32>;
 var atlas_sampler: sampler;
 
 @group(1) @binding(2)
-var bg_tex: texture_2d<f32>;
-
-@group(1) @binding(3)
-var bg_sampler: sampler;
-
-@group(1) @binding(4)
 var<uniform> text_params: TextParams;
 
 @vertex

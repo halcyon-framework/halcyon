@@ -2,9 +2,7 @@
 //!
 //! SPEC-HAL-085: Uses shared globals at group(0) and text resources at group(1).
 //!
-//! Platform-specific shader selection:
-//! - macOS: Simple grayscale mask shader (CoreText provides native AA)
-//! - Other: LCD-AA with background sampling (SPEC-HAL-064 Phase 5)
+//! Platform-specific shaders consume the same grayscale atlas resources.
 
 pub use crate::renderer::text_vertex::TextVertex;
 
@@ -14,7 +12,7 @@ pub use crate::renderer::text_vertex::TextVertex;
 #[cfg(target_os = "macos")]
 const TEXT_SHADER: &str = include_str!("../shaders/text_macos.wgsl");
 
-/// Non-macOS: LCD-AA shader with background sampling (SPEC-HAL-064 Phase 5)
+/// Non-macOS text coverage shader.
 #[cfg(not(target_os = "macos"))]
 const TEXT_SHADER: &str = include_str!("../shaders/text.wgsl");
 
@@ -40,7 +38,7 @@ pub fn create_text_pipeline(
     });
 
     // SPEC-HAL-085: Text resources bind group layout (group 1)
-    // Contains atlas texture, samplers, bg texture, and text params
+    // Contains atlas texture, atlas sampler, and text params.
     let resources_bind_group_layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Text Resources Bind Group Layout"),
@@ -63,27 +61,9 @@ pub fn create_text_pipeline(
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                // @group(1) @binding(2) bg_tex
+                // @group(1) @binding(2) text_params (gamma uniform)
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                // @group(1) @binding(3) bg_sampler
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                // @group(1) @binding(4) text_params (gamma uniform)
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,

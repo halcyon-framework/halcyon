@@ -20,7 +20,7 @@
 //!
 //! - INV-RG-002: DrawPlanBuilder is the ONLY consumer of SceneGraph
 //! - INV-SCENE-001: SceneGraphs are surface-scoped
-//! - INV-SCENE-002: No cross-surface background/text dependency
+//! - INV-SCENE-002: No cross-surface scene or derived-resource dependency
 //! - WgpuRenderer never imports or sees SceneGraph
 //! - DrawPlan can be constructed without GPU initialization
 //! - Batcher is owned here, not by renderer
@@ -28,35 +28,13 @@
 use crate::compositor::{
     Contract, MultiSurfaceContract, SceneKey, SurfaceId, SurfaceStackSnapshot,
 };
-use crate::core::scene::{SceneGraph, SceneNode};
+use crate::core::scene::SceneGraph;
 use crate::renderer::batcher::Batcher;
 use crate::renderer::custom_render_prepare::CustomRenderPresentationBindings;
 use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
 use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
 use std::marker::PhantomData;
-
-/// SPEC-HAL-163 / INV-BG-TEXT-COHERENCE: Recursively count BG-affecting
-/// scene nodes (filled rects) on a surface, traversing into container
-/// variants (Clip / Layer / Scroll). The flat top-level count missed
-/// rects nested inside ClipNode / ScrollNode children, which produced
-/// false BG-coherence violations when the canvas root was a ScrollArea.
-fn count_bg_affecting(nodes: &[SceneNode]) -> usize {
-    let mut count = 0;
-    for node in nodes {
-        match node {
-            SceneNode::Rect(_) | SceneNode::RoundedRect(_) => count += 1,
-            SceneNode::RetainedFragment(fragment) => {
-                count += count_bg_affecting(&fragment.children)
-            }
-            SceneNode::Clip(clip) => count += count_bg_affecting(&clip.children),
-            SceneNode::Layer(layer) => count += count_bg_affecting(&layer.children),
-            SceneNode::Scroll(scroll) => count += count_bg_affecting(&scroll.children),
-            _ => {}
-        }
-    }
-    count
-}
 
 /// SPEC-HAL-084: Build phase entry point.
 ///
@@ -93,7 +71,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
     ///
     /// Each surface has its own SceneGraph. This enforces:
     /// - INV-SCENE-001: SceneGraphs are surface-scoped
-    /// - INV-SCENE-002: No cross-surface background/text dependency
+    /// - INV-SCENE-002: No cross-surface scene or derived-resource dependency
     /// - INV-SCENE-004: Renderer never sees a mixed scene
     ///
     /// # Arguments
@@ -101,9 +79,6 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
     /// * `surface_scenes` - Per-surface SceneGraphs (INV-SCENE-001)
     /// * `surface_stack` - Compositor surface stack with one or more surfaces
     ///
-    /// # Panics (debug only)
-    ///
-    /// - INV-BG-TEXT-COHERENCE: If a surface has text but no background-affecting nodes
     pub fn build_multi<F>(
         &mut self,
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
@@ -210,70 +185,6 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                     );
                 }
                 let frame_batches = self.batcher.build_batches();
-
-                // Count BG-affecting nodes for this surface (recursively —
-                // INV-BG-TEXT-COHERENCE must also see rects nested inside
-                // Clip / Layer / Scroll containers).
-                let rect_nodes = count_bg_affecting(&scene.root);
-                let path_count = frame_batches.paths.len();
-                let text_prims = self
-                    .batcher
-                    .primitives()
-                    .iter()
-                    .filter(|p| {
-                        matches!(p.data, crate::renderer::batcher::PrimitiveData::Text { .. })
-                    })
-                    .count();
-                let sdf_rect_count = self
-                    .batcher
-                    .primitives()
-                    .iter()
-                    .filter(|p| {
-                        matches!(
-                            p.data,
-                            crate::renderer::batcher::PrimitiveData::SdfRect { .. }
-                        )
-                    })
-                    .count();
-                let bg_affecting_count = rect_nodes + path_count + sdf_rect_count;
-
-                // HAL_DEBUG_BG_PREPASS: Log per-surface scene and batch counts
-                if std::env::var("HAL_DEBUG_BG_PREPASS").is_ok() {
-                    let rect_prims = self
-                        .batcher
-                        .primitives()
-                        .iter()
-                        .filter(|p| {
-                            matches!(p.data, crate::renderer::batcher::PrimitiveData::Rect { .. })
-                        })
-                        .count();
-                    eprintln!(
-                        "[BUILD_MULTI] surface={:?} scene_nodes={} rect_nodes={} paths={} primitives={} rect_prims={} text_prims={} batches={} bg_affecting={}",
-                        surface_id.raw(),
-                        scene.root.len(),
-                        rect_nodes,
-                        path_count,
-                        self.batcher.primitives().len(),
-                        rect_prims,
-                        text_prims,
-                        frame_batches.batches.len(),
-                        bg_affecting_count
-                    );
-                }
-
-                // INV-BG-TEXT-COHERENCE (per-surface): If text primitives exist in THIS surface,
-                // BG-affecting nodes must also exist in THIS surface.
-                // SPEC-HAL-163 INV-SCENE-002: No cross-surface background dependency.
-                #[cfg(debug_assertions)]
-                if text_prims > 0 && bg_affecting_count == 0 {
-                    panic!(
-                        "INV-BG-TEXT-COHERENCE (surface {:?}): {} text primitives but {} BG-affecting nodes. \
-                         SPEC-HAL-163 INV-SCENE-002: Each surface must have its own background for text.",
-                        surface_id.raw(),
-                        text_prims,
-                        bg_affecting_count
-                    );
-                }
 
                 let primitives = self.batcher.primitives().to_vec();
 

@@ -4,8 +4,8 @@ use bytemuck::{Pod, Zeroable};
 
 /// Vertex for text quad rendering (uses atlas texture)
 ///
-/// SPEC-HAL-064 Phase 5: Added screen_uv for background sampling.
-/// screen_uv is computed on CPU for pixel-perfect alignment.
+/// `screen_uv` is retained for vertex-layout compatibility while the current
+/// text shaders do not sample a background texture.
 /// R-010B FIX: Added downsample_u for per-glyph downsample offset.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -16,7 +16,7 @@ pub struct TextVertex {
     pub uv: [f32; 2],
     /// Color as packed RGBA (r, g, b, a)
     pub color: [f32; 4],
-    /// SPEC-HAL-064 Phase 5: Screen-space UV for background texture sampling
+    /// Screen-space UV retained for vertex-layout compatibility.
     /// Computed on CPU as (phys_x / surface_width, phys_y / surface_height)
     pub screen_uv: [f32; 2],
     /// R-010B FIX: Per-glyph downsample offset in UV space
@@ -44,7 +44,7 @@ impl TextVertex {
                     shader_location: 2,
                     format: wgpu::VertexFormat::Float32x4, // color
                 },
-                // SPEC-HAL-064 Phase 5: screen_uv for background sampling
+                // screen_uv retained at shader location 3 for layout compatibility
                 wgpu::VertexAttribute {
                     offset: 32, // 16 (color offset) + 16 (color size)
                     shader_location: 3,

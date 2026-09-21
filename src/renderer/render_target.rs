@@ -156,8 +156,7 @@ impl SurfaceBundle {
 
 /// Per-target entry in the registry.
 ///
-/// Contains the GPU surface bundle, acquisition state, configured size,
-/// and per-surface BG attachment for LCD-AA text compositing.
+/// Contains the GPU surface bundle, acquisition state, and configured size.
 /// Acquisition state is per-entry, not global.
 pub(crate) struct RenderTargetEntry {
     /// Surface or headless backing.
@@ -173,23 +172,6 @@ pub(crate) struct RenderTargetEntry {
     /// Each target can have a different scale factor (multi-DPI monitors).
     /// Uses Cell for interior mutability.
     scale_factor: Cell<f32>,
-
-    // ========================================================================
-    // Per-surface BG attachment for LCD-AA text compositing (SPEC-HAL-081B)
-    // ========================================================================
-    /// BG texture for this surface (LCD-AA prepass).
-    /// Created lazily on first ensure_bg_attachment call.
-    pub(crate) bg_texture: Option<wgpu::Texture>,
-    /// BG texture view for this surface.
-    pub(crate) bg_view: Option<wgpu::TextureView>,
-    /// Format of the BG texture (must match surface format).
-    pub(crate) bg_format: Option<wgpu::TextureFormat>,
-    /// Size of the BG texture in physical pixels.
-    pub(crate) bg_size_px: (u32, u32),
-
-    /// Per-surface text bind group (includes this surface's bg_view).
-    /// Created/updated when bg attachment changes.
-    pub(crate) text_bind_group: Option<wgpu::BindGroup>,
 }
 
 impl RenderTargetEntry {
@@ -199,11 +181,6 @@ impl RenderTargetEntry {
             acquired: Cell::new(false),
             configured_size_px: Cell::new(initial_size),
             scale_factor: Cell::new(scale_factor),
-            bg_texture: None,
-            bg_view: None,
-            bg_format: None,
-            bg_size_px: (0, 0),
-            text_bind_group: None,
         }
     }
 
@@ -213,11 +190,6 @@ impl RenderTargetEntry {
             acquired: Cell::new(false),
             configured_size_px: Cell::new(initial_size),
             scale_factor: Cell::new(scale_factor),
-            bg_texture: None,
-            bg_view: None,
-            bg_format: None,
-            bg_size_px: (0, 0),
-            text_bind_group: None,
         }
     }
 }
@@ -470,9 +442,6 @@ impl RenderTargetRegistry {
         Ok(())
     }
 
-    // NOTE: max_configured_size_px and iter_configured_sizes removed.
-    // Per-surface BG attachments eliminate the need for "max of all surfaces" sizing.
-
     /// Check if a target is currently acquired (debug-only).
     ///
     /// This is a diagnostic helper for debug assertions only.
@@ -574,118 +543,6 @@ impl RenderTargetRegistry {
                 RenderTargetKind::Surface(bundle) => Some((id, bundle)),
                 RenderTargetKind::Headless => None,
             })
-    }
-
-    // ========================================================================
-    // Per-surface BG attachment management (SPEC-HAL-081B)
-    // ========================================================================
-
-    /// Get the BG texture view for a surface (per-surface LCD-AA attachment).
-    ///
-    /// Returns None if surface not registered or BG attachment not yet created.
-    pub fn get_bg_view(&self, id: SurfaceId) -> Option<&wgpu::TextureView> {
-        self.targets.get(&id).and_then(|e| e.bg_view.as_ref())
-    }
-
-    /// Get the text bind group for a surface (per-surface, includes bg_view).
-    ///
-    /// Returns None if surface not registered or bind group not yet created.
-    pub fn get_text_bind_group(&self, id: SurfaceId) -> Option<&wgpu::BindGroup> {
-        self.targets
-            .get(&id)
-            .and_then(|e| e.text_bind_group.as_ref())
-    }
-
-    /// Get the BG attachment size for a surface.
-    ///
-    /// Returns None if surface not registered, (0,0) if BG not yet created.
-    pub fn get_bg_size(&self, id: SurfaceId) -> Option<(u32, u32)> {
-        self.targets.get(&id).map(|e| e.bg_size_px)
-    }
-
-    /// Ensure BG attachment exists and matches the required size/format.
-    ///
-    /// Idempotent: only recreates if size or format changed.
-    /// Returns true if attachment was created or recreated.
-    ///
-    /// # Arguments
-    ///
-    /// * `id` - Surface to update
-    /// * `device` - GPU device for texture creation
-    /// * `format` - Required texture format (must match surface format)
-    /// * `size_px` - Required size in physical pixels
-    pub fn ensure_bg_attachment(
-        &mut self,
-        id: SurfaceId,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        size_px: (u32, u32),
-    ) -> Result<bool, RenderTargetError> {
-        let entry = self
-            .targets
-            .get_mut(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
-
-        // Check if recreation is needed
-        let needs_recreation = entry.bg_texture.is_none()
-            || entry.bg_size_px != size_px
-            || entry.bg_format != Some(format);
-
-        if !needs_recreation {
-            return Ok(false);
-        }
-
-        // Create new BG texture
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Per-Surface BG Texture"),
-            size: wgpu::Extent3d {
-                width: size_px.0.max(1),
-                height: size_px.1.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        // Store
-        entry.bg_texture = Some(texture);
-        entry.bg_view = Some(view);
-        entry.bg_format = Some(format);
-        entry.bg_size_px = size_px;
-
-        // Invalidate text_bind_group (must be recreated with new bg_view)
-        entry.text_bind_group = None;
-
-        Ok(true)
-    }
-
-    /// Set the text bind group for a surface.
-    ///
-    /// Called after ensure_bg_attachment when bind group needs recreation.
-    pub fn set_text_bind_group(
-        &mut self,
-        id: SurfaceId,
-        bind_group: wgpu::BindGroup,
-    ) -> Result<(), RenderTargetError> {
-        let entry = self
-            .targets
-            .get_mut(&id)
-            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
-        entry.text_bind_group = Some(bind_group);
-        Ok(())
-    }
-
-    /// Iterate over all surface IDs (for per-surface BG attachment updates).
-    pub fn surface_ids(&self) -> impl Iterator<Item = SurfaceId> + '_ {
-        self.targets.iter().filter_map(|(id, e)| match &e.kind {
-            RenderTargetKind::Surface(_) => Some(*id),
-            RenderTargetKind::Headless => None,
-        })
     }
 }
 
