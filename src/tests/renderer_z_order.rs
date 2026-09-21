@@ -25,9 +25,13 @@ use crate::core::theme::Theme;
 use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::renderer::DrawPlanBuilder;
+use crate::renderer::batcher::FrameBatches;
+use crate::renderer::compiled_draw_plan::SurfaceDrawCommand;
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path::Path;
-use crate::renderer::wgpu_renderer::WgpuRenderer;
+use crate::renderer::wgpu_renderer::{
+    WgpuRenderer, build_surface_draw_commands, merge_ordered_surface_draw_commands,
+};
 use crate::runtime::binding_registry::BindingRegistry;
 use crate::widgets::ComboBox;
 use crate::widgets::flex::Flex;
@@ -1177,6 +1181,191 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
         None,
         "popup click must not project through and select a covered ListView row"
     );
+}
+
+fn batch(z_index: u32, batch_index: usize) -> SurfaceDrawCommand {
+    SurfaceDrawCommand::Batch {
+        z_index,
+        batch_index,
+    }
+}
+
+fn path(z_index: u32, path_index: usize) -> SurfaceDrawCommand {
+    SurfaceDrawCommand::Path {
+        z_index,
+        path_index,
+    }
+}
+
+fn text(z_index: u32, quad_start: u32) -> SurfaceDrawCommand {
+    SurfaceDrawCommand::Text {
+        z_index,
+        quad_start,
+        quad_count: 1,
+    }
+}
+
+#[test]
+fn surface_draw_command_merge_orders_mixed_families() {
+    let merged = merge_ordered_surface_draw_commands(
+        vec![batch(1, 0), batch(7, 1)].into_iter(),
+        vec![path(2, 0), path(8, 1)].into_iter(),
+        vec![text(3, 0), text(6, 1)].into_iter(),
+    );
+
+    assert_eq!(
+        merged,
+        vec![
+            batch(1, 0),
+            path(2, 0),
+            text(3, 0),
+            text(6, 1),
+            batch(7, 1),
+            path(8, 1),
+        ]
+    );
+}
+
+#[test]
+fn surface_draw_command_merge_preserves_equal_z_family_and_source_order() {
+    let merged = merge_ordered_surface_draw_commands(
+        vec![batch(10, 0), batch(10, 1)].into_iter(),
+        vec![path(10, 0), path(10, 1)].into_iter(),
+        vec![text(10, 0), text(10, 1)].into_iter(),
+    );
+
+    assert_eq!(
+        merged,
+        vec![
+            batch(10, 0),
+            batch(10, 1),
+            path(10, 0),
+            path(10, 1),
+            text(10, 0),
+            text(10, 1),
+        ]
+    );
+}
+
+#[test]
+fn surface_draw_command_build_skips_empty_paths_without_index_drift() {
+    use crate::compositor::SceneKey;
+    use crate::renderer::path::{PathDraw, PathMesh};
+
+    fn path_draw(z_index: u32, has_vertices: bool, has_indices: bool) -> PathDraw {
+        let mesh = PathMesh {
+            vertices: has_vertices
+                .then_some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+                .unwrap_or_default(),
+            indices: has_indices.then_some(vec![0, 1, 2]).unwrap_or_default(),
+            bounds: RectF::new(0.0, 0.0, 1.0, 1.0),
+        };
+        let mut path = PathDraw::fill(mesh, [1.0; 4], SceneKey::BASE);
+        path.z_index = z_index;
+        path
+    }
+
+    let frame_batches = FrameBatches {
+        paths: vec![
+            path_draw(1, false, true),
+            path_draw(2, true, true),
+            path_draw(3, true, false),
+            path_draw(4, true, true),
+        ],
+        ..FrameBatches::new()
+    };
+
+    assert_eq!(
+        build_surface_draw_commands(&frame_batches, vec![text(3, 0)]),
+        vec![path(2, 0), text(3, 0), path(4, 1)]
+    );
+}
+
+#[test]
+fn surface_draw_command_merge_preserves_main_overlay_boundary() {
+    use crate::core::paint::LAYER_OVERLAY;
+
+    let merged = merge_ordered_surface_draw_commands(
+        vec![batch(LAYER_OVERLAY - 1, 0), batch(LAYER_OVERLAY + 1, 1)].into_iter(),
+        vec![path(LAYER_OVERLAY, 0)].into_iter(),
+        vec![text(LAYER_OVERLAY - 1, 0)].into_iter(),
+    );
+
+    let overlay_start = merged.partition_point(|command| command.z_index() < LAYER_OVERLAY);
+    assert_eq!(overlay_start, 2);
+    assert!(
+        merged[..overlay_start]
+            .iter()
+            .all(|command| command.z_index() < LAYER_OVERLAY)
+    );
+    assert!(
+        merged[overlay_start..]
+            .iter()
+            .all(|command| command.z_index() >= LAYER_OVERLAY)
+    );
+}
+
+#[test]
+fn surface_draw_command_merge_pulls_each_input_once() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct CountingIterator<I> {
+        inner: I,
+        pulls: Rc<Cell<usize>>,
+    }
+
+    impl<I: Iterator> Iterator for CountingIterator<I> {
+        type Item = I::Item;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            self.pulls.set(self.pulls.get() + 1);
+            self.inner.next()
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            self.inner.size_hint()
+        }
+    }
+
+    const COMMANDS_PER_STREAM: usize = 4_096;
+    let batches = (0..COMMANDS_PER_STREAM)
+        .map(|index| batch(index as u32 * 3, index))
+        .collect::<Vec<_>>();
+    let paths = (0..COMMANDS_PER_STREAM)
+        .map(|index| path(index as u32 * 3 + 1, index))
+        .collect::<Vec<_>>();
+    let texts = (0..COMMANDS_PER_STREAM)
+        .map(|index| text(index as u32 * 3 + 2, index as u32))
+        .collect::<Vec<_>>();
+    let batch_pulls = Rc::new(Cell::new(0));
+    let path_pulls = Rc::new(Cell::new(0));
+    let text_pulls = Rc::new(Cell::new(0));
+
+    let merged = merge_ordered_surface_draw_commands(
+        CountingIterator {
+            inner: batches.into_iter(),
+            pulls: Rc::clone(&batch_pulls),
+        },
+        CountingIterator {
+            inner: paths.into_iter(),
+            pulls: Rc::clone(&path_pulls),
+        },
+        CountingIterator {
+            inner: texts.into_iter(),
+            pulls: Rc::clone(&text_pulls),
+        },
+    );
+
+    assert_eq!(merged.len(), COMMANDS_PER_STREAM * 3);
+    assert!(
+        merged
+            .windows(2)
+            .all(|window| window[0].z_index() <= window[1].z_index())
+    );
+    assert_eq!(batch_pulls.get(), COMMANDS_PER_STREAM + 1);
+    assert_eq!(path_pulls.get(), COMMANDS_PER_STREAM + 1);
+    assert_eq!(text_pulls.get(), COMMANDS_PER_STREAM + 1);
 }
 
 #[test]

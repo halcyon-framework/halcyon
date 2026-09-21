@@ -73,14 +73,6 @@ impl SurfaceDrawCommand {
             Self::Text { .. } => 2,
         }
     }
-
-    pub(crate) const fn source_index(self) -> usize {
-        match self {
-            Self::Batch { batch_index, .. } => batch_index,
-            Self::Path { path_index, .. } => path_index,
-            Self::Text { quad_start, .. } => quad_start as usize,
-        }
-    }
 }
 
 /// SPEC-HAL-084: Compile phase output containing GPU-ready data.

@@ -44,6 +44,93 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// SPEC-HAL-359: Build one immutable execution schedule from the three
+/// individually Z-ordered pipeline streams.
+pub(crate) fn build_surface_draw_commands(
+    frame_batches: &FrameBatches,
+    text_commands: Vec<SurfaceDrawCommand>,
+) -> Vec<SurfaceDrawCommand> {
+    let batch_commands = frame_batches
+        .batches
+        .iter()
+        .enumerate()
+        .map(|(batch_index, batch)| SurfaceDrawCommand::Batch {
+            z_index: batch.key.z_layer,
+            batch_index,
+        });
+    let path_commands = frame_batches
+        .paths
+        .iter()
+        .filter(|path| !path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty())
+        .enumerate()
+        .map(|(path_index, path)| SurfaceDrawCommand::Path {
+            z_index: path.z_index,
+            path_index,
+        });
+
+    merge_ordered_surface_draw_commands(batch_commands, path_commands, text_commands.into_iter())
+}
+
+/// Merge three nondecreasing-Z command streams in O(k) total work.
+///
+/// The fixed tie rank keeps equal-Z commands deterministic while advancing
+/// each input only from the front, preserving source order within each family.
+pub(crate) fn merge_ordered_surface_draw_commands<B, P, T>(
+    batch_commands: B,
+    path_commands: P,
+    text_commands: T,
+) -> Vec<SurfaceDrawCommand>
+where
+    B: Iterator<Item = SurfaceDrawCommand>,
+    P: Iterator<Item = SurfaceDrawCommand>,
+    T: Iterator<Item = SurfaceDrawCommand>,
+{
+    let capacity = [
+        batch_commands.size_hint(),
+        path_commands.size_hint(),
+        text_commands.size_hint(),
+    ]
+    .into_iter()
+    .map(|(lower, upper)| upper.unwrap_or(lower))
+    .fold(0usize, usize::saturating_add);
+    let mut batch_commands = batch_commands.peekable();
+    let mut path_commands = path_commands.peekable();
+    let mut text_commands = text_commands.peekable();
+    let mut merged = Vec::with_capacity(capacity);
+
+    loop {
+        let next_stream = [
+            batch_commands
+                .peek()
+                .copied()
+                .map(|command| (command.z_index(), command.tie_rank(), 0u8)),
+            path_commands
+                .peek()
+                .copied()
+                .map(|command| (command.z_index(), command.tie_rank(), 1u8)),
+            text_commands
+                .peek()
+                .copied()
+                .map(|command| (command.z_index(), command.tie_rank(), 2u8)),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|&(z_index, tie_rank, _)| (z_index, tie_rank))
+        .map(|(_, _, stream)| stream);
+
+        let command = match next_stream {
+            Some(0) => batch_commands.next(),
+            Some(1) => path_commands.next(),
+            Some(2) => text_commands.next(),
+            Some(_) => unreachable!("surface draw command stream index is fixed"),
+            None => break,
+        };
+        merged.push(command.expect("selected surface draw command stream must be non-empty"));
+    }
+
+    merged
+}
+
 // ============================================================================
 // SPEC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
 // ============================================================================
@@ -6303,37 +6390,9 @@ impl WgpuRenderer {
             // after every admission/revalidation step that can remove a batch.
             // Equal-Z ordering deliberately preserves the historical broad
             // family order; semantic overlap requires distinct Z values.
-            let mut draw_commands = std::mem::take(&mut surface_compiled.draw_commands);
-            draw_commands.extend(
-                surface_compiled
-                    .frame_batches
-                    .batches
-                    .iter()
-                    .enumerate()
-                    .map(|(batch_index, batch)| SurfaceDrawCommand::Batch {
-                        z_index: batch.key.z_layer,
-                        batch_index,
-                    }),
-            );
-            let mut executable_path_index = 0usize;
-            for path in &surface_compiled.frame_batches.paths {
-                if path.mesh.vertices.is_empty() || path.mesh.indices.is_empty() {
-                    continue;
-                }
-                draw_commands.push(SurfaceDrawCommand::Path {
-                    z_index: path.z_index,
-                    path_index: executable_path_index,
-                });
-                executable_path_index += 1;
-            }
-            draw_commands.sort_by_key(|command| {
-                (
-                    command.z_index(),
-                    command.tie_rank(),
-                    command.source_index(),
-                )
-            });
-            surface_compiled.draw_commands = draw_commands;
+            let text_commands = std::mem::take(&mut surface_compiled.draw_commands);
+            surface_compiled.draw_commands =
+                build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
         }
 
         // ========================================================================
