@@ -51,7 +51,6 @@ use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::Cell;
 
-const PASSWORD_MASK_GLYPH: char = '•';
 const PASSWORD_MASK_TEXT: &str = "•";
 
 // ============================================================================
@@ -212,8 +211,10 @@ pub struct TextField {
     text_align: TextAlign,
     /// Cached paint rect width for hit-test alignment in handle_event.
     cached_paint_rect_width: Cell<f32>,
-    /// Width of one password mask glyph at the current font size.
-    password_mask_advance: f32,
+    /// Width of one password mask slot at the current font size.
+    /// Paint normalizes it to a whole physical-pixel advance so every mask
+    /// glyph is realized at the same horizontal subpixel phase.
+    password_mask_advance: Cell<f32>,
     /// Set true before `on_submit` fires and `release_keyboard_capture` is
     /// called from the Enter handler. Read by `on_capture_leave` to skip
     /// firing `on_cancel` on the commit path (avoiding double-dispatch).
@@ -251,7 +252,7 @@ impl TextField {
             on_escape_redirect: None,
             text_align: TextAlign::Left,
             cached_paint_rect_width: Cell::new(0.0),
-            password_mask_advance: 0.0,
+            password_mask_advance: Cell::new(0.0),
             commit_pending: false,
         }
     }
@@ -606,10 +607,6 @@ impl TextField {
         self.state.layout_cache.boundaries().len().saturating_sub(1)
     }
 
-    fn password_mask_text(&self) -> String {
-        std::iter::repeat_n(PASSWORD_MASK_GLYPH, self.password_cluster_count()).collect()
-    }
-
     fn password_mask_index_for_byte(&self, byte_idx: usize) -> usize {
         let boundaries = self.state.layout_cache.boundaries();
         let cluster_count = boundaries.len().saturating_sub(1);
@@ -627,17 +624,18 @@ impl TextField {
     }
 
     fn password_x_for_byte(&self, byte_idx: usize) -> f32 {
-        self.password_mask_index_for_byte(byte_idx) as f32 * self.password_mask_advance
+        self.password_mask_index_for_byte(byte_idx) as f32 * self.password_mask_advance.get()
     }
 
     fn password_hit_test_x(&self, x_logical: f32) -> usize {
         let boundaries = self.state.layout_cache.boundaries();
         let cluster_count = boundaries.len().saturating_sub(1);
-        if cluster_count == 0 || self.password_mask_advance <= 0.0 {
+        let mask_advance = self.password_mask_advance.get();
+        if cluster_count == 0 || mask_advance <= 0.0 {
             return 0;
         }
 
-        let index = ((x_logical / self.password_mask_advance) + 0.5)
+        let index = ((x_logical / mask_advance) + 0.5)
             .floor()
             .clamp(0.0, cluster_count as f32) as usize;
         boundaries
@@ -652,6 +650,34 @@ impl TextField {
         } else {
             hit_test_x_y(boundaries, x_logical, 0.0)
         }
+    }
+
+    fn double_click_selection(
+        &self,
+        boundaries: &[ClusterBoundary],
+        text: &str,
+        hit_pos: usize,
+    ) -> WordBoundary {
+        if self.config.is_password {
+            WordBoundary {
+                start: 0,
+                end: text.len(),
+            }
+        } else {
+            find_word_at(boundaries, text, hit_pos)
+        }
+    }
+
+    fn password_mask_advance_for_scale(natural_advance: f32, scale: f32) -> f32 {
+        if !natural_advance.is_finite()
+            || natural_advance <= 0.0
+            || !scale.is_finite()
+            || scale <= 0.0
+        {
+            return natural_advance;
+        }
+
+        (natural_advance * scale).round().max(1.0) / scale
     }
 
     /// SPEC-HAL-107: Get caret x_logical from boundaries (no shaping)
@@ -713,7 +739,7 @@ impl TextField {
     /// SPEC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
     fn text_width_from_boundaries(&self) -> f32 {
         if self.config.is_password {
-            return self.password_cluster_count() as f32 * self.password_mask_advance;
+            return self.password_cluster_count() as f32 * self.password_mask_advance.get();
         }
 
         let boundaries = self.state.layout_cache.boundaries();
@@ -902,7 +928,6 @@ impl TextField {
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
-        self.password_mask_advance = text_engine.measure(PASSWORD_MASK_TEXT, cache.font_size()).0;
         self.layout_dirty.set(false);
     }
 
@@ -928,7 +953,6 @@ impl TextField {
         let metrics = text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
-        self.password_mask_advance = text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
@@ -987,7 +1011,7 @@ mod config_enforcement_tests {
     #[test]
     fn password_geometry_maps_underlying_bytes_to_mask_clusters() {
         let mut field = TextField::new().with_text("aé🙂").with_password(true);
-        field.password_mask_advance = 10.0;
+        field.password_mask_advance.set(10.0);
         field.state.layout_cache.set_boundaries_for_test(vec![
             ClusterBoundary {
                 byte_start: 0,
@@ -1018,7 +1042,7 @@ mod config_enforcement_tests {
         field.state.layout_cache.set_lines_for_test(1, 20.0);
         field.state.layout_cache.clear_stale_for_test();
 
-        assert_eq!(field.password_mask_text(), "•••");
+        assert_eq!(field.password_cluster_count(), 3);
         assert_eq!(field.caret_x_from_boundaries(0), 0.0);
         assert_eq!(field.caret_x_from_boundaries(1), 10.0);
         assert_eq!(field.caret_x_from_boundaries(3), 20.0);
@@ -1027,6 +1051,30 @@ mod config_enforcement_tests {
             field.hit_test_text_x(field.state.layout_cache.boundaries(), 16.0),
             3
         );
+    }
+
+    #[test]
+    fn password_mask_advance_uses_one_physical_pixel_phase() {
+        let advance = TextField::password_mask_advance_for_scale(6.055_664, 2.0);
+        assert_eq!(advance, 6.0);
+
+        let origin = 18.5;
+        for index in 0..32 {
+            let x_phys = (origin + index as f32 * advance) * 2.0;
+            assert_eq!(x_phys.fract(), 0.0);
+        }
+    }
+
+    #[test]
+    fn password_double_click_selects_the_whole_masked_value() {
+        let field = TextField::new()
+            .with_text("alpha-beta-gamma")
+            .with_password(true);
+
+        let selection = field.double_click_selection(&[], field.text(), 8);
+
+        assert_eq!(selection.start, 0);
+        assert_eq!(selection.end, field.text().len());
     }
 }
 
@@ -1080,7 +1128,8 @@ impl Widget for TextField {
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
-        self.password_mask_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+        self.password_mask_advance
+            .set(cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0);
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
@@ -1271,14 +1320,6 @@ impl Widget for TextField {
         let text = self.state.document.text();
         if !text.is_empty() {
             if self.layout_dirty.get() {
-                let masked_text;
-                let display_text = if self.config.is_password {
-                    masked_text = std::iter::repeat_n(PASSWORD_MASK_GLYPH, text.chars().count())
-                        .collect::<String>();
-                    masked_text.as_str()
-                } else {
-                    text
-                };
                 // Cache is stale (mutation between layout and paint, or a
                 // freshly-constructed TextField whose ascent/descent are
                 // still 0). Recompute metrics + text position from the text
@@ -1295,74 +1336,154 @@ impl Widget for TextField {
                         baseline_offset,
                     );
                 let fresh_text_top_y = fresh_baseline_y - fresh_ascent;
-                let (fresh_text_width, _) = cx.text_engine.measure(display_text, font_size);
-                let fresh_text_x = align_x_for(fresh_text_width);
-                let run = cx.text_engine.shape(display_text, font_size);
-                cx.text_engine.draw(
-                    &run,
-                    fresh_text_x,
-                    fresh_text_top_y,
-                    t.colors.typography.primary,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
-            } else {
-                let masked_text;
-                let display_text = if self.config.is_password {
-                    masked_text = self.password_mask_text();
-                    masked_text.as_str()
+                if self.config.is_password {
+                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+                    let mask_advance =
+                        Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
+                    self.password_mask_advance.set(mask_advance);
+                    let mask_count = text.chars().count();
+                    let fresh_text_width = mask_count as f32 * mask_advance;
+                    let fresh_text_x =
+                        snap_to_physical(align_x_for(fresh_text_width), cx.scale_factor);
+                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
+                    for index in 0..mask_count {
+                        cx.text_engine.draw(
+                            &mask_run,
+                            fresh_text_x + index as f32 * mask_advance,
+                            fresh_text_top_y,
+                            t.colors.typography.primary,
+                            LAYER_CONTENT + 2,
+                            cx.scene,
+                        );
+                    }
                 } else {
-                    text
-                };
+                    let (fresh_text_width, _) = cx.text_engine.measure(text, font_size);
+                    let fresh_text_x = align_x_for(fresh_text_width);
+                    let run = cx.text_engine.shape(text, font_size);
+                    cx.text_engine.draw(
+                        &run,
+                        fresh_text_x,
+                        fresh_text_top_y,
+                        t.colors.typography.primary,
+                        LAYER_CONTENT + 2,
+                        cx.scene,
+                    );
+                }
+            } else {
                 // Normal path — cache is fresh, full rendering with
                 // selection highlights and caret.
-                let text_width = self.text_width_from_boundaries();
-                let text_x = align_x_for(text_width);
-                let mut backgrounds = Vec::new();
+                if self.config.is_password {
+                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+                    let mask_advance =
+                        Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
+                    self.password_mask_advance.set(mask_advance);
+                    let text_width = self.text_width_from_boundaries();
+                    let text_x = snap_to_physical(align_x_for(text_width), cx.scale_factor);
+                    let mut backgrounds = Vec::new();
 
-                // Build selection background span if focused and selection active
-                if self.focused && self.state.selection.anchor != self.state.selection.head {
-                    let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                    let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                    if self.focused && self.state.selection.anchor != self.state.selection.head {
+                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                        let x0_logical = self.x_for_selection_start(sel_start);
+                        let x1_logical = self.x_for_selection_end(sel_end);
+                        let sel_width = x1_logical - x0_logical;
+                        if sel_width > 0.01 {
+                            backgrounds.push(TextBackgroundSpan {
+                                x_offset: x0_logical,
+                                y_offset: 0.0,
+                                width: sel_width,
+                                height: caret_height,
+                                color: sel_color,
+                            });
+                        }
+                    }
 
-                    let x0_logical = self.x_for_selection_start(sel_start);
-                    let x1_logical = self.x_for_selection_end(sel_end);
-                    let sel_width = x1_logical - x0_logical;
+                    if !backgrounds.is_empty() {
+                        let background_run = cx.text_engine.shape("", font_size);
+                        cx.text_engine.draw_with_backgrounds(
+                            &background_run,
+                            text_x,
+                            text_top_y,
+                            t.colors.typography.primary,
+                            backgrounds,
+                            LAYER_CONTENT + 2,
+                            cx.scene,
+                        );
+                    }
 
-                    if sel_width > 0.01 {
+                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
+                    for index in 0..self.password_cluster_count() {
+                        cx.text_engine.draw(
+                            &mask_run,
+                            text_x + index as f32 * mask_advance,
+                            text_top_y,
+                            t.colors.typography.primary,
+                            LAYER_CONTENT + 3,
+                            cx.scene,
+                        );
+                    }
+
+                    if cx.has_capture() && self.blink_caret_visible.get() {
+                        let caret_x = snap_to_physical(
+                            text_x + self.caret_x_from_boundaries(caret_idx),
+                            cx.scale_factor,
+                        );
+                        cx.scene.push_rect(
+                            RectF::new(
+                                caret_x,
+                                text_top_y,
+                                t.typography.caret_thickness,
+                                caret_height,
+                            ),
+                            t.colors.accents.primary,
+                            LAYER_CONTENT + 4,
+                            None,
+                        );
+                    }
+                } else {
+                    let text_width = self.text_width_from_boundaries();
+                    let text_x = align_x_for(text_width);
+                    let mut backgrounds = Vec::new();
+
+                    if self.focused && self.state.selection.anchor != self.state.selection.head {
+                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                        let x0_logical = self.x_for_selection_start(sel_start);
+                        let x1_logical = self.x_for_selection_end(sel_end);
+                        let sel_width = x1_logical - x0_logical;
+                        if sel_width > 0.01 {
+                            backgrounds.push(TextBackgroundSpan {
+                                x_offset: x0_logical,
+                                y_offset: 0.0,
+                                width: sel_width,
+                                height: caret_height,
+                                color: sel_color,
+                            });
+                        }
+                    }
+
+                    if cx.has_capture() && self.blink_caret_visible.get() {
+                        let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
                         backgrounds.push(TextBackgroundSpan {
-                            x_offset: x0_logical,
+                            x_offset: caret_x_logical,
                             y_offset: 0.0,
-                            width: sel_width,
+                            width: t.typography.caret_thickness,
                             height: caret_height,
-                            color: sel_color,
+                            color: t.colors.accents.primary,
                         });
                     }
-                }
 
-                // Build caret background span if captured and visible
-                if cx.has_capture() && self.blink_caret_visible.get() {
-                    let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
-                    backgrounds.push(TextBackgroundSpan {
-                        x_offset: caret_x_logical,
-                        y_offset: 0.0,
-                        width: t.typography.caret_thickness,
-                        height: caret_height,
-                        color: t.colors.accents.primary,
-                    });
+                    let run = cx.text_engine.shape(text, font_size);
+                    cx.text_engine.draw_with_backgrounds(
+                        &run,
+                        text_x,
+                        text_top_y,
+                        t.colors.typography.primary,
+                        backgrounds,
+                        LAYER_CONTENT + 2,
+                        cx.scene,
+                    );
                 }
-
-                // Draw text with integrated backgrounds (selection renders before glyphs, caret after)
-                let run = cx.text_engine.shape(display_text, font_size);
-                cx.text_engine.draw_with_backgrounds(
-                    &run,
-                    text_x,
-                    text_top_y,
-                    t.colors.typography.primary,
-                    backgrounds,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
@@ -1542,16 +1663,17 @@ impl Widget for TextField {
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
                         }
-                        // Double-click: select word at click position
+                        // Regular fields select the word at the click position.
+                        // Password fields select the whole visually uniform mask.
                         let boundaries = self.state.layout_cache.boundaries();
                         let text = self.state.document.text();
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
                         let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
                         let hit_pos = self.hit_test_text_x(boundaries, x_logical);
-                        let word = find_word_at(boundaries, text, hit_pos);
+                        let word = self.double_click_selection(boundaries, text, hit_pos);
 
-                        // Set selection to cover the word
+                        // Apply the resolved double-click selection.
                         self.state.selection.anchor = word.start;
                         self.state.selection.head = word.end;
                         self.state.cursor.pos = word.end;
