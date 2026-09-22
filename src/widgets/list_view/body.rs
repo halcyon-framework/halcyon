@@ -25,7 +25,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::LAYER_FOCUS;
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::engines::cell_source::ComboBoxCellEditorSpec;
@@ -48,6 +48,7 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 const BODY_ROW_STATE_LAYER: u32 = 2;
 const BODY_SEPARATOR_LAYER: u32 = 4;
 const BODY_INTERACTION_SEPARATOR_LAYER: u32 = LAYER_FOCUS;
+const BODY_EXPANSION_BACKGROUND_LAYER: u32 = LAYER_CONTENT - 1;
 
 /// Body widget that renders rows inside ScrollArea.
 ///
@@ -1086,11 +1087,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // =====================================================================
         // Pass 5: Expansion visual structure
         //
-        // MUST be painted AFTER separator section. Column separators are
-        // painted inside begin_clip/end_clip blocks — clip layers composite
-        // ON TOP of earlier content regardless of z-index. Painting expansion
-        // backgrounds and borders here ensures they render above separator
-        // clip layers.
+        // Paint after the cell passes, with the background below child content
+        // in the final strict-Z render order.
         // =====================================================================
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
@@ -1103,8 +1101,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                 // Background fill.
                 let expansion_rect = RectF::new(rect.x, sep_y, row_bg_width, expansion_h);
-                cx.scene
-                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
+                cx.scene.push_rect(
+                    expansion_rect,
+                    cx.theme.colors.surfaces.content,
+                    BODY_EXPANSION_BACKGROUND_LAYER,
+                    None,
+                );
 
                 cx.scene.push_rect(
                     RectF::new(rect.x, sep_y, row_bg_width, phys_px * 2.0),

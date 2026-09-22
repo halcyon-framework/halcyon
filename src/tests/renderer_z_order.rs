@@ -10,18 +10,20 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 use crate::compositor::{Compositor, SceneKey, SurfaceId};
 use crate::core::app::RetainedSceneTestHarness;
 use crate::core::event::{
-    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton,
-    PointerButtonsState, PointerDevice, WindowId,
+    Event, EventPhase, FusedInputEvent, InteractionDomainState, KeyCode, KeyboardAuthorityMode,
+    Modifiers, PointerButton, PointerButtonsState, PointerDevice, PointerEvent, PointerEventKind,
+    PointerId, PointerType, WindowId,
 };
 use crate::core::event_router::EventRouter;
 use crate::core::icon::{IconId, IconRegistry};
 use crate::core::icons::builtin_registry;
 use crate::core::layout::{Constraints, FlexParams};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{LAYER_OVERLAY, LAYER_SCROLLBAR};
+use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, LAYER_SCROLLBAR};
 use crate::core::scene::{Color, SceneBuilder, SceneGraph, SceneNode, TextNode};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::theme::Theme;
+use crate::core::widget::EventContext;
 use crate::core::widget_tree::WidgetTree;
 use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::renderer::DrawPlanBuilder;
@@ -34,6 +36,7 @@ use crate::renderer::wgpu_renderer::{
 };
 use crate::runtime::binding_registry::BindingRegistry;
 use crate::widgets::ComboBox;
+use crate::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel};
 use crate::widgets::flex::Flex;
 use crate::widgets::list_view::{ListView, ListViewBody, RowId};
 use crate::widgets::scroll_area::ScrollArea;
@@ -1627,6 +1630,136 @@ fn strict_z_orders_text_and_opaque_shapes_in_main_and_overlay_scopes() {
         ),
         overlay_red,
         "higher-Z overlay text must be visible"
+    );
+}
+
+#[test]
+fn event_log_expanded_detail_survives_strict_scene_order() {
+    const TARGET_WIDTH: u32 = 640;
+    const TARGET_HEIGHT: u32 = 220;
+    const DETAIL_LINE: &str = "VISIBLE DETAIL PROBE";
+
+    let mut event_log = EventLog::new(EventLogConfig::default());
+    event_log.push(
+        EventLogEntry::new(EventLogLevel::Info, 0, "source".into(), "summary".into()).with_detail(
+            format!("FIRST DETAIL LINE\n{DETAIL_LINE}\nTHIRD DETAIL LINE"),
+        ),
+    );
+    let body_widget = event_log.create_body_widget();
+    let footer_widget = event_log.create_footer_widget();
+    let list_view = event_log.take_list_view();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let list = tree.add_child(root, Box::new(list_view), None, 0);
+    tree.set_flex(list, FlexParams::flexible(1.0));
+    let scroll = tree.add_child(list, Box::new(ScrollArea::new_unwired()), None, 0);
+    let body = tree.add_child(scroll, Box::new(body_widget), None, 0);
+    tree.node_mut(scroll)
+        .and_then(|node| node.widget.as_any_mut().downcast_mut::<ScrollArea>())
+        .expect("EventLog ScrollArea")
+        .wire_content(body);
+    tree.add_child(list, Box::new(footer_widget), None, 0);
+
+    let theme = Theme::light();
+    let icons = builtin_registry();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
+    let _initial = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+
+    let body_rect = tree
+        .get_absolute_paint_rect(body)
+        .expect("EventLog body rect");
+    let position = Point::new(body_rect.x + 80.0, body_rect.y + 12.0);
+    let widget_id = tree.node(body).expect("EventLog body").id;
+    let tree_ptr = &mut tree as *mut WidgetTree;
+    let mut cx = EventContext::new(
+        widget_id,
+        tree_ptr,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    let double_click = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (position.x, position.y),
+        local_pos: (position.x - body_rect.x, position.y - body_rect.y),
+        kind: PointerEventKind::DoubleClick,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    });
+    assert!(
+        tree.node_mut(body)
+            .expect("EventLog body")
+            .widget
+            .handle_event(&mut cx, &double_click, EventPhase::Target)
+    );
+
+    let frame = harness.frame(
+        &mut tree,
+        root,
+        constraints,
+        &theme,
+        &mut text_engine,
+        &icons,
+    );
+    let mut detail_text = None;
+    let mut detail_background = None;
+    visit_scene_nodes(&frame.scene_root, &mut |node| match node {
+        SceneNode::Text(text) if text.text == DETAIL_LINE => {
+            detail_text = Some((text.position, text.z_index));
+        }
+        SceneNode::Rect(rect)
+            if rect.color == theme.colors.surfaces.content.into()
+                && rect.z_index == LAYER_CONTENT - 1
+                && rect.rect.height > 30.0 =>
+        {
+            detail_background = Some(rect.rect);
+        }
+        _ => {}
+    });
+    let (text_position, text_z) = detail_text.expect("mounted detail TextBlock must paint text");
+    let background = detail_background.expect("expanded row must paint its detail background");
+    assert!(background.y <= text_position.y && text_position.y < background.y + background.height);
+    assert!(
+        text_z > LAYER_CONTENT - 1,
+        "detail text must sort above its background"
+    );
+
+    let Some((mut renderer, compositor, surface_id)) = setup_with_size(TARGET_WIDTH, TARGET_HEIGHT)
+    else {
+        return;
+    };
+    let mut scene = SceneGraph::new();
+    scene.root = frame.scene_root;
+    scene.clear_color = theme.colors.surfaces.base0.into();
+    let pixels = render_scene(&mut renderer, &compositor, surface_id, scene);
+    let background_x = TARGET_WIDTH - 20;
+    let mut visible_ink = 0;
+    for y in (text_position.y + 2.0) as u32..(text_position.y + 15.0) as u32 {
+        let background_pixel = pixel_at(&pixels, TARGET_WIDTH, background_x, y);
+        for x in text_position.x as u32..(text_position.x + 180.0) as u32 {
+            if rgb_distance(pixel_at(&pixels, TARGET_WIDTH, x, y), background_pixel) > 60 {
+                visible_ink += 1;
+            }
+        }
+    }
+    assert!(
+        visible_ink > 20,
+        "expanded detail must produce visible final pixels"
     );
 }
 
