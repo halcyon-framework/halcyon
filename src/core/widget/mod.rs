@@ -2716,6 +2716,14 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         &[]
     }
 
+    /// Static motion representation for one declared gesture kind.
+    fn pointer_motion_policy(
+        &self,
+        _kind: crate::core::event::GestureKind,
+    ) -> crate::core::relative_pointer::PointerMotionPolicy {
+        crate::core::relative_pointer::PointerMotionPolicy::Absolute
+    }
+
     /// SPEC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.
     ///
     /// The system calls this after arbitration when this widget wins.

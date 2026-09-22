@@ -101,6 +101,7 @@ mod plot_live_data;
 mod plot_spatial_overlay;
 mod plot_text_metrics;
 mod plot_theme;
+mod pointer_motion_policy;
 mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
 mod readout_layout;

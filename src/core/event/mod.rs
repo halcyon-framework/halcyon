@@ -5,7 +5,8 @@ use crate::core::drag_drop::DragDropState;
 use crate::core::focus_authority::{FocusDomainId, FocusDomainRecord, FocusRestorationFrame};
 use crate::core::math::{Point, RectF};
 use crate::core::relative_pointer::{
-    RelativeLogicalDelta, RelativePointerLeaseId, RelativePointerNormalizationEpoch,
+    PointerMotionPolicy, RelativeLogicalDelta, RelativePointerLeaseId,
+    RelativePointerNormalizationEpoch,
 };
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
@@ -1354,6 +1355,8 @@ pub struct GestureCandidate {
     pub widget_id: TreeWidgetId,
     /// Type of gesture
     pub kind: GestureKind,
+    /// Static motion representation requested by this candidate.
+    pub motion_policy: PointerMotionPolicy,
     /// Optional axis constraint
     pub axis: Option<GestureAxis>,
     /// Priority hint for arbitration (NOT USED IN STAGE 2)
@@ -1371,6 +1374,7 @@ impl GestureCandidate {
             candidate_id: id,
             widget_id,
             kind,
+            motion_policy: PointerMotionPolicy::Absolute,
             axis: None,
             priority_hint: 0,
         }
@@ -1387,6 +1391,7 @@ impl GestureCandidate {
             candidate_id: id,
             widget_id,
             kind,
+            motion_policy: PointerMotionPolicy::Absolute,
             axis: Some(axis),
             priority_hint: 0,
         }
@@ -1522,6 +1527,24 @@ impl GestureRegistry {
         kind: GestureKind,
         axis: Option<GestureAxis>,
     ) -> bool {
+        self.register_candidate_request_with_motion_policy(
+            pointer_id,
+            widget_id,
+            kind,
+            axis,
+            PointerMotionPolicy::Absolute,
+        )
+    }
+
+    /// Register a candidate with its static motion policy.
+    pub fn register_candidate_request_with_motion_policy(
+        &mut self,
+        pointer_id: PointerId,
+        widget_id: TreeWidgetId,
+        kind: GestureKind,
+        axis: Option<GestureAxis>,
+        motion_policy: PointerMotionPolicy,
+    ) -> bool {
         let session = self
             .sessions
             .get_mut(&pointer_id)
@@ -1545,10 +1568,11 @@ impl GestureRegistry {
         };
         session.next_local += 1;
 
-        let candidate = match axis {
+        let mut candidate = match axis {
             Some(a) => GestureCandidate::with_axis_with_id(id, widget_id, kind, a),
             None => GestureCandidate::new_with_id(id, widget_id, kind),
         };
+        candidate.motion_policy = motion_policy;
 
         tracing::debug!(
             "SPEC-HAL-128 Stage 7: Registered gesture candidate session={:?} local={} for pointer {:?} (type {:?}, widget {:?}, kind {:?})",
@@ -1825,6 +1849,12 @@ impl GestureRegistry {
     /// SPEC-HAL-128 Stage 3: Check if a gesture has committed for this pointer.
     pub fn committed_gesture(&self, pointer_id: PointerId) -> Option<GestureCandidateId> {
         self.sessions.get(&pointer_id).and_then(|s| s.committed)
+    }
+
+    /// Return the committed winner with its immutable declaration metadata.
+    pub fn committed_candidate(&self, pointer_id: PointerId) -> Option<&GestureCandidate> {
+        let candidate_id = self.committed_gesture(pointer_id)?;
+        self.get_candidate(pointer_id, candidate_id)
     }
 
     /// SPEC-HAL-128 Stage 3: Check if pointer has an active committed gesture.

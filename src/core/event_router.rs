@@ -1740,10 +1740,16 @@ impl EventRouter {
                     // Register each declared gesture kind
                     // INV-PT2/PT3: Legality filtering happens in register_candidate_request
                     for &kind in surface {
-                        domain_state.gesture_registry.register_candidate_request(
-                            pointer_id, widget_id, kind,
-                            None, // No axis constraint in basic declaration
-                        );
+                        let motion_policy = node.widget.pointer_motion_policy(kind);
+                        domain_state
+                            .gesture_registry
+                            .register_candidate_request_with_motion_policy(
+                                pointer_id,
+                                widget_id,
+                                kind,
+                                None, // No axis constraint in basic declaration
+                                motion_policy,
+                            );
                     }
                 }
             }
