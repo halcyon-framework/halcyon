@@ -231,6 +231,62 @@ impl RelativePointerLeaseBinding {
     }
 }
 
+/// Immutable projection of the active lease used to admit relative ingress.
+///
+/// The semantic lease owner supplies this value to InputFusion. Possessing a
+/// gate does not create, renew, or terminate a lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelativePointerIngressGate {
+    lease_id: RelativePointerLeaseId,
+    window_id: WindowId,
+    pointer_id: PointerId,
+    normalization_epoch: RelativePointerNormalizationEpoch,
+}
+
+impl RelativePointerIngressGate {
+    pub const fn from_binding(binding: &RelativePointerLeaseBinding) -> Self {
+        Self {
+            lease_id: binding.lease_id(),
+            window_id: binding.window_id(),
+            pointer_id: binding.pointer_id(),
+            normalization_epoch: binding.normalization_epoch(),
+        }
+    }
+
+    pub const fn lease_id(self) -> RelativePointerLeaseId {
+        self.lease_id
+    }
+
+    pub const fn window_id(self) -> WindowId {
+        self.window_id
+    }
+
+    pub const fn pointer_id(self) -> PointerId {
+        self.pointer_id
+    }
+
+    pub const fn normalization_epoch(self) -> RelativePointerNormalizationEpoch {
+        self.normalization_epoch
+    }
+
+    pub(crate) fn admits(
+        self,
+        lease_id: RelativePointerLeaseId,
+        window_id: WindowId,
+        pointer_id: PointerId,
+        normalization_epoch: RelativePointerNormalizationEpoch,
+    ) -> bool {
+        self.lease_id == lease_id
+            && self.window_id == window_id
+            && self.pointer_id == pointer_id
+            && self.normalization_epoch == normalization_epoch
+    }
+
+    pub(crate) fn suppresses_absolute(self, window_id: WindowId, pointer_id: PointerId) -> bool {
+        self.window_id == window_id && self.pointer_id == pointer_id
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelativePointerBindingError {
     CandidateSessionMismatch,

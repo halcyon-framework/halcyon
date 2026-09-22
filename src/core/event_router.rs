@@ -3873,6 +3873,9 @@ impl EventRouter {
             Some(text_engine as *mut dyn crate::core::text_engine::TextEngine);
 
         match event {
+            // SPEC-HAL-362 Unit B ends at canonical fused ingress. Routing is
+            // activated only when the lease-owned EventRouter unit is wired.
+            FusedInputEvent::RelativePointerMotion { .. } => {}
             // SPEC-HAL-021 Stage 4: PointerMove with animation injection for hover
             // SPEC-HAL-079 Phase-2: Full pipeline enforcement
             FusedInputEvent::PointerMove { pos, .. } => {

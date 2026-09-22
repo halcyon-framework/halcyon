@@ -6,10 +6,14 @@
 use crate::core::app::{EngineTicker, FrameTime};
 use crate::core::event::{
     FusedInputEvent, KeyCode, KeyState, Modifiers, PointerButton, PointerButtonsState,
-    PointerDevice, RawButtonState, RawInputEvent, ScrollSource, ShortcutId, ShortcutScope,
-    WheelDelta, WindowId,
+    PointerDevice, PointerId, RawButtonState, RawInputEvent, ScrollSource, ShortcutId,
+    ShortcutScope, WheelDelta, WindowId,
 };
 use crate::core::math::Point;
+use crate::core::relative_pointer::{
+    RelativeLogicalDelta, RelativePointerIngressGate, RelativePointerLeaseId,
+    RelativePointerNormalizationEpoch,
+};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -78,6 +82,17 @@ struct PendingPointer {
     device: PointerDevice,
     /// Current button states
     buttons: PointerButtonsState,
+}
+
+/// Canonical relative motion waiting for the next ordering boundary.
+#[derive(Debug, Clone, Copy)]
+struct PendingRelativePointerMotion {
+    lease_id: RelativePointerLeaseId,
+    normalization_epoch: RelativePointerNormalizationEpoch,
+    window_id: WindowId,
+    pointer_id: PointerId,
+    time: Instant,
+    delta: RelativeLogicalDelta,
 }
 
 /// SPEC-HAL-036: Pending scroll for coalescing scroll bursts
@@ -511,6 +526,8 @@ pub struct InputFusion {
     // SPEC-HAL-036: Coalescing state
     /// Pending pointer move to coalesce
     pending_pointer: Option<PendingPointer>,
+    /// Pending relative pointer motion to coalesce
+    pending_relative_pointer: Option<PendingRelativePointerMotion>,
     /// Pending scroll to coalesce
     pending_scroll: Option<PendingScroll>,
     /// SPEC-HAL-036 Phase 3: Pending drag update to coalesce
@@ -539,6 +556,7 @@ impl InputFusion {
             current_window_id: WindowId::PRIMARY,
             // SPEC-HAL-036: Initialize coalescing state
             pending_pointer: None,
+            pending_relative_pointer: None,
             pending_scroll: None,
             pending_drag_update: None,
         }
@@ -603,6 +621,8 @@ impl InputFusion {
                 button: pending.button,
             });
         }
+
+        self.flush_pending_relative_pointer(out);
     }
 
     /// SPEC-HAL-042: Called once per frame, before layout/render.
@@ -642,6 +662,18 @@ impl InputFusion {
         }
     }
 
+    fn flush_pending_relative_pointer(&mut self, out: &mut Vec<FusedInputEvent>) {
+        if let Some(pending) = self.pending_relative_pointer.take() {
+            out.push(FusedInputEvent::RelativePointerMotion {
+                lease_id: pending.lease_id,
+                window_id: pending.window_id,
+                pointer_id: pending.pointer_id,
+                time: pending.time,
+                delta: pending.delta,
+            });
+        }
+    }
+
     /// SPEC-HAL-036: Flush only pending scroll
     fn flush_pending_scroll(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_scroll.take() {
@@ -671,10 +703,53 @@ impl InputFusion {
 
     /// Process a raw input event, producing zero or more fused events
     pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
+        self.process_raw_with_relative_ingress(raw, None, out);
+    }
+
+    /// Process raw input with an externally owned relative-pointer ingress gate.
+    ///
+    /// InputFusion validates and orders against this immutable gate but never
+    /// creates, stores, renews, or terminates the semantic lease.
+    pub fn process_raw_with_relative_ingress(
+        &mut self,
+        raw: RawInputEvent,
+        relative_gate: Option<&RelativePointerIngressGate>,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        match raw {
+            RawInputEvent::RelativePointerMotion {
+                lease_id,
+                normalization_epoch,
+                window_id,
+                pointer_id,
+                time,
+                delta,
+            } => self.process_relative_pointer_motion(
+                lease_id,
+                normalization_epoch,
+                window_id,
+                pointer_id,
+                time,
+                delta,
+                relative_gate,
+                out,
+            ),
+            RawInputEvent::PointerMoved { window_id, .. }
+                if relative_gate
+                    .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {}
+            raw => {
+                self.flush_pending_relative_pointer(out);
+                self.process_non_relative_raw(raw, out);
+            }
+        }
+    }
+
+    fn process_non_relative_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
         // SPEC-HAL-151: Extract and track window_id for all subsequent fused events
         self.current_window_id = raw.window_id();
 
         match raw {
+            RawInputEvent::RelativePointerMotion { .. } => {}
             RawInputEvent::PointerMoved {
                 window_id: _,
                 time,
@@ -771,6 +846,74 @@ impl InputFusion {
             }
         }
         self.last_time = Instant::now();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_relative_pointer_motion(
+        &mut self,
+        lease_id: RelativePointerLeaseId,
+        normalization_epoch: RelativePointerNormalizationEpoch,
+        window_id: WindowId,
+        pointer_id: PointerId,
+        time: Instant,
+        raw_delta: (f32, f32),
+        relative_gate: Option<&RelativePointerIngressGate>,
+        out: &mut Vec<FusedInputEvent>,
+    ) {
+        let Some(gate) = relative_gate.copied() else {
+            return;
+        };
+        if !gate.admits(lease_id, window_id, pointer_id, normalization_epoch) {
+            return;
+        }
+        let Ok(delta) = RelativeLogicalDelta::try_new(raw_delta.0, raw_delta.1) else {
+            return;
+        };
+
+        if let Some(pending) = self.pending_relative_pointer.as_ref() {
+            let same_stream = pending.lease_id == lease_id
+                && pending.normalization_epoch == normalization_epoch
+                && pending.window_id == window_id
+                && pending.pointer_id == pointer_id;
+            if same_stream {
+                if time < pending.time {
+                    return;
+                }
+                if let Ok(sum) = RelativeLogicalDelta::try_new(
+                    pending.delta.x() + delta.x(),
+                    pending.delta.y() + delta.y(),
+                ) {
+                    let pending = self
+                        .pending_relative_pointer
+                        .as_mut()
+                        .expect("relative pending state was just observed");
+                    pending.delta = sum;
+                    pending.time = time;
+                    return;
+                }
+
+                self.flush_pending_relative_pointer(out);
+                self.pending_relative_pointer = Some(PendingRelativePointerMotion {
+                    lease_id,
+                    normalization_epoch,
+                    window_id,
+                    pointer_id,
+                    time,
+                    delta,
+                });
+                return;
+            }
+        }
+
+        self.flush(out);
+        self.pending_relative_pointer = Some(PendingRelativePointerMotion {
+            lease_id,
+            normalization_epoch,
+            window_id,
+            pointer_id,
+            time,
+            delta,
+        });
     }
 
     fn process_pointer_moved(

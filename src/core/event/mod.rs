@@ -4,6 +4,9 @@ mod guard;
 use crate::core::drag_drop::DragDropState;
 use crate::core::focus_authority::{FocusDomainId, FocusDomainRecord, FocusRestorationFrame};
 use crate::core::math::{Point, RectF};
+use crate::core::relative_pointer::{
+    RelativeLogicalDelta, RelativePointerLeaseId, RelativePointerNormalizationEpoch,
+};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
 use std::collections::HashMap;
@@ -2107,6 +2110,14 @@ pub enum ShortcutScope {
 /// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum RawInputEvent {
+    RelativePointerMotion {
+        lease_id: RelativePointerLeaseId,
+        normalization_epoch: RelativePointerNormalizationEpoch,
+        window_id: WindowId,
+        pointer_id: PointerId,
+        time: Instant,
+        delta: (f32, f32),
+    },
     PointerMoved {
         window_id: WindowId,
         time: Instant,
@@ -2165,6 +2176,7 @@ impl RawInputEvent {
     /// SPEC-HAL-151: Get the window ID for this event.
     pub fn window_id(&self) -> WindowId {
         match self {
+            RawInputEvent::RelativePointerMotion { window_id, .. } => *window_id,
             RawInputEvent::PointerMoved { window_id, .. } => *window_id,
             RawInputEvent::PointerButton { window_id, .. } => *window_id,
             RawInputEvent::PointerWheel { window_id, .. } => *window_id,
@@ -2229,6 +2241,13 @@ impl PointerButtonsState {
 #[derive(Debug, Clone)]
 pub enum FusedInputEvent {
     // Pointer events
+    RelativePointerMotion {
+        lease_id: RelativePointerLeaseId,
+        window_id: WindowId,
+        pointer_id: PointerId,
+        time: Instant,
+        delta: RelativeLogicalDelta,
+    },
     PointerMove {
         window_id: WindowId,
         time: Instant,
@@ -2334,6 +2353,7 @@ impl FusedInputEvent {
     /// SPEC-HAL-151: Get the window ID for this event.
     pub fn window_id(&self) -> WindowId {
         match self {
+            FusedInputEvent::RelativePointerMotion { window_id, .. } => *window_id,
             FusedInputEvent::PointerMove { window_id, .. } => *window_id,
             FusedInputEvent::PointerDown { window_id, .. } => *window_id,
             FusedInputEvent::PointerUp { window_id, .. } => *window_id,

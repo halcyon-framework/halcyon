@@ -105,6 +105,7 @@ mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
 mod readout_layout;
 mod relative_pointer;
+mod relative_pointer_ingress;
 mod renderer_image_lifecycle;
 mod renderer_staging;
 mod renderer_text_index_width;
