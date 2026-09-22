@@ -299,6 +299,7 @@ pub enum RelativePointerBindingError {
 pub enum RelativePointerAdmissionError {
     GestureNotCommitted,
     HardCaptureNotOwned,
+    StaleBinding,
     OwnerUnavailable,
     WindowNotFocused,
     WindowDomainMismatch,
@@ -309,6 +310,7 @@ pub enum RelativePointerAdmissionError {
     PlatformLockDenied,
     CursorHideDenied,
     SecurityDenied,
+    IdentityExhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

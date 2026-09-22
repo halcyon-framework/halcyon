@@ -1,0 +1,231 @@
+//! Isolated relative-pointer lease admission and platform ownership.
+
+use crate::core::event::{
+    CaptureMode, GestureCandidate, GestureCandidateId, GestureSessionId, InteractionDomainId,
+    PointerButton, PointerId, WindowId,
+};
+use crate::core::math::Point;
+use crate::core::relative_pointer::{
+    CursorRestorePolicy, PointerMotionPolicy, RelativePointerAdmissionError,
+    RelativePointerIngressGate, RelativePointerLeaseBinding, RelativePointerLeaseId,
+    RelativePointerLeaseIdAllocator,
+};
+use crate::platform::relative_pointer::{
+    HiddenRelativePointerPlatformState, RelativePointerPlatform,
+    RelativePointerPlatformCleanupOutcome, RelativePointerPlatformMediator,
+};
+use crate::utils::id::TreeWidgetId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RelativePointerHardCaptureFacts {
+    pub pointer_id: PointerId,
+    pub owner: TreeWidgetId,
+    pub button: PointerButton,
+    pub mode: CaptureMode,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RelativePointerAdmissionFacts {
+    pub window_id: WindowId,
+    pub interaction_domain_id: InteractionDomainId,
+    pub pointer_id: PointerId,
+    pub gesture_session_id: GestureSessionId,
+    pub candidate: GestureCandidate,
+    pub committed_candidate_id: Option<GestureCandidateId>,
+    pub pointer_button: PointerButton,
+    pub down_anchor: Option<Point>,
+    pub focused_window_id: Option<WindowId>,
+    pub owner_available: bool,
+    pub hard_capture: Option<RelativePointerHardCaptureFacts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RelativePointerLeaseActivation {
+    binding: RelativePointerLeaseBinding,
+    ingress_gate: RelativePointerIngressGate,
+}
+
+impl RelativePointerLeaseActivation {
+    pub const fn binding(self) -> RelativePointerLeaseBinding {
+        self.binding
+    }
+
+    pub const fn ingress_gate(self) -> RelativePointerIngressGate {
+        self.ingress_gate
+    }
+}
+
+struct ActiveRelativePointerLease {
+    activation: RelativePointerLeaseActivation,
+    platform_state: HiddenRelativePointerPlatformState,
+}
+
+pub(crate) struct RelativePointerLeaseAuthority<P: RelativePointerPlatform> {
+    window_id: WindowId,
+    interaction_domain_id: InteractionDomainId,
+    allocator: RelativePointerLeaseIdAllocator,
+    platform: RelativePointerPlatformMediator<P>,
+    active: Option<ActiveRelativePointerLease>,
+}
+
+impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
+    pub(crate) fn new(
+        window_id: WindowId,
+        interaction_domain_id: InteractionDomainId,
+        platform: P,
+    ) -> Self {
+        Self {
+            window_id,
+            interaction_domain_id,
+            allocator: RelativePointerLeaseIdAllocator::new(),
+            platform: RelativePointerPlatformMediator::new(platform),
+            active: None,
+        }
+    }
+
+    pub(crate) fn admit(
+        &mut self,
+        facts: RelativePointerAdmissionFacts,
+    ) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError> {
+        if self.active.is_some() {
+            return Err(RelativePointerAdmissionError::ConflictingLease);
+        }
+
+        let restore_policy = self.validate(facts)?;
+        let lock = self.platform.acquire(facts.window_id, restore_policy)?;
+        let normalization_epoch = lock.normalization_epoch();
+        let lease_id = match self.allocator.mint() {
+            Ok(lease_id) => lease_id,
+            Err(_) => {
+                let _ = self.platform.release_unhidden(lock);
+                return Err(RelativePointerAdmissionError::IdentityExhausted);
+            }
+        };
+        let binding = match RelativePointerLeaseBinding::try_new(
+            lease_id,
+            facts.window_id,
+            facts.interaction_domain_id,
+            facts.pointer_id,
+            facts.gesture_session_id,
+            facts.candidate.candidate_id,
+            facts.candidate.widget_id,
+            facts.pointer_button,
+            restore_policy,
+            facts.down_anchor,
+            normalization_epoch,
+        ) {
+            Ok(binding) => binding,
+            Err(_) => {
+                let _ = self.platform.release_unhidden(lock);
+                return Err(RelativePointerAdmissionError::StaleBinding);
+            }
+        };
+
+        let platform_state = self
+            .platform
+            .hide_cursor(lock, lease_id)
+            .map_err(|error| error.reason())?;
+        let activation = RelativePointerLeaseActivation {
+            binding,
+            ingress_gate: RelativePointerIngressGate::from_binding(&binding),
+        };
+        self.active = Some(ActiveRelativePointerLease {
+            activation,
+            platform_state,
+        });
+        Ok(activation)
+    }
+
+    pub(crate) fn active(&self) -> Option<RelativePointerLeaseActivation> {
+        self.active.as_ref().map(|active| active.activation)
+    }
+
+    pub(crate) fn binding_for_motion(
+        &self,
+        lease_id: RelativePointerLeaseId,
+        window_id: WindowId,
+        interaction_domain_id: InteractionDomainId,
+        pointer_id: PointerId,
+    ) -> Option<RelativePointerLeaseBinding> {
+        let binding = self.active()?.binding();
+        (binding.lease_id() == lease_id
+            && binding.window_id() == window_id
+            && binding.interaction_domain_id() == interaction_domain_id
+            && binding.pointer_id() == pointer_id)
+            .then_some(binding)
+    }
+
+    pub(crate) fn terminate(
+        &mut self,
+        expected_lease_id: RelativePointerLeaseId,
+        safe_to_restore_down_anchor: bool,
+    ) -> Option<(
+        RelativePointerLeaseBinding,
+        RelativePointerPlatformCleanupOutcome,
+    )> {
+        if self.active()?.binding().lease_id() != expected_lease_id {
+            return None;
+        }
+
+        let active = self.active.take()?;
+        let binding = active.activation.binding();
+        let safe_anchor = safe_to_restore_down_anchor
+            .then_some(binding.down_anchor())
+            .flatten();
+        let cleanup = self.platform.terminate(active.platform_state, safe_anchor);
+        Some((binding, cleanup))
+    }
+
+    fn validate(
+        &self,
+        facts: RelativePointerAdmissionFacts,
+    ) -> Result<CursorRestorePolicy, RelativePointerAdmissionError> {
+        if facts.window_id != self.window_id
+            || facts.interaction_domain_id != self.interaction_domain_id
+        {
+            return Err(RelativePointerAdmissionError::WindowDomainMismatch);
+        }
+        if facts.committed_candidate_id != Some(facts.candidate.candidate_id) {
+            return Err(RelativePointerAdmissionError::GestureNotCommitted);
+        }
+        if facts.candidate.candidate_id.session != facts.gesture_session_id {
+            return Err(RelativePointerAdmissionError::StaleBinding);
+        }
+        let restore_policy = match facts.candidate.motion_policy {
+            PointerMotionPolicy::Absolute => {
+                return Err(RelativePointerAdmissionError::StaleBinding);
+            }
+            PointerMotionPolicy::RelativeLocked { restore } => restore,
+        };
+        let matching_capture = facts.hard_capture.is_some_and(|capture| {
+            capture.pointer_id == facts.pointer_id
+                && capture.owner == facts.candidate.widget_id
+                && capture.button == facts.pointer_button
+                && capture.mode == CaptureMode::Hard
+        });
+        if !matching_capture {
+            return Err(RelativePointerAdmissionError::HardCaptureNotOwned);
+        }
+        if !facts.owner_available {
+            return Err(RelativePointerAdmissionError::OwnerUnavailable);
+        }
+        if facts.focused_window_id != Some(facts.window_id) {
+            return Err(RelativePointerAdmissionError::WindowNotFocused);
+        }
+        match (restore_policy, facts.down_anchor) {
+            (CursorRestorePolicy::None, None) => {}
+            (CursorRestorePolicy::DownAnchor, Some(anchor))
+                if anchor.x.is_finite() && anchor.y.is_finite() => {}
+            _ => return Err(RelativePointerAdmissionError::StaleBinding),
+        }
+        Ok(restore_policy)
+    }
+}
+
+impl<P: RelativePointerPlatform> Drop for RelativePointerLeaseAuthority<P> {
+    fn drop(&mut self) {
+        if let Some(active) = self.active.take() {
+            let _ = self.platform.terminate(active.platform_state, None);
+        }
+    }
+}
