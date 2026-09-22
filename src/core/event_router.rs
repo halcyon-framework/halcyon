@@ -18,13 +18,20 @@
 
 use crate::core::drag_drop::DragSession;
 use crate::core::event::{
-    CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, GestureArbiter,
-    InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent, KeyboardAuthorityMode,
-    Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId, PointerRouteOrigin,
-    PointerType,
+    CancellationReason, CaptureMode, CursorIcon, Event, EventPhase, FusedInputEvent,
+    GestureArbiter, InputPipelinePhase, InteractionDomainId, InteractionDomainState, KeyCode,
+    KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind,
+    PointerId, PointerRouteOrigin, PointerType, WindowId,
 };
 use crate::core::layout::Axis;
 use crate::core::math::{Point, RectF};
+use crate::core::relative_pointer::{
+    CursorRestoreOutcome, CursorRestorePolicy, PointerMotionPolicy, RelativePointerAdmissionError,
+    RelativePointerCancellationReason, RelativePointerMotionEvent, RelativePointerTerminalOutcome,
+};
+use crate::core::relative_pointer_authority::{
+    RelativePointerAdmissionFacts, RelativePointerHardCaptureFacts,
+};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
@@ -56,6 +63,20 @@ pub enum Direction {
     Down,
     Left,
     Right,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RelativePointerWindowFacts {
+    pub window_id: WindowId,
+    pub interaction_domain_id: InteractionDomainId,
+    pub focused_window_id: Option<WindowId>,
+    pub client_bounds: RectF,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum RelativePointerExit {
+    Completed,
+    Cancelled(RelativePointerCancellationReason),
 }
 
 /// Event router - coordinates event dispatch through the widget tree
@@ -121,6 +142,7 @@ pub struct EventRouter {
     /// when constructing the `on_focus` EventContext. Cleared after every
     /// focus dispatch so non-directional callers always see None.
     pending_focus_entry_direction: Option<Direction>,
+    relative_window_facts: Cell<Option<RelativePointerWindowFacts>>,
 }
 
 impl EventRouter {
@@ -149,7 +171,249 @@ impl EventRouter {
             agent_tx: None,
             // SPEC-HAL-326 §12.x INV-F9: No pending directional entry tag
             pending_focus_entry_direction: None,
+            relative_window_facts: Cell::new(None),
         }
+    }
+
+    pub(crate) fn relative_ingress_gate(
+        domain_state: &InteractionDomainState,
+    ) -> Option<crate::core::relative_pointer::RelativePointerIngressGate> {
+        domain_state
+            .relative_pointer_authority
+            .as_ref()?
+            .active()
+            .map(|activation| activation.ingress_gate())
+    }
+
+    pub(crate) fn claims_relative_event(
+        event: &FusedInputEvent,
+        domain_state: &InteractionDomainState,
+    ) -> bool {
+        let Some(binding) = domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+            .map(|activation| activation.binding())
+        else {
+            return false;
+        };
+        match event {
+            FusedInputEvent::RelativePointerMotion {
+                lease_id,
+                window_id,
+                pointer_id,
+                ..
+            } => {
+                *lease_id == binding.lease_id()
+                    && *window_id == binding.window_id()
+                    && *pointer_id == binding.pointer_id()
+            }
+            FusedInputEvent::DragEnd {
+                window_id, button, ..
+            }
+            | FusedInputEvent::PointerUp {
+                window_id, button, ..
+            } => *window_id == binding.window_id() && *button == binding.pointer_button(),
+            _ => false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn route_input_event_with_relative_facts(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: FusedInputEvent,
+        root: Option<NodeId>,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
+        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+        facts: RelativePointerWindowFacts,
+    ) {
+        self.relative_window_facts.set(Some(facts));
+        self.route_input_event(
+            tree,
+            event,
+            root,
+            text_engine,
+            animation,
+            domain_state,
+            binding_registry,
+        );
+        self.relative_window_facts.set(None);
+    }
+
+    fn terminate_relative_pointer(
+        &mut self,
+        mut tree: Option<&mut WidgetTree>,
+        domain_state: &mut InteractionDomainState,
+        exit: RelativePointerExit,
+        facts: Option<RelativePointerWindowFacts>,
+    ) -> bool {
+        let Some(activation) = domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+        else {
+            return false;
+        };
+        let binding = activation.binding();
+        let pointer_id = binding.pointer_id();
+        let kind = activation.gesture_kind();
+        let may_restore = matches!(
+            exit,
+            RelativePointerExit::Completed
+                | RelativePointerExit::Cancelled(
+                    RelativePointerCancellationReason::ExplicitSemanticCancel
+                )
+        );
+        let safe_to_restore = may_restore
+            && binding.restore_policy() == CursorRestorePolicy::DownAnchor
+            && facts.is_some_and(|current| {
+                current.window_id == binding.window_id()
+                    && current.interaction_domain_id == binding.interaction_domain_id()
+                    && current.focused_window_id == Some(binding.window_id())
+                    && binding.down_anchor().is_some_and(|anchor| {
+                        anchor.x.is_finite()
+                            && anchor.y.is_finite()
+                            && current.client_bounds.contains(anchor)
+                    })
+            })
+            && domain_state
+                .relative_pointer_authority
+                .as_ref()
+                .is_some_and(|authority| authority.restoration_supported(binding));
+        let Some((_, cleanup)) = domain_state
+            .relative_pointer_authority
+            .as_mut()
+            .and_then(|authority| authority.terminate(binding.lease_id(), safe_to_restore))
+        else {
+            return false;
+        };
+        if !cleanup.is_clean() || cleanup.restore() == CursorRestoreOutcome::FailedPlatformOperation
+        {
+            tracing::error!(?cleanup, "relative pointer lease cleanup failed");
+        }
+        let outcome = match exit {
+            RelativePointerExit::Completed => RelativePointerTerminalOutcome::Completed {
+                restore: cleanup.restore(),
+            },
+            RelativePointerExit::Cancelled(reason) => RelativePointerTerminalOutcome::Cancelled {
+                reason,
+                restore: cleanup.restore(),
+            },
+        };
+        if let Some(tree) = tree.as_deref_mut() {
+            if let Some(node_id) = tree.find_node_by_widget_id(binding.capture_owner()) {
+                let tree_ptr = tree as *mut WidgetTree;
+                let clipboard_ptr = self.clipboard_ptr();
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = crate::core::widget::EventContext::new(
+                        binding.capture_owner(),
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        None,
+                        None,
+                        false,
+                        false,
+                        domain_state.keyboard_mode,
+                    );
+                    node.widget
+                        .on_relative_pointer_terminal(&mut cx, kind, outcome);
+                }
+            }
+        }
+        self.restore_hidden_cursor_for_widget(binding.capture_owner());
+        domain_state
+            .pointer_capture_manager
+            .cancel_capture(pointer_id);
+        domain_state.pointer_capture.release();
+        domain_state.gesture_registry.clear_candidates(pointer_id);
+        true
+    }
+
+    fn deny_relative_candidate(
+        &mut self,
+        tree: &mut WidgetTree,
+        pointer_id: PointerId,
+        winner_widget: TreeWidgetId,
+        winner_kind: crate::core::event::GestureKind,
+        error: RelativePointerAdmissionError,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
+            let tree_ptr = tree as *mut WidgetTree;
+            let clipboard_ptr = self.clipboard_ptr();
+            if let Some(node) = tree.node_mut(node_id) {
+                let mut cx = crate::core::widget::EventContext::new(
+                    winner_widget,
+                    tree_ptr,
+                    self.frame_time_ms,
+                    clipboard_ptr,
+                    None,
+                    None,
+                    false,
+                    false,
+                    domain_state.keyboard_mode,
+                );
+                node.widget.on_relative_pointer_terminal(
+                    &mut cx,
+                    winner_kind,
+                    RelativePointerTerminalOutcome::AdmissionDenied(error),
+                );
+            }
+        }
+        domain_state.gesture_registry.clear_candidates(pointer_id);
+        self.cancel_pointer_session_with_tree(
+            tree,
+            pointer_id,
+            CancellationReason::SystemCancel,
+            domain_state,
+        );
+    }
+
+    fn notify_gesture_losers(
+        &mut self,
+        tree: &mut WidgetTree,
+        losers: &[(TreeWidgetId, crate::core::event::GestureKind)],
+        domain_state: &InteractionDomainState,
+    ) {
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
+        for (loser_widget, loser_kind) in losers {
+            if let Some(node_id) = tree.find_node_by_widget_id(*loser_widget) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = crate::core::widget::EventContext::new(
+                        *loser_widget,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        None,
+                        None,
+                        false,
+                        false,
+                        domain_state.keyboard_mode,
+                    );
+                    node.widget.on_gesture_cancel(&mut cx, *loser_kind);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn cancel_active_relative_with_tree(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+        reason: RelativePointerCancellationReason,
+        facts: Option<RelativePointerWindowFacts>,
+    ) -> bool {
+        self.terminate_relative_pointer(
+            Some(tree),
+            domain_state,
+            RelativePointerExit::Cancelled(reason),
+            facts,
+        )
     }
 
     pub fn set_agent_tx(&mut self, tx: Option<crate::core::agent::AgentEventSender>) {
@@ -1259,7 +1523,8 @@ impl EventRouter {
             == Some(widget_id)
             || (is_scroll_event && domain_state.scroll_capture_owner == Some(widget_id));
 
-        if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
+        let mut relative_release = None;
+        let handled_result = if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
                 if matches!(event, Event::Pointer(_)) {
                     tracing::debug!(
@@ -1325,12 +1590,37 @@ impl EventRouter {
                         self.current_phase.get() == Some(InputPipelinePhase::Routing),
                         "INV-079-WIDGET-RELEASE-IN-ROUTING: widget release outside Routing phase"
                     );
-                    // INV-PC3: Explicit release from widget
-                    domain_state
-                        .pointer_capture_manager
-                        .release_capture(PointerId::MOUSE, widget_id);
-                    domain_state.pointer_capture.release();
-                    self.restore_hidden_cursor_for_widget(widget_id);
+                    let active_relative_binding = domain_state
+                        .relative_pointer_authority
+                        .as_ref()
+                        .and_then(|authority| authority.active())
+                        .map(|activation| activation.binding())
+                        .filter(|binding| binding.capture_owner() == widget_id);
+                    if let Some(binding) = active_relative_binding {
+                        relative_release = Some(
+                            if matches!(
+                                event,
+                                Event::Pointer(PointerEvent {
+                                    kind: PointerEventKind::Up,
+                                    button: Some(button),
+                                    ..
+                                }) if *button == binding.pointer_button()
+                            ) {
+                                RelativePointerExit::Completed
+                            } else {
+                                RelativePointerExit::Cancelled(
+                                    RelativePointerCancellationReason::ExplicitSemanticCancel,
+                                )
+                            },
+                        );
+                    } else {
+                        // INV-PC3: Explicit release from widget
+                        domain_state
+                            .pointer_capture_manager
+                            .release_capture(PointerId::MOUSE, widget_id);
+                        domain_state.pointer_capture.release();
+                        self.restore_hidden_cursor_for_widget(widget_id);
+                    }
                 }
                 if let Some(redirect_id) = cx.focus_redirect() {
                     // Cross-widget focus transfer with proper lifecycle.
@@ -1491,10 +1781,22 @@ impl EventRouter {
                     tree.mark_paint_dirty(node_id);
                 }
 
-                return handled;
+                handled
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if let Some(exit) = relative_release {
+            self.terminate_relative_pointer(
+                Some(tree),
+                domain_state,
+                exit,
+                self.relative_window_facts.get(),
+            );
         }
-        false
+        handled_result
     }
 
     /// Route event directly to a specific widget (for captured pointer or focused keys)
@@ -1581,6 +1883,7 @@ impl EventRouter {
                 crate::core::event::GestureCandidateId,
                 crate::utils::id::TreeWidgetId,
                 crate::core::event::GestureKind,
+                PointerMotionPolicy,
             )>,
             Vec<(
                 crate::utils::id::TreeWidgetId,
@@ -1597,7 +1900,8 @@ impl EventRouter {
                 .gesture_arbiter
                 .resolve_priority(&pending_candidates, pointer_type);
 
-            let winner_info = winner.map(|c| (c.candidate_id, c.widget_id, c.kind));
+            let winner_info =
+                winner.map(|c| (c.candidate_id, c.widget_id, c.kind, c.motion_policy));
 
             // SPEC-HAL-128 Stage 8: Collect losers for on_gesture_cancel callbacks
             let losers: Vec<_> = pending_candidates
@@ -1609,7 +1913,7 @@ impl EventRouter {
             (winner_info, losers)
         }; // borrow of gesture_registry ends here
 
-        let (winner_id, winner_widget, winner_kind) = match winner_info {
+        let (winner_id, winner_widget, winner_kind, motion_policy) = match winner_info {
             Some(info) => info,
             None => return,
         };
@@ -1629,53 +1933,110 @@ impl EventRouter {
                     .retain_only_winner(pointer_id, winner_id);
 
                 // INV-GA6: Capture pointer for the winning widget
-                if let Err(e) = domain_state
+                let capture_result = domain_state
                     .pointer_capture_manager
-                    .request_capture(pointer_id, winner_widget)
-                {
+                    .request_capture(pointer_id, winner_widget);
+                if let Err(ref e) = capture_result {
                     tracing::error!(
                         "SPEC-HAL-128 Stage 3: Failed to capture pointer after commit: {:?}",
                         e
                     );
                 } else {
                     // Keep legacy pointer_capture in sync for compatibility
+                    let captured_button =
+                        if matches!(motion_policy, PointerMotionPolicy::RelativeLocked { .. }) {
+                            domain_state
+                                .gesture_registry
+                                .session_down_facts(pointer_id)
+                                .map(|(button, _)| button)
+                                .unwrap_or(PointerButton::Primary)
+                        } else {
+                            PointerButton::Primary
+                        };
                     domain_state
                         .pointer_capture
-                        .capture(winner_widget, PointerButton::Primary);
+                        .capture(winner_widget, captured_button);
                     tracing::debug!(
                         "SPEC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)",
                         winner_widget.0
                     );
                 }
 
-                // SPEC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for losers
-                let tree_ptr = tree as *mut WidgetTree;
-                let clipboard_ptr = self.clipboard_ptr();
-                for (loser_widget, loser_kind) in &losers_info {
-                    if let Some(node_id) = tree.find_node_by_widget_id(*loser_widget) {
-                        if let Some(node) = tree.node_mut(node_id) {
-                            let mut cx = crate::core::widget::EventContext::new(
-                                *loser_widget,
-                                tree_ptr,
-                                self.frame_time_ms,
-                                clipboard_ptr,
-                                None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                                None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
-                                false, // Capture not relevant for lifecycle callbacks
-                                false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
-                                domain_state.keyboard_mode,
-                            );
-                            node.widget.on_gesture_cancel(&mut cx, *loser_kind);
-                            tracing::debug!(
-                                "SPEC-HAL-128 Stage 8: on_gesture_cancel called for loser {:?} (kind {:?})",
-                                loser_widget.0,
-                                loser_kind
-                            );
+                if let PointerMotionPolicy::RelativeLocked { restore } = motion_policy {
+                    let admission = (|| {
+                        if capture_result.is_err() {
+                            return Err(RelativePointerAdmissionError::HardCaptureNotOwned);
                         }
+                        let facts = self
+                            .relative_window_facts
+                            .get()
+                            .ok_or(RelativePointerAdmissionError::CapabilityUnsupported)?;
+                        if self.current_phase.get() != Some(InputPipelinePhase::Routing) {
+                            return Err(RelativePointerAdmissionError::CapabilityUnsupported);
+                        }
+                        let (button, anchor) = domain_state
+                            .gesture_registry
+                            .session_down_facts(pointer_id)
+                            .ok_or(RelativePointerAdmissionError::StaleBinding)?;
+                        let candidate = *domain_state
+                            .gesture_registry
+                            .get_candidate(pointer_id, winner_id)
+                            .ok_or(RelativePointerAdmissionError::StaleBinding)?;
+                        let hard_capture = domain_state
+                            .pointer_capture_manager
+                            .current_capture_with_mode(pointer_id)
+                            .and_then(|(owner, mode)| {
+                                domain_state.pointer_capture.button.map(|button| {
+                                    RelativePointerHardCaptureFacts {
+                                        pointer_id,
+                                        owner,
+                                        button,
+                                        mode,
+                                    }
+                                })
+                            });
+                        let authority = domain_state
+                            .relative_pointer_authority
+                            .as_mut()
+                            .ok_or(RelativePointerAdmissionError::CapabilityUnsupported)?;
+                        authority.admit(RelativePointerAdmissionFacts {
+                            window_id: facts.window_id,
+                            interaction_domain_id: facts.interaction_domain_id,
+                            pointer_id,
+                            gesture_session_id: winner_id.session,
+                            candidate,
+                            committed_candidate_id: domain_state
+                                .gesture_registry
+                                .committed_candidate(pointer_id)
+                                .map(|candidate| candidate.candidate_id),
+                            pointer_button: button,
+                            down_anchor: (restore == CursorRestorePolicy::DownAnchor)
+                                .then_some(anchor),
+                            focused_window_id: facts.focused_window_id,
+                            owner_available: tree.find_node_by_widget_id(winner_widget).is_some(),
+                            hard_capture,
+                        })
+                    })();
+                    if let Err(error) = admission {
+                        self.notify_gesture_losers(tree, &losers_info, domain_state);
+                        self.deny_relative_candidate(
+                            tree,
+                            pointer_id,
+                            winner_widget,
+                            winner_kind,
+                            error,
+                            domain_state,
+                        );
+                        return;
                     }
                 }
 
+                // SPEC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for losers
+                self.notify_gesture_losers(tree, &losers_info, domain_state);
+
                 // SPEC-HAL-128 Stage 8 INV-GS8: Call on_gesture_commit for winner
+                let tree_ptr = tree as *mut WidgetTree;
+                let clipboard_ptr = self.clipboard_ptr();
                 if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
                     if let Some(node) = tree.node_mut(node_id) {
                         let mut cx = crate::core::widget::EventContext::new(
@@ -1786,6 +2147,31 @@ impl EventRouter {
         reason: CancellationReason,
         domain_state: &mut InteractionDomainState,
     ) {
+        if domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+            .is_some_and(|activation| activation.binding().pointer_id() == pointer_id)
+        {
+            let relative_reason = match reason {
+                CancellationReason::Escape => {
+                    RelativePointerCancellationReason::ExplicitSemanticCancel
+                }
+                CancellationReason::WidgetDestroyed => {
+                    RelativePointerCancellationReason::OwnerUnmounted
+                }
+                CancellationReason::OverlayTakeover | CancellationReason::SystemCancel => {
+                    RelativePointerCancellationReason::CaptureLost
+                }
+            };
+            self.terminate_relative_pointer(
+                Some(tree),
+                domain_state,
+                RelativePointerExit::Cancelled(relative_reason),
+                self.relative_window_facts.get(),
+            );
+            return;
+        }
         tracing::info!(
             "SPEC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}",
             pointer_id.0,
@@ -1866,6 +2252,25 @@ impl EventRouter {
         reason: CancellationReason,
         domain_state: &mut InteractionDomainState,
     ) {
+        if domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+            .is_some_and(|activation| activation.binding().pointer_id() == pointer_id)
+        {
+            let relative_reason = if reason == CancellationReason::WidgetDestroyed {
+                RelativePointerCancellationReason::OwnerUnmounted
+            } else {
+                RelativePointerCancellationReason::CaptureLost
+            };
+            self.terminate_relative_pointer(
+                None,
+                domain_state,
+                RelativePointerExit::Cancelled(relative_reason),
+                None,
+            );
+            return;
+        }
         tracing::info!(
             "SPEC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?} (no callbacks)",
             pointer_id.0,
@@ -1903,6 +2308,13 @@ impl EventRouter {
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+        if let Some(activation) = domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+        {
+            all_pointers.insert(activation.binding().pointer_id());
+        }
         if all_pointers.is_empty() {
             return;
         }
@@ -1933,6 +2345,13 @@ impl EventRouter {
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
+        if let Some(activation) = domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+        {
+            all_pointers.insert(activation.binding().pointer_id());
+        }
         if all_pointers.is_empty() {
             return;
         }
@@ -1972,6 +2391,19 @@ impl EventRouter {
         widget_ids: &[TreeWidgetId],
         domain_state: &mut InteractionDomainState,
     ) {
+        if domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+            .is_some_and(|activation| widget_ids.contains(&activation.binding().capture_owner()))
+        {
+            self.terminate_relative_pointer(
+                None,
+                domain_state,
+                RelativePointerExit::Cancelled(RelativePointerCancellationReason::OwnerUnmounted),
+                None,
+            );
+        }
         for &widget_id in widget_ids {
             tracing::debug!(
                 "SPEC-HAL-128 Stage 6: Processing destruction of widget {:?}",
@@ -3869,6 +4301,50 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
+        let claimed_relative_event = Self::claims_relative_event(&event, domain_state);
+        if let Some(binding) = domain_state
+            .relative_pointer_authority
+            .as_ref()
+            .and_then(|authority| authority.active())
+            .map(|activation| activation.binding())
+        {
+            let owner_mounted = tree
+                .find_node_by_widget_id(binding.capture_owner())
+                .is_some();
+            let capture_valid = domain_state
+                .pointer_capture_manager
+                .current_capture_with_mode(binding.pointer_id())
+                == Some((binding.capture_owner(), CaptureMode::Hard))
+                && domain_state.pointer_capture.captured_widget == Some(binding.capture_owner())
+                && domain_state.pointer_capture.button == Some(binding.pointer_button());
+            let session_valid = domain_state
+                .gesture_registry
+                .committed_gesture(binding.pointer_id())
+                == Some(binding.winning_candidate_id())
+                && domain_state
+                    .gesture_registry
+                    .session_id(binding.pointer_id())
+                    == Some(binding.gesture_session_id());
+            if !owner_mounted || !capture_valid || !session_valid {
+                let reason = if owner_mounted {
+                    RelativePointerCancellationReason::CaptureLost
+                } else {
+                    RelativePointerCancellationReason::OwnerUnmounted
+                };
+                self.cancel_active_relative_with_tree(tree, domain_state, reason, None);
+                if claimed_relative_event {
+                    return;
+                }
+            }
+            if event.window_id() != binding.window_id()
+                && matches!(
+                    event,
+                    FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { .. }
+                )
+            {
+                return;
+            }
+        }
         self.validate_capture_target(tree, PointerId::MOUSE, domain_state);
 
         // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
@@ -3879,9 +4355,83 @@ impl EventRouter {
             Some(text_engine as *mut dyn crate::core::text_engine::TextEngine);
 
         match event {
-            // SPEC-HAL-362 Unit B ends at canonical fused ingress. Routing is
-            // activated only when the lease-owned EventRouter unit is wired.
-            FusedInputEvent::RelativePointerMotion { .. } => {}
+            FusedInputEvent::RelativePointerMotion {
+                lease_id,
+                window_id,
+                pointer_id,
+                delta,
+                ..
+            } => {
+                let Some(facts) = self.relative_window_facts.get() else {
+                    return;
+                };
+                let Some(binding) =
+                    domain_state
+                        .relative_pointer_authority
+                        .as_ref()
+                        .and_then(|authority| {
+                            authority.binding_for_motion(
+                                lease_id,
+                                window_id,
+                                facts.interaction_domain_id,
+                                pointer_id,
+                            )
+                        })
+                else {
+                    return;
+                };
+                if domain_state
+                    .pointer_capture_manager
+                    .current_capture_with_mode(pointer_id)
+                    != Some((binding.capture_owner(), CaptureMode::Hard))
+                    || domain_state.gesture_registry.committed_gesture(pointer_id)
+                        != Some(binding.winning_candidate_id())
+                    || domain_state.gesture_registry.session_id(pointer_id)
+                        != Some(binding.gesture_session_id())
+                {
+                    self.cancel_active_relative_with_tree(
+                        tree,
+                        domain_state,
+                        RelativePointerCancellationReason::CaptureLost,
+                        None,
+                    );
+                    return;
+                }
+                if tree
+                    .find_node_by_widget_id(binding.capture_owner())
+                    .is_none()
+                {
+                    self.cancel_active_relative_with_tree(
+                        tree,
+                        domain_state,
+                        RelativePointerCancellationReason::OwnerUnmounted,
+                        None,
+                    );
+                    return;
+                }
+                let event_kind = "RelativePointerMotion";
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.dispatch_to_widget(
+                    tree,
+                    binding.capture_owner(),
+                    &Event::RelativePointerMotion(RelativePointerMotionEvent {
+                        lease_id,
+                        pointer_id,
+                        delta,
+                    }),
+                    EventPhase::Target,
+                    text_engine_ptr,
+                    domain_state,
+                    None,
+                );
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+            }
             // SPEC-HAL-021 Stage 4: PointerMove with animation injection for hover
             // SPEC-HAL-079 Phase-2: Full pipeline enforcement
             FusedInputEvent::PointerMove { pos, .. } => {
@@ -4189,9 +4739,11 @@ impl EventRouter {
 
                 // SPEC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
                 if matches!(pointer_event.kind, PointerEventKind::Down) {
-                    domain_state
-                        .gesture_registry
-                        .begin_session(PointerId::MOUSE, pointer_event.pointer_type);
+                    domain_state.gesture_registry.begin_session_with_down_facts(
+                        PointerId::MOUSE,
+                        pointer_event.pointer_type,
+                        Some((button, pos)),
+                    );
                 }
 
                 // Re-check capture after capture phase dispatch
@@ -4266,6 +4818,13 @@ impl EventRouter {
             FusedInputEvent::PointerUp { pos, button, .. } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "PointerUp";
+                let relative_binding = domain_state
+                    .relative_pointer_authority
+                    .as_ref()
+                    .and_then(|authority| authority.active())
+                    .map(|activation| activation.binding());
+                let completes_relative =
+                    relative_binding.is_some_and(|binding| binding.pointer_button() == button);
 
                 // SPEC-HAL-038: Release scroll_capture_owner on PointerUp.
                 if domain_state.scroll_capture_owner.is_some() {
@@ -4356,23 +4915,34 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: PointerUp teardown outside PostProcess"
                 );
-                self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
-                domain_state
-                    .pointer_capture_manager
-                    .cancel_capture(PointerId::MOUSE);
-                domain_state.pointer_capture.release();
-                domain_state
-                    .gesture_registry
-                    .clear_candidates(PointerId::MOUSE);
+                if completes_relative {
+                    self.terminate_relative_pointer(
+                        Some(tree),
+                        domain_state,
+                        RelativePointerExit::Completed,
+                        self.relative_window_facts.get(),
+                    );
+                } else if relative_binding.is_none() {
+                    self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
+                    domain_state
+                        .pointer_capture_manager
+                        .cancel_capture(PointerId::MOUSE);
+                    domain_state.pointer_capture.release();
+                    domain_state
+                        .gesture_registry
+                        .clear_candidates(PointerId::MOUSE);
+                }
 
                 // INV-PC-3: No capture exists after PostProcess completes
                 #[cfg(debug_assertions)]
-                debug_assert!(
-                    !domain_state
-                        .pointer_capture_manager
-                        .is_captured(PointerId::MOUSE),
-                    "INV-PC-3 VIOLATION: Capture persists after PointerUp PostProcess"
-                );
+                if relative_binding.is_none() || completes_relative {
+                    debug_assert!(
+                        !domain_state
+                            .pointer_capture_manager
+                            .is_captured(PointerId::MOUSE),
+                        "INV-PC-3 VIOLATION: Capture persists after PointerUp PostProcess"
+                    );
+                }
 
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
@@ -4571,6 +5141,19 @@ impl EventRouter {
             } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "DragEnd";
+                let relative_drag = domain_state
+                    .relative_pointer_authority
+                    .as_ref()
+                    .and_then(|authority| authority.active())
+                    .is_some_and(|activation| activation.binding().pointer_button() == button);
+                if relative_drag && cancelled {
+                    self.cancel_active_relative_with_tree(
+                        tree,
+                        domain_state,
+                        RelativePointerCancellationReason::ExplicitSemanticCancel,
+                        self.relative_window_facts.get(),
+                    );
+                }
 
                 // SPEC-HAL-038: Do NOT release scroll_capture_owner on DragEnd.
 
@@ -4588,7 +5171,7 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                if !cancelled {
+                if !cancelled && !relative_drag {
                     let pointer_event = PointerEvent {
                         id: PointerId::MOUSE,
                         global_pos: (current.x, current.y),
@@ -4664,23 +5247,27 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: DragEnd teardown outside PostProcess"
                 );
-                self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
-                domain_state
-                    .pointer_capture_manager
-                    .cancel_capture(PointerId::MOUSE);
-                domain_state.pointer_capture.release();
-                domain_state
-                    .gesture_registry
-                    .clear_candidates(PointerId::MOUSE);
+                if !relative_drag {
+                    self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
+                    domain_state
+                        .pointer_capture_manager
+                        .cancel_capture(PointerId::MOUSE);
+                    domain_state.pointer_capture.release();
+                    domain_state
+                        .gesture_registry
+                        .clear_candidates(PointerId::MOUSE);
+                }
 
                 // INV-PC-3: No capture exists after PostProcess completes
                 #[cfg(debug_assertions)]
-                debug_assert!(
-                    !domain_state
-                        .pointer_capture_manager
-                        .is_captured(PointerId::MOUSE),
-                    "INV-PC-3 VIOLATION: Capture persists after DragEnd PostProcess"
-                );
+                if !relative_drag || cancelled {
+                    debug_assert!(
+                        !domain_state
+                            .pointer_capture_manager
+                            .is_captured(PointerId::MOUSE),
+                        "INV-PC-3 VIOLATION: Capture persists after DragEnd PostProcess"
+                    );
+                }
 
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }

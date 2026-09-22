@@ -335,3 +335,22 @@ pub enum CursorRestoreOutcome {
     SkippedUnsafeContext,
     FailedPlatformOperation,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RelativePointerMotionEvent {
+    pub lease_id: RelativePointerLeaseId,
+    pub pointer_id: PointerId,
+    pub delta: RelativeLogicalDelta,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelativePointerTerminalOutcome {
+    Completed {
+        restore: CursorRestoreOutcome,
+    },
+    Cancelled {
+        reason: RelativePointerCancellationReason,
+        restore: CursorRestoreOutcome,
+    },
+    AdmissionDenied(RelativePointerAdmissionError),
+}

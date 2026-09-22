@@ -165,7 +165,7 @@ fn existing_gesture_declarations_default_to_absolute_motion() {
 }
 
 #[test]
-fn relative_policy_survives_selection_without_changing_priority_or_capture() {
+fn relative_policy_without_platform_authority_is_denied_without_absolute_fallback() {
     static SCROLL: &[GestureKind] = &[GestureKind::Scroll];
     static DRAG: &[GestureKind] = &[GestureKind::Drag];
 
@@ -256,27 +256,11 @@ fn relative_policy_survives_selection_without_changing_priority_or_capture() {
         &mut bindings,
     );
 
-    let winner = *domain
-        .gesture_registry
-        .committed_candidate(PointerId::MOUSE)
-        .unwrap();
-    assert_eq!(winner.candidate_id, drag_candidate.candidate_id);
-    assert_eq!(winner.kind, GestureKind::Drag);
-    assert_eq!(
-        winner.motion_policy,
-        PointerMotionPolicy::RelativeLocked {
-            restore: CursorRestorePolicy::DownAnchor,
-        }
-    );
-    assert_eq!(
-        domain
-            .pointer_capture_manager
-            .current_capture_with_mode(PointerId::MOUSE),
-        Some((drag_widget_id, CaptureMode::Hard))
-    );
-    assert_eq!(domain.pointer_capture.captured_widget, Some(drag_widget_id));
-    assert_eq!(domain.pointer_capture.button, Some(PointerButton::Primary));
-    assert_eq!(drag_state.borrow().commits.as_slice(), &[GestureKind::Drag]);
+    assert!(!domain.gesture_registry.has_session(PointerId::MOUSE));
+    assert!(!domain.pointer_capture_manager.is_captured(PointerId::MOUSE));
+    assert_eq!(domain.pointer_capture.captured_widget, None);
+    assert!(drag_state.borrow().commits.is_empty());
+    assert_eq!(drag_state.borrow().cancels.as_slice(), &[GestureKind::Drag]);
     assert_eq!(
         scroll_state.borrow().cancels.as_slice(),
         &[GestureKind::Scroll]

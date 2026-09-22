@@ -674,6 +674,32 @@ impl InputFusion {
         }
     }
 
+    pub(crate) fn reconcile_relative_ingress(
+        &mut self,
+        relative_gate: Option<&RelativePointerIngressGate>,
+    ) {
+        if self
+            .pending_relative_pointer
+            .as_ref()
+            .is_some_and(|pending| {
+                !relative_gate.is_some_and(|gate| {
+                    gate.admits(
+                        pending.lease_id,
+                        pending.window_id,
+                        pending.pointer_id,
+                        pending.normalization_epoch,
+                    )
+                })
+            })
+        {
+            self.pending_relative_pointer = None;
+        }
+    }
+
+    pub(crate) fn discard_pending_relative_pointer(&mut self) {
+        self.pending_relative_pointer = None;
+    }
+
     /// SPEC-HAL-036: Flush only pending scroll
     fn flush_pending_scroll(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_scroll.take() {
@@ -716,6 +742,7 @@ impl InputFusion {
         relative_gate: Option<&RelativePointerIngressGate>,
         out: &mut Vec<FusedInputEvent>,
     ) {
+        self.reconcile_relative_ingress(relative_gate);
         match raw {
             RawInputEvent::RelativePointerMotion {
                 lease_id,
@@ -737,6 +764,31 @@ impl InputFusion {
             RawInputEvent::PointerMoved { window_id, .. }
                 if relative_gate
                     .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) => {}
+            RawInputEvent::FocusChanged {
+                window_id,
+                time,
+                focused: false,
+            } if relative_gate
+                .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) =>
+            {
+                self.pending_relative_pointer = None;
+                self.flush(out);
+                self.current_window_id = window_id;
+                self.pointer_state.active_drag = None;
+                self.pointer_state.buttons = PointerButtonsState::default();
+                self.pointer_state.drag_state = Default::default();
+                out.push(FusedInputEvent::FocusChanged {
+                    window_id,
+                    time,
+                    focused: false,
+                });
+            }
+            RawInputEvent::ScaleFactorChanged { window_id, .. }
+                if relative_gate
+                    .is_some_and(|gate| gate.suppresses_absolute(window_id, PointerId::MOUSE)) =>
+            {
+                self.pending_relative_pointer = None;
+            }
             raw => {
                 self.flush_pending_relative_pointer(out);
                 self.process_non_relative_raw(raw, out);

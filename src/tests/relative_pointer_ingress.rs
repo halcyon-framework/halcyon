@@ -185,20 +185,28 @@ fn only_consecutive_motion_for_the_same_lease_and_epoch_coalesces() {
     );
     assert!(out.is_empty());
 
-    fusion.process_raw_with_relative_ingress(
-        raw_relative(second, time + Duration::from_millis(2), (9.0, 10.0)),
-        Some(&second),
-        &mut out,
-    );
+    fusion.flush(&mut out);
     assert_eq!(out.len(), 1);
     assert_relative(&out[0], first, time + Duration::from_millis(1), (4.0, 3.0));
 
+    out.clear();
+    fusion.process_raw_with_relative_ingress(
+        raw_relative(first, time + Duration::from_millis(2), (7.0, 8.0)),
+        Some(&first),
+        &mut out,
+    );
+    fusion.process_raw_with_relative_ingress(
+        raw_relative(second, time + Duration::from_millis(3), (9.0, 10.0)),
+        Some(&second),
+        &mut out,
+    );
+    assert!(out.is_empty());
     fusion.flush(&mut out);
-    assert_eq!(out.len(), 2);
+    assert_eq!(out.len(), 1);
     assert_relative(
-        &out[1],
+        &out[0],
         second,
-        time + Duration::from_millis(2),
+        time + Duration::from_millis(3),
         (9.0, 10.0),
     );
 }
@@ -230,19 +238,10 @@ fn semantic_events_are_ordering_barriers_for_relative_motion() {
             state: RawButtonState::Released,
             position: Point::new(4.0, 5.0),
         },
-        RawInputEvent::FocusChanged {
-            window_id: gate.window_id(),
-            time: time + Duration::from_millis(1),
-            focused: false,
-        },
         RawInputEvent::Resize {
             window_id: gate.window_id(),
             width: 640.0,
             height: 480.0,
-        },
-        RawInputEvent::ScaleFactorChanged {
-            window_id: gate.window_id(),
-            scale_factor: 2.0,
         },
         RawInputEvent::Key {
             window_id: gate.window_id(),
@@ -266,6 +265,32 @@ fn semantic_events_are_ordering_barriers_for_relative_motion() {
 
         assert!(!out.is_empty());
         assert_relative(&out[0], gate, time, (2.0, 3.0));
+    }
+
+    for cancellation in [
+        RawInputEvent::FocusChanged {
+            window_id: gate.window_id(),
+            time: time + Duration::from_millis(1),
+            focused: false,
+        },
+        RawInputEvent::ScaleFactorChanged {
+            window_id: gate.window_id(),
+            scale_factor: 2.0,
+        },
+    ] {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+        fusion.process_raw_with_relative_ingress(
+            raw_relative(gate, time, (2.0, 3.0)),
+            Some(&gate),
+            &mut out,
+        );
+        fusion.process_raw_with_relative_ingress(cancellation, Some(&gate), &mut out);
+        fusion.flush(&mut out);
+        assert!(
+            out.iter()
+                .all(|event| !matches!(event, FusedInputEvent::RelativePointerMotion { .. }))
+        );
     }
 }
 

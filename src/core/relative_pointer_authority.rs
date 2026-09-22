@@ -1,8 +1,8 @@
 //! Isolated relative-pointer lease admission and platform ownership.
 
 use crate::core::event::{
-    CaptureMode, GestureCandidate, GestureCandidateId, GestureSessionId, InteractionDomainId,
-    PointerButton, PointerId, WindowId,
+    CaptureMode, GestureCandidate, GestureCandidateId, GestureKind, GestureSessionId,
+    InteractionDomainId, PointerButton, PointerId, WindowId,
 };
 use crate::core::math::Point;
 use crate::core::relative_pointer::{
@@ -43,6 +43,7 @@ pub(crate) struct RelativePointerAdmissionFacts {
 pub(crate) struct RelativePointerLeaseActivation {
     binding: RelativePointerLeaseBinding,
     ingress_gate: RelativePointerIngressGate,
+    gesture_kind: GestureKind,
 }
 
 impl RelativePointerLeaseActivation {
@@ -52,6 +53,10 @@ impl RelativePointerLeaseActivation {
 
     pub const fn ingress_gate(self) -> RelativePointerIngressGate {
         self.ingress_gate
+    }
+
+    pub const fn gesture_kind(self) -> GestureKind {
+        self.gesture_kind
     }
 }
 
@@ -66,6 +71,30 @@ pub(crate) struct RelativePointerLeaseAuthority<P: RelativePointerPlatform> {
     allocator: RelativePointerLeaseIdAllocator,
     platform: RelativePointerPlatformMediator<P>,
     active: Option<ActiveRelativePointerLease>,
+}
+
+pub(crate) trait RelativePointerLeaseControl {
+    fn admit(
+        &mut self,
+        facts: RelativePointerAdmissionFacts,
+    ) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError>;
+    fn active(&self) -> Option<RelativePointerLeaseActivation>;
+    fn binding_for_motion(
+        &self,
+        lease_id: RelativePointerLeaseId,
+        window_id: WindowId,
+        interaction_domain_id: InteractionDomainId,
+        pointer_id: PointerId,
+    ) -> Option<RelativePointerLeaseBinding>;
+    fn restoration_supported(&self, binding: RelativePointerLeaseBinding) -> bool;
+    fn terminate(
+        &mut self,
+        expected_lease_id: RelativePointerLeaseId,
+        safe_to_restore_down_anchor: bool,
+    ) -> Option<(
+        RelativePointerLeaseBinding,
+        RelativePointerPlatformCleanupOutcome,
+    )>;
 }
 
 impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
@@ -97,7 +126,12 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
         let lease_id = match self.allocator.mint() {
             Ok(lease_id) => lease_id,
             Err(_) => {
-                let _ = self.platform.release_unhidden(lock);
+                if let Err(error) = self.platform.release_unhidden(lock) {
+                    tracing::error!(
+                        ?error,
+                        "relative pointer lock release failed after identity exhaustion"
+                    );
+                }
                 return Err(RelativePointerAdmissionError::IdentityExhausted);
             }
         };
@@ -116,18 +150,30 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
         ) {
             Ok(binding) => binding,
             Err(_) => {
-                let _ = self.platform.release_unhidden(lock);
+                if let Err(error) = self.platform.release_unhidden(lock) {
+                    tracing::error!(
+                        ?error,
+                        "relative pointer lock release failed after stale binding"
+                    );
+                }
                 return Err(RelativePointerAdmissionError::StaleBinding);
             }
         };
 
-        let platform_state = self
-            .platform
-            .hide_cursor(lock, lease_id)
-            .map_err(|error| error.reason())?;
+        let platform_state = self.platform.hide_cursor(lock, lease_id).map_err(|error| {
+            if error.show_result().is_err() || error.release_result().is_err() {
+                tracing::error!(
+                    show_result = ?error.show_result(),
+                    release_result = ?error.release_result(),
+                    "relative pointer hide rollback failed"
+                );
+            }
+            error.reason()
+        })?;
         let activation = RelativePointerLeaseActivation {
             binding,
             ingress_gate: RelativePointerIngressGate::from_binding(&binding),
+            gesture_kind: facts.candidate.kind,
         };
         self.active = Some(ActiveRelativePointerLease {
             activation,
@@ -225,7 +271,50 @@ impl<P: RelativePointerPlatform> RelativePointerLeaseAuthority<P> {
 impl<P: RelativePointerPlatform> Drop for RelativePointerLeaseAuthority<P> {
     fn drop(&mut self) {
         if let Some(active) = self.active.take() {
-            let _ = self.platform.terminate(active.platform_state, None);
+            let cleanup = self.platform.terminate(active.platform_state, None);
+            if !cleanup.is_clean() {
+                tracing::error!(?cleanup, "relative pointer drop cleanup failed");
+            }
         }
+    }
+}
+
+impl<P: RelativePointerPlatform> RelativePointerLeaseControl for RelativePointerLeaseAuthority<P> {
+    fn admit(
+        &mut self,
+        facts: RelativePointerAdmissionFacts,
+    ) -> Result<RelativePointerLeaseActivation, RelativePointerAdmissionError> {
+        Self::admit(self, facts)
+    }
+
+    fn active(&self) -> Option<RelativePointerLeaseActivation> {
+        Self::active(self)
+    }
+
+    fn binding_for_motion(
+        &self,
+        lease_id: RelativePointerLeaseId,
+        window_id: WindowId,
+        interaction_domain_id: InteractionDomainId,
+        pointer_id: PointerId,
+    ) -> Option<RelativePointerLeaseBinding> {
+        Self::binding_for_motion(self, lease_id, window_id, interaction_domain_id, pointer_id)
+    }
+
+    fn restoration_supported(&self, binding: RelativePointerLeaseBinding) -> bool {
+        self.platform
+            .support(binding.window_id(), CursorRestorePolicy::DownAnchor)
+            .is_ok_and(|epoch| epoch == binding.normalization_epoch())
+    }
+
+    fn terminate(
+        &mut self,
+        expected_lease_id: RelativePointerLeaseId,
+        safe_to_restore_down_anchor: bool,
+    ) -> Option<(
+        RelativePointerLeaseBinding,
+        RelativePointerPlatformCleanupOutcome,
+    )> {
+        Self::terminate(self, expected_lease_id, safe_to_restore_down_anchor)
     }
 }

@@ -86,6 +86,9 @@ impl Widget for TestWidget {
             Event::Window(we) => format!("Window({:?})", we),
             Event::Text(te) => format!("Text({:?})", te.text),
             Event::Ime(ie) => format!("Ime({:?})", ie),
+            Event::RelativePointerMotion(motion) => {
+                format!("RelativePointerMotion({:?})", motion.delta)
+            }
         };
 
         self.events_received

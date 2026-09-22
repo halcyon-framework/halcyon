@@ -2766,6 +2766,21 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ) {
     }
 
+    /// Owner-only terminal outcome for a RelativeLocked gesture.
+    fn on_relative_pointer_terminal(
+        &mut self,
+        cx: &mut EventContext,
+        kind: crate::core::event::GestureKind,
+        outcome: crate::core::relative_pointer::RelativePointerTerminalOutcome,
+    ) {
+        if !matches!(
+            outcome,
+            crate::core::relative_pointer::RelativePointerTerminalOutcome::Completed { .. }
+        ) {
+            self.on_gesture_cancel(cx, kind);
+        }
+    }
+
     // ========================================================================
     // SPEC-HAL-131E: Projected Action Routing
     // ========================================================================

@@ -344,6 +344,7 @@ pub fn cursor_to_winit(cursor: CursorIcon) -> winit::window::CursorIcon {
 #[derive(Debug, Clone)]
 pub enum Event {
     Pointer(PointerEvent),
+    RelativePointerMotion(crate::core::relative_pointer::RelativePointerMotionEvent),
     Key(KeyEvent),
     Focus(FocusEvent),
     Window(WindowEvent),
@@ -1403,6 +1404,7 @@ impl GestureCandidate {
 /// SPEC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
 struct GestureSession {
     id: GestureSessionId,
+    down_facts: Option<(PointerButton, Point)>,
     /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
     pointer_type: PointerType,
     next_local: u32,
@@ -1443,6 +1445,15 @@ impl GestureRegistry {
         pointer_id: PointerId,
         pointer_type: PointerType,
     ) -> GestureSessionId {
+        self.begin_session_with_down_facts(pointer_id, pointer_type, None)
+    }
+
+    pub fn begin_session_with_down_facts(
+        &mut self,
+        pointer_id: PointerId,
+        pointer_type: PointerType,
+        down_facts: Option<(PointerButton, Point)>,
+    ) -> GestureSessionId {
         // If a session already exists (e.g., lost PointerUp or rapid clicks), clear it first.
         // This is more robust than asserting - real-world scenarios can have orphaned sessions.
         if self.sessions.contains_key(&pointer_id) {
@@ -1456,6 +1467,7 @@ impl GestureRegistry {
             pointer_id,
             GestureSession {
                 id: sid,
+                down_facts,
                 pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
                 next_local: 0,
                 candidates: Vec::new(),
@@ -1472,6 +1484,10 @@ impl GestureRegistry {
         );
 
         sid
+    }
+
+    pub fn session_down_facts(&self, pointer_id: PointerId) -> Option<(PointerButton, Point)> {
+        self.sessions.get(&pointer_id)?.down_facts
     }
 
     /// Clear all candidates for a pointer (ends the session).
@@ -2475,6 +2491,8 @@ pub struct InteractionDomainState {
     pub pointer_capture_manager: PointerCaptureManager,
     /// SPEC-HAL-128 Stage 2: Gesture candidate registry
     pub gesture_registry: GestureRegistry,
+    pub(crate) relative_pointer_authority:
+        Option<Box<dyn crate::core::relative_pointer_authority::RelativePointerLeaseControl>>,
     /// Currently hovered widget in this domain
     pub hovered_widget: Option<TreeWidgetId>,
     /// SPEC-HAL-241: Drag and drop state for this domain
@@ -2507,6 +2525,7 @@ impl InteractionDomainState {
             pointer_capture: PointerCapture::new(),
             pointer_capture_manager: PointerCaptureManager::new(),
             gesture_registry: GestureRegistry::new(),
+            relative_pointer_authority: None,
             hovered_widget: None,
             drag_drop: DragDropState::new(),
             scroll_capture_owner: None,

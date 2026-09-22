@@ -2,7 +2,7 @@ use crate::compositor::{Compositor, SceneKey};
 use crate::core::event::{
     FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, WindowId,
 };
-use crate::core::event_router::EventRouter;
+use crate::core::event_router::{EventRouter, RelativePointerWindowFacts};
 use crate::core::focus_authority::FocusResolver;
 use crate::core::frame_projection_binding_registry::{
     FrameProjectionAuthorityAccess, FrameProjectionBinding, FrameProjectionBindingRegistry,
@@ -27,6 +27,7 @@ use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
 };
+use crate::core::relative_pointer::RelativePointerCancellationReason;
 use crate::core::scene::{
     RecycledSceneStorage, SceneBuilder, SceneFrame, SceneGraph, SceneNode, SceneSwapchain,
 };
@@ -3815,6 +3816,36 @@ fn dispatch_engine_action(
 /// 6. Publishes `SceneFrame` to triple-buffer swapchain (SPEC-HAL-045)
 ///
 /// The loop exits when the input channel is disconnected.
+fn cancel_relative_overlay_takeover(
+    app_root: &AppRoot,
+    tree: &mut WidgetTree,
+    event_router: &mut EventRouter,
+    domain_state: &mut crate::core::event::InteractionDomainState,
+) {
+    let Some(binding) = domain_state
+        .relative_pointer_authority
+        .as_ref()
+        .and_then(|authority| authority.active())
+        .map(|activation| activation.binding())
+    else {
+        return;
+    };
+    if app_root.overlay_root.is_empty() {
+        return;
+    }
+    let owner_in_modal = app_root
+        .active_modal_input_root_node()
+        .is_some_and(|modal_root| tree.is_descendant_of_node(binding.capture_owner(), modal_root));
+    if !owner_in_modal {
+        event_router.cancel_active_relative_with_tree(
+            tree,
+            domain_state,
+            RelativePointerCancellationReason::CaptureLost,
+            None,
+        );
+    }
+}
+
 pub fn run_ui_loop<F>(
     config: UiThreadConfig,
     builder: F,
@@ -3951,12 +3982,36 @@ pub fn run_ui_loop<F>(
                         scale_factor: sf, ..
                     } = &raw_event
                     {
+                        if EventRouter::relative_ingress_gate(interaction_domains.primary_state())
+                            .is_some()
+                        {
+                            event_router.cancel_active_relative_with_tree(
+                                &mut widget_tree,
+                                interaction_domains.primary_state_mut(),
+                                RelativePointerCancellationReason::NormalizationChanged,
+                                None,
+                            );
+                            input_fusion.discard_pending_relative_pointer();
+                        }
                         scale_factor = *sf;
                     }
-                    input_fusion.process_raw(raw_event, &mut fused_events);
+                    let gate =
+                        EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+                    input_fusion.process_raw_with_relative_ingress(
+                        raw_event,
+                        gate.as_ref(),
+                        &mut fused_events,
+                    );
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    event_router.cancel_active_relative_with_tree(
+                        &mut widget_tree,
+                        interaction_domains.primary_state_mut(),
+                        RelativePointerCancellationReason::ApplicationShutdown,
+                        None,
+                    );
+                    input_fusion.discard_pending_relative_pointer();
                     tracing::info!("UI thread: input channel disconnected, exiting");
                     return;
                 }
@@ -4108,6 +4163,32 @@ pub fn run_ui_loop<F>(
                 continue;
             }
 
+            let event_window_id = event.window_id();
+            let relative_facts = interaction_domains.domain_for_window(event_window_id).map(
+                |interaction_domain_id| RelativePointerWindowFacts {
+                    window_id: event_window_id,
+                    interaction_domain_id,
+                    focused_window_id: interaction_domains.active_window(),
+                    client_bounds: compositor.viewport(),
+                },
+            );
+            if let FusedInputEvent::FocusChanged {
+                window_id,
+                focused: false,
+                ..
+            } = &event
+            {
+                if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
+                    event_router.cancel_active_relative_with_tree(
+                        &mut widget_tree,
+                        state,
+                        RelativePointerCancellationReason::FocusLost,
+                        None,
+                    );
+                    input_fusion.discard_pending_relative_pointer();
+                }
+            }
+
             // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
             let domain_state = if let FusedInputEvent::FocusChanged {
                 window_id, focused, ..
@@ -4138,7 +4219,53 @@ pub fn run_ui_loop<F>(
                 }
             };
 
-            if app_root.handle_fused_input_modal_first(&event, &mut widget_tree) {
+            if matches!(
+                &event,
+                FusedInputEvent::KeyDown {
+                    key_code: crate::core::event::KeyCode::Escape,
+                    ..
+                }
+            ) {
+                if event_router.cancel_active_relative_with_tree(
+                    &mut widget_tree,
+                    domain_state,
+                    RelativePointerCancellationReason::ExplicitSemanticCancel,
+                    relative_facts,
+                ) {
+                    input_fusion.discard_pending_relative_pointer();
+                }
+            }
+            cancel_relative_overlay_takeover(
+                &app_root,
+                &mut widget_tree,
+                &mut event_router,
+                domain_state,
+            );
+            if EventRouter::claims_relative_event(&event, domain_state) {
+                let input_root = app_root.active_input_root_node();
+                event_router.route_input_event_with_relative_facts(
+                    &mut widget_tree,
+                    event,
+                    Some(input_root),
+                    text_engine.as_mut(),
+                    Some(transition_layer.animation_context()),
+                    domain_state,
+                    &mut app_root.context.registry.binding_registry,
+                    relative_facts.expect("active relative lease has a registered domain"),
+                );
+                let gate = EventRouter::relative_ingress_gate(domain_state);
+                input_fusion.reconcile_relative_ingress(gate.as_ref());
+                continue;
+            }
+
+            let app_handled = app_root.handle_fused_input_modal_first(&event, &mut widget_tree);
+            cancel_relative_overlay_takeover(
+                &app_root,
+                &mut widget_tree,
+                &mut event_router,
+                domain_state,
+            );
+            if app_handled {
                 // Event fully handled at app/screen level – do not send to widgets
                 continue;
             }
@@ -4185,15 +4312,30 @@ pub fn run_ui_loop<F>(
             // INV-TL-2: Router accepts animation capability but does not own or create it.
             // Phase-safe: event routing (Phase 1) is before timeline.advance (pre-layout).
             let animation = Some(transition_layer.animation_context());
-            event_router.route_input_event(
-                &mut widget_tree,
-                event,
-                Some(input_root),
-                text_engine.as_mut(),
-                animation,
-                domain_state,
-                &mut app_root.context.registry.binding_registry,
-            );
+            if domain_state.relative_pointer_authority.is_some() {
+                event_router.route_input_event_with_relative_facts(
+                    &mut widget_tree,
+                    event,
+                    Some(input_root),
+                    text_engine.as_mut(),
+                    animation,
+                    domain_state,
+                    &mut app_root.context.registry.binding_registry,
+                    relative_facts.expect("relative authority has a registered domain"),
+                );
+            } else {
+                event_router.route_input_event(
+                    &mut widget_tree,
+                    event,
+                    Some(input_root),
+                    text_engine.as_mut(),
+                    animation,
+                    domain_state,
+                    &mut app_root.context.registry.binding_registry,
+                );
+            }
+            let gate = EventRouter::relative_ingress_gate(domain_state);
+            input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
 
         // Apply bound control writes in the same post-route phase as the native
@@ -10539,6 +10681,17 @@ impl App {
                             ..
                         } = &win_event
                         {
+                            if EventRouter::relative_ingress_gate(interaction_domains.primary_state())
+                                .is_some()
+                            {
+                                event_router.cancel_active_relative_with_tree(
+                                    &mut widget_tree,
+                                    interaction_domains.primary_state_mut(),
+                                    RelativePointerCancellationReason::NormalizationChanged,
+                                    None,
+                                );
+                                input_fusion.discard_pending_relative_pointer();
+                            }
                             scale_factor = *new_scale_factor as f32;
                             renderer.set_scale_factor(base_surface_id, *new_scale_factor);
                             if let Some(mut gpu) = app_root.context.gpu_resources().cloned() {
@@ -10611,7 +10764,14 @@ impl App {
                                 current_modifiers,
                             ) {
                                 if let HalcyonEvent::RawInput(raw) = halcyon_event {
-                                    input_fusion.process_raw(raw, &mut fused_events);
+                                    let gate = EventRouter::relative_ingress_gate(
+                                        interaction_domains.primary_state(),
+                                    );
+                                    input_fusion.process_raw_with_relative_ingress(
+                                        raw,
+                                        gate.as_ref(),
+                                        &mut fused_events,
+                                    );
                                 }
                             }
                             last_cursor_pos = new_pos;
@@ -10633,7 +10793,14 @@ impl App {
                                 current_modifiers,
                             ) {
                                 if let HalcyonEvent::RawInput(raw) = halcyon_event {
-                                    input_fusion.process_raw(raw, &mut fused_events);
+                                    let gate = EventRouter::relative_ingress_gate(
+                                        interaction_domains.primary_state(),
+                                    );
+                                    input_fusion.process_raw_with_relative_ingress(
+                                        raw,
+                                        gate.as_ref(),
+                                        &mut fused_events,
+                                    );
                                     ticker.notify_reason(FrameReason::Input);
                                     pending_render = true;
 
@@ -10649,6 +10816,13 @@ impl App {
 
                         match win_event {
                             WinitWindowEvent::CloseRequested => {
+                                event_router.cancel_active_relative_with_tree(
+                                    &mut widget_tree,
+                                    interaction_domains.primary_state_mut(),
+                                    RelativePointerCancellationReason::ApplicationShutdown,
+                                    None,
+                                );
+                                input_fusion.discard_pending_relative_pointer();
                                 window.set_cursor_visible(true);
                                 event_router.cursor_hidden_sticky = false;
                                 elwt.exit();
@@ -11163,6 +11337,32 @@ impl App {
                                         continue;
                                     }
 
+                                    let event_window_id = event.window_id();
+                                    let relative_facts = interaction_domains
+                                        .domain_for_window(event_window_id)
+                                        .map(|interaction_domain_id| RelativePointerWindowFacts {
+                                            window_id: event_window_id,
+                                            interaction_domain_id,
+                                            focused_window_id: interaction_domains.active_window(),
+                                            client_bounds: compositor.viewport(),
+                                        });
+                                    if let FusedInputEvent::FocusChanged {
+                                        window_id,
+                                        focused: false,
+                                        ..
+                                    } = &event
+                                    {
+                                        if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
+                                            event_router.cancel_active_relative_with_tree(
+                                                &mut widget_tree,
+                                                state,
+                                                RelativePointerCancellationReason::FocusLost,
+                                                None,
+                                            );
+                                            input_fusion.discard_pending_relative_pointer();
+                                        }
+                                    }
+
                                     // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
                                     let domain_state =
                                         if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
@@ -11193,6 +11393,45 @@ impl App {
                                                 }
                                             }
                                         };
+
+                                    if matches!(
+                                        &event,
+                                        FusedInputEvent::KeyDown {
+                                            key_code: crate::core::event::KeyCode::Escape,
+                                            ..
+                                        }
+                                    ) {
+                                        if event_router.cancel_active_relative_with_tree(
+                                            &mut widget_tree,
+                                            domain_state,
+                                            RelativePointerCancellationReason::ExplicitSemanticCancel,
+                                            relative_facts,
+                                        ) {
+                                            input_fusion.discard_pending_relative_pointer();
+                                        }
+                                    }
+                                    cancel_relative_overlay_takeover(
+                                        &app_root,
+                                        &mut widget_tree,
+                                        &mut event_router,
+                                        domain_state,
+                                    );
+                                    if EventRouter::claims_relative_event(&event, domain_state) {
+                                        let input_root = app_root.active_input_root_node();
+                                        event_router.route_input_event_with_relative_facts(
+                                            &mut widget_tree,
+                                            event,
+                                            Some(input_root),
+                                            renderer.text_engine_mut(),
+                                            Some(transition_layer.animation_context()),
+                                            domain_state,
+                                            &mut app_root.context.registry.binding_registry,
+                                            relative_facts.expect("active relative lease has a registered domain"),
+                                        );
+                                        let gate = EventRouter::relative_ingress_gate(domain_state);
+                                        input_fusion.reconcile_relative_ingress(gate.as_ref());
+                                        continue;
+                                    }
 
                                     // SPEC-HAL-317: Emit agent events for input
                                     if let Some(ref tx) = agent_tx {
@@ -11256,9 +11495,15 @@ impl App {
                                         }
                                     }
 
-                                    if app_root
-                                        .handle_fused_input_modal_first(&event, &mut widget_tree)
-                                    {
+                                    let app_handled = app_root
+                                        .handle_fused_input_modal_first(&event, &mut widget_tree);
+                                    cancel_relative_overlay_takeover(
+                                        &app_root,
+                                        &mut widget_tree,
+                                        &mut event_router,
+                                        domain_state,
+                                    );
+                                    if app_handled {
                                         continue;
                                     }
                                     let input_root = app_root.active_input_root_node();
@@ -11291,15 +11536,30 @@ impl App {
                                     // SPEC-HAL-021 Stage 5: Animation capability for all event types.
                                     // INV-TL-2: Router accepts but does not own animation.
                                     let animation = Some(transition_layer.animation_context());
-                                    event_router.route_input_event(
-                                        &mut widget_tree,
-                                        event,
-                                        Some(input_root),
-                                        renderer.text_engine_mut(),
-                                        animation,
-                                        domain_state,
-                                        &mut app_root.context.registry.binding_registry,
-                                    );
+                                    if domain_state.relative_pointer_authority.is_some() {
+                                        event_router.route_input_event_with_relative_facts(
+                                            &mut widget_tree,
+                                            event,
+                                            Some(input_root),
+                                            renderer.text_engine_mut(),
+                                            animation,
+                                            domain_state,
+                                            &mut app_root.context.registry.binding_registry,
+                                            relative_facts.expect("relative authority has a registered domain"),
+                                        );
+                                    } else {
+                                        event_router.route_input_event(
+                                            &mut widget_tree,
+                                            event,
+                                            Some(input_root),
+                                            renderer.text_engine_mut(),
+                                            animation,
+                                            domain_state,
+                                            &mut app_root.context.registry.binding_registry,
+                                        );
+                                    }
+                                    let gate = EventRouter::relative_ingress_gate(domain_state);
+                                    input_fusion.reconcile_relative_ingress(gate.as_ref());
                                 }
 
                                 // SPEC-HAL-021: Keep engine active while timeline animations run.
@@ -11460,6 +11720,13 @@ impl App {
 
                                 // Check for exit request
                                 if app_root.context.exit_requested() {
+                                    event_router.cancel_active_relative_with_tree(
+                                        &mut widget_tree,
+                                        interaction_domains.primary_state_mut(),
+                                        RelativePointerCancellationReason::ApplicationShutdown,
+                                        None,
+                                    );
+                                    input_fusion.discard_pending_relative_pointer();
                                     window.set_cursor_visible(true);
                                     event_router.cursor_hidden_sticky = false;
                                     elwt.exit();

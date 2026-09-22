@@ -108,6 +108,7 @@ mod readout_layout;
 mod relative_pointer;
 mod relative_pointer_authority;
 mod relative_pointer_ingress;
+mod relative_pointer_routing;
 mod renderer_image_lifecycle;
 mod renderer_staging;
 mod renderer_text_index_width;
