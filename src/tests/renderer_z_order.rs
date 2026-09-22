@@ -10,8 +10,8 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 use crate::compositor::{Compositor, SceneKey, SurfaceId};
 use crate::core::app::RetainedSceneTestHarness;
 use crate::core::event::{
-    FusedInputEvent, InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice,
-    WindowId,
+    FusedInputEvent, InteractionDomainState, KeyCode, Modifiers, PointerButton,
+    PointerButtonsState, PointerDevice, WindowId,
 };
 use crate::core::event_router::EventRouter;
 use crate::core::icon::{IconId, IconRegistry};
@@ -42,6 +42,7 @@ use crate::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
 };
+use crate::widgets::tag_input::{TagInput, TagItem};
 
 const WIDTH: u32 = 96;
 const HEIGHT: u32 = 64;
@@ -655,6 +656,193 @@ fn visit_scene_nodes(nodes: &[SceneNode], visit: &mut impl FnMut(&SceneNode)) {
         };
         visit_scene_nodes(children, visit);
     }
+}
+
+#[test]
+fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
+    const TARGET_WIDTH: u32 = 400;
+    const TARGET_HEIGHT: u32 = 200;
+    const SCALE: f32 = 2.0;
+    let (mut renderer, compositor, surface_id) =
+        setup_with_size_and_scale(TARGET_WIDTH, TARGET_HEIGHT, SCALE)
+            .expect("TagInput regression requires a GPU");
+    let labels = ["gpu", "release", "safety", "telemetry", "audit"];
+    let tag = TagInput::new()
+        .with_items(
+            labels
+                .iter()
+                .enumerate()
+                .map(|(id, label)| TagItem {
+                    id: id as u64,
+                    label: (*label).to_string(),
+                    group: None,
+                    enabled: true,
+                })
+                .collect(),
+        )
+        .with_selection(&[0, 1, 2]);
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let tag_node = tree.add_child(root, Box::new(tag), None, 0);
+    let theme = Theme::light();
+    let icons = builtin_registry();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
+    let mut paint = |tree: &mut WidgetTree,
+                     text_engine: &mut FontManagerTextEngine,
+                     expected_rows: &[&str],
+                     checked_rows: &[&str]| {
+        let frame = harness.frame(tree, root, constraints, &theme, text_engine, &icons);
+        let mut rows = Vec::new();
+        let mut chip_close = None;
+        visit_scene_nodes(&frame.scene_root, &mut |node| {
+            if let SceneNode::Text(text) = node {
+                assert!(
+                    !text.text.contains(['\u{2610}', '\u{2611}']),
+                    "TagInput checkbox state must not create font glyph demand"
+                );
+                if text.text == "\u{00d7}" && chip_close.is_none() {
+                    chip_close = Some(Point::new(
+                        text.position.x + 1.0,
+                        text.position.y + theme.typography.font_size / 2.0,
+                    ));
+                }
+                if text.z_index == LAYER_OVERLAY + 2 {
+                    if let Some(background) = text.backgrounds.first() {
+                        rows.push((
+                            text.text.clone(),
+                            Point::new(
+                                text.position.x + background.x_offset,
+                                text.position.y + background.y_offset,
+                            ),
+                        ));
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            rows.iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            expected_rows,
+            "the event must visibly update the popup rows"
+        );
+        let mut scene = SceneGraph::new();
+        scene.root = frame.scene_root;
+        scene.clear_color = theme.colors.surfaces.base0.into();
+        let pixels = render_scene_at_scale(&mut renderer, &compositor, surface_id, scene, SCALE);
+        let physical_width = (TARGET_WIDTH as f32 * SCALE) as u32;
+        for (label, origin) in rows {
+            let background = pixel_at(
+                &pixels,
+                physical_width,
+                ((origin.x + TARGET_WIDTH as f32 - 4.0) * SCALE) as u32,
+                ((origin.y + 12.0) * SCALE) as u32,
+            );
+            let check_x = origin.x + theme.geometry.text_field.padding_x;
+            let mut border_ink = 0;
+            let mut center_ink = 0;
+            for y in 3..21 {
+                for x in 0..theme.typography.font_size.ceil() as u32 {
+                    let ink = rgb_distance(
+                        pixel_at(
+                            &pixels,
+                            physical_width,
+                            ((check_x + x as f32) * SCALE) as u32,
+                            ((origin.y + y as f32) * SCALE) as u32,
+                        ),
+                        background,
+                    ) > 50;
+                    border_ink += usize::from(ink);
+                    if (5..9).contains(&x) && (10..14).contains(&y) {
+                        center_ink += usize::from(ink);
+                    }
+                }
+            }
+            assert!(
+                border_ink > 8,
+                "{label}: checkbox must remain visible above its row background"
+            );
+            assert_eq!(
+                center_ink > 0,
+                checked_rows.contains(&label.as_str()),
+                "{label}: rendered checkmark must match selection"
+            );
+        }
+        chip_close
+    };
+    paint(&mut tree, &mut text_engine, &[], &[]);
+    let rect = tree
+        .get_absolute_paint_rect(tag_node)
+        .expect("TagInput rect");
+    let dropdown = Point::new(rect.x + rect.width - 4.0, rect.y + rect.height / 2.0);
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut bindings = BindingRegistry::new();
+    let mut dispatch =
+        |tree: &mut WidgetTree, text_engine: &mut FontManagerTextEngine, event: FusedInputEvent| {
+            router.route_input_event(
+                tree,
+                event,
+                Some(root),
+                text_engine,
+                None,
+                &mut domain_state,
+                &mut bindings,
+            );
+        };
+    let pointer_down = |pos| FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos,
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    };
+    dispatch(&mut tree, &mut text_engine, pointer_down(dropdown));
+    paint(&mut tree, &mut text_engine, &labels, &labels[..3]);
+    dispatch(
+        &mut tree,
+        &mut text_engine,
+        FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            text: "tel".into(),
+            modifiers: Modifiers::default(),
+        },
+    );
+    paint(&mut tree, &mut text_engine, &["telemetry"], &[]);
+    for _ in 0..3 {
+        dispatch(
+            &mut tree,
+            &mut text_engine,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::Backspace,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+        );
+    }
+    let chip_close = paint(&mut tree, &mut text_engine, &labels, &labels[..3])
+        .expect("selected chip close control");
+    dispatch(&mut tree, &mut text_engine, pointer_down(chip_close));
+    paint(&mut tree, &mut text_engine, &labels, &labels[1..3]);
+    let selected = tree
+        .node(tag_node)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<TagInput>()
+        .unwrap()
+        .committed_ids();
+    assert_eq!(selected, vec![1, 2]);
+    dispatch(&mut tree, &mut text_engine, pointer_down(dropdown));
+    paint(&mut tree, &mut text_engine, &[], &[]);
+    dispatch(&mut tree, &mut text_engine, pointer_down(dropdown));
+    paint(&mut tree, &mut text_engine, &labels, &labels[1..3]);
 }
 
 struct ComboListSource {

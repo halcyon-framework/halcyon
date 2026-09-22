@@ -1470,10 +1470,10 @@ impl Widget for TagInput {
                             .map(|m| self.working_set.len() >= m)
                             .unwrap_or(false);
 
-                        let check_char = if checked { "\u{2611} " } else { "\u{2610} " };
-                        let check_run = cx.text_engine.shape(check_char, font_size);
+                        let label_run = cx.text_engine.shape(label, font_size);
                         let text_x = popup_rect.x + text_padding;
-                        let text_y = row_y + (ROW_HEIGHT - check_run.height) / 2.0;
+                        let text_y = row_y + (ROW_HEIGHT - label_run.height) / 2.0;
+                        let label_x = text_x + font_size + bg_run.width;
 
                         let check_color = if !enabled {
                             t.colors.typography.muted
@@ -1484,25 +1484,13 @@ impl Widget for TagInput {
                         };
 
                         let bgs = vec![TextBackgroundSpan {
-                            x_offset: -text_padding,
+                            x_offset: popup_rect.x - label_x,
                             y_offset: -(text_y - row_y),
                             width: popup_rect.width,
                             height: ROW_HEIGHT,
                             color: bg_color,
                         }];
 
-                        cx.scene.push_text_with_backgrounds(
-                            &check_run,
-                            text_x,
-                            text_y,
-                            check_color,
-                            bgs,
-                            POPUP_TEXT_LAYER,
-                            None,
-                        );
-
-                        let label_run = cx.text_engine.shape(label, font_size);
-                        let label_x = text_x + check_run.width;
                         let label_color = if !enabled || (at_limit && !checked) {
                             t.colors.typography.muted
                         } else {
@@ -1514,10 +1502,39 @@ impl Widget for TagInput {
                             label_x,
                             text_y,
                             label_color,
-                            vec![],
+                            bgs,
                             POPUP_TEXT_LAYER,
                             None,
                         );
+
+                        // Keep checkbox state independent of the label font's symbol coverage.
+                        let check_size = font_size * 0.75;
+                        let check_rect = RectF::new(
+                            text_x + (font_size - check_size) / 2.0,
+                            row_y + (ROW_HEIGHT - check_size) / 2.0,
+                            check_size,
+                            check_size,
+                        );
+                        let border_width = cx.one_px();
+                        cx.scene.push_border_rect(
+                            check_rect,
+                            check_color,
+                            border_width,
+                            POPUP_TEXT_LAYER + 1,
+                            None,
+                        );
+                        if checked {
+                            if let Some(icon) = cx.icon_registry.get(IconId::CHECK) {
+                                cx.scene.push_icon(
+                                    icon,
+                                    check_rect.x,
+                                    check_rect.y,
+                                    check_size,
+                                    check_color,
+                                    POPUP_TEXT_LAYER + 1,
+                                );
+                            }
+                        }
                     }
                 }
             }
