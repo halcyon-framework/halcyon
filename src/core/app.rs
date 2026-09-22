@@ -182,8 +182,15 @@ fn apply_event_router_cursor(
     window: &winit::window::Window,
     event_router: &mut EventRouter,
     apply_default: bool,
+    relative_locked: bool,
 ) {
     let explicit_request = event_router.take_requested_cursor();
+
+    if relative_locked {
+        // The relative lease owns visibility until its platform terminator runs.
+        event_router.cursor_hidden_sticky = false;
+        return;
+    }
 
     if let Some(crate::core::event::CursorIcon::Hidden) = explicit_request {
         if !event_router.cursor_hidden_sticky {
@@ -10210,6 +10217,23 @@ impl App {
         let mut event_router = EventRouter::new();
         // SPEC-HAL-151: Interaction domains own per-window interaction state
         let mut interaction_domains = InteractionDomains::new();
+        #[cfg(target_os = "macos")]
+        {
+            let platform =
+                crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform::new(
+                    WindowId::PRIMARY,
+                    window.clone(),
+                );
+            let authority =
+                crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
+                    WindowId::PRIMARY,
+                    InteractionDomainId::PRIMARY,
+                    platform,
+                );
+            interaction_domains
+                .primary_state_mut()
+                .relative_pointer_authority = Some(Box::new(authority));
+        }
         // SPEC-HAL-162: Primary window/domain are alive for signal delivery in single-window mode.
         let mut lifecycle = crate::core::lifecycle::LifecycleRegistry::new();
         lifecycle.register_window(WindowId::PRIMARY);
@@ -10263,6 +10287,8 @@ impl App {
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
         let mut current_modifiers = Modifiers::default();
+        #[cfg(target_os = "macos")]
+        let mut primary_os_focused = false;
         // SPEC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
         // INV-TL-4: TransitionLayer is the sole animation policy owner
         let mut transition_layer = crate::core::transition::TransitionLayer::new();
@@ -10657,6 +10683,10 @@ impl App {
                         // Track focus state
                         if let WinitWindowEvent::Focused(focused) = &win_event {
                             renderer.set_focused(*focused);
+                            #[cfg(target_os = "macos")]
+                            {
+                                primary_os_focused = *focused;
+                            }
                             if *focused {
                                 window.request_redraw();
                             }
@@ -11713,6 +11743,10 @@ impl App {
                                     window.as_ref(),
                                     &mut event_router,
                                     default_cursor_event,
+                                    EventRouter::relative_ingress_gate(
+                                        interaction_domains.primary_state(),
+                                    )
+                                    .is_some(),
                                 );
 
                                 // Process navigation commands
@@ -11838,7 +11872,15 @@ impl App {
                                 // SPEC-HAL-356: Rebuild lifecycle can destroy the active cursor
                                 // owner after the routed-event cursor pass. Apply that restoration
                                 // immediately instead of waiting for another input event.
-                                apply_event_router_cursor(window.as_ref(), &mut event_router, false);
+                                apply_event_router_cursor(
+                                    window.as_ref(),
+                                    &mut event_router,
+                                    false,
+                                    EventRouter::relative_ingress_gate(
+                                        interaction_domains.primary_state(),
+                                    )
+                                    .is_some(),
+                                );
 
                                 // SPEC-HAL-226A: Keep engine active while tooltip timer runs.
                                 // notify_reason prevents throttle-skipping the frame.
@@ -12625,6 +12667,36 @@ impl App {
                                 }
                             }
                             _ => {}
+                        }
+                    }
+                    #[cfg(target_os = "macos")]
+                    WinitEvent::DeviceEvent {
+                        event: winit::event::DeviceEvent::MouseMotion { delta },
+                        ..
+                    } => {
+                        let gate =
+                            EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+                        let focused_window_id = if primary_os_focused {
+                            interaction_domains.active_window()
+                        } else {
+                            None
+                        };
+                        if let Some(raw) =
+                            crate::platform::relative_pointer_macos::relative_motion_from_device_event(
+                                gate,
+                                focused_window_id,
+                                WindowId::PRIMARY,
+                                delta,
+                                Instant::now(),
+                            )
+                        {
+                            input_fusion.process_raw_with_relative_ingress(
+                                raw,
+                                gate.as_ref(),
+                                &mut fused_events,
+                            );
+                            ticker.notify_reason(FrameReason::Input);
+                            pending_render = true;
                         }
                     }
                     WinitEvent::NewEvents(StartCause::Init) => {

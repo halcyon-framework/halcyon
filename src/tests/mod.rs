@@ -108,6 +108,8 @@ mod readout_layout;
 mod relative_pointer;
 mod relative_pointer_authority;
 mod relative_pointer_ingress;
+#[cfg(target_os = "macos")]
+mod relative_pointer_macos;
 mod relative_pointer_routing;
 mod renderer_image_lifecycle;
 mod renderer_staging;
