@@ -39,6 +39,7 @@ pub mod paint;
 pub mod paragraph;
 pub mod popup;
 pub mod rect_authority;
+pub mod relative_pointer;
 pub mod resize_settling;
 pub mod scene;
 pub mod scene_diff;

@@ -7,6 +7,7 @@ pub mod menu_host;
 pub mod native_font_backend;
 #[cfg(target_os = "macos")]
 pub mod native_menu_macos;
+pub mod relative_pointer;
 pub mod system_font_provider;
 
 // Legacy glyphon-based implementations (deprecated, WASM fallback only)
