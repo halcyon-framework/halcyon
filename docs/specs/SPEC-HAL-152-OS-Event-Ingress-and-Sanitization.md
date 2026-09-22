@@ -73,6 +73,12 @@ All admitted events must be representable as:
 * WindowFocus / WindowBlur
 * WindowResize
 * DeviceChange
+* RelativePointerMotion(lease_id, window_id, pointer_id, time, RelativeLogicalDelta)
+
+`RelativePointerMotion` is the narrow additive event defined by SPEC-HAL-362.
+It is canonical only after matching-lease binding, logical normalization,
+finite-value and timestamp sanitization, and admission under that SPEC. A raw
+host, native, or device-relative delta is not this event.
 
 **INV-OS-CANONICAL-ONLY**
 No engine code may observe raw OS events.

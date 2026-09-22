@@ -567,7 +567,7 @@ Capability reporting has three distinct states:
 
 No state silently changes the requested motion policy.
 
-### 10.1 Current macOS / winit evidence at draft time
+### 10.1 Pinned macOS / winit normalization proof
 
 The locked repository dependency is `winit 0.30.12`. Its macOS backend supports
 `CursorGrabMode::Locked` through CoreGraphics cursor/mouse disassociation and
@@ -575,27 +575,51 @@ supports fallible window-local cursor positioning. It explicitly does not
 support `CursorGrabMode::Confined`. macOS drag callbacks continue to emit
 absolute `CursorMoved` outside client bounds while a button is held.
 
-The current macOS cursor-positioning implementation re-associates mouse and
+For `MouseMoved` and mouse-drag events, the pinned
+`src/platform_impl/macos/app.rs::maybe_dispatch_device_event` path reads AppKit
+`NSEvent.deltaX` and `NSEvent.deltaY` and forwards both values unchanged as
+`winit::event::DeviceEvent::MouseMotion`. Apple defines those properties as
+coordinate changes and documents their direct use with point-valued AppKit
+window geometry. Apple's high-resolution coordinate contract defines screen
+and mouse coordinates in points and reserves backing scale for conversion
+between points and backing pixels. The admitted macOS normalization is
+therefore the backend-specific identity conversion:
+
+```text
+RelativeLogicalDelta.x = NSEvent.deltaX
+RelativeLogicalDelta.y = NSEvent.deltaY
+```
+
+The result uses the bound window's Halcyon logical-point basis: positive X is
+right and positive Y is down. No backing-scale division or empirical
+coefficient is permitted. This proof is specific to the audited macOS path in
+`winit 0.30.12`; the generic cross-platform `DeviceEvent::MouseMotion` unit
+remains unspecified and is not independently admissible.
+
+The source is classified as host-processed and acceleration-unspecified. AppKit
+may coalesce the delivered motion, and neither the pinned API contract nor this
+SPEC promises accelerated or unaccelerated samples. OS acceleration may
+therefore affect the canonical displacement under Section 5.1, but Halcyon adds
+no second acceleration curve and exposes no raw, native, or user-visible
+sensitivity coefficient.
+
+The normalization provenance is the tuple of macOS, `NSEvent.deltaX/Y`, the
+audited `winit 0.30.12` adapter path, the AppKit logical-point coordinate basis,
+and identity conversion. A change to any member invalidates the normalization
+epoch and cancels the lease before motion from two epochs can mix.
+
+The pinned macOS cursor-positioning implementation re-associates mouse and
 cursor position as part of the warp. It can therefore satisfy the ordering only
 as a backend operation that restores while hidden and also releases the lock;
 the subsequent unlock step must be idempotent.
 
-`winit::event::DeviceEvent::MouseMotion` exists, but its public unit is
-unspecified, and Halcyon's current app loop does not admit `DeviceEvent` into
-InputFusion. Therefore the current generic winit path is not sufficient proof of
-canonical logical relative motion. macOS `RelativeLocked` must remain
-unclaimed until an implementation supplies and tests the required normalization
-contract. This is a proof boundary, not permission to apply a coefficient.
-
-A conforming macOS implementation proof must name the native motion source and
-its documented unit. If no trustworthy native relative-displacement unit is
-available, the backend may instead prove the locked-center absolute-difference
-strategy from Section 5.1, including its exact coordinate basis, conversion,
-center/warp-artifact filtering, and suppression of duplicate semantic absolute
-motion. An empirical coefficient or the undocumented generic `winit` delta does
-not satisfy either path.
-
-No support statement for an unaudited backend is established by this draft.
+macOS support remains unclaimed until real-backend conformance proves this
+identity normalization on 1x and 2x backing scales in both unlocked and
+`CursorGrabMode::Locked` operation. The proof must verify axis signs, absence of
+backing-scale multiplication or division, continuing deltas while locked, and
+constant absolute location under cursor/mouse disassociation. Failure of any
+check makes the capability unavailable with `NormalizationUnavailable`; it does
+not authorize a tuned coefficient or a raw/native-delta escape hatch.
 
 ## 11. Forbidden Behaviors
 
