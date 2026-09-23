@@ -4429,6 +4429,24 @@ pub fn run_ui_loop<F>(
                 }
             }
         }
+        let relative_facts = interaction_domains
+            .domain_for_window(WindowId::PRIMARY)
+            .map(|interaction_domain_id| RelativePointerWindowFacts {
+                window_id: WindowId::PRIMARY,
+                interaction_domain_id,
+                focused_window_id: interaction_domains.active_window(),
+                client_bounds: compositor.viewport(),
+            });
+        {
+            let domain_state = interaction_domains.primary_state_mut();
+            event_router.drain_relative_pointer_semantic_cancels(
+                &mut widget_tree,
+                domain_state,
+                relative_facts,
+            );
+            let gate = EventRouter::relative_ingress_gate(domain_state);
+            input_fusion.reconcile_relative_ingress(gate.as_ref());
+        }
         // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
         if !removed_node_ids.is_empty() {
@@ -5288,8 +5306,8 @@ pub trait Screen {
     /// Per-frame update hook with tree access.
     /// Runs every frame regardless of rebuild flag.
     /// Use for data-driven value updates on retained widgets.
-    /// Do NOT modify tree structure here — only set_value/set_text on
-    /// existing widgets.
+    /// Do NOT modify tree structure here. Value updates on existing widgets
+    /// and non-structural relative-pointer semantic-cancel intents are allowed.
     fn update(&mut self, _tree: &mut crate::core::widget_tree::WidgetTree) {}
 }
 
@@ -11840,6 +11858,24 @@ impl App {
                                             }
                                         }
                                     }
+                                }
+                                let relative_facts = interaction_domains
+                                    .domain_for_window(WindowId::PRIMARY)
+                                    .map(|interaction_domain_id| RelativePointerWindowFacts {
+                                        window_id: WindowId::PRIMARY,
+                                        interaction_domain_id,
+                                        focused_window_id: interaction_domains.active_window(),
+                                        client_bounds: compositor.viewport(),
+                                    });
+                                {
+                                    let domain_state = interaction_domains.primary_state_mut();
+                                    event_router.drain_relative_pointer_semantic_cancels(
+                                        &mut widget_tree,
+                                        domain_state,
+                                        relative_facts,
+                                    );
+                                    let gate = EventRouter::relative_ingress_gate(domain_state);
+                                    input_fusion.reconcile_relative_ingress(gate.as_ref());
                                 }
                                 // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
                                 let removed_node_ids = widget_tree.drain_pending_node_removals();

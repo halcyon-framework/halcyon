@@ -416,6 +416,36 @@ impl EventRouter {
         )
     }
 
+    /// Consume Screen::update semantic intents after destroyed owners have been
+    /// processed. A request only affects the currently bound owner and pointer.
+    pub(crate) fn drain_relative_pointer_semantic_cancels(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+        facts: Option<RelativePointerWindowFacts>,
+    ) -> bool {
+        let mut cancelled = false;
+        for (owner, pointer_id) in tree.drain_relative_pointer_semantic_cancels() {
+            let matches_active_binding = domain_state
+                .relative_pointer_authority
+                .as_ref()
+                .and_then(|authority| authority.active())
+                .is_some_and(|activation| {
+                    let binding = activation.binding();
+                    binding.capture_owner() == owner && binding.pointer_id() == pointer_id
+                });
+            if matches_active_binding && tree.find_node_by_widget_id(owner).is_some() {
+                cancelled |= self.cancel_active_relative_with_tree(
+                    tree,
+                    domain_state,
+                    RelativePointerCancellationReason::ExplicitSemanticCancel,
+                    facts,
+                );
+            }
+        }
+        cancelled
+    }
+
     pub fn set_agent_tx(&mut self, tx: Option<crate::core::agent::AgentEventSender>) {
         self.agent_tx = tx;
     }

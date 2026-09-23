@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
+use crate::core::app::{
+    Screen, ScreenFrameContext, compute_absolute_paint_rects, compute_absolute_positions,
+};
 use crate::core::event::{
     CancellationReason, Event, EventPhase, FusedInputEvent, GestureKind, InteractionDomainId,
     InteractionDomainState, PointerButton, PointerButtonsState, PointerDevice, PointerEventKind,
@@ -26,7 +28,7 @@ use crate::platform::relative_pointer::{
     RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport,
 };
 use crate::runtime::binding_registry::BindingRegistry;
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 const BOUNDS: RectF = RectF::new(0.0, 0.0, 100.0, 100.0);
 const DOWN: Point = Point { x: 20.0, y: 20.0 };
@@ -203,6 +205,35 @@ struct Fixture {
     operations: Rc<RefCell<Vec<PlatformOperation>>>,
 }
 
+struct SemanticCancelScreen {
+    owner: TreeWidgetId,
+    widget: ProbeWidget,
+}
+
+impl SemanticCancelScreen {
+    fn new(owner: TreeWidgetId) -> Self {
+        Self {
+            owner,
+            widget: ProbeWidget {
+                id: WidgetInternalId::new(),
+                declares_drag: false,
+                release_on_motion: false,
+                events: Rc::new(RefCell::new(Vec::new())),
+            },
+        }
+    }
+}
+
+impl Screen for SemanticCancelScreen {
+    fn build<'a>(&'a mut self, _: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        &mut self.widget
+    }
+
+    fn update(&mut self, tree: &mut WidgetTree) {
+        tree.request_relative_pointer_semantic_cancel(self.owner, PointerId::MOUSE);
+    }
+}
+
 impl Fixture {
     fn new(release_on_motion: bool, fail_cleanup: bool) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -311,6 +342,183 @@ impl Fixture {
         assert_eq!(self.events.borrow().as_slice(), &[OwnerEvent::Committed]);
         binding
     }
+
+    fn drain_semantic_cancels(&mut self) -> bool {
+        self.router.drain_relative_pointer_semantic_cancels(
+            &mut self.tree,
+            &mut self.domain,
+            Some(RelativePointerWindowFacts {
+                window_id: WindowId::PRIMARY,
+                interaction_domain_id: InteractionDomainId::PRIMARY,
+                focused_window_id: Some(WindowId::PRIMARY),
+                client_bounds: BOUNDS,
+            }),
+        )
+    }
+}
+
+#[test]
+fn screen_update_semantic_cancel_terminates_without_another_input_event() {
+    let mut fixture = Fixture::new(false, false);
+    let binding = fixture.activate();
+    let mut screen = SemanticCancelScreen::new(binding.capture_owner());
+
+    screen.update(&mut fixture.tree);
+    assert!(fixture.drain_semantic_cancels());
+
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[
+            OwnerEvent::Committed,
+            OwnerEvent::Terminal(RelativePointerTerminalOutcome::Cancelled {
+                reason: RelativePointerCancellationReason::ExplicitSemanticCancel,
+                restore: CursorRestoreOutcome::Restored,
+            }),
+        ]
+    );
+    assert!(fixture.operations.borrow().ends_with(&[
+        PlatformOperation::Support,
+        PlatformOperation::Restore(DOWN),
+        PlatformOperation::Release,
+        PlatformOperation::Show,
+    ]));
+    assert!(
+        fixture
+            .domain
+            .relative_pointer_authority
+            .as_ref()
+            .unwrap()
+            .active()
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .domain
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE)
+    );
+    assert!(
+        !fixture
+            .domain
+            .gesture_registry
+            .has_session(PointerId::MOUSE)
+    );
+}
+
+#[test]
+fn wrong_and_duplicate_semantic_cancel_intents_do_not_touch_a_new_lease() {
+    let mut fixture = Fixture::new(false, false);
+    let binding = fixture.activate();
+    let wrong_owner = fixture.tree.widget_id_for_node(fixture.root).unwrap();
+    fixture
+        .tree
+        .request_relative_pointer_semantic_cancel(wrong_owner, PointerId::MOUSE);
+    fixture
+        .tree
+        .request_relative_pointer_semantic_cancel(binding.capture_owner(), PointerId(9));
+    assert!(!fixture.drain_semantic_cancels());
+    assert_eq!(
+        fixture
+            .domain
+            .relative_pointer_authority
+            .as_ref()
+            .unwrap()
+            .active()
+            .unwrap()
+            .binding(),
+        binding
+    );
+    assert_eq!(fixture.events.borrow().as_slice(), &[OwnerEvent::Committed]);
+
+    fixture
+        .tree
+        .request_relative_pointer_semantic_cancel(binding.capture_owner(), PointerId::MOUSE);
+    fixture
+        .tree
+        .request_relative_pointer_semantic_cancel(binding.capture_owner(), PointerId::MOUSE);
+    assert!(fixture.drain_semantic_cancels());
+    assert!(!fixture.drain_semantic_cancels());
+    assert_eq!(fixture.events.borrow().len(), 2);
+    assert_eq!(
+        fixture
+            .operations
+            .borrow()
+            .iter()
+            .filter(|op| **op == PlatformOperation::Release)
+            .count(),
+        1
+    );
+
+    fixture.events.borrow_mut().clear();
+    fixture.operations.borrow_mut().clear();
+    let next_binding = fixture.activate();
+    assert_ne!(next_binding.lease_id(), binding.lease_id());
+    assert!(!fixture.drain_semantic_cancels());
+    assert_eq!(
+        fixture
+            .domain
+            .relative_pointer_authority
+            .as_ref()
+            .unwrap()
+            .active()
+            .unwrap()
+            .binding(),
+        next_binding
+    );
+}
+
+#[test]
+fn owner_unmount_precedes_queued_semantic_cancel_without_cursor_restore() {
+    let mut fixture = Fixture::new(false, false);
+    let binding = fixture.activate();
+    fixture
+        .tree
+        .request_relative_pointer_semantic_cancel(binding.capture_owner(), PointerId::MOUSE);
+    fixture.tree.remove_node(fixture.owner);
+    let removed = fixture.tree.drain_pending_removals();
+    fixture
+        .router
+        .on_widgets_destroyed(&removed, &mut fixture.domain);
+    assert!(!fixture.drain_semantic_cancels());
+
+    assert_eq!(fixture.events.borrow().as_slice(), &[OwnerEvent::Committed]);
+    assert_eq!(
+        fixture
+            .operations
+            .borrow()
+            .iter()
+            .filter(|op| **op == PlatformOperation::Release)
+            .count(),
+        1
+    );
+    assert!(
+        !fixture
+            .operations
+            .borrow()
+            .iter()
+            .any(|op| matches!(op, PlatformOperation::Restore(_)))
+    );
+    assert!(
+        fixture
+            .domain
+            .relative_pointer_authority
+            .as_ref()
+            .unwrap()
+            .active()
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .domain
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE)
+    );
+    assert!(
+        !fixture
+            .domain
+            .gesture_registry
+            .has_session(PointerId::MOUSE)
+    );
 }
 
 #[test]

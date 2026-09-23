@@ -1,5 +1,5 @@
 use crate::core::authority::{Authority, AuthorityRegistry, IntentBuffers, Projection};
-use crate::core::event::{HitTestResult, PointerRouteOrigin};
+use crate::core::event::{HitTestResult, PointerId, PointerRouteOrigin};
 use crate::core::hit_test::{
     HIT_TEST_ACCEL_THRESHOLD, HIT_TEST_CELL_HEIGHT, HIT_TEST_CELL_WIDTH, HitTestGrid,
 };
@@ -226,6 +226,8 @@ pub struct WidgetTree {
     /// SPEC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
     /// Widgets removed via remove_node are collected here for later cleanup.
     pending_widget_removals: Vec<TreeWidgetId>,
+    /// Non-structural owner requests consumed after lifecycle cleanup in the same frame.
+    pending_relative_pointer_semantic_cancels: Vec<(TreeWidgetId, PointerId)>,
     /// SPEC-HAL-031: Pending node removals for signal subscription cleanup.
     /// Populated alongside pending_widget_removals during remove_node.
     pending_node_removals: Vec<NodeId>,
@@ -276,6 +278,7 @@ impl WidgetTree {
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
+            pending_relative_pointer_semantic_cancels: Vec::new(),
             pending_node_removals: Vec::new(),
             scroll_anchor_nodes: Vec::new(),
             custom_render_participant_nodes: Vec::new(),
@@ -715,6 +718,26 @@ impl WidgetTree {
     /// to clean up gesture/capture state for destroyed widgets.
     pub fn drain_pending_removals(&mut self) -> Vec<TreeWidgetId> {
         std::mem::take(&mut self.pending_widget_removals)
+    }
+
+    /// Request cancellation of this owner's active relative-pointer gesture.
+    ///
+    /// This is a non-structural intent for `Screen::update`. App drains it after
+    /// destroyed-widget cleanup in the same frame; EventRouter validates the
+    /// live owner and pointer before ending the lease.
+    pub fn request_relative_pointer_semantic_cancel(
+        &mut self,
+        owner: TreeWidgetId,
+        pointer_id: PointerId,
+    ) {
+        self.pending_relative_pointer_semantic_cancels
+            .push((owner, pointer_id));
+    }
+
+    pub(crate) fn drain_relative_pointer_semantic_cancels(
+        &mut self,
+    ) -> Vec<(TreeWidgetId, PointerId)> {
+        std::mem::take(&mut self.pending_relative_pointer_semantic_cancels)
     }
 
     /// SPEC-HAL-031: Drain pending node removals for signal subscription cleanup.
