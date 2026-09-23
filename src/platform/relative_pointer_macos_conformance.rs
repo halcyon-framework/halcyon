@@ -34,10 +34,14 @@ use crate::platform::relative_pointer_macos::{
 };
 use crate::utils::id::TreeWidgetId;
 
+#[path = "relative_pointer_macos_conformance_analysis.rs"]
+mod analysis;
+
 const WINDOW_ID: WindowId = WindowId::PRIMARY;
 
 struct Harness {
     log: File,
+    records: Vec<Value>,
     started: Instant,
     sequence: u64,
     window: Option<Arc<Window>>,
@@ -58,6 +62,7 @@ impl Harness {
     fn new(log: File) -> Self {
         Self {
             log,
+            records: Vec::new(),
             started: Instant::now(),
             sequence: 0,
             window: None,
@@ -88,6 +93,7 @@ impl Harness {
             eprintln!("{message}");
             self.fatal = Some(message);
         }
+        self.records.push(line);
     }
 
     fn display(&self) -> Value {
@@ -234,11 +240,14 @@ impl Harness {
             "diagnostic_gate_only": true,
             "anchor_logical": [anchor.x, anchor.y],
             "lease_id": lease_id.get(),
+            "window_scale": scale,
+            "quartz_location": self.quartz_location(),
             "support": format!("{:?}", self.platform.as_ref().expect("window has platform").support(WINDOW_ID)),
         }));
     }
 
     fn cleanup(&mut self, reason: &str, request_restore: bool) {
+        let lease_id = self.gate.map(|gate| gate.lease_id().get());
         let was_active = self.gate.take().is_some();
         let mut flushed = Vec::new();
         self.fusion.flush(&mut flushed);
@@ -251,6 +260,7 @@ impl Harness {
                 window.current_monitor() == self.anchor_monitor
                     && window.scale_factor() == self.anchor_scale
             });
+        let mut operations = Vec::new();
         let restore = if safe_restore {
             Some(
                 self.platform
@@ -261,24 +271,35 @@ impl Harness {
         } else {
             None
         };
+        if let Some(result) = restore.as_ref() {
+            operations.push(json!({"operation": "restore", "result": format!("{result:?}")}));
+        }
         let release = self
             .platform
             .as_mut()
             .map(|platform| platform.release(WINDOW_ID));
+        if let Some(result) = release.as_ref() {
+            operations.push(json!({"operation": "release", "result": format!("{result:?}")}));
+        }
         let show = self
             .platform
             .as_mut()
             .map(|platform| platform.show_cursor(WINDOW_ID));
+        if let Some(result) = show.as_ref() {
+            operations.push(json!({"operation": "show", "result": format!("{result:?}")}));
+        }
         self.record(
             "cleanup",
             json!({
                 "reason": reason,
+                "lease_id": lease_id,
                 "was_active": was_active,
                 "restore_requested": request_restore,
                 "restore_safe": safe_restore,
                 "restore_result": restore.map(|result| format!("{result:?}")),
                 "release_result": release.map(|result| format!("{result:?}")),
                 "show_result": show.map(|result| format!("{result:?}")),
+                "operations": operations,
                 "flushed": Self::fused_detail(&flushed),
                 "quartz_location_after": self.quartz_location(),
                 "display": self.display(),
@@ -318,6 +339,7 @@ impl Harness {
                 "logical_delta": [delta.0, delta.1],
                 "window_scale": scale,
                 "locked": self.gate.is_some(),
+                "lease_id": self.gate.map(|gate| gate.lease_id().get()),
                 "fused": Self::fused_detail(&out),
                 "quartz_location": self.quartz_location(),
             }),
@@ -350,11 +372,25 @@ impl Harness {
                 "native_delta": [delta.0, delta.1],
                 "normalized_logical_delta": normalized,
                 "locked": gate.is_some(),
+                "lease_id": gate.map(|gate| gate.lease_id().get()),
                 "focused": self.focused,
                 "window_scale": self.window.as_ref().map(|window| window.scale_factor()),
                 "quartz_location": self.quartz_location(),
                 "last_window_absolute_logical": self.last_absolute.map(|point| [point.x, point.y]),
                 "fused": Self::fused_detail(&out),
+            }),
+        );
+    }
+
+    fn mark_edge(&mut self, edge: &str) {
+        self.record(
+            "edge_probe",
+            json!({
+                "edge": edge,
+                "locked": self.gate.is_some(),
+                "lease_id": self.gate.map(|gate| gate.lease_id().get()),
+                "window_scale": self.window.as_ref().map(|window| window.scale_factor()),
+                "quartz_location": self.quartz_location(),
             }),
         );
     }
@@ -375,7 +411,7 @@ impl ApplicationHandler for Harness {
             return;
         }
         let attributes = WindowAttributes::default()
-            .with_title("SPEC-HAL-362 macOS conformance: L lock, R restore, U release, X unmount, D destroy, Q quit")
+            .with_title("SPEC-HAL-362 macOS conformance: L lock, 1-4 edge, R restore, U release, X unmount, D destroy, Q quit")
             .with_inner_size(PhysicalSize::new(900_u32, 600_u32));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -417,7 +453,8 @@ impl ApplicationHandler for Harness {
                 self.record("window_destroy", json!({}));
                 self.platform = None;
                 self.window = None;
-                event_loop.exit();
+                self.focused = false;
+                self.resumed(event_loop);
             }
             WindowEvent::Focused(focused) => {
                 let mut out = Vec::new();
@@ -487,6 +524,10 @@ impl ApplicationHandler for Harness {
             {
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::KeyL) => self.acquire(),
+                    PhysicalKey::Code(KeyCode::Digit1) => self.mark_edge("left"),
+                    PhysicalKey::Code(KeyCode::Digit2) => self.mark_edge("right"),
+                    PhysicalKey::Code(KeyCode::Digit3) => self.mark_edge("top"),
+                    PhysicalKey::Code(KeyCode::Digit4) => self.mark_edge("bottom"),
                     PhysicalKey::Code(KeyCode::KeyR) => self.cleanup("down_anchor_restore", true),
                     PhysicalKey::Code(KeyCode::KeyU) => self.cleanup("explicit_release", false),
                     PhysicalKey::Code(KeyCode::KeyX) => {
@@ -497,7 +538,8 @@ impl ApplicationHandler for Harness {
                         self.record("window_destroy", json!({"keyboard_triggered": true}));
                         self.platform = None;
                         self.window = None;
-                        event_loop.exit();
+                        self.focused = false;
+                        self.resumed(event_loop);
                     }
                     PhysicalKey::Code(KeyCode::KeyQ) => {
                         self.cleanup("shutdown", false);
@@ -539,7 +581,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let log = File::create(&path)?;
     println!("SPEC-HAL-362 native evidence: {}", path.display());
     println!(
-        "Move cursor inside window first. L lock (again: denial); R restore; U release without restore; X simulated owner unmount; D destroy; Q quit. Cmd-Tab tests focus/app switch. Move the window between 1x and 2x displays while unlocked."
+        "Move cursor inside window first. L lock (again: denial); after reaching each edge press 1 left, 2 right, 3 top, 4 bottom and keep moving; R restore; U release; X simulated owner unmount; D destroy/recreate; Q quit. Cmd-Tab tests focus/app switch. Move the window between 1x and 2x displays while unlocked."
     );
 
     let event_loop = EventLoop::new()?;
@@ -552,6 +594,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         "quartz_location_unit": "CGEvent global display coordinates; recorded without conversion",
     }));
     event_loop.run_app(&mut harness)?;
+    let verdicts = analysis::analyze(&harness.records);
+    let report_path = path.with_extension("verdict.json");
+    fs::write(&report_path, serde_json::to_vec_pretty(&verdicts)?)?;
+    println!("SPEC-HAL-362 verdict: {}", report_path.display());
+    for verdict in &verdicts {
+        println!(
+            "{} {}: {}",
+            verdict.status, verdict.requirement, verdict.detail
+        );
+    }
     if let Some(message) = harness.fatal.as_ref() {
         return Err(Box::new(io::Error::other(message.clone())));
     }
