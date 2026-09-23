@@ -35,7 +35,10 @@ fn pair(value: &Value) -> Option<[f64; 2]> {
 }
 
 fn scale(value: &Value) -> Option<usize> {
-    let value = value.as_f64()?;
+    known_scale(value.as_f64()?)
+}
+
+pub(super) fn known_scale(value: f64) -> Option<usize> {
     if (value - 1.0).abs() < 0.000_001 {
         Some(0)
     } else if (value - 2.0).abs() < 0.000_001 {
@@ -124,6 +127,290 @@ fn edge_continuation(records: &[Value]) -> ([u8; 2], usize) {
     (found, marked)
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct ScaleCoverage {
+    unlocked_native: u8,
+    unlocked_absolute: u8,
+    locked_native: u8,
+    unlocked_native_signs: u8,
+    unlocked_absolute_signs: u8,
+    locked_signs: u8,
+    edge_mask: u8,
+}
+
+impl ScaleCoverage {
+    fn unlocked_ready(self) -> bool {
+        self.unlocked_native >= 8
+            && self.unlocked_absolute >= 8
+            && self.unlocked_native_signs == 15
+            && self.unlocked_absolute_signs == 15
+    }
+
+    fn locked_ready(self) -> bool {
+        self.locked_native >= 8 && self.locked_signs == 15
+    }
+}
+
+struct EdgeProbe {
+    lease: u64,
+    scale: usize,
+    bit: u8,
+    axis: usize,
+    sign: f64,
+    samples: u8,
+}
+
+#[derive(Default)]
+pub(super) struct CaptureProgress {
+    scales: [ScaleCoverage; 2],
+    edge: Option<EdgeProbe>,
+    duplicate_denial: bool,
+    restored: bool,
+    released: bool,
+    unmounted: bool,
+    destroyed: bool,
+    focus_lost: bool,
+    shutdown: bool,
+    pending_destroy: bool,
+    pending_shutdown: bool,
+}
+
+impl CaptureProgress {
+    pub fn observe(&mut self, record: &Value) {
+        let d = detail(record);
+        match kind(record) {
+            Some("device_mouse_motion") if d["focused"] == true => {
+                let (Some(scale), Some(delta)) =
+                    (scale(&d["window_scale"]), pair(&d["native_delta"]))
+                else {
+                    return;
+                };
+                let coverage = &mut self.scales[scale];
+                if d["locked"] == true {
+                    coverage.locked_native = coverage.locked_native.saturating_add(1).min(8);
+                    coverage.locked_signs |= directions(delta);
+                    if let Some(edge) = self.edge.as_mut()
+                        && edge.scale == scale
+                        && d["lease_id"].as_u64() == Some(edge.lease)
+                        && delta[edge.axis] * edge.sign > 0.0
+                    {
+                        edge.samples = edge.samples.saturating_add(1).min(3);
+                        if edge.samples == 3 {
+                            coverage.edge_mask |= edge.bit;
+                        }
+                    }
+                } else {
+                    coverage.unlocked_native = coverage.unlocked_native.saturating_add(1).min(8);
+                    coverage.unlocked_native_signs |= directions(delta);
+                }
+            }
+            Some("cursor_moved") if d["locked"] == false && d["focused"] == true => {
+                if let (Some(scale), Some(delta)) =
+                    (scale(&d["window_scale"]), pair(&d["logical_delta"]))
+                {
+                    let coverage = &mut self.scales[scale];
+                    coverage.unlocked_absolute =
+                        coverage.unlocked_absolute.saturating_add(1).min(8);
+                    coverage.unlocked_absolute_signs |= directions(delta);
+                }
+            }
+            Some("edge_probe") if d["locked"] == true => {
+                let (Some(scale), Some(lease)) =
+                    (scale(&d["window_scale"]), d["lease_id"].as_u64())
+                else {
+                    return;
+                };
+                let (bit, axis, sign) = match d["edge"].as_str() {
+                    Some("left") => (1, 0, -1.0),
+                    Some("right") => (2, 0, 1.0),
+                    Some("top") => (4, 1, -1.0),
+                    Some("bottom") => (8, 1, 1.0),
+                    _ => return,
+                };
+                self.edge = Some(EdgeProbe {
+                    lease,
+                    scale,
+                    bit,
+                    axis,
+                    sign,
+                    samples: 0,
+                });
+            }
+            Some("lock_attempt") => {
+                if d["already_locked"] == true && d["result"] == "Err(Denied)" {
+                    self.duplicate_denial = true;
+                }
+            }
+            Some("cleanup") => {
+                self.edge = None;
+                if d["was_active"] != true || !cleanup_sequence(record) {
+                    return;
+                }
+                match d["reason"].as_str() {
+                    Some("down_anchor_restore") if d["restore_safe"] == true => {
+                        self.restored = true;
+                    }
+                    Some("explicit_release") => self.released = true,
+                    Some("simulated_owner_unmount") => self.unmounted = true,
+                    Some("window_destroy") => self.pending_destroy = true,
+                    Some("focus_loss_or_app_switch" | "suspended") => self.focus_lost = true,
+                    Some("shutdown") => self.pending_shutdown = true,
+                    _ => {}
+                }
+            }
+            Some("window_destroy") if self.pending_destroy => {
+                self.destroyed = true;
+                self.pending_destroy = false;
+            }
+            Some("exit") if self.pending_shutdown => {
+                self.shutdown = true;
+                self.pending_shutdown = false;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn ready_for_shutdown(&self) -> bool {
+        self.scales
+            .iter()
+            .all(|scale| scale.unlocked_ready() && scale.locked_ready() && scale.edge_mask == 15)
+            && self.duplicate_denial
+            && self.restored
+            && self.released
+            && self.unmounted
+            && self.destroyed
+            && self.focus_lost
+    }
+
+    pub fn complete(&self) -> bool {
+        self.ready_for_shutdown() && self.shutdown
+    }
+
+    pub fn summary(&self) -> String {
+        let scale = |i: usize| {
+            let c = self.scales[i];
+            format!(
+                "{}x U:{}/8+{}/4+{}/8+{}/4 L:{}/8+{}/4 edges:{}/4",
+                i + 1,
+                c.unlocked_native,
+                c.unlocked_native_signs.count_ones(),
+                c.unlocked_absolute,
+                c.unlocked_absolute_signs.count_ones(),
+                c.locked_native,
+                c.locked_signs.count_ones(),
+                c.edge_mask.count_ones()
+            )
+        };
+        format!(
+            "{} | {} | denial:{} R:{} U:{} X:{} D:{} focus:{} Q:{}",
+            scale(0),
+            scale(1),
+            self.duplicate_denial,
+            self.restored,
+            self.released,
+            self.unmounted,
+            self.destroyed,
+            self.focus_lost,
+            self.shutdown
+        )
+    }
+
+    pub fn next_action(&self, locked: bool, current_scale: Option<usize>) -> String {
+        for i in 0..2 {
+            let scale = self.scales[i];
+            if !scale.unlocked_ready() {
+                if current_scale != Some(i) {
+                    if locked {
+                        return "Press U to unlock before moving the window to another display"
+                            .into();
+                    }
+                    return format!("Move the unlocked window to a {}x display", i + 1);
+                }
+                if locked {
+                    return "Press U, then move the visible pointer inside the window".into();
+                }
+                return format!(
+                    "On {}x, move the visible pointer right, left, down and up until unlocked samples and four signs fill",
+                    i + 1
+                );
+            }
+            if !scale.locked_ready() {
+                if current_scale != Some(i) {
+                    if locked {
+                        return "Press U to unlock before moving the window to another display"
+                            .into();
+                    }
+                    return format!("Move the unlocked window to a {}x display", i + 1);
+                }
+                if !locked {
+                    return "Move pointer inside the window and press L to lock".into();
+                }
+                return format!(
+                    "On {}x while locked, move right, left, down and up until eight samples and four signs fill",
+                    i + 1
+                );
+            }
+            if scale.edge_mask != 15 {
+                if current_scale != Some(i) {
+                    if locked {
+                        return "Press U to unlock before moving the window to another display"
+                            .into();
+                    }
+                    return format!("Move the unlocked window to a {}x display", i + 1);
+                }
+                if !locked {
+                    return "Move pointer inside the window and press L for edge probes".into();
+                }
+                if let Some(probe) = self.edge.as_ref()
+                    && probe.scale == i
+                    && scale.edge_mask & probe.bit == 0
+                {
+                    let edge = match probe.bit {
+                        1 => "left",
+                        2 => "right",
+                        4 => "top",
+                        _ => "bottom",
+                    };
+                    return format!(
+                        "Keep moving toward {edge} for {} more same-direction samples",
+                        3 - probe.samples
+                    );
+                }
+                let (key, edge) = [(1, "left"), (2, "right"), (3, "top"), (4, "bottom")]
+                    .into_iter()
+                    .find(|(key, _)| scale.edge_mask & (1 << (key - 1)) == 0)
+                    .expect("missing edge exists");
+                return format!(
+                    "On {}x, push toward {edge}, press {key}, then keep moving toward {edge} for three samples",
+                    i + 1
+                );
+            }
+        }
+        let trigger = if !self.duplicate_denial {
+            "press L again for duplicate-lock denial"
+        } else if !self.restored {
+            "press R to restore DownAnchor"
+        } else if !self.released {
+            "press U to release without restore"
+        } else if !self.unmounted {
+            "press X for simulated owner-unmount cleanup"
+        } else if !self.destroyed {
+            "press D to destroy and recreate the window"
+        } else if !self.focus_lost {
+            "use Cmd-Tab to switch apps and return"
+        } else {
+            "press Q to clean up and finish capture"
+        };
+        if locked {
+            trigger.into()
+        } else if self.ready_for_shutdown() {
+            "Move pointer inside, press L, then Q to finish with an active lock".into()
+        } else {
+            format!("Move pointer inside and press L, then {trigger}")
+        }
+    }
+}
+
 pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
     let mut verdicts = Vec::new();
     let mut locked_count = [0_usize; 2];
@@ -187,7 +474,9 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
                     if d["fused"]["absolute_move_count"].as_u64().unwrap_or(1) != 0 {
                         absolute_leak = true;
                     }
-                } else if let Some(delta) = pair(&d["logical_delta"]) {
+                } else if d["focused"] == true
+                    && let Some(delta) = pair(&d["logical_delta"])
+                {
                     unlocked_absolute_count[scale] += 1;
                     unlocked_absolute_signs[scale] |= directions(delta);
                 }
@@ -406,7 +695,7 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
 mod tests {
     use serde_json::json;
 
-    use super::analyze;
+    use super::{CaptureProgress, analyze};
 
     fn record(kind: &str, detail: serde_json::Value) -> serde_json::Value {
         json!({"kind": kind, "detail": detail})
@@ -434,7 +723,7 @@ mod tests {
                 records.push(record(
                     "cursor_moved",
                     json!({
-                        "locked": false, "window_scale": scale, "logical_delta": delta
+                        "locked": false, "focused": true, "window_scale": scale, "logical_delta": delta
                     }),
                 ));
             }
@@ -467,6 +756,107 @@ mod tests {
         assert_eq!(verdicts[1].status, "PASS");
         assert_eq!(verdicts[5].status, "PASS");
         assert_eq!(verdicts.last().unwrap().status, "UNPROVEN");
+    }
+
+    #[test]
+    fn guided_capture_requires_coverage_before_shutdown() {
+        let mut progress = CaptureProgress::default();
+        assert!(!progress.ready_for_shutdown());
+        let directions = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]];
+        for (scale, lease) in [(1.0, 1), (2.0, 2)] {
+            for delta in directions.into_iter().cycle().take(8) {
+                progress.observe(&record(
+                    "device_mouse_motion",
+                    json!({
+                        "focused": true, "locked": false, "window_scale": scale,
+                        "native_delta": delta
+                    }),
+                ));
+                progress.observe(&record(
+                    "cursor_moved",
+                    json!({
+                        "focused": true, "locked": false, "window_scale": scale,
+                        "logical_delta": delta
+                    }),
+                ));
+                progress.observe(&record(
+                    "device_mouse_motion",
+                    json!({
+                        "focused": true, "locked": true, "window_scale": scale,
+                        "lease_id": lease, "native_delta": delta
+                    }),
+                ));
+            }
+            for (edge, delta) in [
+                ("left", [-1.0, 0.0]),
+                ("right", [1.0, 0.0]),
+                ("top", [0.0, -1.0]),
+                ("bottom", [0.0, 1.0]),
+            ] {
+                progress.observe(&record(
+                    "edge_probe",
+                    json!({
+                        "locked": true, "window_scale": scale,
+                        "lease_id": lease, "edge": edge
+                    }),
+                ));
+                for _ in 0..3 {
+                    progress.observe(&record(
+                        "device_mouse_motion",
+                        json!({
+                            "focused": true, "locked": true, "window_scale": scale,
+                            "lease_id": lease, "native_delta": delta
+                        }),
+                    ));
+                }
+            }
+        }
+        assert!(!progress.ready_for_shutdown());
+        progress.observe(&record(
+            "lock_attempt",
+            json!({
+                "already_locked": true, "result": "Err(Denied)"
+            }),
+        ));
+        for reason in [
+            "down_anchor_restore",
+            "explicit_release",
+            "simulated_owner_unmount",
+            "window_destroy",
+            "focus_loss_or_app_switch",
+        ] {
+            let mut operations = Vec::new();
+            let restored = reason == "down_anchor_restore";
+            if restored {
+                operations.push(json!({"operation": "restore", "result": "Ok(())"}));
+            }
+            operations.push(json!({"operation": "release", "result": "Ok(())"}));
+            operations.push(json!({"operation": "show", "result": "Ok(())"}));
+            progress.observe(&record(
+                "cleanup",
+                json!({
+                    "was_active": true, "reason": reason,
+                    "restore_safe": restored, "operations": operations
+                }),
+            ));
+            if reason == "window_destroy" {
+                progress.observe(&record("window_destroy", json!({})));
+            }
+        }
+        assert!(progress.ready_for_shutdown());
+        assert!(!progress.complete());
+        progress.observe(&record(
+            "cleanup",
+            json!({
+                "was_active": true, "reason": "shutdown", "restore_safe": false,
+                "operations": [
+                    {"operation": "release", "result": "Ok(())"},
+                    {"operation": "show", "result": "Ok(())"}
+                ]
+            }),
+        ));
+        progress.observe(&record("exit", json!({})));
+        assert!(progress.complete());
     }
 
     #[test]

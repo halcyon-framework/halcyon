@@ -42,6 +42,8 @@ const WINDOW_ID: WindowId = WindowId::PRIMARY;
 struct Harness {
     log: File,
     records: Vec<Value>,
+    progress: analysis::CaptureProgress,
+    last_guidance: String,
     started: Instant,
     sequence: u64,
     window: Option<Arc<Window>>,
@@ -63,6 +65,8 @@ impl Harness {
         Self {
             log,
             records: Vec::new(),
+            progress: analysis::CaptureProgress::default(),
+            last_guidance: String::new(),
             started: Instant::now(),
             sequence: 0,
             window: None,
@@ -93,7 +97,31 @@ impl Harness {
             eprintln!("{message}");
             self.fatal = Some(message);
         }
+        let show_guidance = kind != "exit"
+            && !(kind == "cleanup"
+                && matches!(
+                    line["detail"]["reason"].as_str(),
+                    Some("shutdown" | "capture_aborted" | "event_loop_exit")
+                ));
+        self.progress.observe(&line);
         self.records.push(line);
+        if show_guidance {
+            let current_scale = self
+                .window
+                .as_ref()
+                .and_then(|window| analysis::known_scale(window.scale_factor()));
+            let next = self
+                .progress
+                .next_action(self.gate.is_some(), current_scale);
+            let guidance = format!("COVERAGE {}\nNEXT {next}", self.progress.summary());
+            if guidance != self.last_guidance {
+                println!("{guidance}");
+                if let Some(window) = self.window.as_ref() {
+                    window.set_title(&format!("SPEC-HAL-362 | {next}"));
+                }
+                self.last_guidance = guidance;
+            }
+        }
     }
 
     fn display(&self) -> Value {
@@ -339,6 +367,7 @@ impl Harness {
                 "logical_delta": [delta.0, delta.1],
                 "window_scale": scale,
                 "locked": self.gate.is_some(),
+                "focused": self.focused,
                 "lease_id": self.gate.map(|gate| gate.lease_id().get()),
                 "fused": Self::fused_detail(&out),
                 "quartz_location": self.quartz_location(),
@@ -411,7 +440,7 @@ impl ApplicationHandler for Harness {
             return;
         }
         let attributes = WindowAttributes::default()
-            .with_title("SPEC-HAL-362 macOS conformance: L lock, 1-4 edge, R restore, U release, X unmount, D destroy, Q quit")
+            .with_title("SPEC-HAL-362 macOS conformance: guided capture; Q finish, Z abort")
             .with_inner_size(PhysicalSize::new(900_u32, 600_u32));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -542,7 +571,23 @@ impl ApplicationHandler for Harness {
                         self.resumed(event_loop);
                     }
                     PhysicalKey::Code(KeyCode::KeyQ) => {
-                        self.cleanup("shutdown", false);
+                        if self.progress.ready_for_shutdown() && self.gate.is_some() {
+                            self.cleanup("shutdown", false);
+                            event_loop.exit();
+                        } else {
+                            let current_scale = self
+                                .window
+                                .as_ref()
+                                .and_then(|window| analysis::known_scale(window.scale_factor()));
+                            println!(
+                                "Capture incomplete. NEXT {}",
+                                self.progress
+                                    .next_action(self.gate.is_some(), current_scale)
+                            );
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::KeyZ) => {
+                        self.cleanup("capture_aborted", false);
                         event_loop.exit();
                     }
                     _ => {}
@@ -581,7 +626,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let log = File::create(&path)?;
     println!("SPEC-HAL-362 native evidence: {}", path.display());
     println!(
-        "Move cursor inside window first. L lock (again: denial); after reaching each edge press 1 left, 2 right, 3 top, 4 bottom and keep moving; R restore; U release; X simulated owner unmount; D destroy/recreate; Q quit. Cmd-Tab tests focus/app switch. Move the window between 1x and 2x displays while unlocked."
+        "Follow COVERAGE/NEXT in this terminal. L lock; 1-4 mark left/right/top/bottom edges; R restore; U release; X simulated unmount; D destroy/recreate; Cmd-Tab focus switch; Q finish when covered; Z abort incomplete capture."
     );
 
     let event_loop = EventLoop::new()?;
@@ -598,14 +643,37 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let report_path = path.with_extension("verdict.json");
     fs::write(&report_path, serde_json::to_vec_pretty(&verdicts)?)?;
     println!("SPEC-HAL-362 verdict: {}", report_path.display());
-    for verdict in &verdicts {
+    let failures: Vec<_> = verdicts
+        .iter()
+        .filter(|verdict| verdict.status == "FAIL")
+        .map(|verdict| verdict.requirement)
+        .collect();
+    if failures.is_empty() {
+        println!("Automated checks found no FAIL.");
+    } else {
+        println!("Automated FAIL: {}", failures.join(", "));
+    }
+    if harness.progress.complete() {
+        println!("Recorded coverage complete. Human observations still required:");
         println!(
-            "{} {}: {}",
-            verdict.status, verdict.requirement, verdict.detail
+            "- Confirm the 1-4 markers were placed at the intended edges and motion continued beyond each."
         );
+        println!(
+            "- Confirm the cursor stayed visible and usable after cleanup, including across displays."
+        );
+        println!(
+            "- Native OS denial and a real engine unmount need separate native/owner evidence; Cmd-Tab was recorded only as focus loss."
+        );
+    } else {
+        println!("Capture INCOMPLETE; the report records the evidence obtained so far.");
     }
     if let Some(message) = harness.fatal.as_ref() {
         return Err(Box::new(io::Error::other(message.clone())));
+    }
+    if !harness.progress.complete() {
+        return Err(Box::new(io::Error::other(
+            "required recorded coverage is incomplete",
+        )));
     }
     Ok(())
 }
