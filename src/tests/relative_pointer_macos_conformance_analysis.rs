@@ -326,12 +326,7 @@ fn guided_capture_requires_coverage_before_shutdown() {
         progress.observe(&record);
     }
     assert!(!progress.ready_for_shutdown());
-    progress.observe(&record(
-        "lock_attempt",
-        json!({
-            "already_locked": true, "result": "Err(Denied)"
-        }),
-    ));
+    assert!(progress.next_action(false, Some(1)).contains("press R"));
     for reason in [
         "down_anchor_restore",
         "explicit_release",

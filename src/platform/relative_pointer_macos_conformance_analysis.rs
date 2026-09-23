@@ -272,7 +272,6 @@ impl ScaleCoverage {
 pub(super) struct CaptureProgress {
     scales: [ScaleCoverage; 2],
     edges: NumericEdgeTracker,
-    duplicate_denial: bool,
     restored: bool,
     released: bool,
     unmounted: bool,
@@ -324,11 +323,6 @@ impl CaptureProgress {
                     }
                 }
             }
-            Some("lock_attempt") => {
-                if d["already_locked"] == true && d["result"] == "Err(Denied)" {
-                    self.duplicate_denial = true;
-                }
-            }
             Some("cleanup") => {
                 if d["was_active"] != true || !cleanup_sequence(record) {
                     return;
@@ -359,7 +353,6 @@ impl CaptureProgress {
 
     pub fn ready_for_shutdown(&self) -> bool {
         (0..self.scales.len()).any(|index| self.scale_ready(index))
-            && self.duplicate_denial
             && self.restored
             && self.released
             && self.unmounted
@@ -388,10 +381,9 @@ impl CaptureProgress {
             )
         };
         format!(
-            "{} | {} | denial:{} R:{} U:{} X:{} D:{} focus:{} Q:{}",
+            "{} | {} | R:{} U:{} X:{} D:{} focus:{} Q:{}",
             scale(0),
             scale(1),
-            self.duplicate_denial,
             self.restored,
             self.released,
             self.unmounted,
@@ -458,9 +450,7 @@ impl CaptureProgress {
                 );
             }
         }
-        let trigger = if !self.duplicate_denial {
-            "press L again for duplicate-lock denial"
-        } else if !self.restored {
+        let trigger = if !self.restored {
             "press R to restore DownAnchor"
         } else if !self.released {
             "press U to release without restore"

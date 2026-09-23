@@ -3,8 +3,8 @@
 //! Neither enables ordinary production capability admission.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -557,19 +557,11 @@ impl ApplicationHandler for Harness {
                         self.resumed(event_loop);
                     }
                     PhysicalKey::Code(KeyCode::KeyQ) => {
-                        if self.progress.ready_for_shutdown() && self.gate.is_some() {
+                        if self.gate.is_some() {
                             self.cleanup("shutdown", false);
                             event_loop.exit();
                         } else {
-                            let current_scale = self
-                                .window
-                                .as_ref()
-                                .and_then(|window| analysis::known_scale(window.scale_factor()));
-                            println!(
-                                "Capture incomplete. NEXT {}",
-                                self.progress
-                                    .next_action(self.gate.is_some(), current_scale)
-                            );
+                            println!("Q requires an active lock; move pointer inside and press L");
                         }
                     }
                     PhysicalKey::Code(KeyCode::KeyZ) => {
@@ -612,7 +604,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let log = File::create(&path)?;
     println!("SPEC-HAL-362 native evidence: {}", path.display());
     println!(
-        "Follow COVERAGE/NEXT in this terminal. L lock; move through every logical window edge while locked; hold primary button and drag for real locked CursorMoved samples; R restore; U release; X simulated unmount; D destroy/recreate; Cmd-Tab focus switch; Q finish when covered; Z abort incomplete capture."
+        "Follow COVERAGE/NEXT in this terminal. L lock; move through every logical window edge while locked; hold primary button and drag for real locked CursorMoved samples; R restore; U release; X simulated unmount; D destroy/recreate; Cmd-Tab focus switch; Q record active-lock shutdown (partial coverage remains incomplete); Z abort incomplete capture."
     );
 
     let event_loop = EventLoop::new()?;
@@ -660,6 +652,102 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err(Box::new(io::Error::other(
             "required recorded coverage is incomplete",
         )));
+    }
+    Ok(())
+}
+
+pub fn reanalyze(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if path.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
+        return Err(
+            io::Error::new(io::ErrorKind::InvalidInput, "expected a .jsonl capture").into(),
+        );
+    }
+
+    let mut records = Vec::new();
+    for (index, line) in BufReader::new(File::open(path)?).lines().enumerate() {
+        let line = line?;
+        let record: Value = serde_json::from_str(&line).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}:{}: {error}", path.display(), index + 1),
+            )
+        })?;
+        if record["sequence"].as_u64() != Some(index as u64 + 1)
+            || !record["kind"].is_string()
+            || !record["detail"].is_object()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}:{}: invalid or noncontiguous capture record",
+                    path.display(),
+                    index + 1
+                ),
+            )
+            .into());
+        }
+        records.push(record);
+    }
+
+    let first = records
+        .first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "capture contains no records"))?;
+    let (verdicts, completion_label, complete) = match first["kind"].as_str() {
+        Some("start")
+            if first["detail"]["spec"] == "SPEC-HAL-362"
+                && first["detail"]["native_backend"] == "macOS/winit 0.30.12"
+                && first["detail"]["production_capability_enabled"] == false
+                && !records[1..]
+                    .iter()
+                    .any(|record| record["kind"] == "engine_start") =>
+        {
+            let mut progress = analysis::CaptureProgress::default();
+            for record in &records {
+                progress.observe(record);
+            }
+            (
+                analysis::analyze(&records),
+                "Native coverage complete",
+                progress.complete(),
+            )
+        }
+        Some("engine_start")
+            if first["detail"]["spec"] == "SPEC-HAL-362"
+                && first["detail"]["diagnostic_support_only"] == true
+                && first["detail"]["production_capability_enabled"] == false
+                && !records[1..].iter().any(|record| record["kind"] == "start") =>
+        {
+            let complete = records
+                .iter()
+                .any(|record| record["kind"] == "engine_run_return");
+            (
+                analysis::analyze_engine(&records),
+                "Engine run returned",
+                complete,
+            )
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "capture does not identify an isolated SPEC-HAL-362 native or engine run",
+            )
+            .into());
+        }
+    };
+
+    let report_path = path.with_extension("verdict.json");
+    fs::write(&report_path, serde_json::to_vec_pretty(&verdicts)?)?;
+    println!("SPEC-HAL-362 reanalyzed: {}", path.display());
+    println!("Report: {}", report_path.display());
+    println!("{completion_label}: {complete}");
+    for result in &verdicts {
+        println!(
+            "{}: {} — {}",
+            result.status, result.requirement, result.detail
+        );
+    }
+    if verdicts.iter().any(|result| result.status == "FAIL") {
+        return Err(io::Error::other("reanalyzed capture contains FAIL verdicts").into());
     }
     Ok(())
 }

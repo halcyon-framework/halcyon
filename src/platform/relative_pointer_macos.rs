@@ -76,7 +76,7 @@ impl<W: MacOsRelativePointerWindowOps> RelativePointerPlatform for MacOsRelative
         if window_id != self.window_id {
             return RelativePointerPlatformSupport::Unsupported;
         }
-        // SPEC-HAL-362 §10.1 requires real 1x/2x macOS conformance before admission.
+        // Full SPEC-HAL-362 §12.2 real-backend proof remains pending.
         RelativePointerPlatformSupport::NormalizationUnavailable
     }
 
