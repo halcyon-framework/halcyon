@@ -10,6 +10,9 @@ pub mod native_menu_macos;
 pub mod relative_pointer;
 #[cfg(target_os = "macos")]
 pub(crate) mod relative_pointer_macos;
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub mod relative_pointer_macos_conformance;
 pub mod system_font_provider;
 
 // Legacy glyphon-based implementations (deprecated, WASM fallback only)
