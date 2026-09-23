@@ -269,6 +269,7 @@ impl Harness {
             "anchor_logical": [anchor.x, anchor.y],
             "lease_id": lease_id.get(),
             "window_scale": scale,
+            "window_size_physical": [size.width, size.height],
             "quartz_location": self.quartz_location(),
             "support": format!("{:?}", self.platform.as_ref().expect("window has platform").support(WINDOW_ID)),
         }));
@@ -404,22 +405,10 @@ impl Harness {
                 "lease_id": gate.map(|gate| gate.lease_id().get()),
                 "focused": self.focused,
                 "window_scale": self.window.as_ref().map(|window| window.scale_factor()),
+                "window_size_physical": self.window.as_ref().map(|window| [window.inner_size().width, window.inner_size().height]),
                 "quartz_location": self.quartz_location(),
                 "last_window_absolute_logical": self.last_absolute.map(|point| [point.x, point.y]),
                 "fused": Self::fused_detail(&out),
-            }),
-        );
-    }
-
-    fn mark_edge(&mut self, edge: &str) {
-        self.record(
-            "edge_probe",
-            json!({
-                "edge": edge,
-                "locked": self.gate.is_some(),
-                "lease_id": self.gate.map(|gate| gate.lease_id().get()),
-                "window_scale": self.window.as_ref().map(|window| window.scale_factor()),
-                "quartz_location": self.quartz_location(),
             }),
         );
     }
@@ -553,10 +542,6 @@ impl ApplicationHandler for Harness {
             {
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::KeyL) => self.acquire(),
-                    PhysicalKey::Code(KeyCode::Digit1) => self.mark_edge("left"),
-                    PhysicalKey::Code(KeyCode::Digit2) => self.mark_edge("right"),
-                    PhysicalKey::Code(KeyCode::Digit3) => self.mark_edge("top"),
-                    PhysicalKey::Code(KeyCode::Digit4) => self.mark_edge("bottom"),
                     PhysicalKey::Code(KeyCode::KeyR) => self.cleanup("down_anchor_restore", true),
                     PhysicalKey::Code(KeyCode::KeyU) => self.cleanup("explicit_release", false),
                     PhysicalKey::Code(KeyCode::KeyX) => {
@@ -626,7 +611,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let log = File::create(&path)?;
     println!("SPEC-HAL-362 native evidence: {}", path.display());
     println!(
-        "Follow COVERAGE/NEXT in this terminal. L lock; 1-4 mark left/right/top/bottom edges; R restore; U release; X simulated unmount; D destroy/recreate; Cmd-Tab focus switch; Q finish when covered; Z abort incomplete capture."
+        "Follow COVERAGE/NEXT in this terminal. L lock; move through every logical window edge while locked; hold primary button and drag for real locked CursorMoved samples; R restore; U release; X simulated unmount; D destroy/recreate; Cmd-Tab focus switch; Q finish when covered; Z abort incomplete capture."
     );
 
     let event_loop = EventLoop::new()?;
@@ -656,7 +641,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if harness.progress.complete() {
         println!("Recorded coverage complete. Human observations still required:");
         println!(
-            "- Confirm the 1-4 markers were placed at the intended edges and motion continued beyond each."
+            "- Confirm the physical mouse remained usable after the numerically recorded virtual edge crossings."
         );
         println!(
             "- Confirm the cursor stayed visible and usable after cleanup, including across displays."
