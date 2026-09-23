@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 use serde_json::Value;
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct Verdict {
     pub requirement: &'static str,
     pub status: &'static str,
@@ -799,6 +799,308 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
         "SPEC-HAL-362 production support admission",
         "UNPROVEN",
         "Native OS denial, actual production-engine lifecycle, and observed cursor visibility/no-stranding remain outside this diagnostic capture",
+    ));
+    verdicts
+}
+
+fn engine_event(record: &Value, event: &str) -> bool {
+    kind(record) == Some(event)
+}
+
+fn engine_operation(record: &Value, operation: &str) -> bool {
+    engine_event(record, "engine_platform") && detail(record)["operation"] == operation
+}
+
+fn engine_state(record: &Value, trigger: &str, active: bool) -> bool {
+    engine_event(record, "engine_state")
+        && detail(record)["trigger"] == trigger
+        && detail(record)["active_lease"] == active
+        && detail(record)["capture"] == active
+        && detail(record)["session"] == active
+}
+
+fn engine_frame(record: &Value) -> Option<u64> {
+    record["frame"].as_u64()
+}
+
+fn engine_cleanup(records: &[Value], start: usize, end: usize, restore: bool) -> bool {
+    let operations: Vec<_> = records[start..end]
+        .iter()
+        .filter(|record| engine_event(record, "engine_platform"))
+        .collect();
+    let expected = if restore {
+        &["restore", "release", "show"][..]
+    } else {
+        &["release", "show"][..]
+    };
+    operations.len() == expected.len()
+        && operations.iter().zip(expected).all(|(record, name)| {
+            detail(record)["operation"] == *name && is_ok(&detail(record)["result"])
+        })
+}
+
+fn engine_trigger_verdict(
+    records: &[Value],
+    trigger: &'static str,
+    requirement: &'static str,
+    restore: bool,
+    terminal: Option<(&str, Option<&str>)>,
+) -> Verdict {
+    for (trigger_index, record) in records.iter().enumerate() {
+        if !engine_event(record, "engine_trigger") || detail(record)["trigger"] != trigger {
+            continue;
+        }
+        let active = records[..trigger_index]
+            .iter()
+            .rev()
+            .find(|record| engine_event(record, "engine_state"));
+        if !active.is_some_and(|state| {
+            engine_state(state, "route", true) || engine_state(state, "relative_route", true)
+        }) {
+            continue;
+        }
+        let Some(clear_offset) = records[trigger_index + 1..]
+            .iter()
+            .position(|record| engine_state(record, trigger, false))
+        else {
+            return verdict(
+                requirement,
+                "FAIL",
+                "active trigger has no cleared engine state",
+            );
+        };
+        let clear_index = trigger_index + 1 + clear_offset;
+        let same_frame = engine_frame(record).is_some()
+            && engine_frame(record) == engine_frame(&records[clear_index]);
+        let ordered_cleanup = engine_cleanup(records, trigger_index + 1, clear_index, restore);
+        let first_operation = records[trigger_index + 1..clear_index]
+            .iter()
+            .position(|record| engine_event(record, "engine_platform"))
+            .map(|offset| trigger_index + 1 + offset);
+        let show_index = records[trigger_index + 1..clear_index]
+            .iter()
+            .position(|record| engine_operation(record, "show"))
+            .map(|offset| trigger_index + 1 + offset);
+        let terminal_matches = match terminal {
+            Some((outcome, reason)) => {
+                let terminals = records[trigger_index + 1..clear_index]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, record)| engine_event(record, "engine_terminal"))
+                    .collect::<Vec<_>>();
+                terminals.len() == 1
+                    && terminals.first().is_some_and(|(offset, record)| {
+                        detail(record)["terminal"] == outcome
+                            && detail(record)["reason"].as_str() == reason
+                            && show_index.is_some_and(|show| show < trigger_index + 1 + *offset)
+                    })
+            }
+            None => !records[trigger_index + 1..clear_index]
+                .iter()
+                .any(|record| engine_event(record, "engine_terminal")),
+        };
+        let structural = if trigger == "owner_unmount" {
+            records[trigger_index + 1..first_operation.unwrap_or(clear_index)]
+                .iter()
+                .any(|record| {
+                    engine_event(record, "screen_build") && detail(record)["mounted"] == false
+                })
+        } else if trigger == "semantic_cancel" {
+            records[trigger_index + 1..first_operation.unwrap_or(clear_index)]
+                .iter()
+                .any(|record| engine_event(record, "semantic_cancel_intent"))
+        } else if trigger == "application_shutdown" {
+            records[clear_index + 1..]
+                .iter()
+                .any(|record| engine_event(record, "engine_run_return"))
+        } else {
+            true
+        };
+        if same_frame && ordered_cleanup && terminal_matches && structural {
+            return verdict(
+                requirement,
+                "PASS",
+                format!("active {trigger}: same-frame cleanup and cleared lease/capture/session"),
+            );
+        }
+        return verdict(
+            requirement,
+            "FAIL",
+            format!(
+                "active {trigger}: same_frame={same_frame}, ordered_cleanup={ordered_cleanup}, terminal={terminal_matches}, structural={structural}"
+            ),
+        );
+    }
+    verdict(
+        requirement,
+        "UNPROVEN",
+        format!("no active {trigger} trigger"),
+    )
+}
+
+pub(super) fn analyze_engine(records: &[Value]) -> Vec<Verdict> {
+    let start = records.iter().any(|record| {
+        engine_event(record, "engine_start")
+            && detail(record)["diagnostic_support_only"] == true
+            && detail(record)["production_capability_enabled"] == false
+    });
+    let support = records.iter().any(|record| {
+        engine_event(record, "engine_diagnostic_support")
+            && detail(record)["production_capability_enabled"] == false
+            && detail(record)["native_support"] == "NormalizationUnavailable"
+    });
+    let acquire = records
+        .iter()
+        .position(|record| engine_operation(record, "acquire") && is_ok(&detail(record)["result"]));
+    let hide = acquire.and_then(|index| {
+        records[index + 1..]
+            .iter()
+            .position(|record| engine_operation(record, "hide") && is_ok(&detail(record)["result"]))
+            .map(|offset| index + 1 + offset)
+    });
+    let commit = hide.and_then(|index| {
+        records[index + 1..]
+            .iter()
+            .position(|record| engine_event(record, "gesture_commit"))
+            .map(|offset| index + 1 + offset)
+    });
+    let ingress = commit.and_then(|index| {
+        let device = records[index + 1..]
+            .iter()
+            .position(|record| engine_event(record, "engine_device"))?
+            + index
+            + 1;
+        let motion = records[device + 1..]
+            .iter()
+            .position(|record| engine_event(record, "relative_motion"))?
+            + device
+            + 1;
+        (detail(&records[device])["lease_id"] == detail(&records[motion])["lease_id"])
+            .then_some(motion)
+    });
+    let active = commit.is_some_and(|index| {
+        records[index + 1..].iter().any(|record| {
+            engine_state(record, "route", true) || engine_state(record, "relative_route", true)
+        })
+    });
+    let absolute_leak = records
+        .iter()
+        .any(|record| engine_event(record, "absolute_move_after_commit"));
+    let admission = if absolute_leak {
+        "FAIL"
+    } else if start
+        && support
+        && acquire.is_some()
+        && hide.is_some()
+        && commit.is_some()
+        && active
+        && ingress.is_some()
+    {
+        "PASS"
+    } else {
+        "UNPROVEN"
+    };
+    let mut verdicts = vec![verdict(
+        "SPEC-HAL-362 real App admission and relative ingress",
+        admission,
+        format!(
+            "start={start}, diagnostic_support={support}, acquire={}, hide={}, commit={}, active={active}, matched_device_ingress={}, absolute_leak={absolute_leak}",
+            acquire.is_some(),
+            hide.is_some(),
+            commit.is_some(),
+            ingress.is_some()
+        ),
+    )];
+
+    let completion = records.iter().enumerate().find(|(index, record)| {
+        engine_event(record, "up")
+            && records[..*index]
+                .iter()
+                .rev()
+                .find(|earlier| engine_event(earlier, "engine_state"))
+                .is_some_and(|state| {
+                    engine_state(state, "route", true)
+                        || engine_state(state, "relative_route", true)
+                })
+    });
+    let completion_status = if let Some((up_index, up)) = completion {
+        let clear = records[up_index + 1..]
+            .iter()
+            .position(|record| engine_state(record, "relative_route", false))
+            .map(|offset| up_index + 1 + offset);
+        if let Some(clear_index) = clear {
+            let events = &records[up_index + 1..clear_index];
+            let semantic_first = events
+                .first()
+                .is_some_and(|record| engine_event(record, "semantic_complete"));
+            let show = events
+                .iter()
+                .position(|record| engine_operation(record, "show"));
+            let terminal = events.iter().position(|record| {
+                engine_event(record, "engine_terminal") && detail(record)["terminal"] == "completed"
+            });
+            let one_terminal = events
+                .iter()
+                .filter(|record| engine_event(record, "engine_terminal"))
+                .count()
+                == 1;
+            let cleanup = engine_cleanup(records, up_index + 2, clear_index, true);
+            if semantic_first
+                && one_terminal
+                && show
+                    .zip(terminal)
+                    .is_some_and(|(show, terminal)| show < terminal)
+                && cleanup
+                && engine_frame(up).is_some()
+                && engine_frame(up) == engine_frame(&records[clear_index])
+            {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        } else {
+            "FAIL"
+        }
+    } else {
+        "UNPROVEN"
+    };
+    verdicts.push(verdict(
+        "SPEC-HAL-362 real Up completion and restore/release/show order",
+        completion_status,
+        "requires active Up, semantic completion before ordered native cleanup, Completed terminal, and same-frame cleared state",
+    ));
+    verdicts.push(engine_trigger_verdict(
+        records,
+        "owner_unmount",
+        "SPEC-HAL-362 real owner-unmount cleanup",
+        false,
+        None,
+    ));
+    verdicts.push(engine_trigger_verdict(
+        records,
+        "semantic_cancel",
+        "SPEC-HAL-362 real semantic cancellation",
+        true,
+        Some(("cancelled", Some("ExplicitSemanticCancel"))),
+    ));
+    verdicts.push(engine_trigger_verdict(
+        records,
+        "focus_loss",
+        "SPEC-HAL-362 real focus-loss cleanup",
+        false,
+        Some(("cancelled", Some("FocusLost"))),
+    ));
+    verdicts.push(engine_trigger_verdict(
+        records,
+        "application_shutdown",
+        "SPEC-HAL-362 real application shutdown cleanup",
+        false,
+        Some(("cancelled", Some("ApplicationShutdown"))),
+    ));
+    verdicts.push(verdict(
+        "SPEC-HAL-362 production support admission",
+        "UNPROVEN",
+        "diagnostic normalization admission is isolated; native OS lock denial and human cursor visibility/no-stranding still require evidence",
     ));
     verdicts
 }

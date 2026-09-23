@@ -8155,6 +8155,9 @@ pub struct AppConfig {
     /// automatically during App::run.
     pub tower_config: Option<crate::agent::TowerConfig>,
     frame_realization_observer: Option<AppFrameObserver>,
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    relative_pointer_engine_conformance:
+        Option<crate::platform::relative_pointer_macos_conformance::EngineRecorder>,
 }
 
 impl Default for AppConfig {
@@ -8172,11 +8175,22 @@ impl Default for AppConfig {
             _agent_action_tx_for_server: None,
             tower_config: None,
             frame_realization_observer: None,
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            relative_pointer_engine_conformance: None,
         }
     }
 }
 
 impl AppConfig {
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(crate) fn with_relative_pointer_engine_conformance(
+        mut self,
+        recorder: crate::platform::relative_pointer_macos_conformance::EngineRecorder,
+    ) -> Self {
+        self.relative_pointer_engine_conformance = Some(recorder);
+        self
+    }
+
     /// Create a new AppConfig with a title
     pub fn new(title: impl Into<String>) -> Self {
         Self {
@@ -10233,6 +10247,8 @@ impl App {
         app_root.rebuild_active_view(&mut widget_tree);
 
         let mut event_router = EventRouter::new();
+        #[cfg(all(target_os = "macos", debug_assertions))]
+        let engine_conformance = self.config.relative_pointer_engine_conformance.take();
         // SPEC-HAL-151: Interaction domains own per-window interaction state
         let mut interaction_domains = InteractionDomains::new();
         #[cfg(target_os = "macos")]
@@ -10242,15 +10258,46 @@ impl App {
                     WindowId::PRIMARY,
                     window.clone(),
                 );
-            let authority =
-                crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
-                    WindowId::PRIMARY,
-                    InteractionDomainId::PRIMARY,
-                    platform,
-                );
-            interaction_domains
-                .primary_state_mut()
-                .relative_pointer_authority = Some(Box::new(authority));
+            #[cfg(debug_assertions)]
+            if let Some(recorder) = engine_conformance.as_ref() {
+                let platform =
+                    crate::platform::relative_pointer_macos_conformance::EngineConformancePlatform::new(
+                        platform,
+                        window.clone(),
+                        recorder.clone(),
+                    );
+                interaction_domains
+                    .primary_state_mut()
+                    .relative_pointer_authority = Some(Box::new(
+                    crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
+                        WindowId::PRIMARY,
+                        InteractionDomainId::PRIMARY,
+                        platform,
+                    ),
+                ));
+            } else {
+                interaction_domains
+                    .primary_state_mut()
+                    .relative_pointer_authority = Some(Box::new(
+                    crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
+                        WindowId::PRIMARY,
+                        InteractionDomainId::PRIMARY,
+                        platform,
+                    ),
+                ));
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                interaction_domains
+                    .primary_state_mut()
+                    .relative_pointer_authority = Some(Box::new(
+                    crate::core::relative_pointer_authority::RelativePointerLeaseAuthority::new(
+                        WindowId::PRIMARY,
+                        InteractionDomainId::PRIMARY,
+                        platform,
+                    ),
+                ));
+            }
         }
         // SPEC-HAL-162: Primary window/domain are alive for signal delivery in single-window mode.
         let mut lifecycle = crate::core::lifecycle::LifecycleRegistry::new();
@@ -10864,6 +10911,13 @@ impl App {
 
                         match win_event {
                             WinitWindowEvent::CloseRequested => {
+                                #[cfg(all(target_os = "macos", debug_assertions))]
+                                if let Some(recorder) = engine_conformance.as_ref() {
+                                    recorder.record(
+                                        "engine_trigger",
+                                        serde_json::json!({"trigger": "window_close"}),
+                                    );
+                                }
                                 event_router.cancel_active_relative_with_tree(
                                     &mut widget_tree,
                                     interaction_domains.primary_state_mut(),
@@ -10871,6 +10925,13 @@ impl App {
                                     None,
                                 );
                                 input_fusion.discard_pending_relative_pointer();
+                                #[cfg(all(target_os = "macos", debug_assertions))]
+                                if let Some(recorder) = engine_conformance.as_ref() {
+                                    recorder.record_state(
+                                        "window_close",
+                                        interaction_domains.primary_state(),
+                                    );
+                                }
                                 window.set_cursor_visible(true);
                                 event_router.cursor_hidden_sticky = false;
                                 elwt.exit();
@@ -10910,6 +10971,10 @@ impl App {
                                 }
                             }
                             WinitWindowEvent::RedrawRequested => {
+                                #[cfg(all(target_os = "macos", debug_assertions))]
+                                if let Some(recorder) = engine_conformance.as_ref() {
+                                    recorder.set_frame(frame_number + 1);
+                                }
                                 // INV-LINUX-REDRAW-2: Skip compositor-injected RedrawRequested during burst
                                 #[cfg(target_os = "linux")]
                                 {
@@ -11401,6 +11466,13 @@ impl App {
                                     } = &event
                                     {
                                         if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
+                                            #[cfg(all(target_os = "macos", debug_assertions))]
+                                            if let Some(recorder) = engine_conformance.as_ref() {
+                                                recorder.record(
+                                                    "engine_trigger",
+                                                    serde_json::json!({"trigger": "focus_loss"}),
+                                                );
+                                            }
                                             event_router.cancel_active_relative_with_tree(
                                                 &mut widget_tree,
                                                 state,
@@ -11408,6 +11480,10 @@ impl App {
                                                 None,
                                             );
                                             input_fusion.discard_pending_relative_pointer();
+                                            #[cfg(all(target_os = "macos", debug_assertions))]
+                                            if let Some(recorder) = engine_conformance.as_ref() {
+                                                recorder.record_state("focus_loss", state);
+                                            }
                                         }
                                     }
 
@@ -11478,6 +11554,10 @@ impl App {
                                         );
                                         let gate = EventRouter::relative_ingress_gate(domain_state);
                                         input_fusion.reconcile_relative_ingress(gate.as_ref());
+                                        #[cfg(all(target_os = "macos", debug_assertions))]
+                                        if let Some(recorder) = engine_conformance.as_ref() {
+                                            recorder.record_state("relative_route", domain_state);
+                                        }
                                         continue;
                                     }
 
@@ -11608,6 +11688,10 @@ impl App {
                                     }
                                     let gate = EventRouter::relative_ingress_gate(domain_state);
                                     input_fusion.reconcile_relative_ingress(gate.as_ref());
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    if let Some(recorder) = engine_conformance.as_ref() {
+                                        recorder.record_state("route", domain_state);
+                                    }
                                 }
 
                                 // SPEC-HAL-021: Keep engine active while timeline animations run.
@@ -11779,6 +11863,13 @@ impl App {
                                         None,
                                     );
                                     input_fusion.discard_pending_relative_pointer();
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    if let Some(recorder) = engine_conformance.as_ref() {
+                                        recorder.record_state(
+                                            "application_shutdown",
+                                            interaction_domains.primary_state(),
+                                        );
+                                    }
                                     window.set_cursor_visible(true);
                                     event_router.cursor_hidden_sticky = false;
                                     elwt.exit();
@@ -11832,6 +11923,10 @@ impl App {
                                     }
                                     let domain_state = interaction_domains.primary_state_mut();
                                     event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    if let Some(recorder) = engine_conformance.as_ref() {
+                                        recorder.record_state("owner_unmount", domain_state);
+                                    }
 
                                     // Focus recovery: if the focused widget was destroyed by rebuild,
                                     // remember its position in the focus chain, rebuild the chain on the
@@ -11869,13 +11964,20 @@ impl App {
                                     });
                                 {
                                     let domain_state = interaction_domains.primary_state_mut();
-                                    event_router.drain_relative_pointer_semantic_cancels(
+                                    let _semantic_cancelled =
+                                        event_router.drain_relative_pointer_semantic_cancels(
                                         &mut widget_tree,
                                         domain_state,
                                         relative_facts,
                                     );
                                     let gate = EventRouter::relative_ingress_gate(domain_state);
                                     input_fusion.reconcile_relative_ingress(gate.as_ref());
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    if _semantic_cancelled {
+                                        if let Some(recorder) = engine_conformance.as_ref() {
+                                            recorder.record_state("semantic_cancel", domain_state);
+                                        }
+                                    }
                                 }
                                 // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
                                 let removed_node_ids = widget_tree.drain_pending_node_removals();
@@ -12712,6 +12814,20 @@ impl App {
                     } => {
                         let gate =
                             EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+                        #[cfg(debug_assertions)]
+                        if let (Some(recorder), Some(gate)) =
+                            (engine_conformance.as_ref(), gate)
+                        {
+                            recorder.record(
+                                "engine_device",
+                                serde_json::json!({
+                                    "delta": [delta.0, delta.1],
+                                    "lease_id": gate.lease_id().get(),
+                                    "focused": primary_os_focused,
+                                    "window_scale": window.scale_factor(),
+                                }),
+                            );
+                        }
                         let focused_window_id = if primary_os_focused {
                             interaction_domains.active_window()
                         } else {

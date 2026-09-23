@@ -1,5 +1,6 @@
 //! Isolated real-macOS evidence capture for SPEC-HAL-362 §§10.1 and 12.2.
-//! It deliberately bypasses capability admission; no production lease is opened.
+//! Native adapter capture and a separate diagnostic real-engine capture.
+//! Neither enables ordinary production capability admission.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -661,4 +662,488 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         )));
     }
     Ok(())
+}
+
+#[cfg(debug_assertions)]
+pub use engine::run_engine;
+#[cfg(debug_assertions)]
+pub(crate) use engine::{EngineConformancePlatform, EngineRecorder};
+
+#[cfg(debug_assertions)]
+mod engine {
+    use std::fs::{self, File};
+    use std::io::{self, Write};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    use serde_json::{Value, json};
+    use winit::window::Window;
+
+    use crate::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+    use crate::core::event::{
+        Event, EventPhase, FusedInputEvent, GestureKind, InteractionDomainState, KeyCode,
+        PointerEventKind, PointerId, WindowId,
+    };
+    use crate::core::layout::{Constraints, LayoutResult};
+    use crate::core::math::{Point, RectF, Size};
+    use crate::core::relative_pointer::{
+        CursorRestorePolicy, PointerMotionPolicy, RelativePointerNormalizationEpoch,
+        RelativePointerTerminalOutcome,
+    };
+    use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+    use crate::core::widget_tree::{NodeId, WidgetTree};
+    use crate::platform::relative_pointer::{
+        RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport,
+    };
+    use crate::platform::relative_pointer_macos::MacOsRelativePointerPlatform;
+    use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+    use crate::widgets::label::Label;
+
+    use super::analysis;
+
+    struct RecorderState {
+        file: File,
+        records: Vec<Value>,
+        started: Instant,
+        sequence: u64,
+        frame: u64,
+        last_state: Option<(bool, bool, bool)>,
+        write_error: Option<String>,
+    }
+
+    #[derive(Clone)]
+    pub(crate) struct EngineRecorder(Arc<Mutex<RecorderState>>);
+
+    impl EngineRecorder {
+        fn new(file: File) -> Self {
+            Self(Arc::new(Mutex::new(RecorderState {
+                file,
+                records: Vec::new(),
+                started: Instant::now(),
+                sequence: 0,
+                frame: 0,
+                last_state: None,
+                write_error: None,
+            })))
+        }
+
+        pub(crate) fn set_frame(&self, frame: u64) {
+            self.0.lock().expect("conformance recorder poisoned").frame = frame;
+        }
+
+        pub(crate) fn record(&self, kind: &str, detail: Value) {
+            let mut state = self.0.lock().expect("conformance recorder poisoned");
+            state.sequence += 1;
+            let record = json!({
+                "sequence": state.sequence,
+                "frame": state.frame,
+                "elapsed_ms": state.started.elapsed().as_secs_f64() * 1000.0,
+                "kind": kind,
+                "detail": detail,
+            });
+            if let Err(error) = writeln!(state.file, "{record}") {
+                state.write_error.get_or_insert_with(|| error.to_string());
+            }
+            state.records.push(record);
+        }
+
+        pub(crate) fn record_state(&self, trigger: &str, state: &InteractionDomainState) {
+            let active_lease = state
+                .relative_pointer_authority
+                .as_ref()
+                .and_then(|authority| authority.active())
+                .is_some();
+            let capture = state.pointer_capture_manager.is_captured(PointerId::MOUSE);
+            let session = state.gesture_registry.has_session(PointerId::MOUSE);
+            let current = (active_lease, capture, session);
+            {
+                let mut recorder = self.0.lock().expect("conformance recorder poisoned");
+                if recorder.last_state == Some(current)
+                    && matches!(trigger, "route" | "relative_route")
+                {
+                    return;
+                }
+                recorder.last_state = Some(current);
+            }
+            self.record(
+                "engine_state",
+                json!({
+                    "trigger": trigger,
+                    "active_lease": active_lease,
+                    "capture": capture,
+                    "session": session,
+                }),
+            );
+        }
+
+        fn finish(&self) -> io::Result<Vec<Value>> {
+            let mut state = self.0.lock().expect("conformance recorder poisoned");
+            state.file.flush()?;
+            if let Some(error) = state.write_error.as_ref() {
+                return Err(io::Error::other(error.clone()));
+            }
+            Ok(state.records.clone())
+        }
+    }
+
+    pub(crate) struct EngineConformancePlatform {
+        native: MacOsRelativePointerPlatform<Arc<Window>>,
+        window: Arc<Window>,
+        recorder: EngineRecorder,
+    }
+
+    impl EngineConformancePlatform {
+        pub(crate) fn new(
+            native: MacOsRelativePointerPlatform<Arc<Window>>,
+            window: Arc<Window>,
+            recorder: EngineRecorder,
+        ) -> Self {
+            Self {
+                native,
+                window,
+                recorder,
+            }
+        }
+
+        fn record_operation(
+            &self,
+            operation: &str,
+            result: Result<(), RelativePointerPlatformError>,
+        ) {
+            self.recorder.record(
+                "engine_platform",
+                json!({
+                    "operation": operation,
+                    "result": format!("{result:?}"),
+                }),
+            );
+        }
+    }
+
+    impl RelativePointerPlatform for EngineConformancePlatform {
+        fn support(&self, window_id: WindowId) -> RelativePointerPlatformSupport {
+            let native_support = self.native.support(window_id);
+            let scale = self.window.scale_factor();
+            let result = if native_support
+                == RelativePointerPlatformSupport::NormalizationUnavailable
+                && scale.is_finite()
+                && scale > 0.0
+            {
+                RelativePointerNormalizationEpoch::new(scale.to_bits())
+                    .map(
+                        |normalization_epoch| RelativePointerPlatformSupport::Supported {
+                            normalization_epoch,
+                            restore_down_anchor: true,
+                        },
+                    )
+                    .unwrap_or(RelativePointerPlatformSupport::NormalizationUnavailable)
+            } else {
+                native_support
+            };
+            self.recorder.record(
+                "engine_diagnostic_support",
+                json!({
+                    "native_support": format!("{native_support:?}"),
+                    "diagnostic_support": format!("{result:?}"),
+                    "window_scale": scale,
+                    "production_capability_enabled": false,
+                }),
+            );
+            result
+        }
+
+        fn acquire(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
+            let result = self.native.acquire(window_id);
+            self.record_operation("acquire", result);
+            result
+        }
+
+        fn release(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
+            let result = self.native.release(window_id);
+            self.record_operation("release", result);
+            result
+        }
+
+        fn hide_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
+            let result = self.native.hide_cursor(window_id);
+            self.record_operation("hide", result);
+            result
+        }
+
+        fn show_cursor(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {
+            let result = self.native.show_cursor(window_id);
+            self.record_operation("show", result);
+            result
+        }
+
+        fn restore_cursor(
+            &mut self,
+            window_id: WindowId,
+            anchor: Point,
+        ) -> Result<(), RelativePointerPlatformError> {
+            let result = self.native.restore_cursor(window_id, anchor);
+            self.recorder.record(
+                "engine_platform",
+                json!({
+                    "operation": "restore",
+                    "result": format!("{result:?}"),
+                    "anchor": [anchor.x, anchor.y],
+                }),
+            );
+            result
+        }
+    }
+
+    struct EngineProbe {
+        id: WidgetInternalId,
+        recorder: EngineRecorder,
+        committed: bool,
+    }
+
+    impl WidgetDowncast for EngineProbe {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for EngineProbe {
+        fn layout(
+            &mut self,
+            _: &mut LayoutContext,
+            constraints: Constraints,
+            _: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(constraints.constrain(Size::new(800.0, 500.0)))
+        }
+
+        fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn gesture_surface(&self) -> &'static [GestureKind] {
+            &[GestureKind::Drag]
+        }
+
+        fn pointer_motion_policy(&self, _: GestureKind) -> PointerMotionPolicy {
+            PointerMotionPolicy::RelativeLocked {
+                restore: CursorRestorePolicy::DownAnchor,
+            }
+        }
+
+        fn handle_event(
+            &mut self,
+            cx: &mut EventContext,
+            event: &Event,
+            phase: EventPhase,
+        ) -> bool {
+            if phase != EventPhase::Target {
+                return false;
+            }
+            match event {
+                Event::Pointer(pointer) if pointer.kind == PointerEventKind::Move => {
+                    if self.committed {
+                        self.recorder
+                            .record("absolute_move_after_commit", json!({}));
+                    } else {
+                        self.recorder.record("commit_intent", json!({}));
+                        cx.request_gesture_commit();
+                    }
+                }
+                Event::Pointer(pointer) if pointer.kind == PointerEventKind::Up => {
+                    self.recorder.record("up", json!({}));
+                    self.recorder.record("semantic_complete", json!({}));
+                }
+                Event::RelativePointerMotion(motion) => {
+                    self.recorder.record(
+                        "relative_motion",
+                        json!({
+                            "lease_id": motion.lease_id.get(),
+                            "delta": [motion.delta.x(), motion.delta.y()],
+                        }),
+                    );
+                }
+                _ => {}
+            }
+            false
+        }
+
+        fn on_gesture_commit(&mut self, _: &mut EventContext, _: GestureKind) {
+            self.committed = true;
+            self.recorder.record("gesture_commit", json!({}));
+        }
+
+        fn on_relative_pointer_terminal(
+            &mut self,
+            _: &mut EventContext,
+            _: GestureKind,
+            outcome: RelativePointerTerminalOutcome,
+        ) {
+            self.committed = false;
+            let (terminal, reason) = match outcome {
+                RelativePointerTerminalOutcome::Completed { .. } => ("completed", None),
+                RelativePointerTerminalOutcome::Cancelled { reason, .. } => {
+                    ("cancelled", Some(format!("{reason:?}")))
+                }
+                RelativePointerTerminalOutcome::AdmissionDenied(reason) => {
+                    ("admission_denied", Some(format!("{reason:?}")))
+                }
+            };
+            self.recorder.record(
+                "engine_terminal",
+                json!({"terminal": terminal, "reason": reason, "outcome": format!("{outcome:?}")}),
+            );
+        }
+    }
+
+    struct EngineScreen {
+        recorder: EngineRecorder,
+        placeholder: Label,
+        mounted: bool,
+        rebuild: bool,
+        owner: Option<TreeWidgetId>,
+        pending_semantic_cancel: bool,
+    }
+
+    impl EngineScreen {
+        fn new(recorder: EngineRecorder) -> Self {
+            Self {
+                recorder,
+                placeholder: Label::new(""),
+                mounted: true,
+                rebuild: false,
+                owner: None,
+                pending_semantic_cancel: false,
+            }
+        }
+    }
+
+    impl Screen for EngineScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let node = if self.mounted {
+                cx.mount_child(Box::new(EngineProbe {
+                    id: WidgetInternalId::new(),
+                    recorder: self.recorder.clone(),
+                    committed: false,
+                }))
+            } else {
+                cx.mount_child(Box::new(Label::new("Owner unmounted; press M to remount")))
+            };
+            self.owner = self
+                .mounted
+                .then(|| cx.tree.widget_id_for_node(node))
+                .flatten();
+            self.recorder.record(
+                "screen_build",
+                json!({"mounted": self.mounted, "owner": self.owner.map(|id| id.0)}),
+            );
+            &mut self.placeholder
+        }
+
+        fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+            let FusedInputEvent::KeyDown {
+                key_code: KeyCode::Character(key),
+                ..
+            } = event
+            else {
+                return false;
+            };
+            match key.to_ascii_uppercase() {
+                'U' => {
+                    self.recorder
+                        .record("engine_trigger", json!({"trigger": "owner_unmount"}));
+                    self.mounted = false;
+                    self.rebuild = true;
+                }
+                'M' => {
+                    self.recorder
+                        .record("engine_trigger", json!({"trigger": "owner_remount"}));
+                    self.mounted = true;
+                    self.rebuild = true;
+                }
+                'C' => {
+                    self.recorder
+                        .record("engine_trigger", json!({"trigger": "semantic_cancel"}));
+                    self.pending_semantic_cancel = true;
+                }
+                'Q' => {
+                    self.recorder
+                        .record("engine_trigger", json!({"trigger": "application_shutdown"}));
+                    cx.request_exit();
+                }
+                _ => return false,
+            }
+            true
+        }
+
+        fn mark_rebuild(&mut self) {
+            self.rebuild = true;
+        }
+
+        fn take_rebuild_flag(&mut self) -> bool {
+            std::mem::take(&mut self.rebuild)
+        }
+
+        fn update(&mut self, tree: &mut WidgetTree) {
+            if self.pending_semantic_cancel {
+                self.pending_semantic_cancel = false;
+                if let Some(owner) = self.owner {
+                    tree.request_relative_pointer_semantic_cancel(owner, PointerId::MOUSE);
+                    self.recorder
+                        .record("semantic_cancel_intent", json!({"owner": owner.0}));
+                }
+            }
+        }
+    }
+
+    pub fn run_engine() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = std::env::current_dir()?.join("target/relative_pointer_macos_conformance");
+        fs::create_dir_all(&directory)?;
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+        let path: PathBuf = directory.join(format!("{timestamp}.engine.jsonl"));
+        let recorder = EngineRecorder::new(File::create(&path)?);
+        println!(
+            "SPEC-HAL-362 real-engine diagnostic evidence: {}",
+            path.display()
+        );
+        println!(
+            "Inside the window: primary-button drag to commit; move then release to complete; drag then U to unmount; M remount; drag then C for semantic cancel; drag then Cmd-Tab for focus loss; M remount if needed, drag then Q for shutdown. Observe cursor visibility after each cleanup."
+        );
+        recorder.record("engine_start", json!({
+            "spec": "SPEC-HAL-362",
+            "path": "App::run/EventRouter/RelativePointerLeaseAuthority/InputFusion/MacOsRelativePointerPlatform",
+            "production_capability_enabled": false,
+            "diagnostic_support_only": true,
+        }));
+        let config = AppConfig::new("SPEC-HAL-362 real-engine diagnostic")
+            .with_relative_pointer_engine_conformance(recorder.clone());
+        App::new(config).run(EngineScreen::new(recorder.clone()));
+        recorder.record("engine_run_return", json!({}));
+        let records = recorder.finish()?;
+        let verdicts = analysis::analyze_engine(&records);
+        let report_path = path.with_extension("verdict.json");
+        fs::write(&report_path, serde_json::to_vec_pretty(&verdicts)?)?;
+        println!(
+            "SPEC-HAL-362 real-engine verdict: {}",
+            report_path.display()
+        );
+        for result in &verdicts {
+            println!(
+                "{}: {} — {}",
+                result.status, result.requirement, result.detail
+            );
+        }
+        if verdicts.iter().any(|result| result.status == "FAIL") {
+            return Err(Box::new(io::Error::other(
+                "real-engine diagnostic checks failed",
+            )));
+        }
+        Ok(())
+    }
 }
