@@ -613,13 +613,17 @@ cursor position as part of the warp. It can therefore satisfy the ordering only
 as a backend operation that restores while hidden and also releases the lock;
 the subsequent unlock step must be idempotent.
 
-macOS support remains unclaimed until real-backend conformance proves this
-identity normalization on 1x and 2x backing scales in both unlocked and
-`CursorGrabMode::Locked` operation. The proof must verify axis signs, absence of
-backing-scale multiplication or division, continuing deltas while locked, and
-constant absolute location under cursor/mouse disassociation. Failure of any
-check makes the capability unavailable with `NormalizationUnavailable`; it does
-not authorize a tuned coefficient or a raw/native-delta escape hatch.
+macOS support remains unclaimed until the pinned source audit, the production
+relative ingress path with no scale arithmetic, and real-backend capture at one
+backing scale prove this identity normalization in both unlocked and
+`CursorGrabMode::Locked` operation. The capture must verify axis signs,
+continuing deltas while locked, and constant absolute location under
+cursor/mouse disassociation. A second stable backing-scale capture does not add
+conversion proof to this point-unit identity path. Any mismatch observed at any
+scale fails conformance. Scale-change cleanup and multi-display no-stranding
+remain separate platform obligations under Section 12.2. Failure of any check
+makes the capability unavailable with `NormalizationUnavailable`; it does not
+authorize a tuned coefficient or a raw/native-delta escape hatch.
 
 ## 11. Forbidden Behaviors
 
@@ -700,7 +704,11 @@ the narrowly defined unforceable native-denial stimulus in item 1:
 2. continuing relative motion at every window edge;
 3. the named native motion source and documented source unit, or the exact
    locked-center absolute-difference source and unit, plus conversion to logical
-   deltas across at least two scale factors without empirical coefficients;
+   deltas without empirical coefficients. A source in physical pixels or a
+   scale-dependent conversion requires real capture at two scale factors. A
+   documented logical-point identity source requires a source audit, proof that
+   the production relative path applies no scale arithmetic, and real locked
+   and unlocked capture at one backing scale;
 4. no duplicate semantic motion from simultaneous absolute events;
 5. safe same-window `DownAnchor` restoration when claimed;
 6. focus loss, application switching, unmount, window destruction, and shutdown

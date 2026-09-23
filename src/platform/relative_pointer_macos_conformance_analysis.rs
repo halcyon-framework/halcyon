@@ -284,6 +284,14 @@ pub(super) struct CaptureProgress {
 }
 
 impl CaptureProgress {
+    fn scale_ready(&self, index: usize) -> bool {
+        let scale = self.scales[index];
+        scale.unlocked_ready()
+            && scale.locked_ready()
+            && scale.locked_absolute > 0
+            && self.edges.masks[index] == 15
+    }
+
     pub fn observe(&mut self, record: &Value) {
         self.edges.observe(record);
         let d = detail(record);
@@ -350,12 +358,8 @@ impl CaptureProgress {
     }
 
     pub fn ready_for_shutdown(&self) -> bool {
-        self.scales.iter().enumerate().all(|(index, scale)| {
-            scale.unlocked_ready()
-                && scale.locked_ready()
-                && scale.locked_absolute > 0
-                && self.edges.masks[index] == 15
-        }) && self.duplicate_denial
+        (0..self.scales.len()).any(|index| self.scale_ready(index))
+            && self.duplicate_denial
             && self.restored
             && self.released
             && self.unmounted
@@ -398,16 +402,12 @@ impl CaptureProgress {
     }
 
     pub fn next_action(&self, locked: bool, current_scale: Option<usize>) -> String {
-        for i in 0..2 {
+        if !(0..self.scales.len()).any(|index| self.scale_ready(index)) {
+            let Some(i) = current_scale else {
+                return "Move the window to a supported 1x or 2x display".into();
+            };
             let scale = self.scales[i];
             if !scale.unlocked_ready() {
-                if current_scale != Some(i) {
-                    if locked {
-                        return "Press U to unlock before moving the window to another display"
-                            .into();
-                    }
-                    return format!("Move the unlocked window to a {}x display", i + 1);
-                }
                 if locked {
                     return "Press U, then move the visible pointer inside the window".into();
                 }
@@ -417,13 +417,6 @@ impl CaptureProgress {
                 );
             }
             if !scale.locked_ready() {
-                if current_scale != Some(i) {
-                    if locked {
-                        return "Press U to unlock before moving the window to another display"
-                            .into();
-                    }
-                    return format!("Move the unlocked window to a {}x display", i + 1);
-                }
                 if !locked {
                     return "Move pointer inside the window and press L to lock".into();
                 }
@@ -433,13 +426,6 @@ impl CaptureProgress {
                 );
             }
             if scale.locked_absolute == 0 {
-                if current_scale != Some(i) {
-                    if locked {
-                        return "Press U to unlock before moving the window to another display"
-                            .into();
-                    }
-                    return format!("Move the unlocked window to a {}x display", i + 1);
-                }
                 if !locked {
                     return "Move pointer inside the window and press L to lock".into();
                 }
@@ -449,13 +435,6 @@ impl CaptureProgress {
                 );
             }
             if self.edges.masks[i] != 15 {
-                if current_scale != Some(i) {
-                    if locked {
-                        return "Press U to unlock before moving the window to another display"
-                            .into();
-                    }
-                    return format!("Move the unlocked window to a {}x display", i + 1);
-                }
                 if !locked {
                     return "Move pointer inside the window and press L for numeric edge crossings"
                         .into();
@@ -565,7 +544,7 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
         }
     }
 
-    let scale_coverage = (0..2).all(|i| {
+    let scale_coverage: [bool; 2] = std::array::from_fn(|i| {
         locked_count[i] >= 8
             && unlocked_native_count[i] >= 8
             && unlocked_absolute_count[i] >= 8
@@ -575,16 +554,16 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
     });
     let mapping_status = if mapping_failure {
         "FAIL"
-    } else if scale_coverage {
+    } else if scale_coverage.iter().any(|covered| *covered) {
         "PASS"
     } else {
         "UNPROVEN"
     };
     verdicts.push(verdict(
-        "10.1 adapter identity and directional coverage at 1x/2x",
+        "10.1 adapter identity and directional coverage at one real scale",
         mapping_status,
         format!(
-            "locked={locked_count:?}; unlocked_native={unlocked_native_count:?}; unlocked_absolute={unlocked_absolute_count:?}; direction masks locked={locked_signs:?}, native={unlocked_native_signs:?}, absolute={unlocked_absolute_signs:?}; exact adapter/fusion mismatch={mapping_failure}"
+            "complete directional coverage at [1x,2x]={scale_coverage:?}; locked={locked_count:?}; unlocked_native={unlocked_native_count:?}; unlocked_absolute={unlocked_absolute_count:?}; direction masks locked={locked_signs:?}, native={unlocked_native_signs:?}, absolute={unlocked_absolute_signs:?}; exact adapter/fusion mismatch={mapping_failure}"
         ),
     ));
 
@@ -616,7 +595,7 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
     }
     let quartz_status = if quartz_failure {
         "FAIL"
-    } else if stable_cycles.iter().all(|count| *count > 0) {
+    } else if stable_cycles.iter().any(|count| *count > 0) {
         "PASS"
     } else {
         "UNPROVEN"
@@ -624,7 +603,7 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
     verdicts.push(verdict(
         "10.1 constant global cursor location while locked",
         quartz_status,
-        format!("stable lock cycles at [1x,2x]={stable_cycles:?}; requires at least eight Quartz samples in each"),
+        format!("stable lock cycles at [1x,2x]={stable_cycles:?}; requires at least eight Quartz samples at one real scale"),
     ));
 
     let active_cleanups: Vec<_> = records
@@ -662,18 +641,24 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
         "12.2.2 continuing motion at every edge",
         if mapping_failure {
             "FAIL"
-        } else if mapping_status == "PASS" && quartz_status == "PASS" && edge_masks == [15, 15] {
+        } else if mapping_status == "PASS"
+            && quartz_status == "PASS"
+            && (0..2).any(|i| scale_coverage[i] && stable_cycles[i] > 0 && edge_masks[i] == 15)
+        {
             "PASS"
         } else {
             "UNPROVEN"
         },
-        format!("numeric virtual crossings with three further outward canonical samples at [1x,2x]={edge_masks:?} (15 covers four edges); each path starts at its bounded DownAnchor and uses the live window extent"),
+        format!("numeric virtual crossings with three further outward canonical samples at [1x,2x]={edge_masks:?} (15 covers four edges); one complete mapped and stable scale is required; each path starts at its bounded DownAnchor and uses the live window extent"),
     ));
     verdicts.push(verdict(
         "12.2.3 native source/unit and logical conversion",
         if mapping_failure {
             "FAIL"
-        } else if mapping_status == "PASS" && quartz_status == "PASS" {
+        } else if mapping_status == "PASS"
+            && quartz_status == "PASS"
+            && (0..2).any(|i| scale_coverage[i] && stable_cycles[i] > 0)
+        {
             "PASS"
         } else {
             "UNPROVEN"
@@ -684,14 +669,13 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
         "12.2.4 no duplicate absolute semantic motion",
         if absolute_leak {
             "FAIL"
-        } else if locked_absolute_count.iter().all(|count| *count > 0)
-            && locked_scales.len() == 2
+        } else if (0..2).any(|i| locked_absolute_count[i] > 0 && locked_scales.contains(&i))
         {
             "PASS"
         } else {
             "UNPROVEN"
         },
-        format!("locked CursorMoved callbacks at [1x,2x]={locked_absolute_count:?}; fused absolute leakage={absolute_leak}; both scales observed={}", locked_scales.len() == 2),
+        format!("locked CursorMoved callbacks at [1x,2x]={locked_absolute_count:?}; fused absolute leakage={absolute_leak}; locked scales observed={}", locked_scales.len()),
     ));
 
     let mut restore_passes = 0;

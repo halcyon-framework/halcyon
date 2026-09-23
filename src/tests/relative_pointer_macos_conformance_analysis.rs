@@ -223,58 +223,62 @@ fn locked_motion(scale: f64, lease: u64, delta: [f64; 2]) -> serde_json::Value {
     )
 }
 
-fn two_scale_motion() -> Vec<serde_json::Value> {
+fn scale_motion(scale: f64, lease: u64) -> Vec<serde_json::Value> {
     let mut records = Vec::new();
     let directions = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]];
-    for (scale, lease) in [(1.0, 1), (2.0, 2)] {
-        for delta in directions.into_iter().cycle().take(8) {
-            records.push(record(
-                "device_mouse_motion",
-                json!({
-                    "locked": false, "focused": true, "window_scale": scale,
-                    "native_delta": delta
-                }),
-            ));
-            records.push(record(
-                "cursor_moved",
-                json!({
-                    "locked": false, "focused": true, "window_scale": scale,
-                    "logical_delta": delta
-                }),
-            ));
-        }
+    for delta in directions.into_iter().cycle().take(8) {
         records.push(record(
-            "lock_active",
+            "device_mouse_motion",
             json!({
-                "lease_id": lease, "window_scale": scale,
-                "anchor_logical": [50.0, 50.0],
-                "window_size_physical": [100.0 * scale, 100.0 * scale],
-                "quartz_location": [50.0, 50.0]
+                "locked": false, "focused": true, "window_scale": scale,
+                "native_delta": delta
             }),
         ));
-        for delta in directions.into_iter().cycle().take(8) {
-            records.push(locked_motion(scale, lease, delta));
-        }
-        for (cross, outward, return_inside) in [
-            ([-60.0, 0.0], [-1.0, 0.0], [63.0, 0.0]),
-            ([60.0, 0.0], [1.0, 0.0], [-63.0, 0.0]),
-            ([0.0, -60.0], [0.0, -1.0], [0.0, 63.0]),
-            ([0.0, 60.0], [0.0, 1.0], [0.0, -63.0]),
-        ] {
-            records.push(locked_motion(scale, lease, cross));
-            for _ in 0..3 {
-                records.push(locked_motion(scale, lease, outward));
-            }
-            records.push(locked_motion(scale, lease, return_inside));
-        }
         records.push(record(
             "cursor_moved",
             json!({
-                "locked": true, "focused": true, "window_scale": scale,
-                "fused": {"absolute_move_count": 0}
+                "locked": false, "focused": true, "window_scale": scale,
+                "logical_delta": delta
             }),
         ));
     }
+    records.push(record(
+        "lock_active",
+        json!({
+            "lease_id": lease, "window_scale": scale,
+            "anchor_logical": [50.0, 50.0],
+            "window_size_physical": [100.0 * scale, 100.0 * scale],
+            "quartz_location": [50.0, 50.0]
+        }),
+    ));
+    for delta in directions.into_iter().cycle().take(8) {
+        records.push(locked_motion(scale, lease, delta));
+    }
+    for (cross, outward, return_inside) in [
+        ([-60.0, 0.0], [-1.0, 0.0], [63.0, 0.0]),
+        ([60.0, 0.0], [1.0, 0.0], [-63.0, 0.0]),
+        ([0.0, -60.0], [0.0, -1.0], [0.0, 63.0]),
+        ([0.0, 60.0], [0.0, 1.0], [0.0, -63.0]),
+    ] {
+        records.push(locked_motion(scale, lease, cross));
+        for _ in 0..3 {
+            records.push(locked_motion(scale, lease, outward));
+        }
+        records.push(locked_motion(scale, lease, return_inside));
+    }
+    records.push(record(
+        "cursor_moved",
+        json!({
+            "locked": true, "focused": true, "window_scale": scale,
+            "fused": {"absolute_move_count": 0}
+        }),
+    ));
+    records
+}
+
+fn two_scale_motion() -> Vec<serde_json::Value> {
+    let mut records = scale_motion(1.0, 1);
+    records.extend(scale_motion(2.0, 2));
     records
 }
 
@@ -282,6 +286,24 @@ fn two_scale_motion() -> Vec<serde_json::Value> {
 fn sparse_capture_never_passes_required_evidence() {
     let verdicts = analyze(&[]);
     assert!(verdicts.iter().all(|verdict| verdict.status == "UNPROVEN"));
+}
+
+#[test]
+fn one_real_scale_proves_point_unit_identity_without_claiming_multidisplay() {
+    let verdicts = analyze(&scale_motion(2.0, 2));
+    for index in [0, 1, 3, 4, 5] {
+        assert_eq!(verdicts[index].status, "PASS", "{verdicts:?}");
+    }
+    assert_eq!(
+        verdicts
+            .iter()
+            .find(|verdict| verdict.requirement
+                == "12.2.7 multi-display no-stranding and unsafe no-warp")
+            .unwrap()
+            .status,
+        "UNPROVEN"
+    );
+    assert_eq!(verdicts.last().unwrap().status, "UNPROVEN");
 }
 
 #[test]
@@ -299,7 +321,8 @@ fn complete_two_scale_mapping_and_suppression_can_pass() {
 fn guided_capture_requires_coverage_before_shutdown() {
     let mut progress = CaptureProgress::default();
     assert!(!progress.ready_for_shutdown());
-    for record in two_scale_motion() {
+    assert!(progress.next_action(false, Some(1)).contains("On 2x"));
+    for record in scale_motion(2.0, 2) {
         progress.observe(&record);
     }
     assert!(!progress.ready_for_shutdown());
@@ -392,9 +415,9 @@ fn edge_proof_requires_numeric_crossing_and_three_later_samples_from_one_lease()
 }
 
 #[test]
-fn guided_capture_requires_real_locked_absolute_callback_at_both_scales() {
+fn guided_capture_requires_real_locked_absolute_callback_at_the_chosen_scale() {
     let mut progress = CaptureProgress::default();
-    for record in two_scale_motion() {
+    for record in scale_motion(2.0, 2) {
         if kind(&record) == Some("cursor_moved")
             && detail(&record)["locked"] == true
             && detail(&record)["window_scale"] == 2.0
@@ -405,6 +428,15 @@ fn guided_capture_requires_real_locked_absolute_callback_at_both_scales() {
     }
     assert!(progress.next_action(true, Some(1)).contains("CursorMoved"));
     assert!(!progress.ready_for_shutdown());
+}
+
+#[test]
+fn a_mismatch_at_an_additional_scale_still_fails_identity() {
+    let mut records = scale_motion(2.0, 2);
+    let mut mismatch = locked_motion(1.0, 3, [2.0, -3.0]);
+    mismatch["detail"]["normalized_logical_delta"] = json!([4.0, -3.0]);
+    records.push(mismatch);
+    assert_eq!(analyze(&records)[0].status, "FAIL");
 }
 
 #[test]
