@@ -45,6 +45,28 @@ impl MacOsRelativePointerWindowOps for Arc<Window> {
     }
 }
 
+pub(crate) fn refresh_cursor_rects_after_focus(window: &Window) -> bool {
+    use objc2_app_kit::NSView;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if !objc2_foundation::is_main_thread() {
+        return false;
+    }
+    let Ok(handle) = window.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return false;
+    };
+    // The borrowed window handle keeps its NSView alive for this main-thread callback.
+    let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+    let Some(ns_window) = view.window() else {
+        return false;
+    };
+    ns_window.invalidateCursorRectsForView(view);
+    true
+}
+
 pub(crate) struct MacOsRelativePointerPlatform<W: MacOsRelativePointerWindowOps> {
     window_id: WindowId,
     window: W,

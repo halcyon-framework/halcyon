@@ -10753,6 +10753,19 @@ impl App {
                                 primary_os_focused = *focused;
                             }
                             if *focused {
+                                #[cfg(target_os = "macos")]
+                                {
+                                    let cursor_rects_refreshed = crate::platform::relative_pointer_macos::refresh_cursor_rects_after_focus(window.as_ref());
+                                    #[cfg(debug_assertions)]
+                                    if let Some(recorder) = engine_conformance.as_ref() {
+                                        recorder.record(
+                                            "engine_cursor_rects_refreshed",
+                                            serde_json::json!({"refreshed": cursor_rects_refreshed}),
+                                        );
+                                    }
+                                    #[cfg(not(debug_assertions))]
+                                    let _ = cursor_rects_refreshed;
+                                }
                                 window.request_redraw();
                             }
                         }

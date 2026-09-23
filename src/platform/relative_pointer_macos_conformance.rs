@@ -31,7 +31,8 @@ use crate::core::relative_pointer::{
 };
 use crate::platform::relative_pointer::RelativePointerPlatform;
 use crate::platform::relative_pointer_macos::{
-    MacOsRelativePointerPlatform, relative_motion_from_device_event,
+    MacOsRelativePointerPlatform, refresh_cursor_rects_after_focus,
+    relative_motion_from_device_event,
 };
 use crate::utils::id::TreeWidgetId;
 
@@ -476,6 +477,11 @@ impl ApplicationHandler for Harness {
                 self.resumed(event_loop);
             }
             WindowEvent::Focused(focused) => {
+                let cursor_rects_refreshed = focused
+                    && self
+                        .window
+                        .as_ref()
+                        .is_some_and(|window| refresh_cursor_rects_after_focus(window));
                 let mut out = Vec::new();
                 self.fusion.process_raw_with_relative_ingress(
                     RawInputEvent::FocusChanged {
@@ -495,6 +501,7 @@ impl ApplicationHandler for Harness {
                     "focus_changed",
                     json!({
                         "focused": focused,
+                        "cursor_rects_refreshed": cursor_rects_refreshed,
                         "fused": Self::fused_detail(&out),
                     }),
                 );

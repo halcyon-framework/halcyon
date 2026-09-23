@@ -45,7 +45,7 @@ core-graphics = "0.24"
 foreign-types = "0.5"
 objc2 = "0.5.2"
 objc2-foundation = { version = "0.2.2", features = ["NSObject", "NSString", "NSThread"] }
-objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSEvent", "NSCell", "NSText", "NSResponder"] }
+objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSEvent", "NSCell", "NSText", "NSResponder", "NSView", "NSWindow"] }
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 freetype-rs = "0.38.0"
