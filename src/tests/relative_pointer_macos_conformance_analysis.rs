@@ -77,7 +77,11 @@ fn complete_engine_capture() -> Vec<serde_json::Value> {
         engine_record(
             1,
             "engine_diagnostic_support",
-            json!({"native_support": "NormalizationUnavailable", "production_capability_enabled": false}),
+            json!({
+                "native_support": "NormalizationUnavailable",
+                "diagnostic_support": "Supported { normalization_epoch: 1, restore_down_anchor: true }",
+                "production_capability_enabled": false,
+            }),
         ),
     ];
     engine_active(&mut records, 1);
@@ -156,6 +160,22 @@ fn real_engine_capture_reports_lifecycle_only_and_keeps_support_unproven() {
         verdicts[..6].iter().all(|result| result.status == "PASS"),
         "{verdicts:?}"
     );
+    assert_eq!(verdicts[6].status, "UNPROVEN");
+}
+
+#[test]
+fn real_engine_capture_accepts_advertised_production_support_without_an_override() {
+    let mut records = complete_engine_capture();
+    records[0]["detail"] = json!({"conformance_instrumented": true});
+    records[1]["detail"] = json!({
+        "native_support": "Supported { normalization_epoch: 1, restore_down_anchor: true }",
+        "diagnostic_support": "Supported { normalization_epoch: 1, restore_down_anchor: true }",
+        "production_capability_enabled": true,
+        "diagnostic_support_override": false,
+    });
+
+    let verdicts = analyze_engine(&records);
+    assert!(verdicts[..6].iter().all(|result| result.status == "PASS"));
     assert_eq!(verdicts[6].status, "UNPROVEN");
 }
 

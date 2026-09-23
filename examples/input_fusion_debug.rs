@@ -246,6 +246,20 @@ fn main() {
 
 fn log_fused_event(event: &FusedInputEvent) {
     match event {
+        FusedInputEvent::RelativePointerMotion {
+            lease_id,
+            pointer_id,
+            delta,
+            ..
+        } => {
+            println!(
+                "[RelativePointerMotion] lease={:?} pointer={:?} delta=({:.1}, {:.1})",
+                lease_id,
+                pointer_id,
+                delta.x(),
+                delta.y()
+            );
+        }
         FusedInputEvent::PointerMove {
             pos,
             delta,

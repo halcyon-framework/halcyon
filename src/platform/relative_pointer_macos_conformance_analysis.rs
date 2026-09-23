@@ -777,7 +777,7 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
     verdicts.push(verdict(
         "SPEC-HAL-362 production support admission",
         "UNPROVEN",
-        "Audited native-denial unforceability and deterministic denial-path proof require separate review; actual production-engine lifecycle and observed cursor visibility/no-stranding remain outside this diagnostic capture",
+        "This native JSONL does not certify the separate denial-path proof, real App lifecycle, or human cursor visibility/no-stranding; review the recorded production-admission evidence separately",
     ));
     verdicts
 }
@@ -920,13 +920,23 @@ fn engine_trigger_verdict(
 pub(super) fn analyze_engine(records: &[Value]) -> Vec<Verdict> {
     let start = records.iter().any(|record| {
         engine_event(record, "engine_start")
-            && detail(record)["diagnostic_support_only"] == true
-            && detail(record)["production_capability_enabled"] == false
+            && (detail(record)["diagnostic_support_only"] == true
+                || detail(record)["conformance_instrumented"] == true)
     });
     let support = records.iter().any(|record| {
-        engine_event(record, "engine_diagnostic_support")
-            && detail(record)["production_capability_enabled"] == false
-            && detail(record)["native_support"] == "NormalizationUnavailable"
+        if !engine_event(record, "engine_diagnostic_support") {
+            return false;
+        }
+        let d = detail(record);
+        let native = d["native_support"].as_str().unwrap_or_default();
+        let admitted = d["diagnostic_support"].as_str().unwrap_or_default();
+        (native == "NormalizationUnavailable"
+            && d["production_capability_enabled"] == false
+            && admitted.starts_with("Supported {"))
+            || (native.starts_with("Supported {")
+                && d["production_capability_enabled"] == true
+                && d["diagnostic_support_override"] == false
+                && admitted == native)
     });
     let acquire = records
         .iter()
@@ -983,7 +993,7 @@ pub(super) fn analyze_engine(records: &[Value]) -> Vec<Verdict> {
         "SPEC-HAL-362 real App admission and relative ingress",
         admission,
         format!(
-            "start={start}, diagnostic_support={support}, acquire={}, hide={}, commit={}, active={active}, matched_device_ingress={}, absolute_leak={absolute_leak}",
+            "start={start}, admitted_support={support}, acquire={}, hide={}, commit={}, active={active}, matched_device_ingress={}, absolute_leak={absolute_leak}",
             acquire.is_some(),
             hide.is_some(),
             commit.is_some(),
@@ -1079,7 +1089,7 @@ pub(super) fn analyze_engine(records: &[Value]) -> Vec<Verdict> {
     verdicts.push(verdict(
         "SPEC-HAL-362 production support admission",
         "UNPROVEN",
-        "diagnostic normalization admission is isolated; native-denial unforceability and deterministic denial-path proof require separate review, as do human cursor visibility/no-stranding observations",
+        "Engine JSONL certifies lifecycle only; native-denial review and human cursor visibility/no-stranding remain separate evidence for production admission",
     ));
     verdicts
 }

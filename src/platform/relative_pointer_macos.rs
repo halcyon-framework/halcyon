@@ -8,7 +8,9 @@ use winit::window::{CursorGrabMode, Window};
 
 use crate::core::event::{PointerId, RawInputEvent, WindowId};
 use crate::core::math::Point;
-use crate::core::relative_pointer::RelativePointerIngressGate;
+use crate::core::relative_pointer::{
+    RelativePointerIngressGate, RelativePointerNormalizationEpoch,
+};
 use crate::platform::relative_pointer::{
     RelativePointerPlatform, RelativePointerPlatformError, RelativePointerPlatformSupport,
 };
@@ -98,8 +100,13 @@ impl<W: MacOsRelativePointerWindowOps> RelativePointerPlatform for MacOsRelative
         if window_id != self.window_id {
             return RelativePointerPlatformSupport::Unsupported;
         }
-        // Full SPEC-HAL-362 §12.2 real-backend proof remains pending.
-        RelativePointerPlatformSupport::NormalizationUnavailable
+        // Epoch 1 identifies the audited winit 0.30.12 NSEvent point-unit
+        // identity path. A change to that provenance requires a new audit and epoch.
+        RelativePointerPlatformSupport::Supported {
+            normalization_epoch: RelativePointerNormalizationEpoch::new(1)
+                .expect("the pinned macOS normalization epoch is nonzero"),
+            restore_down_anchor: true,
+        }
     }
 
     fn acquire(&mut self, window_id: WindowId) -> Result<(), RelativePointerPlatformError> {

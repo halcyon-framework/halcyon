@@ -58,13 +58,16 @@ impl MacOsRelativePointerWindowOps for FakeWindow {
 }
 
 #[test]
-fn native_adapter_does_not_claim_unproven_normalization() {
+fn native_adapter_reports_pinned_point_normalization_and_down_anchor() {
     let window = FakeWindow::default();
     let platform = MacOsRelativePointerPlatform::new(WindowId::PRIMARY, window.clone());
 
     assert_eq!(
         platform.support(WindowId::PRIMARY),
-        RelativePointerPlatformSupport::NormalizationUnavailable
+        RelativePointerPlatformSupport::Supported {
+            normalization_epoch: RelativePointerNormalizationEpoch::new(1).unwrap(),
+            restore_down_anchor: true,
+        }
     );
     assert_eq!(
         platform.support(WindowId(8)),

@@ -620,7 +620,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     harness.record("start", json!({
         "spec": "SPEC-HAL-362",
         "native_backend": "macOS/winit 0.30.12",
-        "production_capability_enabled": false,
         "quartz_location_unit": "CGEvent global display coordinates; recorded without conversion",
     }));
     event_loop.run_app(&mut harness)?;
@@ -703,7 +702,6 @@ pub fn reanalyze(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Some("start")
             if first["detail"]["spec"] == "SPEC-HAL-362"
                 && first["detail"]["native_backend"] == "macOS/winit 0.30.12"
-                && first["detail"]["production_capability_enabled"] == false
                 && !records[1..]
                     .iter()
                     .any(|record| record["kind"] == "engine_start") =>
@@ -720,8 +718,8 @@ pub fn reanalyze(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("engine_start")
             if first["detail"]["spec"] == "SPEC-HAL-362"
-                && first["detail"]["diagnostic_support_only"] == true
-                && first["detail"]["production_capability_enabled"] == false
+                && (first["detail"]["diagnostic_support_only"] == true
+                    || first["detail"]["conformance_instrumented"] == true)
                 && !records[1..].iter().any(|record| record["kind"] == "start") =>
         {
             let complete = records
@@ -919,6 +917,10 @@ mod engine {
     impl RelativePointerPlatform for EngineConformancePlatform {
         fn support(&self, window_id: WindowId) -> RelativePointerPlatformSupport {
             let native_support = self.native.support(window_id);
+            let production_capability_enabled = matches!(
+                native_support,
+                RelativePointerPlatformSupport::Supported { .. }
+            );
             let scale = self.window.scale_factor();
             let result = if native_support
                 == RelativePointerPlatformSupport::NormalizationUnavailable
@@ -942,7 +944,9 @@ mod engine {
                     "native_support": format!("{native_support:?}"),
                     "diagnostic_support": format!("{result:?}"),
                     "window_scale": scale,
-                    "production_capability_enabled": false,
+                    "production_capability_enabled": production_capability_enabled,
+                    "diagnostic_support_override": !production_capability_enabled
+                        && matches!(result, RelativePointerPlatformSupport::Supported { .. }),
                 }),
             );
             result
@@ -1213,8 +1217,7 @@ mod engine {
         recorder.record("engine_start", json!({
             "spec": "SPEC-HAL-362",
             "path": "App::run/EventRouter/RelativePointerLeaseAuthority/InputFusion/MacOsRelativePointerPlatform",
-            "production_capability_enabled": false,
-            "diagnostic_support_only": true,
+            "conformance_instrumented": true,
         }));
         let config = AppConfig::new("SPEC-HAL-362 real-engine diagnostic")
             .with_relative_pointer_engine_conformance(recorder.clone());
