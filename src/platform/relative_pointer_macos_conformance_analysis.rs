@@ -639,13 +639,18 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
             && detail(record)["already_locked"] == true
             && detail(record)["result"] == "Err(Denied)"
     });
+    let gate_inactive_denial = records.iter().any(|record| {
+        kind(record) == Some("lock_attempt")
+            && detail(record)["already_locked"] == false
+            && detail(record)["result"] == "Err(Denied)"
+    });
     let acquired = records
         .iter()
         .any(|record| kind(record) == Some("lock_active"));
     verdicts.push(verdict(
         "12.2.1 lock acquisition/release including denial",
         if cleanup_failure { "FAIL" } else { "UNPROVEN" },
-        format!("acquired={acquired}; clean terminations={}/{}; duplicate-lock denial={duplicate_denial}; native OS denial cannot be forced by this harness", active_cleanups.iter().filter(|record| cleanup_sequence(record)).count(), active_cleanups.len()),
+        format!("acquired={acquired}; clean terminations={}/{}; duplicate-lock denial={duplicate_denial}; gate-inactive lock denial observed={gate_inactive_denial} (native origin requires review, including prior release state); Section 12.2.1 permits audited unforceability plus separate deterministic adapter-to-engine denial proof when genuine denial has no safe trigger; this native report cannot certify that separate proof", active_cleanups.iter().filter(|record| cleanup_sequence(record)).count(), active_cleanups.len()),
     ));
 
     let mut edges = NumericEdgeTracker::default();
@@ -798,7 +803,7 @@ pub(super) fn analyze(records: &[Value]) -> Vec<Verdict> {
     verdicts.push(verdict(
         "SPEC-HAL-362 production support admission",
         "UNPROVEN",
-        "Native OS denial, actual production-engine lifecycle, and observed cursor visibility/no-stranding remain outside this diagnostic capture",
+        "Audited native-denial unforceability and deterministic denial-path proof require separate review; actual production-engine lifecycle and observed cursor visibility/no-stranding remain outside this diagnostic capture",
     ));
     verdicts
 }
@@ -1100,7 +1105,7 @@ pub(super) fn analyze_engine(records: &[Value]) -> Vec<Verdict> {
     verdicts.push(verdict(
         "SPEC-HAL-362 production support admission",
         "UNPROVEN",
-        "diagnostic normalization admission is isolated; native OS lock denial and human cursor visibility/no-stranding still require evidence",
+        "diagnostic normalization admission is isolated; native-denial unforceability and deterministic denial-path proof require separate review, as do human cursor visibility/no-stranding observations",
     ));
     verdicts
 }

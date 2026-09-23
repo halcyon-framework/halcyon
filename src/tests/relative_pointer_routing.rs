@@ -45,6 +45,7 @@ enum PlatformOperation {
 
 struct FakePlatform {
     operations: Rc<RefCell<Vec<PlatformOperation>>>,
+    fail_acquire: bool,
     fail_release: bool,
     fail_show: bool,
 }
@@ -64,7 +65,11 @@ impl RelativePointerPlatform for FakePlatform {
         self.operations
             .borrow_mut()
             .push(PlatformOperation::Acquire);
-        Ok(())
+        if self.fail_acquire {
+            Err(RelativePointerPlatformError::Denied)
+        } else {
+            Ok(())
+        }
     }
 
     fn release(&mut self, _: WindowId) -> Result<(), RelativePointerPlatformError> {
@@ -236,6 +241,10 @@ impl Screen for SemanticCancelScreen {
 
 impl Fixture {
     fn new(release_on_motion: bool, fail_cleanup: bool) -> Self {
+        Self::with_lock_denial(release_on_motion, fail_cleanup, false)
+    }
+
+    fn with_lock_denial(release_on_motion: bool, fail_cleanup: bool, fail_acquire: bool) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
         let operations = Rc::new(RefCell::new(Vec::new()));
         let mut tree = WidgetTree::new();
@@ -274,6 +283,7 @@ impl Fixture {
             InteractionDomainId::PRIMARY,
             FakePlatform {
                 operations: operations.clone(),
+                fail_acquire,
                 fail_release: fail_cleanup,
                 fail_show: fail_cleanup,
             },
@@ -885,6 +895,60 @@ fn relative_winner_without_authority_is_terminally_denied() {
             .is_captured(PointerId::MOUSE)
     );
     assert!(fixture.operations.borrow().is_empty());
+}
+
+#[test]
+fn denied_platform_lock_clears_the_gesture_without_hiding_the_cursor() {
+    let mut fixture = Fixture::with_lock_denial(false, false, true);
+    fixture.route(FusedInputEvent::PointerDown {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: DOWN,
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        click_count: 1,
+    });
+    fixture.route(FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: Point::new(30.0, 20.0),
+        delta: (10.0, 0.0),
+        device: PointerDevice::Mouse,
+        buttons: PointerButtonsState::new(),
+    });
+    assert_eq!(
+        fixture.events.borrow().as_slice(),
+        &[OwnerEvent::Terminal(
+            RelativePointerTerminalOutcome::AdmissionDenied(
+                RelativePointerAdmissionError::PlatformLockDenied,
+            )
+        )]
+    );
+    assert_eq!(
+        fixture.operations.borrow().as_slice(),
+        &[PlatformOperation::Support, PlatformOperation::Acquire]
+    );
+    assert!(
+        fixture
+            .domain
+            .relative_pointer_authority
+            .as_ref()
+            .unwrap()
+            .active()
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .domain
+            .pointer_capture_manager
+            .is_captured(PointerId::MOUSE)
+    );
+    assert!(
+        !fixture
+            .domain
+            .gesture_registry
+            .has_session(PointerId::MOUSE)
+    );
 }
 
 #[test]

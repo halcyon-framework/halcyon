@@ -693,7 +693,8 @@ destruction, security revocation, or another unsafe context.
 
 ### 12.2 Platform proof
 
-Each supported backend must prove, on the real backend rather than only a mock:
+Each supported backend must prove the following on the real backend, except for
+the narrowly defined unforceable native-denial stimulus in item 1:
 
 1. lock acquisition and release, including denial;
 2. continuing relative motion at every window edge;
@@ -706,6 +707,20 @@ Each supported backend must prove, on the real backend rather than only a mock:
    cleanup; and
 7. multi-display behavior showing that the hidden locked pointer cannot be
    stranded on another display and that unsafe restoration does not warp.
+
+For item 1, real lock acquisition and release remain mandatory. A genuine
+native lock refusal must be recorded and correctly handled when it occurs or a
+verified safe trigger can produce it. If the pinned host API exposes no safe,
+deterministic public trigger and no refusal occurs naturally, the backend must
+document that limitation from the audited native call and prove the same
+adapter-to-engine denial path deterministically under Section 12.1: typed
+`PlatformLockDenied`, no cursor hide or surviving lease, and complete capture
+and session cleanup. This substitutes only the unavailable host-denial
+stimulus; it does not waive real acquisition or release, cleanup, or any other
+item in this section. Duplicate-lock, wrong-window, unsupported-mode, and
+injected-error results are not genuine native refusals. Any genuine refusal
+observed during conformance must be evaluated and cannot be dismissed under
+this provision.
 
 ### 12.3 Consumer proof
 
