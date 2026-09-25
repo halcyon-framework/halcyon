@@ -695,12 +695,8 @@ impl ShowcaseScreen {
             2,
         );
         self.ws_words_label_id = Some(words_id);
-        cx.tree.add_child(
-            ws_status,
-            Box::new(Label::new("\u{2502}").with_size(11.0)),
-            None,
-            3,
-        );
+        cx.tree
+            .add_child(ws_status, Box::new(Divider::vertical()), None, 3);
         let chars_id = cx.tree.add_child(
             ws_status,
             Box::new(Label::new("Chars: 0").with_size(11.0)),
@@ -708,12 +704,8 @@ impl ShowcaseScreen {
             4,
         );
         self.ws_chars_label_id = Some(chars_id);
-        cx.tree.add_child(
-            ws_status,
-            Box::new(Label::new("\u{2502}").with_size(11.0)),
-            None,
-            5,
-        );
+        cx.tree
+            .add_child(ws_status, Box::new(Divider::vertical()), None, 5);
         cx.tree.add_child(
             ws_status,
             Box::new(Label::new("UTF-8 · LF").with_size(11.0)),
@@ -810,24 +802,16 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        cx.tree.add_child(
-            status_bar,
-            Box::new(Label::new("\u{2502}").with_size(11.0)),
-            None,
-            3,
-        );
+        cx.tree
+            .add_child(status_bar, Box::new(Divider::vertical()), None, 3);
         cx.tree.add_child(
             status_bar,
             Box::new(Label::new("Mode: A").with_size(11.0)),
             None,
             4,
         );
-        cx.tree.add_child(
-            status_bar,
-            Box::new(Label::new("\u{2502}").with_size(11.0)),
-            None,
-            5,
-        );
+        cx.tree
+            .add_child(status_bar, Box::new(Divider::vertical()), None, 5);
         cx.tree.add_child(
             status_bar,
             Box::new(Label::new("v1.0").with_size(11.0)),

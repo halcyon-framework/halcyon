@@ -1201,20 +1201,20 @@ impl Screen for ShowcaseScreen {
         // at the 13px UI font.
         cx.tree.set_flex(update_rate_id, FlexParams::fixed(136.0));
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
+            .add_child(status_row, Box::new(Divider::vertical()), None, 2);
         let uptime_id = cx
             .tree
             .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
         self.uptime_label_id = Some(uptime_id);
         cx.tree.set_flex(uptime_id, FlexParams::fixed(144.0));
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
+            .add_child(status_row, Box::new(Divider::vertical()), None, 4);
         let gpu_id = cx
             .tree
             .add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
         cx.tree.set_flex(gpu_id, FlexParams::fixed(96.0));
         cx.tree
-            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 6);
+            .add_child(status_row, Box::new(Divider::vertical()), None, 6);
         let proc_id = cx.tree.add_child(
             status_row,
             Box::new(LiveStat::new(&proc_status_text(&self.proc_metrics))),

@@ -2383,7 +2383,7 @@ impl<S: DataSource> ListView<S> {
             };
             return Some((format!("{arrow}{}", priority + 1), true));
         }
-        Some(("⇅".to_string(), false))
+        Some(("↑↓".to_string(), false))
     }
 }
 

@@ -1802,7 +1802,7 @@ impl ShowcaseScreen {
         cx.tree
             .add_child(status, Box::new(Label::new("0 objects")), None, 0);
         cx.tree
-            .add_child(status, Box::new(Label::new("\u{2502}")), None, 1);
+            .add_child(status, Box::new(Divider::vertical()), None, 1);
         cx.tree
             .add_child(status, Box::new(Label::new("Ready")), None, 2);
         let status_spacer = cx

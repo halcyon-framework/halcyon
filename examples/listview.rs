@@ -870,7 +870,7 @@ impl Screen for ListViewDemoScreen {
         println!("  - Click: select row");
         println!("  - Click sortable header: ascending → descending → provider baseline");
         println!("  - Shift+click sortable header: append/toggle/remove multi-sort term");
-        println!("  - Sortable headers show a quiet ⇅ affordance that strengthens on hover");
+        println!("  - Sortable headers show a quiet ↑↓ affordance that strengthens on hover");
         println!("  - Header cells animate hover and button-like press/release feedback");
         println!("  - Active arrows and numbers are provider-confirmed direction/priority");
         println!("  - Description is intentionally non-sortable (view + provider policy)");
@@ -893,7 +893,7 @@ impl Screen for ListViewDemoScreen {
         println!("  [ ] Hover separator while scrolled: correct separator highlights");
         println!("  [ ] Drag separator while scrolled: correct column resizes");
         println!("  [ ] Double-click separator while scrolled: auto-size works");
-        println!("  [ ] Hover sortable headers: quiet ⇅ and cell feedback become clearer");
+        println!("  [ ] Hover sortable headers: quiet ↑↓ and cell feedback become clearer");
         println!("  [ ] Press a header: button-like press/release feedback is visible");
         println!("  [ ] Click Status: rows group Active, Pending, Archived; header shows ↑1");
         println!("  [ ] Shift+click Category: alphabetical tie-break groups; headers show ↑1/↑2");

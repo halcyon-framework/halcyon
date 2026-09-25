@@ -88,22 +88,15 @@ impl Widget for Divider {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let color = self.color.unwrap_or(cx.theme.colors.borders.default);
-        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-        // 1-physical-pixel thickness regardless of DPI.
         let scale = cx.scale_factor;
-        let one_px = cx.one_px();
         let bx = crate::core::math::snap_to_physical(rect.x, scale);
         let by = crate::core::math::snap_to_physical(rect.y, scale);
         let br = crate::core::math::snap_to_physical(rect.x + rect.width, scale);
         let bb = crate::core::math::snap_to_physical(rect.y + rect.height, scale);
-        let bw = br - bx;
-        let bh = bb - by;
-        // Constrain the thin axis to exactly 1 physical pixel.
-        let (w, h) = if bw < bh { (one_px, bh) } else { (bw, one_px) };
         // Must use push_rounded_rect to route through path pipeline (renders after backgrounds).
         // push_rect uses rect pipeline which renders BEFORE path pipeline — backgrounds overpaint it.
         cx.scene.push_rounded_rect(
-            RectF::new(bx, by, w, h),
+            RectF::new(bx, by, br - bx, bb - by),
             color,
             RoundedCorners::uniform(0.0),
             1,
