@@ -14,6 +14,8 @@ Those specs remain authoritative for their specific domains.
 This document is the compiled operational reference — the
 single place to check before writing any focus/capture code.
 
+Visual-policy amendment: §12 governs skin-selected focus/capture projection together with adopted SPEC-HAL-012. The framework remains the sole focus/capture and keyboard-mode authority; configuration selects appearance only. This amendment does not change mode transitions, routing, capture eligibility, pointer/scroll capture ownership, Escape, activation, scope, navigation, focus memory or composite member semantics. This amendment is adopted together with the paired SPEC-HAL-012 revision on 2026-10-03. Specification adoption and source conformance are separate.
+
 ---
 
 ## 1. The Two States
@@ -60,10 +62,7 @@ Active bindings:
 | Space            | activate              | Inline activation, stay in Navigation |
 | Escape           | exit_scope            | Pop one scope level; no-op at root |
 
-**INV-KBD-MODE-3**: Navigation mode NEVER mutates widget
-state. If a keystroke in Navigation mode changes any widget
-value, selection, text, or visual state — the implementation
-is incorrect.
+**INV-KBD-MODE-3:** Navigation mode does not grant widgets permission to mutate value, selection, text or widget-owned interaction state through focus-navigation keystrokes. A read-only derived indication of a framework-authorized focus/scope transition under §12 is not such a mutation. This clarification changes no activation, capture-entry or scope-transition behavior explicitly specified elsewhere in this document and does not legalize the known Category S selection workaround in §11.2.
 
 ### 2.2 Capture Mode
 
@@ -365,7 +364,7 @@ overlays so the user does not lose work to incidental UI.
 
 Note: capture state suspension/restoration is framework-
 internal bookkeeping. Widgets MUST NOT mirror this state
-in their own fields (see §12.6, INV-FC-NO-PARALLEL-STATE).
+in their own fields (see §12.8, INV-FC-NO-PARALLEL-STATE).
 
 ---
 
@@ -600,25 +599,16 @@ Never both. (SPEC-HAL-176 §6.3)
 
 ## 10. Widget Declarations
 
-Every widget declares its interaction contract through
-trait methods:
+Every widget declares its interaction contract through the existing trait methods:
 
-```rust
-fn focusable(&self) -> bool;          // default: false
-fn capture_eligible(&self) -> bool;   // default: false
-fn defines_focus_scope(&self) -> bool;// default: false
-fn accepts_keyboard_activation(&self) -> bool; // default: false
-fn focus_indicator_geometry(            // default: own_rect, theme radius
-    &self,
-    own_rect: RectF,
-) -> FocusIndicatorGeometry;
-```
+- focusable() — default false;
+- capture_eligible() — default false;
+- defines_focus_scope() — default false; and
+- accepts_keyboard_activation() — default false.
 
-These are static declarations, not runtime queries
-(INV-KBD-MODE-7). `focus_indicator_geometry` may read
-internal widget state (e.g., which row of a list is the
-focus target) but MUST NOT depend on transient interaction
-state in a way that violates the same invariant.
+These remain static interaction declarations under INV-KBD-MODE-7. Appearance, hover, animation progress and skin selection MUST NOT change them.
+
+The component's already-authorized internal target and committed geometry are inputs to its visual projection under §12. They are not additional interaction declarations. The legacy focus_indicator_geometry hook is covered by §12.9's compatibility disposition; it is not a new normative requirement.
 
 ### 10.1 Activation vs Capture Entry
 
@@ -822,120 +812,188 @@ Navigation: ALL keys → return false (framework navigates). `i` / Enter → ent
 
 ## 12. Visual Indication of Focus and Capture
 
-Focus and capture indication is **widget-owned and intrinsic**. Every focusable widget indicates its Navigation-focus and Capture state by modulating an element it already paints in its resting (unfocused, uncaptured) visual signature. The framework provides state queries; it does not paint indicators.
+Focus and capture are framework-owned semantic facts. A selected skin controls their visual projection under SPEC-HAL-012 and this section. The framework supplies ownership and lifecycle truth; the component supplies its existing target and geometry; the selected appearance supplies finite admitted values and composition.
 
-This supersedes the framework-owned indicator design from prior versions of this section. The framework-paint approach produced focus rings visually disjoint from the widgets they indicated, especially on non-text controls where a rectangular outline around a slider, checkbox, or radio button reads as noise rather than as a property of the widget itself. The corrected design returns visual authority to the widget while keeping state authority in the framework.
+The permission includes modulation of resting primitives and additional decorative primitives. It does not introduce another semantic owner, layout authority, interaction target, animation system or renderer feature.
 
-### 12.1 Principle
+### 12.1 Authoritative facts and domains
 
-Every widget has a resting visual signature: borders, fills, shadows, accent colors, sculpting, gradient stops. Focus and capture states are expressed by **one coordinated emphasis pass** — a single, synchronized modulation of one or more existing properties, never by adding a new primitive.
+Projection MUST consume the current framework-owned focused widget and the relevant domain-qualified capture/mode facts. A component may also supply its already-authorized internal focus target. The skin cannot select either owner or target.
 
-- No new borders, rings, overlays, glows, shadows, or geometries are added when a widget enters Navigation focus or Capture.
-- The widget's primitive count, types, and z-layers must not change between resting and focused / captured states.
-- Every primitive that participates in the emphasis pass must exist in the widget's resting paint at perceptible intensity. A primitive at zero alpha / zero spread in resting that "appears" on focus is treated as a new primitive and is forbidden.
-- Multiple primitives MAY participate in the emphasis pass as long as they respond to the SAME state signal in coordination — shadow intensifies AND fill saturates AND border thickens together, never independently. The pass is one coherent shift in the widget's appearance.
+Keyboard capture is distinct from pointer capture, scroll capture, hover, press, selection and activation. A global keyboard mode without matching owner/domain is insufficient to claim that this widget holds capture. PaintContext::is_focused() and has_capture() are current keyboard-facing queries; has_capture() is not a pointer/scroll capture query.
 
-### 12.2 State Queries
+Where an interaction domain suspends capture, appearance MUST distinguish suspended/inactive state from current active capture in the active domain. A remembered owner or internal target is not active ownership. This requirement consumes framework truth; it adds no suspension, restoration or routing policy.
 
-The widget reads focus and capture state from the framework, never from local mirror fields:
+Widget-local semantic focus/capture mirrors are forbidden. Owner-bound presentation values or Timeline handles are permitted only as derived visual state, stored and updated separately from interaction state under SPEC-HAL-142/142A. They MUST NOT become authority for routing, eligibility, member selection or capture lifetime.
 
-- In paint: `cx.is_focused()`, `cx.has_capture()`.
-- In event handlers: `cx.keyboard_mode == KeyboardAuthorityMode::Capture`, `cx.keyboard_mode == KeyboardAuthorityMode::Navigation`.
+Existing local state for a genuinely different purpose, such as hover interpolation or caret presentation, may remain under its proper owner. Its name or visual effect does not make it a substitute for framework focus/capture truth.
 
-Queries are consulted at the point of use. A widget MAY keep a `self.focused: bool` updated by `on_focus` / `on_blur` callbacks where that flag drives behavior orthogonal to the focus/capture visual (e.g., caret-blink scheduling, hover-suppression while focused). The flag MUST NOT be the sole input to the focus/capture visual — that consults `cx.is_focused()` / `cx.has_capture()` directly.
+### 12.2 One coordinated, deterministic composition
 
-### 12.3 Canonical Pattern for Bordered Controls
+For one current semantic target in a domain, the component MUST use one declared complete focus/capture projection. A shared helper may emit that projection. The framework MUST NOT independently append another default indicator over it.
 
-Capture-eligible controls with an intrinsic border (TextField, TextArea, ComboBox trigger, SpinBox value-field, embedded value-fields inside Slider / RangeSlider, DatePickerField trigger, ColorPickerField trigger, TimePicker, TagInput) consult `Theme::control_border(focused, captured, error) -> (Color, f32)` as the canonical source for the border color and width of their intrinsic border draw.
+The composition may contain multiple primitives or coordinated part treatments. A semantic singleton does not mean exactly one GPU primitive, and it is not a cross-domain global singleton beyond the existing focus/capture rules.
 
-The function returns:
+The same authoritative fact snapshot, configuration/address/qualifiers, owner target geometry and frame-stable animation sample MUST produce the same values, composition and required order. Paint and resolution MUST remain read-only with respect to semantic state, widget presentation state and Timeline.
 
-| Branch              | Color                   | Width                                 |
-|---------------------|-------------------------|---------------------------------------|
-| `error == true`     | `colors.semantic.error` | `1.0`                                 |
-| `captured == true`  | `colors.borders.focus`  | `focus_ring.captured_width` (= `2.0`) |
-| `focused == true`   | `colors.borders.focus`  | `focus_ring.focused_width`  (= `1.0`) |
-| default             | `colors.borders.default`| `1.0`                                 |
+A skin MAY change existing colors, border widths, supported materials, radii or other admitted decorative parameters, and MAY add a finite admitted halo, glow, ring, Image treatment or decorative overlay. Primitive count/type, presence at rest and relative Z need not remain identical to the resting appearance.
 
-Captured returns the same COLOR as focused; only the width thickens. There is no orange "capture color". The previous `theme.focus_ring.capture_color` field is removed (FORBID-FC-CAPTURE-COLOR).
+The result MUST be a finite bounded composition of supported values consumed by existing paint paths. It is not an executable effect program, free-form SceneGraph, recursive graph or new renderer/region runtime.
 
-The widget pushes its border with the returned color and width at its normal border z-layer (not at `LAYER_FOCUS`). Other intrinsic elements (background, inset shadow, content) are unchanged across focus/capture states unless the widget category in §12.4 specifies otherwise.
+### 12.3 Geometry, clipping and Z
 
-### 12.4 Per-Widget Indication Patterns
+Every decorative primitive MUST derive from geometry supplied by the component/layout owner and from admitted decorative parameters. It MUST NOT produce another canonical widget rect or move the semantic target.
 
-The modulated properties depend on the widget's resting signature. Each widget defines a coordinated emphasis pass — one to several existing properties modulating in concert under focus / capture. The pass design is per-widget and must be approved as part of the widget's migration. Uniform constraints: every modulated property must exist in the resting paint at perceptible intensity; primitive count / types / z-layers do not change; the modulations respond to the same state signal (`cx.is_focused()` / `cx.has_capture()`).
+Decorative coverage may exceed the allocated rect where the existing composition owner admits it. It MUST NOT change measurement, padding, typography metrics, layout participation, child placement, hit regions, navigation candidate bounds, scroll extents, reveal targets or accessibility geometry.
 
-| Category | Representative widgets | Resting signature | Coordinated emphasis pass (focus / capture) |
-|----------|------------------------|-------------------|----------------------------------------------|
-| Text inputs | TextField, TextArea, ComboBox trigger, SpinBox value-field, DatePickerField, ColorPickerField, TimePicker, TagInput, embedded slider value-fields | Intrinsic 1px border + inset shadow + content area | `Theme::control_border` per §12.3 — border color swaps `borders.default` → `borders.focus`, width thickens `1.0` → `2.0` in Capture. The existing inset shadow MAY also intensify in coordination if the widget's design calls for it. |
-| Continuous-value controls | Slider, RangeSlider, radial gauges | Track sculpting (shadow edges + highlight edges) + thumb + accent fill | **Coordinated:** track sculpting edges intensify (`borders.shadow` → toward `borders.focus`-tinted shadow, or alpha/spread bump), AND accent fill saturates from `accents.primary` toward `accents.hover`. Both modulations are in the same emphasis pass. |
-| Activation toggles | Checkbox, Switch | Box / rail border + checkmark / knob | Box / rail border color swaps `borders.default` → `borders.focus`; width MAY thicken to `focus_ring.focused_width`. Sculpting edges (if present) MAY intensify in coordination. |
-| Activation buttons | Button | Gradient stops + sculpted highlight/shadow border | Sculpted highlight stop swaps to `borders.focus`; gradient stops MAY tint coordinately. |
-| Scope containers | RadioGroup, SegmentedControl, TabBar, BreadcrumbBar | Active item's existing emphasis (selected fill, active tab background, member border) | Focused internal item's existing emphasis intensifies via coordinated modulation of its intrinsic border + background. |
-| Popup contents | ComboBox option list, DatePicker grid, color picker swatches | Item resting background + hover state | Highlighted item's existing hover background intensifies; no new ring around the popup or the highlighted item. |
-| List / tree rows | ListView, TreeView rows / cells | Row resting background, alternating-row fill, hover background | Focused row's existing hover-state background intensifies; row separator color MAY tint coordinately. |
-| Display-only | Label, GroupBox, ProgressBar, Separator, BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel | — | None — Category F widgets are not focusable. |
+No decoration may intercept input, create a tooltip trigger, create an interactive overlay, acquire focus/capture, change an interaction domain or influence routing. “Overlay” here names paint composition only.
 
-### 12.5 Composite Widget Internal Focus
+Clip, scroll, surface and main/overlay scopes remain owned by the existing traversal/composition system. Appearance MUST NOT pop an ancestor clip, change OverflowMode, escape a viewport, route to another surface or choose a global maximum Z.
 
-Per INV-F0, framework focus is on a single widget. Composite widgets (ListView, TreeView, RadioGroup, TabBar, SegmentedControl) hold framework focus on the composite itself; the internal focused element is widget-internal state owned by the composite.
+Required local order MUST lower to admitted explicit Z under SPEC-HAL-359. Equal-Z cross-pipeline order and incidental call order are not semantic ordering tools. Existing owner-admitted placement before/after component content or child composition is required; the skin cannot invent another traversal phase.
 
-The composite paints the focused internal element's modulated property per §12.4 — the focused row's background intensifies, the focused radio's border thickens, the active tab's emphasis sharpens. The framework does not paint anything for internal focused elements. The composite's `paint()` method consults `cx.is_focused()` (the composite is the focused widget) and applies the modulation to whichever internal element is the current internal target.
+Retained replacement and any existing culling/damage calculation MUST include actual supported decorative coverage and its removal. This creates no OS partial-damage or public bounds subsystem.
 
-### 12.6 Invariants
+### 12.4 Visibility, enclosure and transition truth
 
-**INV-FC-NO-PARALLEL-STATE.** Widgets MUST NOT maintain `in_capture` / `editing` / `captured` / equivalent boolean fields tracking focus or capture state. Capture state is queried at the point of use via `cx.has_capture()` (paint) or `cx.keyboard_mode == KeyboardAuthorityMode::Capture` (event handlers). The widget MAY keep `self.focused: bool` updated by `on_focus` / `on_blur` for orthogonal purposes (caret-blink scheduling, hover suppression), but MUST NOT make it the sole input to focus/capture visual indication.
+**INV-FC-2:** In Navigation mode, the current focused widget MUST have a visible focus indication wherever its accepted contract requires indication. A composite's current internal target MUST be identifiable while the composite holds framework focus.
 
-**INV-FC-NO-NEW-GEOMETRY.** Every primitive that participates in the focus/capture emphasis pass MUST exist in the widget's resting (unfocused, uncaptured) paint at perceptible intensity. The widget's primitive count, primitive types, and primitive z-layers MUST NOT change between resting and focused / captured states. Adding a new border, ring, overlay, glow, or shadow on focus or capture entry is forbidden.
+**INV-FC-3:** In Capture mode, the current keyboard-capture owner MUST have a visible indication distinguishable from that same owner's focus-only state. A skin may choose admitted color, width, material, intensity or decoration differences; the distinction is no longer restricted to one color and width modulation.
 
-A primitive emitted at zero alpha or zero spread at rest, becoming visible only on focus, is treated as new geometry — at zero it effectively does not exist, so its visual appearance on focus is an addition. Reference rule: would the primitive be visually distinguishable from "not painted" in resting state? If no, the primitive does not exist in resting and cannot participate in the emphasis pass.
+An indication must remain effective on the actual content/background of the supported skin and through simultaneous error, hover, pressed or selected states. The only current-owner cue MUST NOT begin at invisible alpha, be deferred until an animation completes, or disappear at a pulse's minimum.
 
-**INV-FC-CONTROL-BORDER.** Controls with an intrinsic border (the categories listed in the first row of §12.4) consult `Theme::control_border(focused, captured, error)` as the canonical source for border color and width. Direct selection of border color or width based on focus/capture state outside this helper is forbidden; centralization of the branch logic in one helper is required so future SPEC adjustments propagate uniformly.
+The current cue MUST follow authoritative state at the next admitted paint after a transition. Visual animation cannot delay semantic ownership, advance ownership before the framework does, or show an outgoing owner as still current.
 
-**INV-FC-SINGLETON.** A widget's focus/capture visual indication is a single coordinated emphasis pass per frame. The pass MAY modulate multiple existing primitives in concert (shadow + fill + border + sculpting, etc.) provided that:
+A finite outgoing decorative tail is allowed only when all of these conditions hold:
 
-1. Every modulated primitive exists in the widget's resting paint at perceptible intensity (INV-FC-NO-NEW-GEOMETRY).
-2. All modulated primitives respond to the same state signal (`cx.is_focused()` / `cx.has_capture()`). They modulate together, not independently — they cannot represent different states.
-3. The total visual change between resting and focused / captured remains coherent (one shift, not a chaotic ensemble). Subtle and coordinated, not loud.
+1. From the first frame after owner/target loss, the outgoing composition no longer contains a cue that the selected skin uses to identify current focus or capture. Fading that same ownership cue at reduced alpha is not sufficient.
+2. The active target's required cue remains immediately identifiable and unambiguous.
+3. The outgoing treatment is explicitly declared as non-ownership decoration, stays attached to the same still-live owner/geometry, and uses a bounded Once effect under §12.6.
+4. If the distinction cannot be established for the intended skin/state, the outgoing treatment is removed immediately.
+5. Unmount, target invalidation, loss of its admitted scope or incompatible skin replacement cancels the tail and removes its fragments. Reacquisition retargets or cancels through the normal owner path; it cannot leave an old tail competing with the new cue.
 
-"Singleton" refers to the emphasis pass, not to the primitive count. The intent is to express one state change clearly. The choice of which primitives participate is per-widget design.
+This permission does not require outgoing tails and does not authorize infinite tails.
 
-**INV-FC-NO-OVERLAY-PAINT.** No widget paints at `LAYER_FOCUS` for the purpose of focus or capture indication. Indication occurs through the widget's existing primitives at their normal z-layers.
+**INV-FC-ENCLOSURE:** For a labeled control governed by SPEC-HAL-208, the focus treatment MUST cover its indicator, label and intervening gap as one control. An indicator-only ring is insufficient. The component may supply its unified target rect or an equivalent coordinated complete treatment; it MUST NOT split semantic ownership or introduce label widgets. Indicator-before-label content ordering and existing typography restrictions remain binding.
 
-**INV-FC-2 (retained, restated for widget-owned context).** Every focusable widget MUST exhibit a visible focus indication when it is the focused widget in Navigation mode. Composite widgets satisfy this through internal-element modulation per §12.5. "Invisible focus" on a focusable widget is forbidden.
+Required indication remains subject to accepted clipping and visibility eligibility. Enclosure is defined against the full logical labeled-control target and clipped by the existing owner; it is not permission to escape a viewport, reveal a hidden target or change scroll behavior.
 
-**INV-FC-3 (retained, restated).** Every focusable widget MUST exhibit a visible capture indication, distinct from its focus indication, when it is the focused widget in Capture mode. Distinction may be by intensity (a wider border, a more saturated fill, a stronger background), not by adding a new primitive.
+### 12.5 Default border adapter and component examples
 
-**INV-FC-7 (retained).** `on_capture_enter` and `on_capture_leave` MUST receive an `EventContext` that includes `text_engine`.
+Theme::control_border(focused, captured, error) remains a default bordered-control adapter. The existing default recipe is:
 
-### 12.7 Prohibitions
+| Branch | Color | Width |
+|---|---|---|
+| error | colors.semantic.error | 1.0 |
+| captured | colors.borders.focus | focus_ring.captured_width |
+| focused | colors.borders.focus | focus_ring.focused_width |
+| neither | colors.borders.default | 1.0 |
 
-**FORBID-FC-NEW-PRIMITIVE.** No widget shall introduce a new visual primitive (border, ring, shadow, overlay, glow, gradient layer) on focus or capture entry. The primitive set the widget paints in resting is the same set it paints in focused and captured states; only the attributes (color, alpha, width, spread) of those primitives may modulate. A primitive emitted at imperceptible intensity in resting that becomes perceptible only on focus violates this rule — at imperceptible intensity it is effectively new.
+That recipe is a default visual choice, not the universal appearance authority. A selected skin may supply different admitted border or complete decorative values. The same fact discipline and visibility guarantees bind every recipe.
 
-**FORBID-FC-CAPTURE-COLOR.** `theme.focus_ring.capture_color` is removed. The captured state uses `colors.borders.focus` — same color as focused, distinguished only by width.
+Because the error branch masks focus/capture in this helper, an error-state control using it as its only cue does not satisfy §12.4. The complete default composition MUST preserve a separate truthful distinction or use an otherwise complete conforming resolved recipe. This amendment does not silently repair existing code.
 
-**FORBID-FC-PARALLEL-STATE.** No `in_capture`, `captured`, `editing_focus`, or equivalent boolean fields kept on widgets for the purpose of paint or event gating on capture status. Queries through `cx.has_capture()` / `cx.keyboard_mode` only.
+The surviving focus-ring fields may continue as default adapter values. This amendment neither requires the removed focus_ring.capture_color field to be restored nor prohibits distinct capture colors in an admitted skin. API compatibility and appearance permission are separate.
 
-**FORBID-FC-WIDGET-ANIMATION.** No per-widget focus-alpha animation field (`focus_t: Cell<f32>` / `focus_anim: Cell<Option<TransitionHandle>>` or equivalent). Focus/capture transitions are instantaneous at paint time. Smooth visual transitions, where desired, ride on the widget's existing animator handles (e.g., a `hover_t` color lerp the widget already uses for hover) — never on a new dedicated focus animator.
+Examples, not new widget policies:
 
-**FORBID-FC-FRAMEWORK-INDICATOR.** The framework does not paint focus or capture indicators. The infrastructure listed in §12.8 is to be removed as widgets complete their intrinsic migrations.
+- Text fields may modulate their existing border or use another admitted complete treatment; text/editing/capture behavior stays unchanged.
+- Buttons may modulate their resting surface or add admitted decoration without acquiring keyboard capture.
+- Checkbox/radio/switch treatment must obey the applicable labeled-control enclosure and semantic contract.
+- Slider/range and other genuinely interactive controls retain their existing input contract. A radial gauge or other display-only widget does not become focusable because it can consume appearance.
+- A composite may project its own focused member/row/tab through the selected skin while the framework focus owner remains the composite.
+- Popup hover/highlight and list/tree state remain distinct from framework focus and capture; a skin cannot reinterpret them as ownership.
+- Display-only content gets no focus/capture behavior from appearance configuration.
 
-### 12.8 Framework Infrastructure Deprecation
+The default may remain restrained and intrinsic. Such a default is not a permanent primitive-count, Z, color or no-glow ceiling for other skins.
 
-The following framework infrastructure is deprecated. It is to be removed once every widget has migrated to widget-owned intrinsic indication per this section:
+### 12.6 Timing, lifecycle and invalidation
 
-- `Widget::focus_indicator_geometry` trait method.
-- `Widget::paints_own_focus_indicator` trait method.
-- `FocusIndicatorGeometry` struct.
-- `PaintContext::paint_focus_indicator_for` method and the invocation site inside `paint_node`.
-- `theme.focus_ring.capture_color` field.
+SPEC-HAL-021 supplies the only generic interpolation/playback/handle mechanism, SPEC-HAL-042 supplies frame order and engine time, and the existing engine scheduler admits frames. This section creates no focus clock, private animator, timer or independent frame loop.
 
-Surviving theme fields:
+Skin configuration may provide admitted visual targets and transition parameters. Event/update ownership transitions may start, cancel or replace owner-bound Timeline handles through existing capabilities. Update publishes derived immutable presentation values where needed. Paint may read a frame-stable finite sample where 021 permits it, but MUST NOT mutate cached values, clear handles or start/cancel/advance playback.
 
-- `theme.colors.borders.focus` — canonical "focused / captured" color, consulted by widgets for intrinsic emphasis (color swap, sculpting highlight, popup row background intensification, etc.).
-- `theme.focus_ring.focused_width` (`= 1.0`) and `theme.focus_ring.captured_width` (`= 2.0`) — canonical intrinsic-border widths consulted by `Theme::control_border` and by other widgets that thicken an intrinsic border under focus or capture.
+Frame-stable sampling, exact completion, cancellation, missing/type-mismatch distinction and replacement follow 021. An optional animation capability being unavailable MUST select a declared conforming static treatment; it cannot delay the required cue or invent a local timer.
 
-The `focus_ring` namespace may be renamed in a future amendment (e.g., to `focus_border_width` and `capture_border_width`) once the framework "ring" terminology no longer reflects the indication mechanism. Out of scope for this amendment.
+Current-owner effects may use explicitly admitted Once, Loop or Alternate playback. Repetition is explicit and cannot make the required current cue disappear. Outgoing tails use bounded Once only. No semantic state transition is driven by an interpolated value.
+
+Ownership/mode, suspension/domain, internal target, configuration, geometry and sample changes MUST invalidate the affected appearance and necessary retained composition. A pure focus/capture visual change does not invalidate layout. An independent skin metric change still requires its correct layout/text invalidation under 012/354.
+
+Retarget or replacement MUST cancel the superseded handle and bind the new one to the current engine frame under 021. Owner loss immediately removes the current-ownership cue; any allowed neutral tail follows §12.4. Unmount, owner replacement, invalid target, retirement or end of effect cancels/releases remaining owned handles. No stale primitive or anonymous frame demand may survive.
+
+Registered resources used by retained or transitioning decoration remain subject to their existing resource lifetime owner. Appearance cannot release or reconstruct them itself.
+
+Settled/cancelled effects report no continuing animation demand. Active admitted effects report demand through the existing owner; they do not wake the platform directly. Immediate repaint obligations remain in §15.
+
+### 12.7 Rendering capability boundary
+
+The permission to author richer focus/capture appearance creates no rendering capability. Every requested effect MUST have an admitted primitive/material, clip behavior, ordering, color/alpha treatment and resource binding for the actual path.
+
+Unsupported group opacity, masks, backdrop blur, generic transforms or rounded-ancestor clipping MUST NOT be silently ignored or simulated by an undeclared substitute. Resolution must produce the declared complete fallback or an explicit unresolved result under 012.
+
+SPEC-HAL-024, 085A, 263A/263B, 354, 359 and the actual accepted rendering/composition owners remain binding. SPEC-HAL-150 gives the compositor no independent geometry, semantics or animation authority. SPEC-HAL-147 remains the separate authority for authorized post-layout geometry transitions.
+
+A helper or Draft renderer/style document is evidence of available code, not adoption of its policies. In particular, using DecorationStack does not transfer state, focus, clipping or composition ownership to that helper.
+
+### 12.8 Invariants
+
+**INV-FC-SEMANTIC-OWNER:** Only the existing framework and domain owners select focused/captured widgets and perform their lifecycle transitions. Skin configuration and visual parts have no semantic ownership.
+
+**INV-FC-NO-PARALLEL-STATE:** Projection consumes current owner-qualified facts, not widget-local semantic mirrors or visual inference. Separate derived presentation state/handles do not confer semantic authority.
+
+**INV-FC-SINGLETON:** One coordinated complete projection represents a current target in its domain; helpers may emit multiple primitives, but no independent framework/default indicator is appended.
+
+**INV-FC-DETERMINISTIC:** Identical coherent facts, resolved appearance, target geometry and frame-stable presentation samples produce identical composition and required order.
+
+**INV-FC-DECORATIVE-ONLY:** Additional visual coverage cannot change layout, hit-testing, navigation, scroll/reveal, accessibility or interaction semantics.
+
+**INV-FC-CLIP-Z:** All projection obeys existing clip/scroll/surface/composition scope and admitted explicit Z; appearance owns none of them.
+
+**INV-FC-2:** Current Navigation-mode focus is visibly indicated as required by §12.4, including the current internal target of a focused composite.
+
+**INV-FC-3:** Current keyboard capture is visibly distinguishable from focus-only state as required by §12.4, including through simultaneous states and permitted transitions.
+
+**INV-FC-ENCLOSURE:** Labeled-control focus treatment covers indicator, label and gap under 208, subject to existing clip/visibility authority.
+
+**INV-FC-LIFECYCLE:** Existing 021/042/354 ownership governs timing, invalidation, cancellation, replacement and unmount; no stale decoration or orphaned frame demand survives.
+
+**INV-FC-CONTROL-BORDER:** Theme::control_border is a default bordered-control adapter within the complete resolved appearance. Its use does not replace visibility/completeness requirements or constrain every skin to that recipe.
+
+**INV-FC-7:** on_capture_enter and on_capture_leave MUST receive text_engine as specified in §13. This semantic lifecycle requirement is unchanged.
+
+### 12.9 Legacy hooks and compatibility
+
+The following legacy mechanisms are not required by the current appearance contract:
+
+- Widget::focus_indicator_geometry;
+- Widget::paints_own_focus_indicator;
+- FocusIndicatorGeometry;
+- an independent PaintContext::paint_focus_indicator_for call appended by framework traversal; and
+- the removed Theme::focus_ring.capture_color field.
+
+Their continued source/API presence does not grant focus, geometry or paint-policy authority. No caller may rely on a legacy path to append an independent default ring after a complete resolved component projection. An existing helper may be retained only as an explicit implementation of the selected complete projection under this section, with no competing emission path.
+
+This section does not require the removed capture_color field to return. Existing focused_width, captured_width and borders.focus may remain default recipe inputs; they are not compulsory values for every admitted product skin.
+
+The obsolete framework-owned-indicator, one-fixed-color/width, resting-primitive-count and no-additional-decoration rules do not survive in an index, example or comment as normative authority. Source migration remains a separate conformance obligation; adoption alone does not declare legacy consumers corrected.
+
+### 12.10 Prohibitions
+
+**FORBID-FC-PARALLEL-STATE:** No semantic focus/capture mirror or inference from visible/animated state.
+
+**FORBID-FC-SEMANTIC-FEEDBACK:** No appearance-driven ownership, capture/routing decision, member selection, eligibility, semantic action or layout/input-geometry mutation.
+
+**FORBID-FC-FRAMEWORK-INDICATOR:** No independent framework/default focus/capture paint layered over the component's selected complete projection.
+
+**FORBID-FC-PRIVATE-ANIMATOR:** No private focus clock, Timeline, delta accumulator, timer restart loop, renderer sampling or autonomous scheduler.
+
+**FORBID-FC-PAINT-MUTATION:** No animation lifecycle, cached-state or semantic mutation during layout, scene build or paint.
+
+**FORBID-FC-STALE-CUE:** No delayed sole cue, outgoing cue that still claims current ownership, stale decoration after lifecycle loss, or anonymous continuing frame demand.
+
+**FORBID-FC-SCOPE-ESCAPE:** No clip/scroll/surface/Z escape or interactive overlay created to expose decoration.
+
+**FORBID-FC-SILENT-CAPABILITY:** No ignored required effect, undeclared fallback or false claim of renderer/resource support.
 
 ---
 
@@ -969,7 +1027,7 @@ text_engine.
 
 Composite widgets (ListView, TreeView, RadioGroup, TabBar, SegmentedControl) hold framework focus on a single widget per INV-F0 — the composite itself. Internal navigation among items mutates internal state (focused row, active tab, focused member) without violating the focus singleton.
 
-Visual indication for the internal focused element follows §12.4 / §12.5: the composite paints the internal element's existing emphasis at intensified levels when the composite is itself the focused widget. There is no separate "composite focus mechanism" — the widget's own paint method is the mechanism.
+Visual indication for an internal target follows §12: the composite supplies its existing owner-authorized target and geometry, and the selected skin provides one coordinated complete projection while the composite holds framework focus. The skin may modulate existing emphasis or add admitted decoration; it cannot choose the target, create a child focus owner or conflate internal selected/focused/active identities. Required labeled-control enclosure remains binding. There is no second composite focus authority.
 
 Composite-specific rules unchanged from prior versions of this section:
 
@@ -983,36 +1041,23 @@ Composite-specific rules unchanged from prior versions of this section:
 
 ---
 
-## 15. Continuous Frames
+## 15. Repaint and Continuing Frame Demand
 
-The FRAMEWORK requests continuous frames after:
-- Mode transition (Navigation → Capture or reverse)
-- Focus change (request_focus_for_widget)
-- Scope push/pop
+The framework MUST invalidate the affected visual projection after:
 
-Widgets ALSO request continuous frames after:
-- Internal state changes from keyboard input (tab switch,
-  value change, highlight change)
+- Navigation/Capture mode transitions;
+- framework focus changes;
+- scope push/pop and relevant domain suspension/restoration;
+- the Tab auto-capture chain under §3.7; and
+- pointer-initiated keyboard capture under §3.1.
 
-The framework guarantee ensures that capture enter/exit
-always repaints immediately, even if the widget's
-on_capture_enter/on_capture_leave forgets to request it.
+Capture entry/exit and focus changes MUST be reflected in the next admitted paint even if an affected widget callback omits its repaint request. This preserves the immediate repaint guarantee; it does not bypass engine frame admission or platform presentation policy.
 
-**Implementation location:** After handle_engine_action
-processes ENTER_WIDGET or RELEASE_CAPTURE, the framework
-sets `continuous_frames_requested = true` in the
-EventRouter. This is NOT the widget's responsibility for
-mode transitions — only for internal state changes (value
-changes, tab switches).
+Widgets remain responsible for correct invalidation after their own authorized internal state changes, such as tab/value/member/highlight changes. Appearance configuration, geometry and presentation-sample changes additionally follow §12.6 and 012/354.
 
-After Tab auto-capture chain (§3.7), continuous frames
-are also requested by the framework.
+The current EventRouter continuous_frames_requested flag is one implementation path for requesting that work. It is not permission for indefinite rendering after the change settles.
 
-After pointer-initiated capture (§3.1 pointer path),
-continuous frames are requested.
-
-The framework-owned focus animation (§12.4) also drives
-continuous frames during the 80 ms alpha transitions.
+An actually unsettled admitted Timeline effect may keep the existing engine's animation demand active under 021/042/354. Once settled, cancelled, unmounted or replaced without a continuing effect, that demand ends. No mandatory 80 ms duration, framework-owned alpha animator or independent focus scheduler is specified here.
 
 ---
 
@@ -1056,22 +1101,19 @@ From SPEC-HAL-089:
 - ESC never writes focus memory
 
 From this spec:
-- INV-FC-2: Framework emits visible focus indicator in
-  Navigation mode (§12.6)
-- INV-FC-3: Framework emits visible capture indicator in
-  Capture mode (§12.6)
-- INV-FC-7: text_engine in on_capture_enter / on_capture_leave
-- INV-FC-PAINT-OWNER: Focus / capture indicator paint is
-  framework-owned (§12.6)
-- INV-FC-WIDGET-GEOMETRY: Widgets express indicator target
-  via `focus_indicator_geometry` (§12.6)
-- INV-FC-NO-PARALLEL-STATE: No widget-local capture state
-  (§12.6)
-- INV-FC-WIDTHS: Theme constants govern indicator widths
-  (§12.6)
-- INV-FC-COLOR: Single color (`borders.focus`) for both
-  states (§12.6)
-- INV-FC-SINGLETON: One indicator per frame (§12.6)
+
+- INV-FC-SEMANTIC-OWNER: Framework/domain semantic ownership only (§12.8).
+- INV-FC-NO-PARALLEL-STATE: Owner-qualified facts; no semantic mirrors (§12.8).
+- INV-FC-SINGLETON: One complete projection per current target/domain, not one primitive (§12.8).
+- INV-FC-DETERMINISTIC: Coherent snapshots yield the same values and order (§12.8).
+- INV-FC-DECORATIVE-ONLY: Decoration has no layout/input/navigation/scroll/accessibility authority (§12.8).
+- INV-FC-CLIP-Z: Existing clip, scroll, surface and explicit-Z ownership (§12.8).
+- INV-FC-2: Visible current Navigation focus and composite target (§12.4).
+- INV-FC-3: Visible capture, distinguishable from focus-only state (§12.4).
+- INV-FC-ENCLOSURE: Indicator, label and gap form the required target (§12.4).
+- INV-FC-LIFECYCLE: Existing animation/invalidation/lifetime ownership (§12.8).
+- INV-FC-CONTROL-BORDER: Default adapter, subject to complete visibility (§12.8).
+- INV-FC-7: text_engine in on_capture_enter and on_capture_leave (§13).
 
 ---
 
@@ -1085,14 +1127,14 @@ From this spec:
 - FORBID-FC-DEFOCUS-ON-ESCAPE: Escape does not defocus
 - FORBID-FC-FOCUS-MEMORY-ON-ESCAPE: Escape does not
   write or read focus memory
-- FORBID-FC-INLINE-PAINT: No widget paints focus or
-  capture indicators (§12.7)
-- FORBID-FC-CONTROL-BORDER-CAPTURE: `Theme::control_border`
-  retains only the unfocused/default branch (§12.7)
-- FORBID-FC-WIDGET-FOCUS-ANIM: No widget manages its own
-  focus alpha animation (§12.7)
-- FORBID-FC-CUSTOM-INDICATOR-COLOR: No alternate color for
-  the indicator (§12.7)
+- FORBID-FC-PARALLEL-STATE: No semantic mirrors or inference from visual state (§12.10).
+- FORBID-FC-SEMANTIC-FEEDBACK: No appearance-driven semantic or geometry authority (§12.10).
+- FORBID-FC-FRAMEWORK-INDICATOR: No independent default indicator over a complete projection (§12.10).
+- FORBID-FC-PRIVATE-ANIMATOR: No private time/playback/scheduling owner (§12.10).
+- FORBID-FC-PAINT-MUTATION: No lifecycle or state writes during read-only phases (§12.10).
+- FORBID-FC-STALE-CUE: No misleading outgoing/current cue, stale decoration or orphan demand (§12.10).
+- FORBID-FC-SCOPE-ESCAPE: No clip, scroll, surface, Z or interactive-overlay bypass (§12.10).
+- FORBID-FC-SILENT-CAPABILITY: No ignored required effect or undeclared fallback (§12.10).
 
 ---
 

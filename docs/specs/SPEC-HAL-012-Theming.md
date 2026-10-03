@@ -1,522 +1,290 @@
-**SPEC-HAL-012: Halcyon — Theming 2.0 (Real Skinning, Component Styles, Animations, Runtime Switching)**
-**Author:** Daedalus
-**Date:** 2025-11-17
-**Status:** Draft
-**Scope:** The full skinning system for Halcyon: themes, component styles, shadows, interaction states, animations, and runtime theme switching.
-**Purpose:** Give Halcyon a *real* aesthetic layer—clean, modern, deeply customizable, and trading-grade.
-**Dependency Chain:** Builds on Scene Graph 2.0 (HAL-005), State Model (HAL-007), Text/Fonts (HAL-006), Widgets Tier 1 (HAL-011).
+# SPEC-HAL-012: Theme Configuration and Resolved Component Appearance
 
-This SPEC defines the entire skinning model that every widget uses.
+**Author:** JC
+**Status:** Adopted / Binding
+**Adopted:** 2026-10-03
+**Implementation status:** The complete contract below is not yet implemented. Existing primitives, theme fields and helpers do not establish whole-contract conformance.
+**Layer:** Appearance configuration and immutable value provision to existing component, layout, text and paint owners
+**Scope:** Component/part appearance requests, independent owner-qualified facts, coherent resolution, finite decorative composition, runtime skin replacement and bounded inspection
+**Authority:** Subordinate to SPEC-HAL-002 and its amendment discipline in SPEC-HAL-002A; accepted semantic, layout, text, animation, resource and rendering owners retain their authority.
 
----
+## 1. Purpose and authority
 
-# 1. Why Theming 2.0 is Critical
+Halcyon MUST support product-selected appearance for standard widgets and custom-painted components through one semantic contract:
 
-A trading system needs:
+configuration → declared request/address → complete immutable resolved values → existing layout/text and paint consumers.
 
-* dark/light modes
-* consistent styling across all widgets
-* hover, pressed, focused, disabled variations
-* shadows, radii, borders
-* animation-friendly properties
-* **runtime theme switching** (no rebuilds)
-* skinning of complex widgets (scrollbars, inputs, buttons, dropdowns)
-* customizable palette for colorblind/perceptual differences
-* per-user styles
-* per-workspace overrides
-* numerical color variants suitable for charts and color-coded order entries
+A product skin MAY substantially change colors, rectangular surface materials, borders, content appearance and admitted decoration while preserving the component's semantic role and behavior. Appearance does not own widget identity, domain meaning, input, focus, capture, navigation, layout algorithms, resource lifetime or rendering execution.
 
-Most UI frameworks screw this up.
+This revision is adopted together with SPEC-HAL-328's visual-policy amendment. The two documents jointly govern appearance configuration and focus/capture projection within their declared ownership boundaries. A reference to a Draft, Proposed, Design or Deferred document does not adopt that document.
 
-Halcyon cannot.
+The contract specifies observable behavior and ownership, not a required Rust API, registry, parser, cache implementation or object graph. Existing owner-correct mechanisms MUST be reused where they satisfy it.
 
----
+## 2. Definitions
 
-# 2. The Fundamental Design
+A theme configuration is an explicitly selected, coherent set of appearance definitions and configured values. It may be product-supplied or the framework default. A configuration generation identifies a coherent selection for dependency validity; it is not a new clock or semantic widget identity.
 
-We adopt the universal, proven architecture from Qt / Flutter / Figma:
+A component appearance contract declares a component family's appearance inputs and consumed outputs. A component address identifies that contract. A visual part is a declared paint role within it, such as frame, surface, keycap, indicator or legend.
 
-> **Theme = Static palette + ComponentStyle tables**
+A variant is an explicit appearance choice admitted by the component contract. A qualifier is another declared, typed discriminator whose meaning and supplying owner are identified by that contract. Neither is an input-routing or semantic-policy instruction.
 
-Meaning:
+A state fact is a read-only fact supplied by its existing owner. Framework focus and domain-qualified capture, component enabled/selected/expanded state, and product-specific expected/matched/error state remain facts of their respective owners.
 
-* **Theme** describes:
+Resolved style inputs are immutable values consumed by the existing measurement/layout/text owner before their use. Resolved appearance is the immutable paint-facing value result, including a finite ordered decorative composition where required.
 
-    * base colors
-    * typography
-    * spacing
-    * radii
-    * shadows
-    * transitions
+Component content means the text, symbols, values or other meaningful content supplied and drawn by the component's existing owner. A visual part is not that content and is not a content slot.
 
-* **ComponentStyle** describes:
+Decorative coverage is the area touched by admitted paint primitives derived from owner-supplied geometry. It is distinct from canonical layout, hit-test, navigation, scroll/reveal and accessibility geometry.
 
-    * how a Button looks
-    * how a TextField looks
-    * how a Scrollbar looks
-    * how a Panel looks
-    * etc.
+An admitted capability is behavior both authorized by its owning accepted contract and implemented for the intended consumer/pipeline/target. A field, enum variant, helper, shader or permissive design document alone does not establish admission.
 
-Widget receives a reference to the theme and to its component style.
+## 3. Requests, visual parts and identity
 
-Widgets do *not* store styles.
-Widgets **query** styles each frame during paint.
+Each appearance request MUST identify the selected configuration, component contract, declared part, declared variant/qualifiers and the owner-qualified facts consumed by that contract. Defaults for omitted optional request fields MUST be declared by that contract. Resolution MUST NOT guess an unknown component, part, variant or qualifier.
 
----
+A visual part MUST NOT create a WidgetId, logical member ID, child widget, pseudo-widget, content slot, input target, focus/capture target, layout node, accessibility node, independently retained region, scheduler or lifecycle.
 
-# 3. Theme Structure
+Many instances may use the same part role. One component may draw many keycaps or rows, issuing the same part request with different owner-supplied facts. This does not require a separate appearance definition for every instance.
 
-A theme is a top-level immutable struct:
+Logical member identity remains with the component/model owner. It is not automatically a style selector. If one member needs special appearance, its owner MUST explicitly project that choice into an admitted variant or qualifier. An optional scene/debug correlation identity does not change the appearance contract or give the part semantic authority.
 
-```rust
-pub struct Theme {
-    pub palette: Palette,
-    pub spacing: Spacing,
-    pub radii: Radii,
-    pub shadows: Shadows,
-    pub text: TextStyles,
+The component continues to own part placement and any mapping from its events/model to logical members. Appearance resolution MUST NOT derive a logical identity from paint coordinates, select a member, or infer event meaning.
 
-    // All components receive their own style tables:
-    pub button: ButtonStyle,
-    pub textfield: TextFieldStyle,
-    pub panel: PanelStyle,
-    pub scrollbar: ScrollbarStyle,
-}
-```
+Existing independently justified child widgets keep their existing ownership. This contract neither requires nor removes them. The need to style a painted part is not justification to introduce a child widget.
 
-Themes are stored behind an `Arc<Theme>` for cheap sharing.
+## 4. Independent facts and deterministic composition
 
-### 3.1 Palette
+Facts that can coexist on an intended supported path MUST remain independently representable. Examples include hovered plus focused, selected plus focused, pressed plus focused, validation error plus capture, and disabled plus selected where the component actually admits that combination.
 
-```rust
-pub struct Palette {
-    pub bg: Color,
-    pub bg_alt: Color,
-    pub surface: Color,
-    pub surface_highlight: Color,
+A universal mutually exclusive state enum MUST NOT silently discard another relevant fact. A local adapter may select one value only when the receiving contract loses no required information, or when the complete resolution carries the other facts independently.
 
-    pub fg: Color,
-    pub fg_muted: Color,
+The contract MUST identify each fact's owner and domain. A product qualifier named “focused” or “captured” MUST NOT impersonate framework authority. Keyboard capture, pointer capture and scroll capture MUST NOT be collapsed into one undifferentiated fact. Hover/press appearance does not prove any capture.
 
-    pub primary: Color,
-    pub primary_dark: Color,
-    pub primary_light: Color,
+For simultaneous facts affecting the same property, the selected component definition MUST declare deterministic composition or precedence. Such precedence resolves visual values only; it never changes which facts are true. Required focus/capture visibility cannot disappear through an error, hover, pressed or selected branch.
 
-    pub border: Color,
-    pub border_focus: Color,
-    pub border_hover: Color,
+Resolution MUST be pure. Identical configuration, address, qualifiers, relevant fact snapshot and admitted frame-stable presentation inputs MUST yield identical effective values and local composition order. Diagnostics and incidental allocation/storage order MUST NOT affect that result.
 
-    pub danger: Color,
-    pub success: Color,
-    pub warning: Color,
-}
-```
-
-**Trade-specific note:**
-Later we add color sets for: long, short, neutral, PnL gradient, volume colors, etc.
-
----
-
-# 4. ComponentStyle Tables
-
-## 4.1 ButtonStyle
-
-```rust
-pub struct ButtonStyle {
-    pub font_size: f32,
-    pub padding: Padding,
-    pub radius: f32,
-
-    pub bg_default: Color,
-    pub bg_hover: Color,
-    pub bg_pressed: Color,
-    pub bg_disabled: Color,
-
-    pub fg_default: Color,
-    pub fg_hover: Color,
-    pub fg_pressed: Color,
-    pub fg_disabled: Color,
-
-    pub border_color: Color,
-    pub border_width: f32,
-
-    pub transition: TransitionSet, // animations
-}
-```
-
-## 4.2 TextFieldStyle
-
-```rust
-pub struct TextFieldStyle {
-    pub font_size: f32,
-    pub padding: Padding,
-    pub radius: f32,
-
-    pub bg: Color,
-    pub bg_focused: Color,
-    pub bg_disabled: Color,
-
-    pub fg: Color,
-    pub placeholder_fg: Color,
-
-    pub border: Color,
-    pub border_focused: Color,
-    pub border_error: Color,
-
-    pub selection_bg: Color,
-    pub caret_color: Color,
-
-    pub transition: TransitionSet,
-}
-```
-
-## 4.3 PanelStyle
-
-```rust
-pub struct PanelStyle {
-    pub bg: Color,
-    pub border_color: Color,
-    pub border_width: f32,
-    pub radius: f32,
-    pub shadow: Shadow,
-}
-```
-
-## 4.4 ScrollbarStyle
-
-```rust
-pub struct ScrollbarStyle {
-    pub thickness: f32,
-    pub bg_track: Color,
-    pub bg_thumb: Color,
-    pub bg_thumb_hover: Color,
-    pub bg_thumb_active: Color,
-    pub radius: f32,
-}
-```
+No requirement exists to enumerate impossible states, invent unsupported input families or validate an unbounded Cartesian product. Coverage is bounded by the declared used contract and its supported fact cases.
 
-You get the idea: every widget gets one.
+## 5. Ownership, phase coherence and retained use
 
----
+Configuration changes enter through the existing authorized application/update path. The selected configuration, fact snapshot and resolved dependencies MUST be coherent for their consuming phase.
 
-# 5. Spacing / Radius / Shadows
+Measurement-affecting style values MUST resolve before measurement/layout consumes them. Existing owners compute canonical geometry. Paint consumes that geometry together with coherent resolved appearance; it MUST NOT silently replace the metric inputs used to produce the geometry.
 
-## 5.1 Spacing
+Resolved values may be computed directly or reused while their dependencies remain valid. This SPEC does not require every clean widget to resolve, lay out or paint on every frame. Retained reuse and invalidation follow SPEC-HAL-354.
 
-```rust
-pub struct Spacing {
-    pub xs: f32,
-    pub sm: f32,
-    pub md: f32,
-    pub lg: f32,
-    pub xl: f32,
-}
-```
+Resolution, layout and paint MUST NOT load assets, mutate semantic state, start or cancel animations, execute product callbacks, or modify the WidgetTree. Frame/phase exceptions come only from the owning accepted contract; this SPEC adds none.
 
-## 5.2 Radii
+Resolved values MUST NOT retain references into transient AppState, text-layout results, borrowed widget state or Timeline storage beyond their permitted lifetime. Pure values, opaque IDs and owner-correct immutable sharing may be used. A new hidden global theme service is forbidden.
 
-```rust
-pub struct Radii {
-    pub small: f32,
-    pub medium: f32,
-    pub large: f32,
-}
-```
+The appearance system MUST NOT impose a new batching identity. Renderer batching and cross-pipeline order remain renderer-owned. Equivalent style values do not authorize reordering overlapping draws.
 
-## 5.3 Shadows
+## 6. Finite composition around component-owned content
 
-```rust
-pub struct Shadow {
-    pub offset_x: f32,
-    pub offset_y: f32,
-    pub blur: f32,
-    pub spread: f32,
-    pub color: Color,
-}
-```
+Every visual part MAY resolve to a finite ordered composition, rather than exactly one fill and one border. The composition may include admitted underlays, surfaces, borders, decorative overlays, state projections and focus/capture projections around component-owned content.
 
-`Shadows` just stores presets:
+The component contract MUST declare the available roles, their ordering relative to its content and any permitted optional absence. The actual resolved composition MUST be finite, bounded and deterministic. It contains typed values for known consumers, not arbitrary executable painters, recursive effect graphs, a free-form SceneGraph or a second retained hierarchy.
 
-```rust
-pub struct Shadows {
-    pub elevation1: Shadow,
-    pub elevation2: Shadow,
-    pub elevation3: Shadow,
-}
-```
+Content remains supplied and drawn by its existing component owner. Appearance may provide admitted content colors and typography inputs and order decoration relative to those draws; it MUST NOT replace content meaning, add content callbacks or gain text/editing ownership.
 
----
+The paint/composition owner maps declared local ordering to actual explicit Z and existing traversal scopes. Required front/back order MUST use ordering supported by SPEC-HAL-359. Equal Z or incidental emission order across pipelines MUST NOT stand in for required ordering. Appearance owns neither global Z allocation nor a surface/compositor hierarchy.
 
-# 6. Transition (Animation) System
+Not every component needs every role. An admitted minimal component contract may expose fewer roles when that is its correct bounded design. A complete general skinning implementation, however, MUST NOT advertise the full contract while silently ignoring declared material, content or decorative outputs.
 
-Halcyon supports **lightweight property animations** via TransitionSets.
+## 7. Typed surfaces, borders, content and typography
 
-```rust
-pub struct TransitionSet {
-    pub duration_ms: u32,
-    pub curve: Curve,
-}
-```
+Rectangular surfaces are typed selections consumed within a destination rect already supplied by the component/layout owner.
 
-A widget can animate:
+- Solid supplies the color value required by the existing solid surface path.
+- Image supplies an admitted resource reference/current binding, source selection such as UV coordinates, and tint supported by the existing Image path.
+- Gradient may be admitted only for the actual supported gradient representation and its clipping/color/target limits. Current linear/radial and bounded-stop implementation is not a promise of arbitrary gradient families or universal rounded-ancestor clipping.
+- Stretch NinePatch is a future named surface family. It requires an explicitly revised and adopted SPEC-R-019 contract and its implementation before admission. Merely mentioning it here does not activate the current Deferred proposal.
 
-* bg_color
-* fg_color
-* border_color
-* radius
-* shadow_tint
-* scroll offset
-* caret opacity
+There is no universal Brush, shader program, material graph, filter graph or generic renderer capability implied by this vocabulary.
 
-Animation engine is renderer-driven (SceneGraph 2.0 has time-stamped nodes).
+Border/stroke/radius/shadow and other decorative values MUST correspond to admitted consumers. A two-opaque-rectangle border technique MUST NOT be treated as a transparent border over Image content where it would overwrite that content. Composition must preserve the chosen material's actual semantics.
 
-Curves:
+Content colors, icon/text tint and typography values may be supplied only to the consumers that support them. Measurement/shaping attributes are style inputs under §8; paint-only attributes remain paint-facing values. A skin MUST NOT change a label's text, an icon's semantic role, a training result, a selected value or an editing model.
 
-```rust
-pub enum Curve {
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-}
-```
+SPEC-HAL-208 remains binding for labeled controls: indicator and label are one semantic control; no synthetic label widget or separate event sink is introduced; indicator-before-label order and existing text-engine/font restrictions remain. A visual label role does not authorize typography effects that the owning control contract prohibits.
 
-Usage:
+Coordinates and device conversion remain governed by SPEC-HAL-024. Pipeline-specific color/alpha contracts, including SPEC-HAL-085A and the Image amendment SPEC-HAL-263A, remain authoritative. This SPEC neither selects one universal straight/premultiplied convention nor performs an extra sRGB, alpha or DPR conversion.
 
-Button:
+## 8. Layout-affecting configured values
 
-* bg transitions between default → hover → pressed smoothly.
+012 owns provision and coherence of configured values consumed by layout, not their interpretation or canonical geometry. Fonts and shaping attributes, padding, gaps, control dimensions and other metrics retain the meaning, constraints and ownership assigned by the component's accepted layout/text contract.
 
-TextField:
+A changed configured value MUST be classified by its actual effects under SPEC-HAL-354. Color or Image binding changes at a stable allocated extent can be PaintOnly; changed measurement/shaping inputs require the corresponding text/layout invalidation. Unchanged effective dependencies require no new work.
 
-* border transitions between normal → focused → error.
+A field called style, border width, radius, shadow, density or image is not automatically paint-only or layout-affecting. The classification follows how the intended consumer uses it. PaintOnly is valid only while constraints, measurement, child geometry, scroll extents, structure and other relevant dependencies remain valid.
 
----
+Focus/capture projection MUST NOT change measurement, padding, fonts used for measurement, canonical bounds, topology or layout participation. With unrelated layout inputs unchanged, focus/capture appearance changes remain paint/composition changes. Other state-dependent metric changes are permitted only where the existing owner contract explicitly admits their input and invalidation path; appearance does not create that authority.
 
-# 7. Theme Lookup Model
+An image's source dimensions MUST NOT silently resize a widget. An intended destination-size change is an explicit input to the existing layout owner. Bitmap pixels, configured logical extents and target device scale are separate quantities.
 
-Theme is accessed via `theme: &Theme` in paint and layout phases.
+Instance properties retain their existing owner and precedence contract. Theme configuration MUST NOT silently replace an explicitly owned widget property. No second numeric geometry schema, universal token grid, late paint metric override or new layout solver is introduced.
 
-Widgets never store visual values.
-They always resolve at paint time:
+## 9. Decorative overflow, clipping, scrolling and ordering
 
-```rust
-let style = theme.button;
-let bg = if self.is_pressed { style.bg_pressed }
-         else if self.is_hovered { style.bg_hover }
-         else { style.bg_default };
-```
+Admitted decoration MAY cover pixels outside the component's allocated rect. This includes supported stroke expansion, halo, shadow spread or offset. Such coverage is derived paint geometry, not another canonical widget rect.
 
-This allows:
+Decorative coverage MUST NOT enlarge or move layout bounds, child placement, hit regions, spatial-navigation candidates, scroll extents, reveal targets or accessibility geometry. Decorations add no tooltip triggers, routing scopes, event interception, focusability or input overlays.
 
-* Instant theme switching
-* Animation from one theme to another
-* User overrides
+All decoration remains within the existing paint/composition owner's admitted clip, scroll, surface and main/overlay scope. A skin MUST NOT change OverflowMode, pop an ancestor clip, escape a viewport, borrow another surface or choose an unlimited global Z to expose an effect. A decorative overlay is not permission to use an interactive popup/overlay path.
 
----
+Local part ordering does not determine parent/child traversal authority. An effect may use an already admitted owner decoration placement only when that placement actually supports its clipping and ordering requirements. A hidden, clipped or nonpaintable component does not acquire rendering eligibility through decoration.
 
-# 8. Runtime Theme Switching
+Emission, retained replacement, and any culling or damage calculation already performed by an owner MUST account for the actual admitted effect coverage, including removal of old decoration. This requirement does not mandate a new bounds service, OS partial-damage implementation or region runtime.
 
-Halcyon supports:
+Generic subtree transforms, rotation/pivot, group opacity, masks and blur are not inferred from decorative overflow. Any such operation needs its exact accepted owner and implemented consumer. Geometry transitions remain under SPEC-HAL-078/145/147; the compositor under SPEC-HAL-150 receives authorized values and does not invent positions.
 
-```rust
-pub struct ThemeManager {
-    current: Arc<Theme>,
-    // optional: history, saved themes
-}
-```
+## 10. Focus/capture appearance under the paired 328 amendment
 
-Switch theme at runtime:
+Under the paired SPEC-HAL-328 amendment, a selected skin MAY modulate existing primitives and add a finite admitted composition of halo, glow, ring, image treatment or decorative overlay for focus/capture. Primitive count, type, resting visibility and relative Z need not match resting appearance.
 
-```rust
-theme_manager.set_theme(Arc::new(dark_theme()));
-```
+SPEC-HAL-328 remains the sole policy boundary for truthful focus/capture projection. The framework supplies authoritative domain-qualified ownership/mode facts and lifecycle transitions; the component supplies only its already-authorized internal target and geometry. The selected skin supplies visual values and composition, not ownership.
 
-This triggers:
+The complete effect is one coordinated projection through the component's declared paint path, optionally using shared helpers. The framework MUST NOT append an independent default indicator over that complete projection. Multiple primitives are not multiple semantic owners.
 
-* No widget rebuild
-* No AppState change
-* Pure re-render with new theme
-* Animations may run for transitions between old/new style
+The current focused owner MUST remain visibly identifiable where 328 requires indication, and current capture MUST remain distinguishable from focus-only indication. Simultaneous error, hover, press or selection cannot suppress those guarantees. Required labeled-control enclosure under 208 covers indicator, label and gap.
 
-This is ideal for trading UIs in dark rooms vs. bright setups.
+Presentation may use the existing Timeline under §14 and 328. It MUST NOT delay the only current-owner cue, display an old owner as still current, mutate semantic state or drive layout. Outgoing decorative tails are allowed only under 328's explicit truthfulness and lifetime rule.
 
----
+Theme::control_border remains a useful default bordered-control adapter. It is not the engine's universal visual ceiling or focus owner. A default recipe that masks required focus/capture under its error branch needs a complementary truthful cue; retaining the helper's signature does not excuse invisible ownership.
 
-# 9. Theming Interaction States
+## 11. Completeness, capability admission and fallback
 
-Every component style specifies:
+For each declared used request and supported supplied fact case, resolution MUST produce either:
 
-* default
-* hover
-* pressed
-* focused
-* disabled
-* error (TextField)
+1. complete values and composition whose required capabilities are admitted; or
+2. an explicit deterministic unresolved result identifying the unmet contract.
 
-This is declarative, not hard-coded.
+Declared defaults and fallbacks may produce the complete result. Their selection order, applicability and outcome MUST be deterministic and inspectable. An intentionally absent optional decoration is complete only where the contract permits absence. Absence cannot silently erase required component content or focus/capture indication.
 
-Example (Button):
+Unknown addresses, missing required values, unsupported required primitives, invalid ordering/clip requirements and unavailable required bindings MUST NOT be accepted by guessing another part, ignoring the field, silently substituting a different material or returning partial appearance as success.
 
-* fg_pressed
-* bg_hover
-* border_focus
-* etc.
+A product may explicitly approve a bounded fallback, such as an admitted Solid treatment instead of a requested Image or an intrinsic cue instead of a halo. The fallback must still meet semantic visibility and composition requirements and must be reported as the selected fallback. A product may reject fallbacks it has not approved. An implicit “best effort” skin is not a complete result.
 
----
+Implementation support MUST be stated for the actual pipeline, target and composition scope. In particular, this contract MUST NOT claim group opacity from a Layer field that is not executed, masks from a clip-shaped value, backdrop blur from a shadow, generic transforms from coordinates, or universal rounded clipping from a primitive's own corner radius.
 
-# 10. High-Performance Considerations
+A complete declaration does not by itself establish resource availability. Style-resolution failure and renderer resource/binding failure MUST remain distinguishable under their respective owners. Missing style cannot be disguised as an image placeholder.
 
-### 10.1 Zero-cost lookup
+A configuration activation boundary MUST validate the declared used contract and reject unresolved required appearance, or apply an explicitly approved complete fallback configuration. It MUST NOT install a knowingly incomplete skin as successful. This does not invent a global error UI or asset recovery system. A later resource failure follows the owning resource contract and the skin's declared applicable fallback, if any; it does not authorize fabricated resource success.
 
-Theme lookups are:
+Strict validation MUST distinguish explicit coverage, permitted declared fallback, valid optional absence and unresolved required appearance for the declared used component/part/variant/qualifier and supported state cases. The supported set is bounded by the intended integration. This is not a requirement for a stylesheet parser, exhaustive unsupported-state matrix or independent validation service.
 
-```rust
-let style = &theme.textfield;
-```
+## 12. Images: authored identity and current binding
 
-Just pointers. No overhead.
+An authored skin may name an opaque resource reference supplied by its application/asset owner. A current renderer registration number MUST NOT be required to act as a portable or persistent authored asset identity.
 
-### 10.2 GPU batching
+Pure appearance/layout/paint consumers receive the current admitted binding from the existing resource owner. They MUST NOT open files, fetch, decode, upload, register, reconstruct GPU resources or run resource discovery during traversal.
 
-Scene Graph merges primitives of same style to reduce draw calls.
+Already-bound programmatic Image values are valid on an explicitly declared path. They do not establish a generalized durable asset namespace, automatic density selection, hot reload or device recovery.
 
-### 10.3 Animation System
+The producing application/asset contract owns the mapping from authored reference to current image representation. SPEC-HAL-263/263A/263B and the existing renderer own admitted binding, sampling, alpha/color association and registration lifetime; SPEC-HAL-040 retains device/resource execution authority. SPEC-HAL-266A remains the owner for its existing target-bound custom presentation path. No such identity becomes skin-owned GPU state.
 
-Transitions only modify:
+Source density and representation metadata belong to the asset owner. Source pixels, logical destination size and target DPR MUST remain distinct. Selecting a higher-density source MUST NOT silently alter layout or apply device scale twice.
 
-* color
-* opacity
-* transform (future)
+SPEC-HAL-063 remains a Design/Not Implemented candidate for future generalized image-loading/asset authority. This revision does not adopt, revise or implement it. SPEC-HAL-263B's same-device registration persistence is not a substitute for that missing asset contract.
 
-No runtime CSS engine.
-Clean, predictable.
+## 13. Runtime skin replacement
 
-### 10.4 No dynamic Skin object
+A supported runtime replacement MUST preserve stable widget identity, component semantics, focus/capture ownership, selection, navigation and content ownership. It changes configuration through the existing authorized update path.
 
-Theme is immutable.
-Styles are static.
-Widget queries produce no allocation.
+The owner MUST publish a coherent new configuration and invalidate all actually affected dependencies. Paint-only changes invalidate appearance/local fragments and necessary composition reuse. Metric changes invalidate the relevant measurement/text/layout dependencies and paint. No-op effective changes require no new work.
 
----
+Paint MUST NOT combine old layout-sensitive values with a newly selected incompatible appearance generation. Relevant retained fragments cannot remain valid merely because a WidgetId did not change.
 
-# 11. Serialization for Themes
+Skin replacement MUST NOT require reconstructing the WidgetTree as a styling mechanism, and MUST NOT promise that every replacement is paint-only. Image selection, control spacing or typography are classified by actual effects, not by being inside a theme object.
 
-Themes can be loaded from:
+Replacement during a live presentation effect MUST cancel or retarget owner-bound handles under 021, preserve truthful current ownership under 328, invalidate obsolete decorative coverage and release resources only through their existing lifetime owner. It cannot leave stale fragments or anonymous frame demand.
 
-* TOML
-* JSON
-* YAML
+This section does not introduce a ThemeManager singleton, inter-theme animation runtime, authoring hot reload or persistence format.
 
-Example:
+## 14. Presentation timing and lifecycle
 
-```toml
-[palette]
-bg = "#141414"
-fg = "#e0e0e0"
-primary = "#5bc0ff"
-border = "#303030"
+012 may supply admitted presentation endpoints and transition parameters. SPEC-HAL-021 owns generic interpolation, payload admission, handles, exact same-frame/terminal sampling and Once/Loop/Alternate playback. SPEC-HAL-042 owns the frame order and captured engine time; the existing scheduler owns frame admission. SPEC-HAL-147 remains the separate post-layout geometry-transition authority.
 
-[button]
-font_size = 14
-padding = { left = 10, right = 10, top = 6, bottom = 6 }
-bg_default = "#262626"
-bg_hover = "#303030"
-bg_pressed = "#1f1f1f"
-fg_default = "#e0e0e0"
-```
+A skin MUST NOT provide its own clock, elapsed-time accumulator, timer restart loop, Timeline instance, renderer sampler or autonomous animation embedded in SceneGraph nodes. A new property graph, spring system, keyframe engine, pause/resume system or general animation DSL is not implied.
 
-This allows:
+Event/update processing may start, replace and cancel admitted owner-bound handles through existing capabilities. Update publishes immutable presentation values where later phases need them. A paint-owned finite read may use 021's read-only sampling allowance; paint cannot write cached values, clear handles, cancel playback or advance time. Lifecycle bookkeeping stays in an authorized mutation phase.
 
-* workspace themes
-* per-user themes
-* saving color schemes in your trading UI
+The implementation MUST distinguish active, completed, cancelled, missing and type-mismatch outcomes according to 021, including exact terminal observation. It cannot retain an accidental preterminal value or silently treat an invalid handle as successful completion.
 
----
+Once is the default. Loop or Alternate requires an explicit admitted descriptor and finite count or explicit infinite lifetime. Infinite playback needs an identifiable owner and cancellation when the effect ceases, the owner unmounts or configuration replaces it. Actual Timeline support is not permission for indefinite focus tails or another scheduler.
 
-# 12. Colorspaces (Technical)
+Owner initialization is explicit; there is no implicit mount animation or assumption that every neutral value is zero. Retargeting uses the current authorized value and 021 cancellation/replacement semantics. No handle survives anonymously after its owner or target lifetime ends.
 
-This part is important for professional-grade charts:
+Invalidation follows actual effects under 354. Settled values create no animation demand. A live admitted effect may report demand to the existing scheduler; it does not wake the platform itself. Focus/capture timing additionally obeys 328's immediate truthful-cue and outgoing-tail rules.
 
-Halcyon supports:
+## 15. Standard controls and custom-painted components
 
-* **sRGB** (UI default)
-* **linear RGBA** (for renderer internals)
-* optional HSL for theme files
+Standard widgets and custom-painted components use the same request/value boundary while preserving their own existing behavior and geometry contracts.
 
-Conversions happen at load time, not during paint.
+ControlChromeSpec may remain a specific resolved representation for control chrome. It is not the universal appearance container for all components, and ControlChromeState is not the universal model of independent facts. A complete consumer must preserve relevant facts and consume the applicable surface, border, content and decorative outputs.
 
----
+DecorationStack may remain a rendering helper where its supported sequence and values match the resolved composition. It owns no lookup, state precedence, focus authority, resource lifecycle or general composition semantics. Its current color-oriented/background-hover-focus shape does not define the full 012 contract.
 
-# 13. What Trading Systems Require (Handled Here)
+A custom component may expose repeated frame/keycap/legend or analogous roles without adding semantic nodes. The component supplies geometry, meaningful content and owner-derived facts. Product domain meaning remains outside Halcyon appearance.
 
-* Clear dark mode (eyesight protection during long sessions)
-* Clean visual hierarchy
-* Fast state transitions (hover/press flicker-free)
-* Strong focus rings for fast keyboard entry
-* Distinguishable long/short colors
-* Consistent radius/shadow across panels (professional look)
+Non-normative examples:
 
-Halcyon’s theming is built for a trading workspace, not a toy GUI.
+- A Button can use a default solid surface or a registered-image product surface in the same allocated rect, keeping activation and focus eligibility unchanged. Its complete focus recipe may add an admitted halo under the adopted SPEC-HAL-328 amendment.
+- A hypothetical KeyboardView can draw many keycaps and legends inside one widget. FTL supplies expected/held/matched facts and key meaning; the component supplies placement. A keycap part request does not create a framework focus target, training state or a runtime region. This example is not a claim that KeyboardView exists in the current source.
 
----
+## 16. Default visual policy and optional authoring frontends
 
-# 14. Implementation Checklist for Claude Code
+Framework defaults MUST be expressed as default configuration or a specifically scoped default policy. A professional default may choose restrained colors, solid fills, small radii and intrinsic borders. Such choices MUST NOT be misrepresented as a universal limit on lawful product skins.
 
-### 14.1 Add new theming structs
+SPEC-HAL-332 remains Proposed. This revision does not adopt its charter, radius caps or no-glow policy as engine law. A later adopted default/product charter must identify its own scope. Accepted widget geometry and semantic constraints still bind every skin.
 
-* Palette
-* Spacing
-* Radii
-* Shadows
-* TransitionSet
-* ButtonStyle
-* TextFieldStyle
-* PanelStyle
-* ScrollbarStyle
+SPEC-HAL-072, 073 and 074 remain optional, unadopted authoring/composition/optimization directions. Revised 012 MUST be usable independently of them. A future frontend may author the values, variants, qualifiers, facts and composition admitted here, but cannot override this contract or its owning authorities. No inheritance/cascade rule or syntax choice is made here.
 
-### 14.2 Update Theme struct
+SPEC-HAL-096A remains Draft. Reusing its implemented helpers does not adopt its policy, fixed stack as a universal model, independent state assumptions or conflicting focus/render rules. Helper changes must consume the adopted 012/328 result under the actual rendering owners.
 
-Add component style tables.
+Product semantic colors and meanings remain product-owned. A skin may present a training outcome or financial value; it cannot compute, infer or change that meaning.
 
-### 14.3 Inject Theme into Widget Context
+## 17. On-demand inspection
 
-During layout & paint, pass a `&Theme`.
+An implementation claiming this contract MUST support an on-demand coherent description of the actual inspected appearance result. It MUST expose:
 
-### 14.4 Implement hover/pressed/focused states
+- selected configuration identity/generation and component/part address;
+- variant/qualifiers and the relevant owner-qualified fact snapshot;
+- effective layout-sensitive and paint-facing values as applicable;
+- actual ordered composition and admitted capability/scope outcome;
+- explicit coverage, declared fallback, optional absence or unresolved result; and
+- relevant resource-reference/current-binding outcome without claiming asset lifecycle ownership.
 
-Integrate event routing to set these.
+The description MUST correspond to one coherent snapshot, not merge facts from different frames or configuration generations. It must describe the result used or the failed request, not merely list authored defaults.
 
-### 14.5 Implement painting of:
+Existing diagnostic/agent mechanisms may carry this description. This requirement does not create a new inspector runtime, transport, UI, accessibility tree or mandatory per-frame trace.
 
-* hover backgrounds
-* pressed states
-* focus borders
-* shadow rendering
+Source locations, explanatory strings and optional resolution provenance MUST NOT enter semantic address identity, hot-path cache keys or batching identity. Enabling diagnostics MUST NOT change rendering or require per-frame provenance allocation. Actual configuration/fact/value dependencies remain necessary for correct retained validity.
 
-### 14.6 Add theme switching API
+## 18. Adoption and implementation conformance
 
-`ThemeManager` + event to swap themes.
+Authority adoption and implementation completion are separate decisions. This revision and the corresponding SPEC-HAL-328 visual amendment are adopted as one authority unit, including the consequential 328 paragraph and index corrections. Adoption does not establish implementation conformance; existing source, a demo or a green test cannot substitute for the proof below.
 
-### 14.7 Add animation engine (lightweight)
+A first implementation claim MUST declare its intended component/part/material/target coverage. It may claim only the behavior actually completed. It MUST provide proportional evidence for:
 
-Store time in SceneGraph nodes.
+1. a framework default and materially different product skin using the same component contract with preserved identity and semantic behavior;
+2. deterministic complete results and simultaneous owner-qualified facts on intended reachable cases, including required focus/capture plus another state;
+3. the custom one-widget/many-repeated-parts contract without additional widget/input/focus/layout identities;
+4. both intrinsic and additional-primitive focus/capture recipes under the adopted 328 amendment, with visible/distinct truthful ownership, required enclosure, admitted clipping/order and no semantic or layout mutation;
+5. paint-only replacement and metric-affecting replacement producing correct invalidation and retained reuse;
+6. the intended Image binding/color/alpha/order path and honest reporting of any unsupported material/clip requirement;
+7. intended animation retarget, exact completion, cancellation, theme replacement and unmount without stale ownership decoration or orphaned frame demand; and
+8. bounded strict validation and coherent on-demand inspection of coverage, fallbacks and capability/resource outcomes.
 
-### 14.8 Update example to use styles
+Use existing test, diagnostic and rendering proof mechanisms. Pixel/visibility proof is required where that is the claimed behavior; a structural test alone cannot establish perceptibility. Tests remain bounded by the implemented intended paths and confusable ingress that protects them. This contract does not authorize an unsupported-space audit stream or exhaustive hypothetical-state matrix.
 
-`Button` and `TextField` must render using style tables.
+No new backend, generalized image loader, NinePatch implementation or full widget migration is implied by adoption. An implementation cannot claim omitted parts of the contract as supported.
 
----
+## 19. Explicit exclusions
 
-# 15. End Result
+This revision does not authorize a new SPEC number, generic semantic runtime, second scene/region hierarchy, universal material/effect graph, clip/Z scheduler, renderer registration owner, asset manager, 063/R-019 implementation, parser/DSL/cascade, authoring hot reload or new animation/frame system.
 
-With SPEC-HAL-012 implemented:
+It does not redesign RadioGroup, choose internal navigation targets, add mobile/touch/gamepad support, implement accessibility, alter product data models, turn display-only widgets into controls, or adopt lower-status specification families.
 
-* Halcyon will have **real** skinning
-* Widgets will look modern and professional
-* Theme switching is instant
-* Entire UI is consistent
-* Cross-widget visual logic becomes centralized
-* You can build gorgeous trading dashboards without external UI kits
-
-This is your beauty layer.
+The contract provides coherent appearance values to existing owners. Any capability beyond their accepted and implemented boundaries requires its exact owning authority and proof before it can be advertised.
