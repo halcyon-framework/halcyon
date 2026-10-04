@@ -2034,6 +2034,63 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// Default padding and paint inputs for the pure Button appearance contract.
+    /// This adapter does not publish a skin, change existing chrome, or admit a
+    /// paint consumer.
+    pub fn button_appearance_values(
+        &self,
+        contract: &crate::core::appearance::ButtonAppearanceContract,
+    ) -> crate::core::appearance::ButtonAppearanceValues {
+        use crate::core::appearance::{
+            AppearanceStroke, AppearanceSurface, ButtonAppearanceMetrics, ButtonAppearanceValues,
+            ButtonPaintValues,
+        };
+        use crate::core::layout::Padding;
+
+        let paint = |state| {
+            let chrome = self.control_chrome(
+                ControlChromeCategory::RaisedClickable,
+                state,
+                ControlValidationState::Neutral,
+            );
+            chrome.fill.map(|fill| ButtonPaintValues {
+                surface: AppearanceSurface::Solid(fill),
+                radius: chrome.radius,
+                content_color: chrome.content_color,
+                underlay: None,
+                border: Some(AppearanceStroke {
+                    color: chrome.border_color,
+                    width: chrome.border_width,
+                }),
+                overlay: None,
+            })
+        };
+        let focused = self.control_chrome(
+            ControlChromeCategory::RaisedClickable,
+            ControlChromeState::Focused,
+            ControlValidationState::Neutral,
+        );
+        ButtonAppearanceValues {
+            metrics: Some(ButtonAppearanceMetrics {
+                padding: Padding::symmetric(
+                    self.geometry.button.padding_x,
+                    self.geometry.button.padding_y,
+                ),
+            }),
+            resting: paint(ControlChromeState::Idle),
+            hovered: paint(ControlChromeState::Hovered),
+            pressed: paint(ControlChromeState::Pressed),
+            disabled: paint(ControlChromeState::Disabled),
+            selected: contract
+                .selection_owner()
+                .and_then(|_| paint(ControlChromeState::Selected)),
+            focus: Some(AppearanceStroke {
+                color: focused.focus_color,
+                width: focused.focus_width,
+            }),
+        }
+    }
+
     /// Create a dark theme with the given density
     pub fn dark() -> Self {
         Self::dark_with_density(DensityMode::Compact)

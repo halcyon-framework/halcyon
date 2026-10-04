@@ -834,3 +834,541 @@ fn retained_fragment_flattens_identically_to_fresh_scene_nodes() {
 
     assert_eq!(test_flatten_counts(&retained_scene.root), fresh_counts);
 }
+
+// These consumers deliberately never request paint from update or focus callbacks.
+#[derive(Default)]
+struct FocusAppearanceReadings {
+    update: Cell<Option<crate::core::appearance::FrameworkAppearanceFacts>>,
+    paint: Cell<Option<crate::core::appearance::FrameworkAppearanceFacts>>,
+    overlay: Cell<Option<crate::core::appearance::FrameworkAppearanceFacts>>,
+    layouts: Cell<u32>,
+    paints: Cell<u32>,
+    focuses: Cell<u32>,
+    blurs: Cell<u32>,
+    defer_focus: Cell<bool>,
+}
+
+struct FocusAppearanceProbe {
+    id: WidgetInternalId,
+    readings: Rc<FocusAppearanceReadings>,
+}
+
+impl WidgetDowncast for FocusAppearanceProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for FocusAppearanceProbe {
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.readings.update.set(cx.appearance_facts());
+    }
+
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        self.readings.layouts.set(self.readings.layouts.get() + 1);
+        if self.readings.defer_focus.replace(false) {
+            cx.defer_focus_to_self();
+        }
+        for &child in children {
+            let size = cx.layout_child(child, constraints);
+            cx.set_child_rect(child, RectF::new(0.0, 0.0, size.width, size.height));
+        }
+        LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let facts = cx.appearance_facts();
+        assert_eq!(facts, self.readings.update.get());
+        self.readings.paint.set(facts);
+        self.readings.paints.set(self.readings.paints.get() + 1);
+        let color = if let Some(facts) = facts {
+            assert_eq!(cx.is_focused(), facts.focused());
+            assert_eq!(cx.has_capture(), facts.keyboard_captured());
+            Color::from_srgb(
+                if facts.focused() { 0.8 } else { 0.2 },
+                if facts.pointer_captured() { 0.8 } else { 0.2 },
+                if facts.scroll_captured() { 0.8 } else { 0.2 },
+                if facts.keyboard_captured() { 1.0 } else { 0.7 },
+            )
+        } else {
+            Color::from_srgb(0.2, 0.2, 0.2, 1.0)
+        };
+        cx.scene.push_rect(rect, color, 0, None);
+    }
+
+    fn paint_overlay(
+        &self,
+        cx: &mut PaintContext,
+        _rect: RectF,
+        _owner: crate::utils::id::TreeWidgetId,
+    ) {
+        let facts = cx.appearance_facts();
+        assert_eq!(facts, self.readings.update.get());
+        assert_eq!(facts, self.readings.paint.get());
+        self.readings.overlay.set(facts);
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn capture_eligible(&self) -> bool {
+        true
+    }
+    fn on_focus(&mut self, _cx: &mut crate::core::widget::EventContext) {
+        self.readings.focuses.set(self.readings.focuses.get() + 1);
+    }
+    fn on_blur(&mut self, _cx: &mut crate::core::widget::EventContext) {
+        self.readings.blurs.set(self.readings.blurs.get() + 1);
+    }
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+}
+
+struct FocusAppearanceFixture {
+    tree: WidgetTree,
+    nodes: [NodeId; 4],
+    readings: [Rc<FocusAppearanceReadings>; 4],
+    domains: crate::core::event::InteractionDomains,
+    harness: RetainedSceneTestHarness,
+    text: FontManagerTextEngine,
+}
+
+impl FocusAppearanceFixture {
+    fn new() -> Self {
+        let mut tree = WidgetTree::new();
+        let readings: [Rc<FocusAppearanceReadings>; 4] = std::array::from_fn(|_| Rc::default());
+        let probe = |index: usize| {
+            Box::new(FocusAppearanceProbe {
+                id: WidgetInternalId::new(),
+                readings: readings[index].clone(),
+            })
+        };
+        let root = tree.create_root(probe(0), None, 0);
+        let nodes = [
+            root,
+            tree.add_child(root, probe(1), None, 0),
+            tree.add_child(root, probe(2), None, 0),
+            tree.add_child(root, probe(3), None, 0),
+        ];
+        Self {
+            tree,
+            nodes,
+            readings,
+            domains: crate::core::event::InteractionDomains::new(),
+            harness: RetainedSceneTestHarness::new(),
+            text: FontManagerTextEngine::new(),
+        }
+    }
+
+    fn owner(&self, index: usize) -> crate::utils::id::TreeWidgetId {
+        self.tree.widget_id_for_node(self.nodes[index]).unwrap()
+    }
+
+    fn frame(&mut self) -> crate::core::app::RetainedSceneTestFrame {
+        self.harness.frame_with_appearance(
+            &mut self.tree,
+            self.nodes[0],
+            Constraints::tight(Size::new(100.0, 60.0)),
+            &Theme::default(),
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        )
+    }
+
+    fn focus(&mut self, index: usize) {
+        let owner = self.owner(index);
+        self.domains
+            .primary_state_mut()
+            .focus_manager
+            .set_focus(Some(owner));
+    }
+
+    fn paints(&self) -> [u32; 4] {
+        self.readings.each_ref().map(|r| r.paints.get())
+    }
+    fn layouts(&self) -> [u32; 4] {
+        self.readings.each_ref().map(|r| r.layouts.get())
+    }
+    fn facts(&self, index: usize) -> crate::core::appearance::FrameworkAppearanceFacts {
+        self.readings[index].update.get().unwrap()
+    }
+}
+
+fn assert_focus_appearance_recomposition(
+    before: &crate::core::app::RetainedSceneTestFrame,
+    after: &crate::core::app::RetainedSceneTestFrame,
+    changed_children: &[usize],
+) {
+    use crate::core::scene::SceneNode;
+
+    let root_fragment = |frame: &crate::core::app::RetainedSceneTestFrame| {
+        let [SceneNode::RetainedFragment(root)] = frame.scene_root.as_slice() else {
+            panic!("expected the fixture's retained root composition");
+        };
+        root.children.clone()
+    };
+    let before = root_fragment(before);
+    let after = root_fragment(after);
+    assert!(!Arc::ptr_eq(&before, &after), "ancestor must recompose");
+    // This fixture emits one root-local fragment followed by its three children.
+    assert_eq!(before.len(), 4);
+    assert_eq!(after.len(), 4);
+    for (index, (before, after)) in before.iter().zip(after.iter()).enumerate() {
+        let (SceneNode::RetainedFragment(before), SceneNode::RetainedFragment(after)) =
+            (before, after)
+        else {
+            panic!("expected a retained local or child fragment");
+        };
+        assert_eq!(
+            Arc::ptr_eq(&before.children, &after.children),
+            !changed_children.contains(&index),
+            "only affected child compositions may change; fragment {index}"
+        );
+    }
+}
+
+#[test]
+fn focus_appearance_coherent_snapshot_preserves_optional_focus_domain() {
+    use crate::core::event::{InteractionDomainId, WindowId};
+    let mut f = FocusAppearanceFixture::new();
+    f.focus(1);
+    assert!(f.frame().scene_built);
+    for (index, readings) in f.readings.iter().enumerate() {
+        assert_eq!(readings.update.get(), readings.paint.get());
+        assert_eq!(readings.update.get(), readings.overlay.get());
+        let facts = f.facts(index);
+        assert_eq!(facts.window(), WindowId::PRIMARY);
+        assert_eq!(facts.interaction_domain(), InteractionDomainId::PRIMARY);
+        assert_eq!(facts.focus_domain(), None);
+        assert!(facts.window_active());
+        assert!(facts.interaction_domain_active());
+        assert_eq!(facts.focused(), index == 1);
+        assert!(!facts.keyboard_captured());
+        assert!(!facts.pointer_captured());
+        assert!(!facts.scroll_captured());
+    }
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.paints(), [1; 4]);
+    assert_eq!(f.layouts(), [1; 4]);
+}
+
+#[test]
+fn focus_appearance_old_and_new_owners_repaint_without_callback_requests() {
+    let mut f = FocusAppearanceFixture::new();
+    let mut router = crate::core::event_router::EventRouter::new();
+    let first = f.owner(1);
+    let second = f.owner(2);
+    router.request_focus_for_widget(&mut f.tree, first, f.domains.primary_state_mut());
+    let before = f.frame();
+    router.request_focus_for_widget(&mut f.tree, second, f.domains.primary_state_mut());
+    let moved = f.frame();
+    assert!(moved.scene_built);
+    assert_focus_appearance_recomposition(&before, &moved, &[1, 2]);
+    assert_eq!(f.paints(), [1, 2, 2, 1]);
+    assert_eq!(f.layouts(), [1; 4]);
+    assert_eq!(f.readings[1].blurs.get(), 1);
+    assert_eq!(f.readings[2].focuses.get(), 1);
+    assert!(!f.facts(1).focused());
+    assert!(f.facts(2).focused());
+    assert!(!f.frame().scene_built);
+
+    // Direct authority publication also works without any widget callback.
+    f.focus(3);
+    let moved_again = f.frame();
+    assert!(moved_again.scene_built);
+    assert_focus_appearance_recomposition(&moved, &moved_again, &[2, 3]);
+    assert_eq!(f.paints(), [1, 2, 3, 2]);
+    assert_eq!(f.readings[3].focuses.get(), 0);
+    assert_eq!(f.layouts(), [1; 4]);
+}
+
+#[test]
+fn focus_appearance_mode_only_transition_invalidates_only_keyboard_owner() {
+    use crate::core::event::KeyboardAuthorityMode;
+    let mut f = FocusAppearanceFixture::new();
+    f.focus(1);
+    let navigation = f.frame();
+    f.domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
+    let captured = f.frame();
+    assert!(captured.scene_built);
+    assert_focus_appearance_recomposition(&navigation, &captured, &[1]);
+    assert_eq!(f.paints(), [1, 2, 1, 1]);
+    assert!(f.facts(1).keyboard_captured());
+    assert!(!f.facts(2).keyboard_captured());
+    f.domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Navigation;
+    let released = f.frame();
+    assert!(released.scene_built);
+    assert_focus_appearance_recomposition(&captured, &released, &[1]);
+    assert_eq!(f.paints(), [1, 3, 1, 1]);
+    assert!(f.facts(1).focused());
+    assert!(!f.facts(1).keyboard_captured());
+    assert_eq!(f.layouts(), [1; 4]);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn focus_appearance_window_and_interaction_domain_suspend_without_inventing_restoration() {
+    use crate::core::event::{KeyboardAuthorityMode, PointerId, WindowId};
+    let mut f = FocusAppearanceFixture::new();
+    let keyboard = f.owner(1);
+    let pointer = f.owner(2);
+    let scroll = f.owner(3);
+    f.focus(1);
+    let state = f.domains.primary_state_mut();
+    state.keyboard_mode = KeyboardAuthorityMode::Capture;
+    state
+        .pointer_capture_manager
+        .request_capture(PointerId(1), pointer)
+        .unwrap();
+    state.scroll_capture_owner = Some(scroll);
+    f.frame();
+    f.domains.set_active_window(None);
+    assert!(f.frame().scene_built);
+    assert_eq!(f.paints(), [1, 2, 2, 2]);
+    for index in 0..4 {
+        let facts = f.facts(index);
+        assert!(!facts.window_active());
+        assert!(!facts.interaction_domain_active());
+        assert!(!facts.focused());
+        assert!(!facts.keyboard_captured());
+        assert!(!facts.pointer_captured());
+        assert!(!facts.scroll_captured());
+    }
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(keyboard)
+    );
+    assert_eq!(
+        f.domains.primary_state().keyboard_mode,
+        KeyboardAuthorityMode::Capture
+    );
+    let other_window = WindowId(10);
+    let other_domain = f.domains.register_window(other_window);
+    f.domains
+        .state_mut(other_domain)
+        .unwrap()
+        .focus_manager
+        .set_focus(Some(scroll));
+    f.domains.set_active_window(Some(other_window));
+    assert!(!f.frame().scene_built);
+    assert!(!f.facts(3).focused());
+    f.domains.set_active_window(Some(WindowId::PRIMARY));
+    assert!(f.frame().scene_built);
+    assert_eq!(f.paints(), [1, 3, 3, 3]);
+    assert!(f.facts(1).keyboard_captured());
+    assert!(f.facts(2).pointer_captured());
+    assert!(f.facts(3).scroll_captured());
+    assert_eq!(f.layouts(), [1; 4]);
+
+    // The real focus-loss teardown clears owners; appearance cannot restore them.
+    f.domains
+        .handle_focus_changed(WindowId::PRIMARY, false)
+        .unwrap();
+    f.frame();
+    f.domains
+        .handle_focus_changed(WindowId::PRIMARY, true)
+        .unwrap();
+    f.frame();
+    for index in 0..4 {
+        assert!(!f.facts(index).focused());
+        assert!(!f.facts(index).keyboard_captured());
+        assert!(!f.facts(index).pointer_captured());
+        assert!(!f.facts(index).scroll_captured());
+    }
+    assert_eq!(f.layouts(), [1; 4]);
+}
+
+#[test]
+fn focus_appearance_pointer_and_scroll_capture_have_independent_owners() {
+    use crate::core::event::{KeyboardAuthorityMode, PointerButton, PointerId};
+    let mut f = FocusAppearanceFixture::new();
+    let pointer = f.owner(2);
+    let scroll = f.owner(3);
+    f.focus(1);
+    f.domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
+    f.frame();
+    let state = f.domains.primary_state_mut();
+    state
+        .pointer_capture_manager
+        .request_capture(PointerId(3), pointer)
+        .unwrap();
+    state
+        .pointer_capture_manager
+        .request_capture(PointerId(2), pointer)
+        .unwrap();
+    state.scroll_capture_owner = Some(scroll);
+    assert!(f.frame().scene_built);
+    assert_eq!(f.paints(), [1, 1, 2, 2]);
+    assert!(f.facts(1).keyboard_captured());
+    assert!(!f.facts(1).pointer_captured());
+    assert!(!f.facts(1).scroll_captured());
+    assert!(f.facts(2).pointer_captured());
+    assert!(!f.facts(2).keyboard_captured());
+    assert!(f.facts(3).scroll_captured());
+    assert!(!f.facts(3).keyboard_captured());
+    f.domains
+        .primary_state_mut()
+        .pointer_capture_manager
+        .release_capture(PointerId(3), pointer);
+    assert!(!f.frame().scene_built);
+    f.domains
+        .primary_state_mut()
+        .pointer_capture_manager
+        .release_capture(PointerId(2), pointer);
+    assert!(f.frame().scene_built);
+    assert_eq!(f.paints(), [1, 1, 3, 2]);
+    let state = f.domains.primary_state_mut();
+    state
+        .pointer_capture
+        .capture(pointer, PointerButton::Primary);
+    state.scroll_capture_owner = Some(pointer);
+    f.frame();
+    // The legacy compatibility field is not the routing capture authority.
+    assert!(!f.facts(2).pointer_captured());
+    assert!(f.facts(2).scroll_captured());
+    assert!(!f.facts(3).scroll_captured());
+    assert_eq!(f.paints(), [1, 1, 4, 3]);
+    assert_eq!(f.layouts(), [1; 4]);
+}
+
+#[test]
+fn focus_appearance_defensively_filters_removed_owner_before_authoritative_cleanup() {
+    use crate::core::appearance::FrameworkAppearanceSnapshot;
+    use crate::core::event::{KeyboardAuthorityMode, PointerId, WindowId};
+    let mut f = FocusAppearanceFixture::new();
+    let removed = f.owner(1);
+    f.focus(1);
+    let state = f.domains.primary_state_mut();
+    state.keyboard_mode = KeyboardAuthorityMode::Capture;
+    state
+        .pointer_capture_manager
+        .request_capture(PointerId(0), removed)
+        .unwrap();
+    state.scroll_capture_owner = Some(removed);
+    assert_eq!(f.frame().cache_entries, 4);
+    f.tree.remove_node(f.nodes[1]);
+    // Deliberately probe a pre-cleanup gap. Production drain_pending_removals ->
+    // EventRouter cleanup/focus recovery owns authoritative teardown before paint.
+    // Appearance filtering is read-side safety, never a lawful stale steady state.
+    let frame = f.frame();
+    assert!(frame.scene_built);
+    assert_eq!(frame.cache_entries, 3);
+    assert_eq!(f.readings[1].paints.get(), 1);
+    let snapshot =
+        FrameworkAppearanceSnapshot::capture(&f.domains, WindowId::PRIMARY, &f.tree).unwrap();
+    assert_eq!(snapshot.active_focused_owner(), None);
+    assert_eq!(snapshot.owners().count(), 0);
+    // Filtering neither repairs authority nor consumes the owner's removal work.
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(removed)
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId(0)),
+        Some(removed)
+    );
+    assert_eq!(f.tree.drain_pending_removals(), vec![removed]);
+}
+
+#[test]
+fn focus_appearance_focus_resolver_domain_transition_repaints_old_and_new_targets() {
+    use crate::core::event::InteractionDomainId;
+    use crate::core::focus_authority::{
+        FocusDomainAddition, FocusDomainId, FocusResolver, FocusTargetRegistration,
+        InteractionDomainTransitionCapability,
+    };
+    let mut f = FocusAppearanceFixture::new();
+    let first = f.owner(1);
+    let second = f.owner(2);
+    let resolver = FocusResolver::new();
+    let capability =
+        InteractionDomainTransitionCapability::issue(InteractionDomainId::PRIMARY, 1).unwrap();
+    let manager = &mut f.domains.primary_state_mut().focus_manager;
+    let graph = resolver
+        .prepare_focus_domain_graph_mutation(
+            &capability,
+            manager,
+            &[
+                FocusDomainAddition::new(FocusDomainId(1), None),
+                FocusDomainAddition::new(FocusDomainId(2), None),
+            ],
+            &[],
+            Vec::new(),
+            Some(FocusDomainId(1)),
+        )
+        .unwrap();
+    resolver.commit_focus_domain_graph_mutation(&capability, graph);
+    let targets = resolver
+        .prepare_focus_target_mutation(
+            &capability,
+            manager,
+            &[
+                FocusTargetRegistration::new(FocusDomainId(1), first, None, true),
+                FocusTargetRegistration::new(FocusDomainId(2), second, None, true),
+            ],
+            &[],
+        )
+        .unwrap();
+    resolver.commit_focus_target_mutation(&capability, targets);
+    f.frame();
+    assert_eq!(f.facts(1).focus_domain(), Some(FocusDomainId(1)));
+    assert!(f.facts(1).focused());
+    for (domain, focused, paints) in [
+        (FocusDomainId(2), 2, [1, 2, 2, 1]),
+        (FocusDomainId(1), 1, [1, 3, 3, 1]),
+    ] {
+        let manager = &mut f.domains.primary_state_mut().focus_manager;
+        let prepared = resolver
+            .prepare_focus_domain_activation(&capability, manager, domain)
+            .unwrap();
+        resolver.commit_focus_domain_activation(&capability, prepared);
+        assert!(f.frame().scene_built);
+        assert_eq!(f.paints(), paints);
+        assert!(f.facts(focused).focused());
+        assert_eq!(f.facts(focused).focus_domain(), Some(domain));
+    }
+    assert_eq!(f.layouts(), [1; 4]);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn focus_appearance_layout_deferred_focus_is_published_on_the_next_frame() {
+    let mut f = FocusAppearanceFixture::new();
+    let next_owner = f.owner(2);
+    f.focus(1);
+    f.readings[2].defer_focus.set(true);
+    f.frame();
+    assert!(f.facts(1).focused());
+    assert!(!f.facts(2).focused());
+    assert!(!f.readings[2].paint.get().unwrap().focused());
+    let mut router = crate::core::event_router::EventRouter::new();
+    crate::core::app::apply_deferred_focus_requests(
+        &mut f.tree,
+        &mut router,
+        f.domains.primary_state_mut(),
+    );
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(next_owner)
+    );
+    assert!(!f.facts(2).focused());
+    assert!(f.frame().scene_built);
+    assert!(f.facts(2).focused());
+    assert_eq!(f.paints(), [1, 2, 2, 1]);
+    assert_eq!(f.layouts(), [1; 4]);
+    assert!(!f.frame().scene_built);
+}

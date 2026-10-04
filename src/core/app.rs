@@ -1,4 +1,5 @@
 use crate::compositor::{Compositor, SceneKey};
+use crate::core::appearance::FrameworkAppearanceSnapshot;
 use crate::core::event::{
     FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, WindowId,
 };
@@ -1354,10 +1355,11 @@ fn pre_layout_update_widgets(
     dt: f32,
     transition_layer: &mut TransitionLayer,
     theme: &Theme,
+    appearance: Option<&FrameworkAppearanceSnapshot>,
 ) {
     tree.sync_linked_horizontal_scroll_projections();
     let mut cx = UpdateContext::with_theme(Some(transition_layer.animation_context()), theme);
-    update_widget_recursive(tree, root, dt, &mut cx);
+    update_widget_recursive(tree, root, dt, &mut cx, appearance);
 }
 
 fn update_widget_recursive(
@@ -1365,6 +1367,7 @@ fn update_widget_recursive(
     node_id: NodeId,
     dt: f32,
     cx: &mut UpdateContext,
+    appearance: Option<&FrameworkAppearanceSnapshot>,
 ) {
     // Collect children first to avoid borrow issues
     let children: Vec<NodeId> = tree.children(node_id);
@@ -1373,6 +1376,7 @@ fn update_widget_recursive(
     let animation_owner = tree.node(node_id).map(|node| node.id);
     if let Some(owner) = animation_owner {
         cx.begin_widget_update_for_owner(owner);
+        cx.set_appearance_facts(appearance.map(|snapshot| snapshot.for_owner(owner)));
     } else {
         cx.begin_widget_update();
     }
@@ -1394,7 +1398,7 @@ fn update_widget_recursive(
 
     // Recursively update children
     for child_id in children {
-        update_widget_recursive(tree, child_id, dt, cx);
+        update_widget_recursive(tree, child_id, dt, cx, appearance);
     }
 }
 
@@ -1744,6 +1748,7 @@ pub fn build_scene(
         tooltip_render,
         focused_widget,
         keyboard_mode,
+        None,
         true,
         &mut recycled_scene,
         &mut retained_cache,
@@ -1781,10 +1786,20 @@ fn build_scene_reusing(
     tooltip_render: Option<&TooltipRenderState>,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+    appearance_source: Option<(&InteractionDomains, WindowId)>,
     force_scene: bool,
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
 ) -> SceneBuildOutcome {
+    let appearance = appearance_source.and_then(|(domains, window)| {
+        FrameworkAppearanceSnapshot::capture(domains, window, widget_tree)
+    });
+    publish_framework_appearance(widget_tree, retained_cache, appearance.as_ref());
+    let (focused_widget, keyboard_mode) = match (appearance_source, appearance.as_ref()) {
+        (_, Some(snapshot)) => (snapshot.active_focused_owner(), snapshot.keyboard_mode()),
+        (Some(_), None) => (None, KeyboardAuthorityMode::Navigation),
+        (None, None) => (focused_widget, keyboard_mode),
+    };
     custom_render_presentation_bindings.begin_frame();
     // =========================================================================
     // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1830,7 +1845,14 @@ fn build_scene_reusing(
     // SPEC-HAL-146: Update phase is the only legal time for visual state mutations.
     {
         let _update_authority = UpdateAuthorityGuard::enter();
-        pre_layout_update_widgets(widget_tree, root, frame_dt, transition_layer, theme);
+        pre_layout_update_widgets(
+            widget_tree,
+            root,
+            frame_dt,
+            transition_layer,
+            theme,
+            appearance.as_ref(),
+        );
     }
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
@@ -2018,6 +2040,7 @@ fn build_scene_reusing(
             tooltip_render,
             focused_widget,
             keyboard_mode,
+            appearance.as_ref(),
             force_scene || custom_render_outcome.front_publication_changed,
             recycled_scene,
             retained_cache,
@@ -2084,6 +2107,7 @@ impl RetainedSceneTestHarness {
             text_engine,
             icon_registry,
             None,
+            None,
         )
     }
 
@@ -2105,6 +2129,30 @@ impl RetainedSceneTestHarness {
             text_engine,
             icon_registry,
             Some(custom_render_target),
+            None,
+        )
+    }
+
+    pub(crate) fn frame_with_appearance(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        domains: &InteractionDomains,
+        window: WindowId,
+    ) -> RetainedSceneTestFrame {
+        self.frame_with_optional_custom_render_target(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            None,
+            Some((domains, window)),
         )
     }
 
@@ -2117,6 +2165,7 @@ impl RetainedSceneTestHarness {
         text_engine: &mut dyn TextEngine,
         icon_registry: &crate::core::icon::IconRegistry,
         custom_render_target: Option<CustomRenderTargetSnapshot>,
+        appearance_source: Option<(&InteractionDomains, WindowId)>,
     ) -> RetainedSceneTestFrame {
         test_begin_frame_layout_tracking();
         let mut tooltip_triggers = Vec::new();
@@ -2145,6 +2194,7 @@ impl RetainedSceneTestHarness {
             None,
             None,
             KeyboardAuthorityMode::Navigation,
+            appearance_source,
             false,
             &mut self.recycled_scene,
             &mut self.cache,
@@ -2526,7 +2576,6 @@ fn layout_node(
         Some(s) => LayoutContext::new_with_signals(tree, text_engine, theme, s),
         None => LayoutContext::new(tree, text_engine, theme),
     };
-
     // SPEC-HAL-134: Engine-controlled pre-layout hook.
     // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
     widget.pre_layout();
@@ -2827,6 +2876,35 @@ struct RetainedSceneCache {
     context_key: Option<RetainedPaintContextKey>,
     structure_generation: u64,
     transient_state: Option<RetainedTransientState>,
+    appearance: Option<FrameworkAppearanceSnapshot>,
+}
+
+fn publish_framework_appearance(
+    tree: &mut WidgetTree,
+    cache: &mut RetainedSceneCache,
+    next: Option<&FrameworkAppearanceSnapshot>,
+) {
+    let previous = cache.appearance.as_ref();
+    if previous == next {
+        return;
+    }
+    let mut owners: Vec<_> = previous
+        .into_iter()
+        .chain(next)
+        .flat_map(FrameworkAppearanceSnapshot::owners)
+        .collect();
+    owners.sort_unstable_by_key(|owner| owner.0);
+    owners.dedup();
+    for owner in owners {
+        if previous.map(|snapshot| snapshot.for_owner(owner))
+            != next.map(|snapshot| snapshot.for_owner(owner))
+        {
+            if let Some(node) = tree.find_by_id(owner) {
+                tree.mark_paint_dirty(node);
+            }
+        }
+    }
+    cache.appearance = next.cloned();
 }
 
 #[derive(Clone, PartialEq)]
@@ -2862,6 +2940,7 @@ struct RetainedPaintEnvironment<'a> {
     scale_factor: f32,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
+    appearance: Option<&'a FrameworkAppearanceSnapshot>,
     cache: &'a mut RetainedSceneCache,
     cleaned_nodes: Vec<NodeId>,
     recomposed_fragments: usize,
@@ -3042,6 +3121,7 @@ impl RetainedPaintEnvironment<'_> {
             );
             crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
             cx.set_current_node(node_id);
+            cx.set_appearance_snapshot(self.appearance);
             cx.scene.set_current_painting_widget(widget_id.0);
             node.widget.paint(&mut cx, visual_rect, &children);
             cx.paint_focus_indicator_for(widget_id, visual_rect);
@@ -3075,6 +3155,7 @@ impl RetainedPaintEnvironment<'_> {
                 self.keyboard_mode,
             );
             cx.set_current_node(node_id);
+            cx.set_appearance_snapshot(self.appearance);
             cx.scene.set_current_painting_widget(widget_id.0);
             node.widget.paint_overlay(&mut cx, abs_rect, widget_id);
             cx.scene.clear_current_painting_widget();
@@ -3203,6 +3284,7 @@ fn paint_tree_reusing(
     tooltip_render: Option<&TooltipRenderState>,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
+    appearance: Option<&FrameworkAppearanceSnapshot>,
     force_scene: bool,
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
@@ -3217,14 +3299,24 @@ fn paint_tree_reusing(
         focused_widget,
         keyboard_mode,
     };
-    if retained_cache.context_key != Some(context_key)
+    if let Some(previous) = retained_cache.context_key {
+        if previous.focused_widget != focused_widget || previous.keyboard_mode != keyboard_mode {
+            for owner in previous.focused_widget.into_iter().chain(focused_widget) {
+                if let Some(node) = tree.find_by_id(owner) {
+                    tree.mark_paint_dirty(node);
+                }
+            }
+        }
+    }
+    if retained_cache.context_key.map(|key| key.scale_factor_bits)
+        != Some(context_key.scale_factor_bits)
         || debug_outlines_enabled()
         || cfg!(debug_assertions) && std::env::var("HALCYON_DEBUG_CLIPS").is_ok()
         || !interpolated_rects.is_empty()
     {
         tree.mark_subtree_paint_dirty(root);
-        retained_cache.context_key = Some(context_key);
     }
+    retained_cache.context_key = Some(context_key);
 
     let transient_state = RetainedTransientState {
         drag: active_drag.map(|drag| RetainedDragState {
@@ -3267,6 +3359,7 @@ fn paint_tree_reusing(
             scale_factor,
             focused_widget,
             keyboard_mode,
+            appearance,
             cache: retained_cache,
             cleaned_nodes: Vec::new(),
             recomposed_fragments: 0,
@@ -3688,7 +3781,7 @@ where
 /// If an engine action (ActionId 100..199) matches, dispatches it via EventRouter.
 ///
 /// Returns `true` if the event was consumed by an engine action.
-fn apply_deferred_focus_requests(
+pub(crate) fn apply_deferred_focus_requests(
     widget_tree: &mut WidgetTree,
     event_router: &mut EventRouter,
     domain_state: &mut crate::core::event::InteractionDomainState,
@@ -4586,6 +4679,7 @@ pub fn run_ui_loop<F>(
             tooltip_render.as_ref(),
             focused_widget,
             keyboard_mode,
+            Some((&interaction_domains, WindowId::PRIMARY)),
             true,
             &mut frame_recycled_scene,
             &mut frame_retained_cache,
@@ -7101,6 +7195,7 @@ mod app_root_toast_tests {
                     1.0 / 60.0,
                     &mut transition_layer,
                     &theme,
+                    None,
                 );
             }
             let moved = tree
@@ -7138,6 +7233,7 @@ mod app_root_toast_tests {
                     1.0 / 60.0,
                     &mut transition_layer,
                     &theme,
+                    None,
                 );
             }
             assert!(
@@ -7271,7 +7367,14 @@ mod app_root_toast_tests {
         let mut transition_layer = TransitionLayer::new();
         {
             let _update = UpdateAuthorityGuard::enter();
-            pre_layout_update_widgets(&mut tree, root, 1.0 / 60.0, &mut transition_layer, &theme);
+            pre_layout_update_widgets(
+                &mut tree,
+                root,
+                1.0 / 60.0,
+                &mut transition_layer,
+                &theme,
+                None,
+            );
         }
         let probe = tree
             .node(viewport_node)
@@ -12496,6 +12599,7 @@ impl App {
                                     tooltip_render.as_ref(),
                                     focused_widget,
                                     keyboard_mode,
+                                    Some((&interaction_domains, WindowId::PRIMARY)),
                                     !runtime_child_windows.is_empty(),
                                     &mut recycled_primary_scene,
                                     &mut retained_scene_cache,

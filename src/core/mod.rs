@@ -6,6 +6,7 @@ pub mod agent_client;
 pub mod agent_server;
 pub mod animation;
 pub mod app;
+pub mod appearance;
 pub mod authority;
 pub mod deferred_wiring;
 pub mod drag_drop;

@@ -7,6 +7,7 @@ pub mod guard;
 
 // ============================================================================
 
+use crate::core::appearance::{FrameworkAppearanceFacts, FrameworkAppearanceSnapshot};
 use crate::core::authority::AuthorityOwner;
 use crate::core::event::{Event, EventPhase, KeyboardAuthorityMode};
 use crate::core::icon::IconRegistry;
@@ -598,6 +599,7 @@ pub struct PaintContext<'a> {
     /// the engine from `InteractionDomainState::keyboard_mode`. Consumed by
     /// `PaintContext::has_capture`.
     keyboard_mode: KeyboardAuthorityMode,
+    appearance: Option<&'a FrameworkAppearanceSnapshot>,
 }
 
 impl<'a> PaintContext<'a> {
@@ -634,6 +636,7 @@ impl<'a> PaintContext<'a> {
             scale_factor,
             focused_widget,
             keyboard_mode,
+            appearance: None,
         }
     }
 
@@ -643,6 +646,20 @@ impl<'a> PaintContext<'a> {
     /// Used for authority lookup.
     pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
         self.current_node = Some(node_id);
+    }
+
+    /// Framework facts for the current consumer, from the same publication
+    /// supplied to update. Reading does not mutate input authority.
+    pub fn appearance_facts(&self) -> Option<FrameworkAppearanceFacts> {
+        let owner = self.tree.widget_id_for_node(self.current_node?)?;
+        Some(self.appearance?.for_owner(owner))
+    }
+
+    pub(crate) fn set_appearance_snapshot(
+        &mut self,
+        appearance: Option<&'a FrameworkAppearanceSnapshot>,
+    ) {
+        self.appearance = appearance;
     }
 
     /// SPEC-HAL-328 §12.6: Whether the widget currently being painted holds
@@ -2018,6 +2035,7 @@ pub struct UpdateContext<'a> {
     animation_owner: Option<crate::core::animation::AnimationOwnerId>,
     /// Active theme for this frame. Present for engine-driven updates.
     theme: Option<&'a Theme>,
+    appearance: Option<FrameworkAppearanceFacts>,
     paint_invalidated: bool,
     subtree_paint_invalidated: bool,
     layout_invalidated: bool,
@@ -2029,6 +2047,7 @@ impl<'a> UpdateContext<'a> {
             animation,
             animation_owner: None,
             theme: None,
+            appearance: None,
             paint_invalidated: false,
             subtree_paint_invalidated: false,
             layout_invalidated: false,
@@ -2043,6 +2062,7 @@ impl<'a> UpdateContext<'a> {
             animation,
             animation_owner: None,
             theme: Some(theme),
+            appearance: None,
             paint_invalidated: false,
             subtree_paint_invalidated: false,
             layout_invalidated: false,
@@ -2052,6 +2072,15 @@ impl<'a> UpdateContext<'a> {
     /// Active application theme for engine-driven updates.
     pub fn theme(&self) -> Option<&Theme> {
         self.theme
+    }
+
+    /// Framework facts for this update consumer, copied from the frame publication.
+    pub fn appearance_facts(&self) -> Option<FrameworkAppearanceFacts> {
+        self.appearance
+    }
+
+    pub(crate) fn set_appearance_facts(&mut self, facts: Option<FrameworkAppearanceFacts>) {
+        self.appearance = facts;
     }
 
     /// Start an animation. Returns handle for later consumption
@@ -2140,6 +2169,7 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn begin_widget_update(&mut self) {
         self.animation_owner = None;
+        self.appearance = None;
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;
@@ -2147,6 +2177,7 @@ impl<'a> UpdateContext<'a> {
 
     pub(crate) fn begin_widget_update_for_owner(&mut self, owner: TreeWidgetId) {
         self.animation_owner = Some(crate::core::animation::AnimationOwnerId::new(owner.0));
+        self.appearance = None;
         self.paint_invalidated = false;
         self.subtree_paint_invalidated = false;
         self.layout_invalidated = false;
