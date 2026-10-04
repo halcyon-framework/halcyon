@@ -3,18 +3,26 @@
 
 use std::cell::Cell;
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
+use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
+use crate::core::appearance::{
+    AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
+    AppearancePrimitive, AppearanceProblem, AppearanceResolutionInput, AppearanceRole,
+    AppearanceSelector, AppearanceSurface, AppearanceValueResolution,
+    ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
+    ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, PreparedButtonStyle,
+    ProductSelectionFact, ResolvedButtonAppearance, UnresolvedButtonStyle,
+};
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
-use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
+use crate::core::theme::Theme;
 use crate::core::widget::WidgetDowncast;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
@@ -24,6 +32,14 @@ pub enum ButtonState {
     Normal,
     Hovered,
     Pressed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ButtonAppearanceError {
+    UnresolvedStyle(UnresolvedButtonStyle),
+    InvalidInput(AppearanceProblem),
+    PendingCapabilityAdmission { surface: AppearanceSurface },
+    MissingFrameworkPublication,
 }
 
 /// Interactive button widget with state machine
@@ -45,14 +61,14 @@ pub struct Button {
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
     pub layout_bounds: Size,
-    /// SPEC-HAL-038: Whether this button currently has keyboard focus
-    focused: bool,
+    /// Button-owned hover lifecycle fact; pressing does not erase hover.
+    hovered: bool,
     /// SPEC-HAL-021: Cached hover animation value [0.0, 1.0]
-    /// Uses Cell for interior mutability during paint (SPEC-HAL-021 value consumption)
+    /// Sampled during update; never semantic truth for appearance resolution.
     /// Exposed for testing.
     pub hover_t: Cell<f32>,
     /// SPEC-HAL-021: Handle to active hover animation (if any)
-    /// Uses Cell for interior mutability during paint (to clear finished animations)
+    /// Completed handles are cleared during update.
     /// Exposed for testing.
     pub hover_anim: Cell<Option<TransitionHandle>>,
     /// SPEC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
@@ -61,17 +77,19 @@ pub struct Button {
     /// SPEC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
     pub pressed_anim: Cell<Option<TransitionHandle>>,
-    /// SPEC-HAL-038 Stage 6 / SPEC-HAL-021-A: Active during the keyboard
-    /// activation press-pulse window. Drives the unified visual press
-    /// feedback (bg_color, gradient stops, sculpting inversion) alongside
-    /// `state == ButtonState::Pressed`. `state` itself cannot be mutated
-    /// from paint (no Cell, paint has only &self), so this flag captures
-    /// the transient press-visual intent and is cleared by paint when
-    /// `pressed_anim` completes. Mouse activation does not use this flag —
-    /// it engages `state = ButtonState::Pressed` directly.
+    /// Existing keyboard press lifetime: key release activates, blur cancels.
+    /// Appearance reads this Button-owned fact; animation never clears it.
     pub keyboard_pulse_active: Cell<bool>,
-    focus_t: Cell<f32>,
-    focus_anim: Cell<Option<TransitionHandle>>,
+    // Preserve the event's existing animation admission; Timeline writes occur
+    // only in update. A false admission publishes the instant terminal value.
+    pending_hover_animation: Option<(Animation<f32>, bool)>,
+    pending_pressed_animation: Option<(Animation<f32>, bool)>,
+    requested_appearance: Option<(PreparedButtonStyle, Option<ProductSelectionFact>)>,
+    appearance_pending: bool,
+    /// Padding published before layout, with no interaction facts.
+    appearance_metrics: Option<ButtonAppearanceMetrics>,
+    /// Immutable last update result; paint cannot publish or mutate it.
+    resolved_appearance: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
     binding: Option<(BindingKey, ChangeWriter)>,
 }
@@ -87,14 +105,18 @@ impl Button {
             state: ButtonState::Normal,
             on_click: None,
             layout_bounds: Size::zero(),
-            focused: false,
+            hovered: false,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
             keyboard_pulse_active: Cell::new(false),
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
+            pending_hover_animation: None,
+            pending_pressed_animation: None,
+            requested_appearance: None,
+            appearance_pending: true,
+            appearance_metrics: None,
+            resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
             binding: None,
         }
     }
@@ -110,14 +132,18 @@ impl Button {
             state: ButtonState::Normal,
             on_click: None,
             layout_bounds: Size::zero(),
-            focused: false,
+            hovered: false,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
             keyboard_pulse_active: Cell::new(false),
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
+            pending_hover_animation: None,
+            pending_pressed_animation: None,
+            requested_appearance: None,
+            appearance_pending: true,
+            appearance_metrics: None,
+            resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
             binding: None,
         }
     }
@@ -147,6 +173,132 @@ impl Button {
         self.set_binding(key, writer);
         self
     }
+
+    /// Select a complete programmatic style through the existing widget update
+    /// path. Rejection leaves the previous selection and publication intact.
+    /// This consumer admits only the existing solid rounded-rect/border path.
+    pub fn set_appearance(
+        &mut self,
+        style: PreparedButtonStyle,
+        selection: Option<ProductSelectionFact>,
+    ) -> Result<(), ButtonAppearanceError> {
+        style
+            .validate_selection(selection)
+            .map_err(ButtonAppearanceError::InvalidInput)?;
+        for paint in style.paint_values() {
+            for surface in [Some(paint.surface), paint.underlay].into_iter().flatten() {
+                if matches!(surface, AppearanceSurface::Image(_)) {
+                    return Err(ButtonAppearanceError::PendingCapabilityAdmission { surface });
+                }
+            }
+        }
+        self.requested_appearance = Some((style, selection));
+        self.appearance_pending = true;
+        Ok(())
+    }
+
+    pub fn use_default_appearance(&mut self) {
+        self.requested_appearance = None;
+        self.appearance_pending = true;
+    }
+
+    /// Last immutable semantic result. Its generic admission status remains
+    /// pipeline-neutral; this Button admits only its solid/border paint path.
+    pub fn resolved_appearance(&self) -> Result<&ResolvedButtonAppearance, &ButtonAppearanceError> {
+        self.resolved_appearance.as_ref()
+    }
+
+    fn appearance_style(
+        &self,
+        theme: &Theme,
+    ) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
+        let instance = ButtonInstanceAppearance {
+            padding: self.padding,
+        };
+        if let Some((style, _)) = &self.requested_appearance {
+            return style
+                .clone()
+                .with_instance(instance)
+                .map_err(ButtonAppearanceError::InvalidInput);
+        }
+        let contract = ButtonAppearanceContract::standard();
+        let selector = AppearanceSelector::button();
+        let configuration = ButtonAppearanceConfiguration::new(
+            AppearanceConfigurationId {
+                owner: AppearanceConfigurationOwner::Framework,
+                generation: 0,
+            },
+            contract.clone(),
+            vec![ButtonAppearanceDefinition {
+                selector: selector.clone(),
+                values: theme.button_appearance_values(&contract),
+            }],
+            Vec::new(),
+        )
+        .map_err(ButtonAppearanceError::InvalidInput)?;
+        configuration
+            .prepare_style(selector, AppearanceFallbackPolicy::Reject)
+            .map_err(ButtonAppearanceError::UnresolvedStyle)?
+            .with_instance(instance)
+            .map_err(ButtonAppearanceError::InvalidInput)
+    }
+
+    fn appearance_facts(&self) -> ButtonAppearanceFacts {
+        ButtonAppearanceFacts {
+            // Button currently exposes no disabling property or disabled input path.
+            enabled: true,
+            hovered: self.hovered,
+            pressed: self.state == ButtonState::Pressed || self.keyboard_pulse_active.get(),
+        }
+    }
+
+    fn sample_presentation(&mut self, cx: &mut UpdateContext) {
+        if !self.hovered {
+            self.pending_hover_animation = None;
+            if let Some(handle) = self.hover_anim.replace(None) {
+                cx.cancel_animation(handle);
+            }
+            self.hover_t.set(0.0);
+        }
+        for (pending, handle, value) in [
+            (
+                &mut self.pending_hover_animation,
+                &self.hover_anim,
+                &self.hover_t,
+            ),
+            (
+                &mut self.pending_pressed_animation,
+                &self.pressed_anim,
+                &self.pressed_t,
+            ),
+        ] {
+            if let Some((animation, admitted)) = pending.take() {
+                if let Some(previous) = handle.replace(None) {
+                    cx.cancel_animation(previous);
+                }
+                let terminal = animation.to;
+                if let Some(started) = admitted.then(|| cx.start_animation(animation)).flatten() {
+                    handle.set(Some(started));
+                } else {
+                    value.set(terminal);
+                }
+            }
+            let Some(active) = handle.get() else { continue };
+            match cx.sample_animation::<f32>(active) {
+                Some(AnimationSample::Active(sample)) => value.set(sample),
+                Some(AnimationSample::Completed(sample)) => {
+                    value.set(sample);
+                    handle.set(None);
+                }
+                Some(AnimationSample::Cancelled | AnimationSample::Missing) | None => {
+                    handle.set(None);
+                }
+                Some(AnimationSample::TypeMismatch) => {
+                    panic!("Button presentation handle must contain f32");
+                }
+            }
+        }
+    }
 }
 
 impl WidgetDowncast for Button {
@@ -159,20 +311,74 @@ impl WidgetDowncast for Button {
 }
 
 impl Widget for Button {
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.sample_presentation(cx);
+        let Some(theme) = cx.theme() else { return };
+        let style = self.appearance_style(theme);
+        if let Ok(style) = &style {
+            let metrics = style.metrics();
+            if self.appearance_metrics != Some(metrics) {
+                self.appearance_metrics = Some(metrics);
+                cx.invalidate_layout();
+            }
+        }
+        let next = style.and_then(|style| {
+            let framework = cx
+                .appearance_facts()
+                .ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
+            let selection = self
+                .requested_appearance
+                .as_ref()
+                .and_then(|(_, selection)| *selection);
+            let input =
+                AppearanceResolutionInput::new(framework, self.appearance_facts(), selection);
+            match style.resolve(input) {
+                AppearanceValueResolution::Resolved(value) => Ok(value),
+                AppearanceValueResolution::Unresolved(failure) => {
+                    Err(ButtonAppearanceError::InvalidInput(failure.problem))
+                }
+            }
+        });
+        let paint_changed = match (&self.resolved_appearance, &next) {
+            (Ok(before), Ok(after)) => {
+                before.radius() != after.radius()
+                    || before.content_color() != after.content_color()
+                    || before.composition() != after.composition()
+            }
+            (Err(before), Err(after)) => before != after,
+            _ => true,
+        };
+        self.resolved_appearance = next;
+        self.appearance_pending = false;
+        if paint_changed {
+            cx.invalidate_paint();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.appearance_pending
+            || self.pending_hover_animation.is_some()
+            || self.pending_pressed_animation.is_some()
+            || self.hover_anim.get().is_some()
+            || self.pressed_anim.get().is_some()
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // INV-GEOM-SYNC-BUTTON: Theme geometry sync (CANONICAL LOCATION)
-        // Use explicit padding override if set, otherwise consume theme geometry tokens.
-        let padding = self.padding.unwrap_or_else(|| {
-            Padding::symmetric(
-                cx.theme.geometry.button.padding_x,
-                cx.theme.geometry.button.padding_y,
-            )
-        });
+        // The frame's update publishes padding before measurement. A standalone
+        // first layout may prepare these same pure inputs without interaction facts.
+        let padding = self
+            .appearance_metrics
+            .unwrap_or_else(|| {
+                self.appearance_style(cx.theme)
+                    .expect("Button layout requires complete style inputs")
+                    .metrics()
+            })
+            .padding;
 
         // SPEC-HAL-010: Use canonical box model
         let child_constraints =
@@ -222,131 +428,54 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // SPEC-HAL-083 Phase-1: Derive stable scene key from widget ID.
-        // Button opts in to identity plumbing for demonstration.
+        let Ok(appearance) = &self.resolved_appearance else {
+            tracing::error!(error = ?self.resolved_appearance.as_ref().err(), "Button appearance is unresolved");
+            return;
+        };
+        assert_eq!(
+            cx.appearance_facts(),
+            Some(appearance.request().input.framework()),
+            "Button paint must consume its update's framework publication"
+        );
         let key = SceneNodeKey::from(self.id.0);
         cx.with_scene_key(key, |cx| {
-            // SPEC-HAL-146: Open paint-mutation allow window for animation state updates
-            {
-                let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-                crate::core::rect_authority::assert_paint_mutation_authorized(
-                    "Button::paint: hover_t/pressed_t",
-                );
-
-                // SPEC-HAL-021: Consume animation value and update cached hover_t
-                if let Some(handle) = self.hover_anim.get() {
-                    if let Some(value) = cx.get_animation::<f32>(handle) {
-                        // Animation in progress: update cached value
-                        self.hover_t.set(value);
-                    } else {
-                        // Animation completed: clear handle, keep final hover_t
-                        self.hover_anim.set(None);
-                    }
-                }
-
-                // SPEC-HAL-021-A: Consume pressed animation value.
-                // Mouse and keyboard paths use identical animation
-                // mechanics — the only difference is which event handler
-                // owns keyboard_pulse_active. Paint does NOT clear the
-                // flag; on_keyboard_activate (KeyDown) sets it, KeyUp
-                // (handle_event) and on_blur (cancellation) clear it.
-                if let Some(handle) = self.pressed_anim.get() {
-                    if let Some(value) = cx.get_animation::<f32>(handle) {
-                        self.pressed_t.set(value);
-                    } else {
-                        self.pressed_anim.set(None);
-                    }
-                }
-
-                // Consume focus animation
-                if let Some(handle) = self.focus_anim.get() {
-                    if let Some(value) = cx.get_animation::<f32>(handle) {
-                        self.focus_t.set(value);
-                    } else {
-                        self.focus_anim.set(None);
-                    }
-                }
-            }
-
-            // SPEC-HAL-011 Section 3.6 + SPEC-HAL-038 Stage 6: Unified visual
-            // press selector. Mouse engages state==Pressed; keyboard engages
-            // keyboard_pulse_active. Either contributes the same visual.
-            let visual_pressed =
-                self.state == ButtonState::Pressed || self.keyboard_pulse_active.get();
-
-            {
-                let chrome_state = if visual_pressed {
-                    ControlChromeState::Pressed
-                } else if self.state == ButtonState::Hovered {
-                    ControlChromeState::Hovered
-                } else {
-                    ControlChromeState::Idle
+            // All five roles occupy distinct ordinary-paint Z values. Text stays
+            // at its existing layer; decoration cannot enter overlay scope.
+            for layer in appearance.composition() {
+                let z = match layer.role {
+                    AppearanceRole::Underlay => LAYER_CONTENT - 1,
+                    AppearanceRole::Surface => LAYER_CONTENT,
+                    AppearanceRole::Border => LAYER_CONTENT + 1,
+                    AppearanceRole::Overlay => LAYER_FOCUS,
+                    AppearanceRole::FocusCue => LAYER_FOCUS + 1,
                 };
-                let chrome = cx.theme.control_chrome(
-                    ControlChromeCategory::RaisedClickable,
-                    chrome_state,
-                    ControlValidationState::Neutral,
-                );
-                let bg_color = chrome.fill.unwrap_or(cx.theme.colors.controls.background);
-                let radius = cx.theme.chrome_radius(
-                    ControlChromeCategory::RaisedClickable,
-                    cx.theme.geometry.button.radius,
-                    false,
-                );
-
-                // SPEC-HAL-332: raised controls use solid tonal fills and a
-                // token hairline border. No gradient, glow, or sculpted bevel.
-                let scale = cx.scale_factor;
-                let one_px = cx.one_px();
-                let bx = snap_to_physical(rect.x, scale);
-                let by = snap_to_physical(rect.y, scale);
-                let br = snap_to_physical(rect.x + rect.width, scale);
-                let bb = snap_to_physical(rect.y + rect.height, scale);
-                let bw = br - bx;
-                let bh = bb - by;
-                let snapped_rect = RectF::new(bx, by, bw, bh);
-
-                cx.scene.push_rounded_rect(
-                    snapped_rect,
-                    bg_color,
-                    RoundedCorners::uniform(radius),
-                    2,
-                    cx.scene_key,
-                );
-                cx.scene.push_border_rounded_rect(
-                    snapped_rect,
-                    chrome.border_color,
-                    one_px,
-                    RoundedCorners::uniform(radius),
-                    3,
-                    None,
-                );
-
-                // Focus = shared hairline ring, no glow.
-                let focus_alpha = self.focus_t.get();
-                if focus_alpha > 0.001 {
-                    let focus_chrome = cx.theme.control_chrome(
-                        ControlChromeCategory::RaisedClickable,
-                        if visual_pressed {
-                            ControlChromeState::Captured
-                        } else {
-                            ControlChromeState::Focused
-                        },
-                        ControlValidationState::Neutral,
-                    );
-                    cx.scene.push_border_rounded_rect(
-                        snapped_rect,
-                        focus_chrome.focus_color.with_alpha(focus_alpha),
-                        focus_chrome.focus_width,
-                        RoundedCorners::uniform(radius),
-                        LAYER_FOCUS,
-                        None,
-                    );
+                match layer.primitive {
+                    AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
+                        cx.scene.push_rounded_rect(
+                            rect,
+                            color,
+                            RoundedCorners::uniform(appearance.radius()),
+                            z,
+                            (layer.role == AppearanceRole::Surface).then_some(key),
+                        );
+                    }
+                    AppearancePrimitive::Stroke(stroke) => {
+                        cx.scene.push_border_rounded_rect(
+                            rect,
+                            stroke.color,
+                            stroke.width,
+                            RoundedCorners::uniform(appearance.radius()),
+                            z,
+                            None,
+                        );
+                    }
+                    AppearancePrimitive::Surface(AppearanceSurface::Image(_)) => {
+                        unreachable!("Button rejects pending Image admission before publication");
+                    }
                 }
             }
 
-            // Paint text with proper vertical centering
-            // Source priority: standalone text → child Label's text_info
+            // Existing content paths retain their text and typography owners.
             let label_text: Option<(String, f32)> = if let Some(ref text) = self.text {
                 Some((text.clone(), cx.theme.typography.font_size))
             } else if let Some(child_id) = self.child {
@@ -360,16 +489,8 @@ impl Widget for Button {
             };
 
             if let Some((text, font_size)) = label_text {
-                // Shape text first to get accurate dimensions
                 let run = cx.text_engine.shape(&text, font_size);
-
-                // Horizontal centering
-                let horizontal_offset = (rect.width - run.width) * 0.5;
-                let label_x = rect.x + horizontal_offset;
-
-                // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
-                // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
-                // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
+                let label_x = rect.x + (rect.width - run.width) * 0.5;
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let baseline_y = rect.y
                     + compute_control_text_baseline_y(
@@ -378,24 +499,17 @@ impl Widget for Button {
                         metrics.descent,
                         cx.theme.typography.baseline_offset,
                     );
-                // draw() takes top-of-text-box, so subtract ascent from baseline
                 let label_y = baseline_y - metrics.ascent;
-
-                // Use controls.text for proper contrast (ignores label's color)
-                let text_color = cx.theme.colors.controls.text;
                 cx.text_engine.draw(
                     &run,
                     label_x,
                     label_y,
-                    text_color,
+                    appearance.content_color(),
                     LAYER_CONTENT + 2,
                     cx.scene,
                 );
-
-                // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
                 draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
             }
-            // Note: Child Label traversal paint will be skipped since we painted it here
         });
     }
 
@@ -435,12 +549,8 @@ impl Widget for Button {
                         easing: Easing::EaseOut,
                     };
                     // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-                    if let Some(handle) = cx.start_animation(anim) {
-                        self.pressed_anim.set(Some(handle));
-                    } else {
-                        self.pressed_t.set(1.0);
-                        self.pressed_anim.set(None);
-                    }
+                    self.pressed_t.set(anim.to);
+                    self.pending_pressed_animation = Some((anim, cx.has_animation()));
 
                     true
                 }
@@ -475,12 +585,8 @@ impl Widget for Button {
                                 easing: Easing::EaseIn,
                             };
                             // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.pressed_anim.set(Some(handle));
-                            } else {
-                                self.pressed_t.set(0.0);
-                                self.pressed_anim.set(None);
-                            }
+                            self.pressed_t.set(anim.to);
+                            self.pending_pressed_animation = Some((anim, cx.has_animation()));
                         }
 
                         return true; // Consume while captured
@@ -540,12 +646,8 @@ impl Widget for Button {
                         easing: Easing::EaseIn,
                     };
                     // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
-                    if let Some(handle) = cx.start_animation(anim) {
-                        self.pressed_anim.set(Some(handle));
-                    } else {
-                        self.pressed_t.set(0.0);
-                        self.pressed_anim.set(None);
-                    }
+                    self.pressed_t.set(anim.to);
+                    self.pending_pressed_animation = Some((anim, cx.has_animation()));
 
                     true
                 }
@@ -587,12 +689,8 @@ impl Widget for Button {
                     duration: 0.08,
                     easing: Easing::EaseIn,
                 };
-                if let Some(handle) = cx.start_animation(anim) {
-                    self.pressed_anim.set(Some(handle));
-                } else {
-                    self.pressed_t.set(0.0);
-                    self.pressed_anim.set(None);
-                }
+                self.pressed_t.set(anim.to);
+                self.pending_pressed_animation = Some((anim, cx.has_animation()));
 
                 // SPEC-HAL-011: Fire on_click — matches mouse PointerUp inside.
                 tracing::info!("Button {:?}: keyboard release -> firing click", self.id.0);
@@ -621,25 +719,12 @@ impl Widget for Button {
         true
     }
 
-    fn on_focus(&mut self, cx: &mut EventContext) {
-        self.focused = true;
-        tracing::debug!("Button {:?}: gained focus", self.id.0);
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
-            duration: 0.08,
-            easing: Easing::EaseOut,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(1.0);
-            self.focus_anim.set(None);
-        }
+    fn paints_own_focus_indicator(&self) -> bool {
+        // SPEC-HAL-012/328: the complete appearance already includes the cue.
+        true
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
-        self.focused = false;
         tracing::debug!("Button {:?}: lost focus", self.id.0);
 
         // SPEC-HAL-038 Stage 6: Cancel keyboard press if focus is lost
@@ -655,25 +740,8 @@ impl Widget for Button {
                 duration: 0.08,
                 easing: Easing::EaseIn,
             };
-            if let Some(handle) = cx.start_animation(release_anim) {
-                self.pressed_anim.set(Some(handle));
-            } else {
-                self.pressed_t.set(0.0);
-                self.pressed_anim.set(None);
-            }
-        }
-
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
-            duration: 0.08,
-            easing: Easing::EaseIn,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(0.0);
-            self.focus_anim.set(None);
+            self.pressed_t.set(release_anim.to);
+            self.pending_pressed_animation = Some((release_anim, cx.has_animation()));
         }
     }
 
@@ -704,20 +772,15 @@ impl Widget for Button {
 
         // SPEC-HAL-021-A: Mirror mouse PointerDown press-in animation
         // (35ms EaseOut, pressed_t 0→1). After completion pressed_t stays
-        // at 1.0 (held) — paint's pressed_anim consumption no longer
-        // auto-clears keyboard_pulse_active.
+        // at 1.0 (held); update sampling cannot clear keyboard_pulse_active.
         let anim = Animation {
             from: self.pressed_t.get(),
             to: 1.0,
             duration: 0.035,
             easing: Easing::EaseOut,
         };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.pressed_anim.set(Some(handle));
-        } else {
-            self.pressed_t.set(1.0);
-            self.pressed_anim.set(None);
-        }
+        self.pressed_t.set(anim.to);
+        self.pending_pressed_animation = Some((anim, cx.has_animation()));
     }
 
     // ========================================================================
@@ -726,13 +789,13 @@ impl Widget for Button {
     // ========================================================================
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        self.hovered = true;
         // Only enter hover if not currently pressed (pressed state takes priority)
         if self.state != ButtonState::Pressed {
             tracing::debug!("Button {:?}: hover enter", self.id.0);
             self.state = ButtonState::Hovered;
 
-            // SPEC-HAL-021 Stage 2.5: Start hover fade-in animation
-            // start_animation returns Option - may be None if animation unavailable
+            // SPEC-HAL-021: Queue the existing hover transition for update.
             let anim = Animation {
                 from: self.hover_t.get(),
                 to: 1.0,
@@ -741,21 +804,17 @@ impl Widget for Button {
             };
             // PRE-STAGE-8 FIX: When animation unavailable, set value directly.
             // Without this, hover_t could stay at 0 forever if capability is None.
-            if let Some(handle) = cx.start_animation(anim) {
-                self.hover_anim.set(Some(handle));
-            } else {
-                // No animation capability - snap to target immediately
-                self.hover_t.set(1.0);
-                self.hover_anim.set(None);
-            }
+            self.hover_t.set(anim.to);
+            self.pending_hover_animation = Some((anim, cx.has_animation()));
         }
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        self.hovered = false;
         if self.state != ButtonState::Pressed {
             self.state = ButtonState::Normal;
             self.hover_t.set(0.0);
-            self.hover_anim.set(None);
+            self.pending_hover_animation = None;
         }
     }
 
@@ -774,8 +833,9 @@ impl Widget for Button {
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
         self.keyboard_pulse_active.set(false);
-        self.focus_t.set(0.0);
-        self.focus_anim.set(None);
+        self.pending_hover_animation = None;
+        self.pending_pressed_animation = None;
+        self.hovered = false;
     }
 
     fn debug_type_name(&self) -> &'static str {

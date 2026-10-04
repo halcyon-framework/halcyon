@@ -577,8 +577,8 @@ pub enum AppearanceCoverage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceAdmission {
-    /// All values, including Solid, still require their consuming pipeline,
-    /// target, clipping/order and (for Image) resource admission in unit 3.
+    /// Semantic resolution alone does not admit a pipeline, target or resource.
+    /// Each consumer must admit its actual material and clipping/order path.
     PendingCapabilityAdmission,
 }
 
@@ -703,6 +703,87 @@ pub enum AppearancePreparationFailure {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnresolvedButtonStyle {
+    pub problem: AppearanceProblem,
+    pub primary_problem: Option<AppearanceProblem>,
+}
+
+/// Complete immutable style inputs, before interaction projection. Layout may
+/// consume only `metrics`; this value contains no framework interaction facts.
+/// Preparation does not admit a material to a renderer or publish a widget.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedButtonStyle {
+    configuration: AppearanceConfigurationId,
+    contract: ButtonAppearanceContract,
+    selector: AppearanceSelector,
+    instance: ButtonInstanceAppearance,
+    fallback: AppearanceFallbackPolicy,
+    values: ButtonAppearanceValues,
+    metrics: ButtonAppearanceMetrics,
+    coverage: AppearanceCoverage,
+}
+
+impl PreparedButtonStyle {
+    pub fn metrics(&self) -> ButtonAppearanceMetrics {
+        self.metrics
+    }
+
+    pub(crate) fn with_instance(
+        mut self,
+        instance: ButtonInstanceAppearance,
+    ) -> Result<Self, AppearanceProblem> {
+        self.metrics = validate_values(&self.contract, &self.values, instance)?;
+        self.instance = instance;
+        Ok(self)
+    }
+
+    /// Every declared case, including cases not currently visible. The Button
+    /// paint consumer uses these values for its bounded material admission.
+    pub fn paint_values(&self) -> impl Iterator<Item = ButtonPaintValues> + '_ {
+        [
+            self.values.resting,
+            self.values.hovered,
+            self.values.pressed,
+            self.values.disabled,
+            self.values.selected,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub fn validate_selection(
+        &self,
+        selection: Option<ProductSelectionFact>,
+    ) -> Result<(), AppearanceProblem> {
+        validate_selection(&self.contract, selection)
+    }
+
+    pub fn resolve(&self, input: AppearanceResolutionInput) -> AppearanceValueResolution {
+        let request = AppearanceRequest {
+            configuration: self.configuration,
+            selector: self.selector.clone(),
+            input,
+            instance: self.instance,
+            fallback: self.fallback,
+        };
+        let result = self.validate_selection(input.selection).and_then(|()| {
+            if input.framework.keyboard_captured {
+                return Err(AppearanceProblem::ButtonCannotCaptureKeyboard);
+            }
+            resolve_values(&self.contract, &self.values, &request, self.coverage)
+        });
+        match result {
+            Ok(value) => AppearanceValueResolution::Resolved(value),
+            Err(problem) => AppearanceValueResolution::Unresolved(UnresolvedAppearance {
+                request,
+                problem,
+                primary_problem: None,
+            }),
+        }
+    }
+}
+
 /// Owned, immutable programmatic configuration. No registry, lookup callbacks,
 /// publication state, resource access or fallback guessing exists here.
 #[derive(Debug, Clone, PartialEq)]
@@ -761,6 +842,85 @@ impl ButtonAppearanceConfiguration {
         &self.contract
     }
 
+    /// Prepare the declared style without widget-instance properties. The
+    /// consuming Button applies its own explicit padding at publication.
+    pub fn prepare_style(
+        &self,
+        selector: AppearanceSelector,
+        fallback: AppearanceFallbackPolicy,
+    ) -> Result<PreparedButtonStyle, UnresolvedButtonStyle> {
+        self.prepare_style_with_instance(selector, ButtonInstanceAppearance::default(), fallback)
+    }
+
+    fn prepare_style_with_instance(
+        &self,
+        selector: AppearanceSelector,
+        instance: ButtonInstanceAppearance,
+        fallback: AppearanceFallbackPolicy,
+    ) -> Result<PreparedButtonStyle, UnresolvedButtonStyle> {
+        let failure = |problem| UnresolvedButtonStyle {
+            problem,
+            primary_problem: None,
+        };
+        validate_selector(&self.contract, &selector).map_err(failure)?;
+        if instance
+            .padding
+            .is_some_and(|padding| !valid_padding(padding))
+        {
+            return Err(failure(AppearanceProblem::Invalid(
+                InvalidAppearanceValue::Metrics,
+            )));
+        }
+        let primary = self
+            .definitions
+            .iter()
+            .find(|definition| definition.selector == selector)
+            .ok_or(AppearanceProblem::Missing(
+                MissingAppearanceValue::Definition,
+            ))
+            .and_then(|definition| {
+                validate_values(&self.contract, &definition.values, instance)
+                    .map(|metrics| (&definition.values, metrics))
+            });
+        let (values, metrics, coverage) = match primary {
+            Ok((values, metrics)) => (values, metrics, AppearanceCoverage::Explicit),
+            Err(primary_problem) => {
+                let AppearanceFallbackPolicy::Approve(id) = fallback else {
+                    return Err(failure(primary_problem));
+                };
+                let fallback_failure = |problem| UnresolvedButtonStyle {
+                    problem,
+                    primary_problem: Some(primary_problem),
+                };
+                let declared = self
+                    .fallbacks
+                    .iter()
+                    .find(|value| value.selector == selector && value.id == id)
+                    .ok_or_else(|| fallback_failure(AppearanceProblem::FallbackNotDeclared))?;
+                let metrics = validate_values(&self.contract, &declared.values, instance)
+                    .map_err(fallback_failure)?;
+                (
+                    &declared.values,
+                    metrics,
+                    AppearanceCoverage::Fallback {
+                        id,
+                        primary_problem,
+                    },
+                )
+            }
+        };
+        Ok(PreparedButtonStyle {
+            configuration: self.id,
+            contract: self.contract.clone(),
+            selector,
+            instance,
+            fallback,
+            values: values.clone(),
+            metrics,
+            coverage,
+        })
+    }
+
     pub fn resolve(&self, request: &AppearanceRequest) -> AppearanceValueResolution {
         let unresolved = |problem, primary_problem| {
             AppearanceValueResolution::Unresolved(UnresolvedAppearance {
@@ -772,47 +932,13 @@ impl ButtonAppearanceConfiguration {
         if let Err(problem) = self.validate_request(request) {
             return unresolved(problem, None);
         }
-        let primary = self
-            .definitions
-            .iter()
-            .find(|d| d.selector == request.selector)
-            .ok_or(AppearanceProblem::Missing(
-                MissingAppearanceValue::Definition,
-            ))
-            .and_then(|d| {
-                resolve_values(
-                    &self.contract,
-                    &d.values,
-                    request,
-                    AppearanceCoverage::Explicit,
-                )
-            });
-        match primary {
-            Ok(values) => AppearanceValueResolution::Resolved(values),
-            Err(problem) => {
-                let AppearanceFallbackPolicy::Approve(id) = request.fallback else {
-                    return unresolved(problem, None);
-                };
-                let Some(fallback) = self
-                    .fallbacks
-                    .iter()
-                    .find(|f| f.selector == request.selector && f.id == id)
-                else {
-                    return unresolved(AppearanceProblem::FallbackNotDeclared, Some(problem));
-                };
-                match resolve_values(
-                    &self.contract,
-                    &fallback.values,
-                    request,
-                    AppearanceCoverage::Fallback {
-                        id,
-                        primary_problem: problem,
-                    },
-                ) {
-                    Ok(values) => AppearanceValueResolution::Resolved(values),
-                    Err(failure) => unresolved(failure, Some(problem)),
-                }
-            }
+        match self.prepare_style_with_instance(
+            request.selector.clone(),
+            request.instance,
+            request.fallback,
+        ) {
+            Ok(style) => style.resolve(request.input),
+            Err(failure) => unresolved(failure.problem, failure.primary_problem),
         }
     }
 
@@ -848,14 +974,7 @@ impl ButtonAppearanceConfiguration {
             return Err(AppearanceProblem::ConfigurationMismatch);
         }
         validate_selector(&self.contract, &request.selector)?;
-        match (self.contract.selection_owner, request.input.selection) {
-            (None, Some(_)) => return Err(AppearanceProblem::UndeclaredSelection),
-            (Some(_), None) => return Err(AppearanceProblem::MissingSelectionFact),
-            (Some(owner), Some(fact)) if owner != fact.owner => {
-                return Err(AppearanceProblem::WrongSelectionOwner);
-            }
-            _ => {}
-        }
+        validate_selection(&self.contract, request.input.selection)?;
         if request.input.framework.keyboard_captured {
             return Err(AppearanceProblem::ButtonCannotCaptureKeyboard);
         }
@@ -865,6 +984,20 @@ impl ButtonAppearanceConfiguration {
             }
         }
         Ok(())
+    }
+}
+
+fn validate_selection(
+    contract: &ButtonAppearanceContract,
+    selection: Option<ProductSelectionFact>,
+) -> Result<(), AppearanceProblem> {
+    match (contract.selection_owner, selection) {
+        (None, Some(_)) => Err(AppearanceProblem::UndeclaredSelection),
+        (Some(_), None) => Err(AppearanceProblem::MissingSelectionFact),
+        (Some(owner), Some(fact)) if owner != fact.owner => {
+            Err(AppearanceProblem::WrongSelectionOwner)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -881,12 +1014,11 @@ fn validate_selector(
     Ok(())
 }
 
-fn resolve_values(
+fn validate_values(
     contract: &ButtonAppearanceContract,
     values: &ButtonAppearanceValues,
-    request: &AppearanceRequest,
-    coverage: AppearanceCoverage,
-) -> Result<ResolvedButtonAppearance, AppearanceProblem> {
+    instance: ButtonInstanceAppearance,
+) -> Result<ButtonAppearanceMetrics, AppearanceProblem> {
     let missing = |value| AppearanceProblem::Missing(value);
     let invalid = |value| AppearanceProblem::Invalid(value);
     let mut metrics = values
@@ -920,9 +1052,26 @@ fn resolve_values(
     if !valid_stroke(focus) || focus.color.a == 0.0 {
         return Err(invalid(InvalidAppearanceValue::FocusCue));
     }
-    if let Some(padding) = request.instance.padding {
+    if let Some(padding) = instance.padding {
+        if !valid_padding(padding) {
+            return Err(invalid(InvalidAppearanceValue::Metrics));
+        }
         metrics.padding = padding;
     }
+    Ok(metrics)
+}
+
+fn resolve_values(
+    contract: &ButtonAppearanceContract,
+    values: &ButtonAppearanceValues,
+    request: &AppearanceRequest,
+    coverage: AppearanceCoverage,
+) -> Result<ResolvedButtonAppearance, AppearanceProblem> {
+    let metrics = validate_values(contract, values, request.instance)?;
+    let missing = |value| AppearanceProblem::Missing(value);
+    let focus = values
+        .focus
+        .ok_or(missing(MissingAppearanceValue::FocusCue))?;
 
     // Property precedence chooses paint values only; no fact is collapsed or
     // consumed. Framework focus always contributes its own final cue.

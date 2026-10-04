@@ -819,3 +819,21 @@ fn appearance_contract_invalid_declared_values_and_generation_are_explicit() {
         AppearanceProblem::ConfigurationMismatch
     );
 }
+#[test]
+fn appearance_contract_prepared_metrics_need_no_interaction_projection() {
+    let contract = ButtonAppearanceContract::standard();
+    let config = configuration(contract.clone(), product_values(&contract));
+    let style = config
+        .prepare_style(
+            AppearanceSelector::button(),
+            AppearanceFallbackPolicy::Reject,
+        )
+        .unwrap();
+    assert_eq!(style.metrics(), product_values(&contract).metrics.unwrap());
+    for focused in [false, true] {
+        let request = request(AppearanceSelector::button(), focused);
+        assert_eq!(style.resolve(request.input), config.resolve(&request));
+        let value = resolved(&config, &request);
+        assert_eq!(*value.metrics(), style.metrics());
+    }
+}

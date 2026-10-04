@@ -1372,3 +1372,774 @@ fn focus_appearance_layout_deferred_focus_is_published_on_the_next_frame() {
     assert_eq!(f.layouts(), [1; 4]);
     assert!(!f.frame().scene_built);
 }
+
+struct ButtonAppearanceFixture {
+    tree: WidgetTree,
+    nodes: [NodeId; 4],
+    layouts: Rc<Cell<u32>>,
+    clicks: Rc<Cell<u32>>,
+    domains: crate::core::event::InteractionDomains,
+    harness: RetainedSceneTestHarness,
+    text: FontManagerTextEngine,
+    theme: Theme,
+}
+
+impl ButtonAppearanceFixture {
+    fn new() -> Self {
+        let mut tree = WidgetTree::new();
+        let layouts = Rc::new(Cell::new(0));
+        let clicks = Rc::new(Cell::new(0));
+        let root = tree.create_root(Box::new(LayoutProbe::new(layouts.clone())), None, 0);
+        let count = clicks.clone();
+        let button = crate::widgets::button::Button::with_text("Run")
+            .on_click(move || count.set(count.get() + 1));
+        let nodes = [
+            root,
+            tree.add_child(root, Box::new(button), None, 0),
+            tree.add_child(
+                root,
+                Box::new(crate::widgets::button::Button::with_text("Other")),
+                None,
+                0,
+            ),
+            tree.add_child(root, Box::new(LayoutProbe::new(Rc::default())), None, 0),
+        ];
+        Self {
+            tree,
+            nodes,
+            layouts,
+            clicks,
+            domains: crate::core::event::InteractionDomains::new(),
+            harness: RetainedSceneTestHarness::new(),
+            text: FontManagerTextEngine::new(),
+            theme: Theme::default(),
+        }
+    }
+
+    fn owner(&self, index: usize) -> crate::utils::id::TreeWidgetId {
+        self.tree.widget_id_for_node(self.nodes[index]).unwrap()
+    }
+
+    fn button(&self) -> &crate::widgets::button::Button {
+        self.tree
+            .node(self.nodes[1])
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+
+    fn button_mut(&mut self) -> &mut crate::widgets::button::Button {
+        self.tree
+            .node_mut(self.nodes[1])
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut()
+            .unwrap()
+    }
+
+    fn event(
+        &mut self,
+        f: impl FnOnce(&mut crate::widgets::button::Button, &mut crate::core::widget::EventContext),
+    ) {
+        let mut cx = crate::core::widget::EventContext::new(
+            self.owner(1),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            None,
+            None,
+            false,
+            false,
+            crate::core::event::KeyboardAuthorityMode::Navigation,
+        );
+        f(self.button_mut(), &mut cx);
+    }
+
+    fn frame(&mut self) -> crate::core::app::RetainedSceneTestFrame {
+        self.harness.frame_with_appearance(
+            &mut self.tree,
+            self.nodes[0],
+            Constraints {
+                min_width: 0.0,
+                max_width: 320.0,
+                min_height: 0.0,
+                max_height: 180.0,
+            },
+            &self.theme,
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        )
+    }
+}
+
+fn button_product_values(
+    contract: &crate::core::appearance::ButtonAppearanceContract,
+    padding: crate::core::layout::Padding,
+) -> crate::core::appearance::ButtonAppearanceValues {
+    use crate::core::appearance::*;
+    let mut values = Theme::default().button_appearance_values(contract);
+    values.metrics = Some(ButtonAppearanceMetrics { padding });
+    let paint = ButtonPaintValues {
+        surface: AppearanceSurface::Solid(Color::from_hex(0x542D82)),
+        radius: 11.0,
+        content_color: Color::from_hex(0xF5E7C5),
+        underlay: Some(AppearanceSurface::Solid(Color::from_hex(0x302030))),
+        border: Some(AppearanceStroke {
+            color: Color::from_hex(0xCE655A),
+            width: 2.5,
+        }),
+        overlay: Some(AppearanceStroke {
+            color: Color::from_hex(0xA2724E),
+            width: 1.25,
+        }),
+    };
+    values.resting = Some(paint);
+    values.hovered = Some(ButtonPaintValues {
+        surface: AppearanceSurface::Solid(Color::from_hex(0x8350B4)),
+        ..paint
+    });
+    values.pressed = Some(ButtonPaintValues {
+        surface: AppearanceSurface::Solid(Color::from_hex(0x301743)),
+        ..paint
+    });
+    values.disabled = Some(ButtonPaintValues {
+        content_color: Color::from_hex(0xAAAAAA),
+        ..paint
+    });
+    values.selected = contract.selection_owner().map(|_| ButtonPaintValues {
+        surface: AppearanceSurface::Solid(Color::from_hex(0x276657)),
+        ..paint
+    });
+    values.focus = Some(AppearanceStroke {
+        color: Color::from_hex(0x9ADF36),
+        width: 3.0,
+    });
+    values
+}
+
+fn button_product_style(
+    contract: crate::core::appearance::ButtonAppearanceContract,
+    values: crate::core::appearance::ButtonAppearanceValues,
+    generation: u64,
+) -> Result<
+    crate::core::appearance::PreparedButtonStyle,
+    crate::core::appearance::UnresolvedButtonStyle,
+> {
+    use crate::core::appearance::*;
+    let selector = contract.selectors()[0].clone();
+    ButtonAppearanceConfiguration::new(
+        AppearanceConfigurationId {
+            owner: AppearanceConfigurationOwner::Product(ProductAppearanceOwner(77)),
+            generation,
+        },
+        contract,
+        vec![ButtonAppearanceDefinition {
+            selector: selector.clone(),
+            values,
+        }],
+        vec![],
+    )
+    .unwrap()
+    .prepare_style(selector, AppearanceFallbackPolicy::Reject)
+}
+
+fn button_scene_nodes(
+    frame: &crate::core::app::RetainedSceneTestFrame,
+) -> Vec<&crate::core::scene::SceneNode> {
+    use crate::core::scene::SceneNode;
+    fn flatten<'a>(node: &'a SceneNode, out: &mut Vec<&'a SceneNode>) {
+        match node {
+            SceneNode::RetainedFragment(fragment) => {
+                for child in fragment.children.iter() {
+                    flatten(child, out);
+                }
+            }
+            _ => out.push(node),
+        }
+    }
+    let [SceneNode::RetainedFragment(root)] = frame.scene_root.as_slice() else {
+        panic!("expected retained root");
+    };
+    let mut out = Vec::new();
+    flatten(&root.children[1], &mut out);
+    out
+}
+
+#[test]
+fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
+    use crate::core::appearance::*;
+    use crate::core::scene::SceneNode;
+    let mut f = ButtonAppearanceFixture::new();
+    let frame = f.frame();
+    let values = f
+        .theme
+        .button_appearance_values(&ButtonAppearanceContract::standard());
+    let expected = values.resting.unwrap();
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert_eq!(
+        resolved.request().configuration.owner,
+        AppearanceConfigurationOwner::Framework
+    );
+    assert_eq!(*resolved.metrics(), values.metrics.unwrap());
+    assert_eq!(
+        f.button().layout_bounds,
+        Size::new(
+            40.0 + resolved.metrics().padding.horizontal(),
+            f.theme.typography.line_height + resolved.metrics().padding.vertical(),
+        )
+    );
+    let nodes = button_scene_nodes(&frame);
+    let fills: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::RoundedRect(value) => Some(value),
+            _ => None,
+        })
+        .collect();
+    let AppearanceSurface::Solid(fill) = expected.surface else {
+        unreachable!()
+    };
+    assert_eq!(fills.len(), 1);
+    assert_eq!(fills[0].color, fill.into());
+    assert_eq!(fills[0].radius, expected.radius);
+    let border = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::BorderRect(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(border.border_color, expected.border.unwrap().color.into());
+    assert_eq!(border.border_width, expected.border.unwrap().width);
+    let text = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Text(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text.text, "Run");
+    assert_eq!(text.color, expected.content_color.into());
+    assert_eq!(text.font_size, f.theme.typography.font_size);
+    assert_eq!(f.layouts.get(), 1);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_appearance_paint_replacement_retains_siblings_layout_and_input_authority() {
+    use crate::core::appearance::*;
+    use crate::core::event::PointerId;
+    use crate::core::scene::SceneNode;
+    let mut f = ButtonAppearanceFixture::new();
+    let owner = f.owner(1);
+    let pointer_owner = f.owner(2);
+    let scroll_owner = f.owner(3);
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owner));
+    f.domains
+        .primary_state_mut()
+        .pointer_capture_manager
+        .request_capture(PointerId::MOUSE, pointer_owner)
+        .unwrap();
+    f.domains.primary_state_mut().scroll_capture_owner = Some(scroll_owner);
+    let before = f.frame();
+    let before_resolution = f.button().resolved_appearance().unwrap().clone();
+    let epoch = f.tree.node(f.nodes[1]).unwrap().layout_epoch;
+    let contract = ButtonAppearanceContract::standard();
+    let values = button_product_values(&contract, before_resolution.metrics().padding);
+    f.button_mut()
+        .set_appearance(
+            button_product_style(contract, values.clone(), 1).unwrap(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        f.button().resolved_appearance().unwrap(),
+        &before_resolution,
+        "selection publishes only in update"
+    );
+    let after = f.frame();
+    assert_focus_appearance_recomposition(&before, &after, &[1]);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.tree.node(f.nodes[1]).unwrap().layout_epoch, epoch);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.clicks.get(), 0);
+    assert!(f.button().focusable());
+    assert!(f.button().accepts_keyboard_activation());
+    assert!(!f.button().capture_eligible());
+    let state = f.domains.primary_state();
+    assert_eq!(state.focus_manager.focused(), Some(owner));
+    assert_eq!(
+        state
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(pointer_owner)
+    );
+    assert_eq!(state.scroll_capture_owner, Some(scroll_owner));
+    assert_eq!(
+        state.keyboard_mode,
+        crate::core::event::KeyboardAuthorityMode::Navigation
+    );
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert!(resolved.request().input.framework().focused());
+    assert!(!resolved.request().input.framework().pointer_captured());
+    assert_eq!(
+        resolved.request().configuration.owner,
+        AppearanceConfigurationOwner::Product(ProductAppearanceOwner(77))
+    );
+    let nodes = button_scene_nodes(&after);
+    let surface = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::RoundedRect(value) if value.z_index == crate::core::paint::LAYER_CONTENT => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let AppearanceSurface::Solid(fill) = values.resting.unwrap().surface else {
+        unreachable!()
+    };
+    assert_eq!(surface.color, fill.into());
+    assert_eq!(surface.radius, 11.0);
+    let text = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Text(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text.color, values.resting.unwrap().content_color.into());
+    let focus: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::BorderRect(value)
+                if value.border_color == values.focus.unwrap().color.into() =>
+            {
+                Some(value)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        focus.len(),
+        1,
+        "complete Button projection must not append a second indicator"
+    );
+    assert!(!nodes.iter().any(|node| matches!(node, SceneNode::BorderRect(value) if value.border_color == f.theme.colors.borders.focus.into())));
+    let mut z: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::RoundedRect(value) => Some(value.z_index),
+            SceneNode::BorderRect(value) => Some(value.z_index),
+            SceneNode::Text(value) => Some(value.z_index),
+            _ => None,
+        })
+        .collect();
+    z.sort_unstable();
+    assert_eq!(z, vec![1, 2, 3, 4, 5, 6]);
+    assert!(!f.frame().scene_built);
+
+    // A different configuration identity with identical effective dependencies
+    // updates provenance without invalidating retained paint or layout.
+    let contract = ButtonAppearanceContract::standard();
+    f.button_mut()
+        .set_appearance(button_product_style(contract, values, 2).unwrap(), None)
+        .unwrap();
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .configuration
+            .generation,
+        2
+    );
+
+    f.button_mut().use_default_appearance();
+    let restored = f.frame();
+    assert_focus_appearance_recomposition(&after, &restored, &[1]);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(
+        f.button().resolved_appearance().unwrap(),
+        &before_resolution
+    );
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_appearance_padding_replacement_and_instance_precedence_use_same_frame_layout() {
+    use crate::core::appearance::*;
+    use crate::core::layout::Padding;
+    let mut f = ButtonAppearanceFixture::new();
+    f.frame();
+    let owner = f.owner(1);
+    let initial = f.button().layout_bounds;
+    let initial_padding = f.button().resolved_appearance().unwrap().metrics().padding;
+    let contract = ButtonAppearanceContract::standard();
+    let padding = Padding::symmetric(23.0, 17.0);
+    let values = button_product_values(&contract, padding);
+    f.button_mut()
+        .set_appearance(
+            button_product_style(contract, values.clone(), 1).unwrap(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(f.button().layout_bounds, initial);
+    assert!(f.frame().scene_built);
+    assert_eq!(f.layouts.get(), 2);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(
+        f.button().layout_bounds,
+        Size::new(
+            initial.width - initial_padding.horizontal() + padding.horizontal(),
+            initial.height - initial_padding.vertical() + padding.vertical(),
+        )
+    );
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        padding
+    );
+    assert_eq!(
+        f.tree.get_rect(f.nodes[1]).unwrap().size(),
+        f.button().layout_bounds
+    );
+
+    f.button_mut().padding = Some(Padding::all(9.0));
+    assert!(f.frame().scene_built);
+    assert_eq!(f.layouts.get(), 3);
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        Padding::all(9.0)
+    );
+    let bounds = f.button().layout_bounds;
+    let mut changed = values;
+    changed.metrics = Some(ButtonAppearanceMetrics {
+        padding: Padding::all(30.0),
+    });
+    f.button_mut()
+        .set_appearance(
+            button_product_style(ButtonAppearanceContract::standard(), changed, 2).unwrap(),
+            None,
+        )
+        .unwrap();
+    assert!(
+        !f.frame().scene_built,
+        "masked metric replacement is an effective no-op"
+    );
+    assert_eq!(f.layouts.get(), 3);
+    assert_eq!(f.button().layout_bounds, bounds);
+}
+
+#[test]
+fn button_appearance_independent_hover_press_selection_and_focus_preserve_activation() {
+    use crate::core::appearance::*;
+    use crate::core::event::*;
+    let mut f = ButtonAppearanceFixture::new();
+    let owner = f.owner(1);
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owner));
+    let product = ProductAppearanceOwner(77);
+    let selector = AppearanceSelector::new(
+        AppearanceAddress::BUTTON_BODY,
+        AppearanceVariant::Default,
+        vec![AppearanceQualifier {
+            owner: product,
+            key: 1,
+            value: QualifierValue::Flag(true),
+        }],
+    )
+    .unwrap();
+    let contract = ButtonAppearanceContract::new(vec![selector.clone()], Some(product)).unwrap();
+    let padding = f
+        .theme
+        .button_appearance_values(&ButtonAppearanceContract::standard())
+        .metrics
+        .unwrap()
+        .padding;
+    let values = button_product_values(&contract, padding);
+    f.button_mut()
+        .set_appearance(
+            button_product_style(contract, values, 1).unwrap(),
+            Some(ProductSelectionFact {
+                owner: product,
+                selected: true,
+            }),
+        )
+        .unwrap();
+    f.frame();
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().paint_case(),
+        ButtonPaintCase::Selected
+    );
+    f.event(|button, cx| button.on_hover_enter(cx));
+    let hovered = f.frame();
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert_eq!(resolved.request().selector, selector);
+    assert!(resolved.request().input.button().hovered);
+    assert!(resolved.request().input.selection().unwrap().selected);
+    assert!(resolved.request().input.framework().focused());
+    assert_eq!(resolved.paint_case(), ButtonPaintCase::Hovered);
+
+    let pointer = |kind| {
+        Event::Pointer(PointerEvent {
+            id: PointerId::MOUSE,
+            global_pos: (1.0, 1.0),
+            local_pos: (1.0, 1.0),
+            kind,
+            button: Some(PointerButton::Primary),
+            modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
+        })
+    };
+    f.event(|button, cx| {
+        assert!(button.handle_event(cx, &pointer(PointerEventKind::Down), EventPhase::Target))
+    });
+    let pressed = f.frame();
+    assert_focus_appearance_recomposition(&hovered, &pressed, &[1]);
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert_eq!(resolved.paint_case(), ButtonPaintCase::Pressed);
+    assert!(resolved.request().input.button().hovered);
+    assert!(resolved.request().input.button().pressed);
+    assert!(resolved.request().input.framework().focused());
+    assert_eq!(
+        resolved
+            .composition()
+            .iter()
+            .filter(|layer| layer.role == AppearanceRole::FocusCue)
+            .count(),
+        1
+    );
+    assert_eq!(f.clicks.get(), 0);
+    f.event(|button, cx| {
+        assert!(button.handle_event(cx, &pointer(PointerEventKind::Up), EventPhase::Target))
+    });
+    assert_eq!(f.clicks.get(), 1);
+    f.event(|button, cx| button.on_keyboard_activate(cx));
+    f.frame();
+    assert!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .button()
+            .pressed
+    );
+    let key_up = Event::Key(KeyEvent {
+        key_code: KeyCode::Enter,
+        is_down: false,
+        modifiers: Modifiers::default(),
+        is_repeat: false,
+        text: None,
+    });
+    f.event(|button, cx| assert!(button.handle_event(cx, &key_up, EventPhase::Target)));
+    assert_eq!(f.clicks.get(), 2);
+    f.event(|button, cx| button.on_hover_leave(cx));
+    f.frame();
+    assert!(
+        !f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .button()
+            .hovered
+    );
+    assert!(
+        !f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .button()
+            .pressed
+    );
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+}
+
+#[test]
+fn button_appearance_rejects_pending_material_and_incomplete_activation_atomically() {
+    use crate::core::appearance::*;
+    use crate::widgets::button::ButtonAppearanceError;
+    let mut f = ButtonAppearanceFixture::new();
+    f.frame();
+    let before = f.button().resolved_appearance().unwrap().clone();
+    let contract = ButtonAppearanceContract::standard();
+    let mut values = button_product_values(&contract, crate::core::layout::Padding::all(40.0));
+    // A noncurrent but declared case must be admitted before activation.
+    values.hovered.as_mut().unwrap().surface = AppearanceSurface::Image(AppearanceImage {
+        source: AppearanceImageSource::CurrentBinding { texture_id: 19 },
+        uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+        tint: Color::WHITE,
+    });
+    let pending = button_product_style(contract.clone(), values.clone(), 1).unwrap();
+    let request = AppearanceResolutionInput::new(
+        before.request().input.framework(),
+        ButtonAppearanceFacts {
+            hovered: true,
+            ..ButtonAppearanceFacts::default()
+        },
+        None,
+    );
+    let AppearanceValueResolution::Resolved(image) = pending.resolve(request) else {
+        panic!("semantic Image value is complete")
+    };
+    assert_eq!(
+        image.admission(),
+        AppearanceAdmission::PendingCapabilityAdmission
+    );
+    assert!(matches!(
+        f.button_mut().set_appearance(pending, None),
+        Err(ButtonAppearanceError::PendingCapabilityAdmission {
+            surface: AppearanceSurface::Image(_)
+        })
+    ));
+    assert_eq!(f.button().resolved_appearance().unwrap(), &before);
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.layouts.get(), 1);
+
+    values.pressed = None;
+    let failure = button_product_style(contract, values, 2).unwrap_err();
+    assert_eq!(
+        failure.problem,
+        AppearanceProblem::Missing(MissingAppearanceValue::Paint(ButtonPaintCase::Pressed))
+    );
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.button().resolved_appearance().unwrap(), &before);
+}
+
+#[test]
+fn button_appearance_child_label_keeps_typography_measurement_owner() {
+    use crate::core::appearance::*;
+    use crate::core::layout::Padding;
+    let mut f = ButtonAppearanceFixture::new();
+    let button_node = f.nodes[1];
+    let child = f.tree.add_child(
+        button_node,
+        Box::new(crate::widgets::label::Label::new("Child").with_size(27.0)),
+        None,
+        0,
+    );
+    f.button_mut().child = Some(child);
+    f.button_mut().text = None;
+    f.frame();
+    let child_size = f.tree.get_rect(child).unwrap().size();
+    let font_size = f.tree.node(child).unwrap().widget.text_info().unwrap().1;
+    assert_eq!(font_size, 27.0);
+    let padding = Padding::symmetric(18.0, 11.0);
+    let contract = ButtonAppearanceContract::standard();
+    f.button_mut()
+        .set_appearance(
+            button_product_style(
+                contract.clone(),
+                button_product_values(&contract, padding),
+                1,
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+    let frame = f.frame();
+    assert_eq!(f.tree.get_rect(child).unwrap().size(), child_size);
+    assert_eq!(f.tree.get_rect(child).unwrap().x, padding.left);
+    assert_eq!(f.tree.get_rect(child).unwrap().y, padding.top);
+    assert_eq!(
+        f.button().layout_bounds,
+        Size::new(
+            child_size.width + padding.horizontal(),
+            child_size.height + padding.vertical()
+        )
+    );
+    let text = button_scene_nodes(&frame)
+        .into_iter()
+        .find_map(|node| match node {
+            crate::core::scene::SceneNode::Text(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(text.font_size, font_size);
+    assert_eq!(text.text, "Child");
+}
+#[test]
+fn button_appearance_scene_entry_requires_the_real_framework_publication() {
+    use crate::core::app::build_scene_with_appearance;
+    use crate::core::event::WindowId;
+    use crate::core::layout_transition::ActiveLayoutTransitions;
+    use crate::core::transition::TransitionLayer;
+    use crate::widgets::button::ButtonAppearanceError;
+    let mut f = ButtonAppearanceFixture::new();
+    let constraints = Constraints {
+        min_width: 0.0,
+        max_width: 320.0,
+        min_height: 0.0,
+        max_height: 180.0,
+    };
+    f.harness.frame(
+        &mut f.tree,
+        f.nodes[0],
+        constraints,
+        &f.theme,
+        &mut f.text,
+        &IconRegistry::new(&[]),
+    );
+    assert_eq!(
+        f.button().resolved_appearance(),
+        Err(&ButtonAppearanceError::MissingFrameworkPublication)
+    );
+    let owner = f.owner(1);
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owner));
+    test_begin_frame_layout_tracking();
+    let scene = build_scene_with_appearance(
+        &mut f.tree,
+        f.nodes[0],
+        constraints,
+        &f.theme,
+        &mut f.text,
+        &IconRegistry::new(&[]),
+        0,
+        0.0,
+        &mut TransitionLayer::default(),
+        &mut ActiveLayoutTransitions::default(),
+        None,
+        1.0,
+        None,
+        None,
+        false,
+        &mut Vec::new(),
+        None,
+        &f.domains,
+        WindowId::PRIMARY,
+    );
+    assert!(!scene.root.is_empty());
+    let facts = f
+        .button()
+        .resolved_appearance()
+        .unwrap()
+        .request()
+        .input
+        .framework();
+    assert!(facts.focused());
+    assert_eq!(facts.window(), WindowId::PRIMARY);
+    assert_eq!(facts.focus_domain(), None);
+    assert_eq!(f.layouts.get(), 1);
+}

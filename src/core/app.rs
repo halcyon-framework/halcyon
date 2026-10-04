@@ -1698,6 +1698,8 @@ fn should_suppress_tooltips(
         || widget_tree.has_blocking_overlay_hit_region()
 }
 
+/// Legacy scene entry without domain-qualified appearance facts. Use
+/// `build_scene_with_appearance` for consumers of the framework publication.
 pub fn build_scene(
     widget_tree: &mut WidgetTree,
     root: NodeId,
@@ -1761,6 +1763,69 @@ struct SceneBuildOutcome {
     scene: Option<SceneGraph>,
     visual_changed: bool,
     needs_next_frame: bool,
+}
+
+/// Build a scene with the same authoritative appearance publication as App.
+/// Consumers such as Button require this source; the legacy snapshot-free
+/// helper cannot establish window/domain/capture truth.
+#[allow(clippy::too_many_arguments)]
+pub fn build_scene_with_appearance(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    frame_dt: f32,
+    transition_layer: &mut TransitionLayer,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    pending_focus_reveal: Option<TreeWidgetId>,
+    scale_factor: f32,
+    signals: Option<&mut SignalStore>,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    // SPEC-HAL-145 / SPEC-HAL-078A: When true, layout-transition candidate
+    // binding is suppressed for this frame (direct manipulation in progress).
+    // Caller passes `pointer_capture_manager.is_any_captured()` from the
+    // active interaction domain.
+    any_pointer_captured: bool,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    domains: &InteractionDomains,
+    window: WindowId,
+) -> SceneGraph {
+    let mut retained_cache = RetainedSceneCache::default();
+    let mut recycled_scene = None;
+    let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
+    build_scene_reusing(
+        widget_tree,
+        root,
+        constraints,
+        theme,
+        text_engine,
+        icon_registry,
+        frame_time_ms,
+        frame_dt,
+        transition_layer,
+        active_layout_transitions,
+        pending_focus_reveal,
+        scale_factor,
+        None,
+        &mut custom_render_presentation_bindings,
+        signals,
+        active_drag,
+        any_pointer_captured,
+        tooltip_triggers,
+        tooltip_render,
+        None,
+        KeyboardAuthorityMode::Navigation,
+        Some((domains, window)),
+        true,
+        &mut recycled_scene,
+        &mut retained_cache,
+    )
+    .scene
+    .expect("fresh build_scene_with_appearance must produce a scene")
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -2590,27 +2590,24 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// The returned rect MUST be in the same coordinate space as `own_rect`
     /// (scene-coordinate, post-layout).
     ///
-    /// INV-FC-WIDGET-GEOMETRY (SPEC-HAL-328 §12.6): this is the sole widget
-    /// input to the framework's focus indicator paint pass. Widgets MUST NOT
-    /// paint the indicator themselves (FORBID-FC-INLINE-PAINT).
+    /// Geometry for the legacy framework indicator only. Complete SPEC-HAL-012/328
+    /// appearances supply their own coordinated projection and skip this pass.
     fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
         FocusIndicatorGeometry::for_rect(own_rect)
     }
 
-    /// SPEC-HAL-328 §12: Whether this widget paints its own focus and capture
-    /// indicator (legacy path) instead of using the framework paint pass.
+    /// Whether the widget's paint path supplies its complete focus/capture
+    /// treatment. SPEC-HAL-012/328 consumers return true so the framework does
+    /// not append an independent default indicator. Unmigrated inline painters
+    /// also retain true during migration.
     ///
     /// Default returns `true` for the duration of the §12 migration. The
     /// framework's focus paint pass skips widgets that return `true` and lets
     /// them continue emitting their own focus visuals.
     ///
-    /// Widgets that have migrated to the framework path override this to
-    /// return `false`, remove their inline focus paint, and (per
-    /// INV-FC-NO-PARALLEL-STATE) remove any local `in_capture` / `focus_t` /
-    /// `focus_anim` state.
-    ///
-    /// When all widgets are migrated, the default flips to `false` and all
-    /// remaining overrides are removed (final cleanup task).
+    /// Unmigrated widgets using the legacy framework indicator return false.
+    /// A complete appearance consumes framework facts, never a local focus or
+    /// keyboard-capture mirror.
     fn paints_own_focus_indicator(&self) -> bool {
         true
     }
