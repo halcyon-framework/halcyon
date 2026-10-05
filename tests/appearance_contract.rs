@@ -92,7 +92,7 @@ fn layer(value: &ResolvedButtonAppearance, role: AppearanceRole) -> Option<Appea
         .composition()
         .iter()
         .find(|layer| layer.role == role)
-        .map(|layer| layer.primitive)
+        .map(|layer| layer.primitive.clone())
 }
 
 fn product_values(contract: &ButtonAppearanceContract) -> ButtonAppearanceValues {
@@ -121,18 +121,18 @@ fn product_values(contract: &ButtonAppearanceContract) -> ButtonAppearanceValues
             width: 1.0,
         }),
     };
-    values.resting = Some(paint);
+    values.resting = Some(paint.clone());
     values.hovered = Some(ButtonPaintValues {
         content_color: Color::from_hex(0x213D62),
-        ..paint
+        ..paint.clone()
     });
     values.pressed = Some(ButtonPaintValues {
         content_color: Color::from_hex(0x000000),
-        ..paint
+        ..paint.clone()
     });
     values.disabled = Some(ButtonPaintValues {
         content_color: Color::from_hex(0x727272),
-        ..paint
+        ..paint.clone()
     });
     values.selected = contract.selection_owner().map(|_| ButtonPaintValues {
         content_color: Color::from_hex(0x702000),
@@ -294,7 +294,7 @@ fn appearance_contract_independent_inputs_preserve_focus_and_metrics() {
             assert!(!base.input.selection().unwrap().selected);
             assert_eq!(value.paint_case(), expected);
             assert_eq!(value.metrics(), resting.metrics());
-            assert_eq!(layer(&value, AppearanceRole::FocusCue), Some(focus));
+            assert_eq!(layer(&value, AppearanceRole::FocusCue), Some(focus.clone()));
         }
     }
 }

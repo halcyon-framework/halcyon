@@ -648,25 +648,29 @@ fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
 }
 
 #[test]
-fn surface_material_gradient_preserves_linear_color_and_fractional_alpha() {
-    use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+fn surface_fill_gradient_preserves_linear_color_and_fractional_alpha() {
+    use crate::core::paint::{
+        ColorStop, GradientDef, GradientKind, PaintSink, SurfaceFill, SurfaceGradient,
+    };
 
     let (mut renderer, compositor, surface) = setup().expect("headless material test adapter");
     let color = crate::core::paint::Color::from_srgb(0.5, 0.7, 0.9, 0.5);
     let mut scene = base_scene();
     scene.push_rect(RectF::new(0.0, 0.0, 48.0, 64.0), color.into(), 1, None);
-    scene.push_gradient_rect(
+    scene.push_surface_fill(
         RectF::new(48.0, 0.0, 48.0, 64.0),
-        0.0,
-        GradientDef {
-            kind: GradientKind::Linear,
-            stops: vec![
-                ColorStop { offset: 0.0, color },
-                ColorStop { offset: 1.0, color },
-            ],
-            p0: (0.0, 0.0),
-            p1: (0.0, 1.0),
-        },
+        &SurfaceFill::Gradient(
+            SurfaceGradient::new(GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop { offset: 0.0, color },
+                    ColorStop { offset: 1.0, color },
+                ],
+                p0: (0.0, 0.0),
+                p1: (0.0, 1.0),
+            })
+            .unwrap(),
+        ),
         1,
         None,
     );
@@ -679,6 +683,63 @@ fn surface_material_gradient_preserves_linear_color_and_fractional_alpha() {
             "identical linear colors must agree (gradient dither <= one byte): {solid:?} vs {gradient:?}"
         );
     }
+}
+
+#[test]
+fn surface_fill_registered_image_uses_existing_premultiplied_pipeline() {
+    use crate::core::paint::{Color as PaintColor, PaintSink, SurfaceFill, SurfaceImage};
+    let (mut renderer, compositor, surface) = setup().expect("headless material test adapter");
+    let gpu = renderer.gpu_resources();
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("SurfaceFill current Image binding"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytemuck::cast_slice(&[0x3800u16, 0, 0, 0x3800]),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    renderer.register_image_from_view(
+        263_040,
+        texture.create_view(&wgpu::TextureViewDescriptor::default()),
+    );
+    let mut scene = base_scene();
+    scene.push_surface_fill(
+        RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        &SurfaceFill::Image(SurfaceImage {
+            source: 263_040,
+            uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+            tint: PaintColor::from_linear(1.0, 1.0, 1.0, 0.5),
+        }),
+        1,
+        None,
+    );
+    let pixels = render_scene(&mut renderer, &compositor, surface, scene.build());
+    assert_eq!(pixel_at(&pixels, WIDTH, 48, 32), [137, 0, 0, 255]);
 }
 
 #[test]

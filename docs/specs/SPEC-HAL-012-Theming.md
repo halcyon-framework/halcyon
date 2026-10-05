@@ -140,6 +140,42 @@ SPEC-HAL-208 remains binding for labeled controls: indicator and label are one s
 
 Coordinates and device conversion remain governed by SPEC-HAL-024. Pipeline-specific color/alpha contracts, including SPEC-HAL-085A and the Image amendment SPEC-HAL-263A, remain authoritative. This SPEC neither selects one universal straight/premultiplied convention nor performs an extra sRGB, alpha or DPR conversion.
 
+### 7.1 SurfaceFill value and initial execution profile
+
+`SurfaceFill<Source>` is the shared, geometry-independent rectangular fill value:
+Solid, the existing bounded Gradient, or Image. The Image source parameter
+preserves the source owner's typed address/binding boundary; it does not provide
+lookup, loading, callbacks or a new resource registry. Appearance uses this same
+value with `AppearanceImageSource`, retaining the distinction between an authored
+resource reference and a current registration-number shape. Neither shape alone
+proves renderer/resource admission.
+
+`SurfaceGradient` SHALL freeze the existing linear/radial `GradientDef` only
+after checking 2–8 ordered stops, finite normalized offsets/endpoints, and finite
+unit-range straight linear color channels. Its immutable storage may be shared;
+cloning a Solid value MUST NOT allocate or acquire Gradient/Image dependencies.
+Existing `Color` and Image tint semantics remain unchanged.
+
+The rectangular PaintSink helper SHALL dispatch the selected fill directly to
+the existing Rect, GradientRect or registered Image primitive. It SHALL NOT
+resolve policy, register/upload a resource, add a pass, synthesize a fallback,
+or change the caller's canonical clips or geometry. Image use requires a current
+binding already admitted by its existing resource owner. Own rounding, borders
+and finite decoration order remain the component/composition owner's inputs;
+this helper does not imply rounded Image execution or a universal clip profile.
+
+The initial Button consumer admits Solid and the linear/radial Gradient profile
+of SPEC-HAL-085A §6.8, including its existing own radius and current effective
+parent clipping. Button Image selection remains PendingCapabilityAdmission
+until that consumer's resource/geometry profile is explicitly admitted.
+Semantic resolution alone still makes no execution-conformance claim.
+
+Solid-only consumers MUST retain their existing primitive path without new
+material allocation, traversal, resource preparation, GPU passes or dependency
+tracking. Optional material storage and lowering are paid only by selected
+material use. This amendment creates no Theme, ControlChromeSpec,
+DecorationStack, interaction or animation authority and admits no NinePatch.
+
 ## 8. Layout-affecting configured values
 
 012 owns provision and coherence of configured values consumed by layout, not their interpretation or canonical geometry. Fonts and shaping attributes, padding, gaps, control dimensions and other metrics retain the meaning, constraints and ownership assigned by the component's accepted layout/text contract.

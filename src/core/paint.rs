@@ -827,7 +827,7 @@ pub enum GradientKind {
 }
 
 /// SPEC-R-012-v2: A single color stop in a gradient.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorStop {
     /// Position along gradient [0.0 .. 1.0]
     pub offset: f32,
@@ -837,7 +837,7 @@ pub struct ColorStop {
 
 /// SPEC-R-012-v2: Gradient definition.
 /// Coordinates p0/p1 are in normalized rect-local space [0..1].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GradientDef {
     /// Gradient type
     pub kind: GradientKind,
@@ -847,6 +847,72 @@ pub struct GradientDef {
     pub p0: (f32, f32),
     /// End point (linear) or edge point (radial), normalized [0..1]
     pub p1: (f32, f32),
+}
+
+/// Immutable, bounded use of the existing linear/radial Gradient representation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceGradient(std::sync::Arc<GradientDef>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidSurfaceGradient {
+    StopCount,
+    Coordinates,
+    Stops,
+}
+
+impl SurfaceGradient {
+    pub fn new(definition: GradientDef) -> Result<Self, InvalidSurfaceGradient> {
+        let unit = |v: f32| v.is_finite() && (0.0..=1.0).contains(&v);
+        if !(2..=8).contains(&definition.stops.len()) {
+            return Err(InvalidSurfaceGradient::StopCount);
+        }
+        if ![
+            definition.p0.0,
+            definition.p0.1,
+            definition.p1.0,
+            definition.p1.1,
+        ]
+        .into_iter()
+        .all(unit)
+        {
+            return Err(InvalidSurfaceGradient::Coordinates);
+        }
+        if !definition.stops.iter().all(|s| {
+            [s.offset, s.color.r, s.color.g, s.color.b, s.color.a]
+                .into_iter()
+                .all(unit)
+        }) || !definition
+            .stops
+            .windows(2)
+            .all(|s| s[0].offset <= s[1].offset)
+        {
+            return Err(InvalidSurfaceGradient::Stops);
+        }
+        Ok(Self(std::sync::Arc::new(definition)))
+    }
+
+    pub fn definition(&self) -> &GradientDef {
+        &self.0
+    }
+}
+
+/// Image fill value. The source type preserves the author's or resource owner's
+/// boundary; a registration number alone is not proof of live renderer admission.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceImage<Source = u64> {
+    pub source: Source,
+    pub uv_rect: RectF,
+    /// Straight linear tint; the existing Image pipeline owns premultiplication.
+    pub tint: Color,
+}
+
+/// Rectangular fill value, independent of geometry, theme policy and resource
+/// loading. Optional material storage exists only in its selected variant.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SurfaceFill<Source = u64> {
+    Solid(Color),
+    Gradient(SurfaceGradient),
+    Image(SurfaceImage<Source>),
 }
 
 // ============================================================================
@@ -893,6 +959,27 @@ pub trait PaintSink {
 
     /// Push a solid rectangle.
     fn push_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex, key: Option<SceneNodeKey>);
+
+    /// Emit a rectangular fill through existing primitives. Geometry and clips
+    /// belong to the caller; Image registrations must already be admitted by
+    /// their existing resource owner. This performs no lookup or preparation.
+    fn push_surface_fill(
+        &mut self,
+        rect: RectF,
+        fill: &SurfaceFill,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        match fill {
+            SurfaceFill::Solid(color) => self.push_rect(rect, *color, z_index, key),
+            SurfaceFill::Gradient(gradient) => {
+                self.push_gradient_rect(rect, 0.0, gradient.definition(), z_index, key);
+            }
+            SurfaceFill::Image(image) => {
+                self.push_image(rect, image.source, image.uv_rect, image.tint, z_index, key);
+            }
+        }
+    }
 
     /// Push a border rectangle (outline only).
     fn push_border_rect(

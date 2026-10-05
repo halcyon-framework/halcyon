@@ -1498,18 +1498,18 @@ fn button_product_values(
             width: 1.25,
         }),
     };
-    values.resting = Some(paint);
+    values.resting = Some(paint.clone());
     values.hovered = Some(ButtonPaintValues {
         surface: AppearanceSurface::Solid(Color::from_hex(0x8350B4)),
-        ..paint
+        ..paint.clone()
     });
     values.pressed = Some(ButtonPaintValues {
         surface: AppearanceSurface::Solid(Color::from_hex(0x301743)),
-        ..paint
+        ..paint.clone()
     });
     values.disabled = Some(ButtonPaintValues {
         content_color: Color::from_hex(0xAAAAAA),
-        ..paint
+        ..paint.clone()
     });
     values.selected = contract.selection_owner().map(|_| ButtonPaintValues {
         surface: AppearanceSurface::Solid(Color::from_hex(0x276657)),
@@ -1568,6 +1568,75 @@ fn button_scene_nodes(
     let mut out = Vec::new();
     flatten(&root.children[1], &mut out);
     out
+}
+
+#[test]
+fn button_appearance_surface_fill_gradient_reuses_identity_layout_and_siblings() {
+    use crate::core::appearance::*;
+    use crate::core::paint::{ColorStop, GradientDef, GradientKind, SurfaceGradient};
+    use crate::core::scene::SceneNode;
+    let mut f = ButtonAppearanceFixture::new();
+    let owner = f.owner(1);
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owner));
+    let before = f.frame();
+    let metrics = f.button().resolved_appearance().unwrap().metrics();
+    let contract = ButtonAppearanceContract::standard();
+    let mut values = button_product_values(&contract, metrics.padding);
+    let gradient = SurfaceGradient::new(GradientDef {
+        kind: GradientKind::Linear,
+        stops: vec![
+            ColorStop {
+                offset: 0.0,
+                color: Color::from_hex(0x542D82),
+            },
+            ColorStop {
+                offset: 1.0,
+                color: Color::from_hex(0x8350B4),
+            },
+        ],
+        p0: (0.0, 0.0),
+        p1: (0.0, 1.0),
+    })
+    .unwrap();
+    values.resting.as_mut().unwrap().surface = AppearanceSurface::Gradient(gradient.clone());
+    f.button_mut()
+        .set_appearance(button_product_style(contract, values, 8).unwrap(), None)
+        .unwrap();
+    let after = f.frame();
+    assert_focus_appearance_recomposition(&before, &after, &[1]);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    assert_eq!(f.clicks.get(), 0);
+    let nodes = button_scene_nodes(&after);
+    let surfaces: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::GradientRect(value) => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(&surfaces[0].gradient, gradient.definition());
+    assert_eq!(surfaces[0].radius, 11.0);
+    assert!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .framework()
+            .focused()
+    );
+    let unchanged = f.frame();
+    assert!(!unchanged.scene_built);
+    assert_eq!(f.layouts.get(), 1);
 }
 
 #[test]
@@ -1704,7 +1773,7 @@ fn button_appearance_paint_replacement_retains_siblings_layout_and_input_authori
             _ => None,
         })
         .unwrap();
-    let AppearanceSurface::Solid(fill) = values.resting.unwrap().surface else {
+    let AppearanceSurface::Solid(fill) = values.resting.as_ref().unwrap().surface else {
         unreachable!()
     };
     assert_eq!(surface.color, fill.into());
@@ -1716,7 +1785,10 @@ fn button_appearance_paint_replacement_retains_siblings_layout_and_input_authori
             _ => None,
         })
         .unwrap();
-    assert_eq!(text.color, values.resting.unwrap().content_color.into());
+    assert_eq!(
+        text.color,
+        values.resting.as_ref().unwrap().content_color.into()
+    );
     let focus: Vec<_> = nodes
         .iter()
         .filter_map(|node| match node {

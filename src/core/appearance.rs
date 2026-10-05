@@ -9,7 +9,6 @@ use crate::core::event::{
 };
 use crate::core::focus_authority::FocusDomainId;
 use crate::core::layout::Padding;
-use crate::core::math::RectF;
 use crate::core::paint::Color;
 use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
@@ -427,18 +426,8 @@ pub enum AppearanceImageSource {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AppearanceImage {
-    pub source: AppearanceImageSource,
-    pub uv_rect: RectF,
-    pub tint: Color,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AppearanceSurface {
-    Solid(Color),
-    Image(AppearanceImage),
-}
+pub type AppearanceImage = crate::core::paint::SurfaceImage<AppearanceImageSource>;
+pub type AppearanceSurface = crate::core::paint::SurfaceFill<AppearanceImageSource>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppearanceStroke {
@@ -461,7 +450,7 @@ pub struct ButtonInstanceAppearance {
 
 /// Fixed, bounded slots around component-owned content. None is an explicitly
 /// permitted absence for underlay, border and overlay, never for the surface.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ButtonPaintValues {
     pub surface: AppearanceSurface,
     pub radius: f32,
@@ -606,13 +595,13 @@ impl AppearanceRole {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AppearancePrimitive {
     Surface(AppearanceSurface),
     Stroke(AppearanceStroke),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AppearanceLayer {
     pub role: AppearanceRole,
     pub primitive: AppearancePrimitive,
@@ -742,14 +731,15 @@ impl PreparedButtonStyle {
     /// paint consumer uses these values for its bounded material admission.
     pub fn paint_values(&self) -> impl Iterator<Item = ButtonPaintValues> + '_ {
         [
-            self.values.resting,
-            self.values.hovered,
-            self.values.pressed,
-            self.values.disabled,
-            self.values.selected,
+            self.values.resting.as_ref(),
+            self.values.hovered.as_ref(),
+            self.values.pressed.as_ref(),
+            self.values.disabled.as_ref(),
+            self.values.selected.as_ref(),
         ]
         .into_iter()
         .flatten()
+        .cloned()
     }
 
     pub fn validate_selection(
@@ -1028,15 +1018,15 @@ fn validate_values(
         return Err(invalid(InvalidAppearanceValue::Metrics));
     }
     let cases = [
-        (ButtonPaintCase::Resting, values.resting),
-        (ButtonPaintCase::Hovered, values.hovered),
-        (ButtonPaintCase::Pressed, values.pressed),
-        (ButtonPaintCase::Disabled, values.disabled),
+        (ButtonPaintCase::Resting, values.resting.as_ref()),
+        (ButtonPaintCase::Hovered, values.hovered.as_ref()),
+        (ButtonPaintCase::Pressed, values.pressed.as_ref()),
+        (ButtonPaintCase::Disabled, values.disabled.as_ref()),
     ];
     for (case, paint) in cases {
         validate_paint(paint.ok_or(missing(MissingAppearanceValue::Paint(case)))?)?;
     }
-    match (contract.selection_owner, values.selected) {
+    match (contract.selection_owner, values.selected.as_ref()) {
         (Some(_), Some(paint)) => validate_paint(paint)?,
         (Some(_), None) => {
             return Err(missing(MissingAppearanceValue::Paint(
@@ -1076,15 +1066,15 @@ fn resolve_values(
     // Property precedence chooses paint values only; no fact is collapsed or
     // consumed. Framework focus always contributes its own final cue.
     let (paint_case, paint) = if !request.input.button.enabled {
-        (ButtonPaintCase::Disabled, values.disabled)
+        (ButtonPaintCase::Disabled, values.disabled.as_ref())
     } else if request.input.button.pressed {
-        (ButtonPaintCase::Pressed, values.pressed)
+        (ButtonPaintCase::Pressed, values.pressed.as_ref())
     } else if request.input.button.hovered {
-        (ButtonPaintCase::Hovered, values.hovered)
+        (ButtonPaintCase::Hovered, values.hovered.as_ref())
     } else if request.input.selection.is_some_and(|fact| fact.selected) {
-        (ButtonPaintCase::Selected, values.selected)
+        (ButtonPaintCase::Selected, values.selected.as_ref())
     } else {
-        (ButtonPaintCase::Resting, values.resting)
+        (ButtonPaintCase::Resting, values.resting.as_ref())
     };
     let paint = paint.ok_or(missing(MissingAppearanceValue::Paint(paint_case)))?;
     let mut composition = Vec::with_capacity(MAX_BUTTON_COMPOSITION_LAYERS);
@@ -1098,11 +1088,11 @@ fn resolve_values(
     };
     optional(
         AppearanceRole::Underlay,
-        paint.underlay.map(AppearancePrimitive::Surface),
+        paint.underlay.clone().map(AppearancePrimitive::Surface),
     );
     composition.push(AppearanceLayer {
         role: AppearanceRole::Surface,
-        primitive: AppearancePrimitive::Surface(paint.surface),
+        primitive: AppearancePrimitive::Surface(paint.surface.clone()),
     });
     for (role, stroke) in [
         (AppearanceRole::Border, paint.border),
@@ -1156,9 +1146,10 @@ fn valid_color(color: Color) -> bool {
 fn valid_stroke(stroke: AppearanceStroke) -> bool {
     valid_color(stroke.color) && positive(stroke.width)
 }
-fn valid_surface(surface: AppearanceSurface) -> bool {
+fn valid_surface(surface: &AppearanceSurface) -> bool {
     match surface {
-        AppearanceSurface::Solid(color) => valid_color(color),
+        AppearanceSurface::Solid(color) => valid_color(*color),
+        AppearanceSurface::Gradient(_) => true,
         AppearanceSurface::Image(image) => {
             let uv = image.uv_rect;
             valid_color(image.tint)
@@ -1171,9 +1162,10 @@ fn valid_surface(surface: AppearanceSurface) -> bool {
         }
     }
 }
-fn validate_paint(paint: ButtonPaintValues) -> Result<(), AppearanceProblem> {
+fn validate_paint(paint: &ButtonPaintValues) -> Result<(), AppearanceProblem> {
     let invalid = |value| AppearanceProblem::Invalid(value);
-    if !valid_surface(paint.surface) || paint.underlay.is_some_and(|v| !valid_surface(v)) {
+    if !valid_surface(&paint.surface) || paint.underlay.as_ref().is_some_and(|v| !valid_surface(v))
+    {
         return Err(invalid(InvalidAppearanceValue::Surface));
     }
     if !nonnegative(paint.radius) {

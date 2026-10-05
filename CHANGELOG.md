@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Typed rectangular SurfaceFill** — share Solid, immutable bounded Gradient and owner-typed Image values between paint and appearance. The rectangular helper reuses existing primitives; ordinary Button also accepts Gradient while Image/resource admission stays explicit and pending there. Solid emission adds no material allocation. Appearance values containing Gradient use `Clone` instead of `Copy`; configuration, metrics, input and focus ownership are unchanged.
+
 - **Gradient material correctness** — preserve the already-linear `Color` input when premultiplying gradient stops, and apply the current rounded parent clip in main and overlay rendering. Clip data stays in existing Gradient uniform slots without extra Solid work or shared Rect/Image clip capacity.
 
 - **Production macOS relative locked pointer** (`SPEC-HAL-362`, `0.200.0-beta`) — after pinned AppKit point-unit audit, two-display native lock/cleanup captures, real App lifecycle capture, deterministic denial-path proof, and operator cursor observation, the bound macOS window advertises `RelativeLocked` with `DownAnchor` and normalization epoch 1. Acquisition remains fallible; the input-fusion debug example logs canonical relative motion, and conformance reports retain their evidence-only UNPROVEN aggregate row.

@@ -176,7 +176,7 @@ impl Button {
 
     /// Select a complete programmatic style through the existing widget update
     /// path. Rejection leaves the previous selection and publication intact.
-    /// This consumer admits only the existing solid rounded-rect/border path.
+    /// This consumer admits the existing Solid/Gradient rounded surface and border paths.
     pub fn set_appearance(
         &mut self,
         style: PreparedButtonStyle,
@@ -186,9 +186,14 @@ impl Button {
             .validate_selection(selection)
             .map_err(ButtonAppearanceError::InvalidInput)?;
         for paint in style.paint_values() {
-            for surface in [Some(paint.surface), paint.underlay].into_iter().flatten() {
+            for surface in [Some(&paint.surface), paint.underlay.as_ref()]
+                .into_iter()
+                .flatten()
+            {
                 if matches!(surface, AppearanceSurface::Image(_)) {
-                    return Err(ButtonAppearanceError::PendingCapabilityAdmission { surface });
+                    return Err(ButtonAppearanceError::PendingCapabilityAdmission {
+                        surface: surface.clone(),
+                    });
                 }
             }
         }
@@ -203,7 +208,7 @@ impl Button {
     }
 
     /// Last immutable semantic result. Its generic admission status remains
-    /// pipeline-neutral; this Button admits only its solid/border paint path.
+    /// pipeline-neutral; this Button admits its Solid/Gradient/border paint paths.
     pub fn resolved_appearance(&self) -> Result<&ResolvedButtonAppearance, &ButtonAppearanceError> {
         self.resolved_appearance.as_ref()
     }
@@ -449,12 +454,21 @@ impl Widget for Button {
                     AppearanceRole::Overlay => LAYER_FOCUS,
                     AppearanceRole::FocusCue => LAYER_FOCUS + 1,
                 };
-                match layer.primitive {
+                match &layer.primitive {
                     AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
                         cx.scene.push_rounded_rect(
                             rect,
-                            color,
+                            *color,
                             RoundedCorners::uniform(appearance.radius()),
+                            z,
+                            (layer.role == AppearanceRole::Surface).then_some(key),
+                        );
+                    }
+                    AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) => {
+                        cx.scene.push_gradient_rect(
+                            rect,
+                            appearance.radius(),
+                            gradient.definition(),
                             z,
                             (layer.role == AppearanceRole::Surface).then_some(key),
                         );
