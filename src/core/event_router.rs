@@ -1775,6 +1775,31 @@ impl EventRouter {
                     }
                 }
 
+                // Pointer edit intent follows target directives so entry cannot
+                // preempt a control's toggle or undo an explicit capture release.
+                if phase == EventPhase::Target
+                    && route_origin != PointerRouteOrigin::Overlay
+                    && !has_capture
+                    && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary))
+                    && domain_state.keyboard_mode
+                        == crate::core::event::KeyboardAuthorityMode::Navigation
+                    && domain_state.focus_manager.focused() == Some(widget_id)
+                    && cx.focus_redirect().is_none()
+                    && !cx.is_keyboard_capture_release_requested()
+                    && tree
+                        .node(node_id)
+                        .is_some_and(|n| n.widget.capture_eligible())
+                {
+                    self.handle_engine_action(
+                        tree,
+                        crate::runtime::actions::ActionId::ENTER_WIDGET,
+                        None,
+                        domain_state,
+                        cx.text_engine(),
+                        None,
+                    );
+                }
+
                 // SPEC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
                 // Commit requests are collected during dispatch and resolved once per pointer
                 // after all widgets have processed the event (priority-based arbitration).
@@ -6105,6 +6130,8 @@ mod tests {
     struct CaptureContextProbe {
         id: WidgetInternalId,
         redirect_to: Option<TreeWidgetId>,
+        preempt_pointer_down: bool,
+        release_on_down: bool,
         contexts: Rc<RefCell<Vec<(crate::core::event::KeyboardAuthorityMode, usize)>>>,
     }
 
@@ -6160,6 +6187,12 @@ mod tests {
             event: &Event,
             phase: EventPhase,
         ) -> bool {
+            if self.preempt_pointer_down
+                && phase == EventPhase::Capture
+                && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Down)
+            {
+                return true;
+            }
             if phase != EventPhase::Target {
                 return false;
             }
@@ -6169,6 +6202,9 @@ mod tests {
                         cx.redirect_focus(target);
                     } else {
                         cx.request_keyboard_capture();
+                    }
+                    if self.release_on_down {
+                        cx.release_keyboard_capture();
                     }
                     true
                 }
@@ -6189,7 +6225,7 @@ mod tests {
         }
     }
 
-    fn assert_dispatch_capture_context(redirect: bool) {
+    fn assert_dispatch_capture_context(redirect: bool, release_on_down: bool) {
         use crate::core::event::{KeyboardAuthorityMode, PointerDevice, WindowId};
         use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 
@@ -6198,6 +6234,8 @@ mod tests {
             Box::new(CaptureContextProbe {
                 id: WidgetInternalId::new(),
                 redirect_to: None,
+                preempt_pointer_down: false,
+                release_on_down,
                 contexts: contexts.clone(),
             })
         };
@@ -6251,6 +6289,17 @@ mod tests {
             &mut bindings,
         );
         assert_eq!(domain.focus_manager.focused(), Some(owner));
+        if release_on_down {
+            assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert_eq!(
+                *contexts.borrow(),
+                [
+                    (KeyboardAuthorityMode::Capture, engine_id),
+                    (KeyboardAuthorityMode::Navigation, engine_id),
+                ]
+            );
+            return;
+        }
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
         assert_eq!(
             *contexts.borrow(),
@@ -6285,12 +6334,17 @@ mod tests {
 
     #[test]
     fn capture_context_widget_request_keeps_current_routing_text_engine() {
-        assert_dispatch_capture_context(false);
+        assert_dispatch_capture_context(false, false);
     }
 
     #[test]
     fn capture_context_focus_redirect_keeps_current_routing_text_engine() {
-        assert_dispatch_capture_context(true);
+        assert_dispatch_capture_context(true, false);
+    }
+
+    #[test]
+    fn pointer_capture_entry_preserves_explicit_target_release() {
+        assert_dispatch_capture_context(false, true);
     }
 
     fn assert_pointer_focus_capture_context(target_capturable: bool) {
@@ -6306,6 +6360,8 @@ mod tests {
             Box::new(CaptureContextProbe {
                 id: WidgetInternalId::new(),
                 redirect_to: None,
+                preempt_pointer_down: false,
+                release_on_down: false,
                 contexts: old_contexts.clone(),
             }),
             None,
@@ -6317,6 +6373,8 @@ mod tests {
             Box::new(CaptureContextProbe {
                 id: WidgetInternalId::new(),
                 redirect_to: None,
+                preempt_pointer_down: false,
+                release_on_down: false,
                 contexts: new_contexts.clone(),
             })
         } else {
@@ -6437,6 +6495,154 @@ mod tests {
     #[test]
     fn capture_context_pointer_focus_to_button_keeps_current_engine_and_one_click() {
         assert_pointer_focus_capture_context(false);
+    }
+
+    fn assert_pointer_capture_entry(preempt_capture: bool) {
+        use crate::core::event::{KeyCode, KeyboardAuthorityMode, PointerDevice, WindowId};
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::slider::Slider;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(CaptureContextProbe {
+                id: WidgetInternalId::new(),
+                redirect_to: None,
+                preempt_pointer_down: preempt_capture,
+                release_on_down: false,
+                contexts: Rc::new(RefCell::new(Vec::new())),
+            }),
+            None,
+            0,
+        );
+        let mut text = FontManagerTextEngine::new();
+        let theme = crate::core::theme::Theme::default();
+        let mut slider = Slider::new(0.0, 100.0).with_step(1.0);
+        let mut cx = LayoutContext::new(&mut tree, &mut text, &theme);
+        slider.layout(&mut cx, Constraints::tight(Size::new(200.0, 50.0)), &[]);
+        let target = tree.add_child(root, Box::new(slider), None, 0);
+        {
+            let _guard = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 50.0));
+            tree.set_rect(target, RectF::new(0.0, 0.0, 200.0, 50.0));
+            crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        let owner = tree.widget_id_for_node(target).unwrap();
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                pos: Point::new(100.0, 25.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        if preempt_capture {
+            assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert_eq!(
+                domain
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                None
+            );
+            assert_eq!(
+                tree.node(target)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<Slider>()
+                    .unwrap()
+                    .value(),
+                0.0
+            );
+            return;
+        }
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(owner)
+        );
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                pos: Point::new(100.0, 25.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+        let value = tree
+            .node(target)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Slider>()
+            .unwrap()
+            .value();
+        assert!(value < 100.0);
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                key_code: KeyCode::Right,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(
+            tree.node(target)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<Slider>()
+                .unwrap()
+                .value(),
+            value + 1.0
+        );
+    }
+
+    #[test]
+    fn pointer_capture_entry_slider_click_then_arrow_edits_value() {
+        assert_pointer_capture_entry(false);
+    }
+
+    #[test]
+    fn pointer_capture_entry_capture_preemption_keeps_slider_unentered() {
+        assert_pointer_capture_entry(true);
     }
 
     /// Test widget that records received events for verification

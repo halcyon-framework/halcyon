@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Pointer keyboard-capture entry** — A normal primary click on the focused capturable target now enters Capture through the existing action owner after target directives. Slider arrow editing works immediately after the click; capture preemption, explicit release, existing capture requests and ordinary Button activation remain intact.
+
 - **Deferred capture lifecycle context** — Layout-produced focus/capture requests retain the current App text engine through old-owner capture-leave and newly mounted editor capture-enter. Both input loops use the same bridge; next-frame appearance publication, localized repaint and unchanged layout/sibling retention remain intact.
 
 - **Pointer focus-transfer context** — A primary click transferring focus from a keyboard-captured widget delivers capture-leave with the current App routing text engine. Capturable peers still enter capture and ordinary Buttons still activate once through the same click; focus, routing and retained invalidation behavior remain unchanged.
