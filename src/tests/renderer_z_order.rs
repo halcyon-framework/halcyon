@@ -805,6 +805,147 @@ fn surface_material_gradient_respects_current_rounded_clip_in_main_and_overlay()
     }
 }
 
+#[test]
+fn gradient_multi_surface_preserves_parameters_and_geometry() {
+    use crate::core::paint::{Color as PaintColor, ColorStop, GradientDef, GradientKind};
+    use crate::core::scene::RoundedCorners;
+
+    for z in [1, LAYER_OVERLAY + 1] {
+        let (mut renderer, mut compositor, first) = setup().expect("headless Gradient adapter");
+        let second = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+        renderer.set_gpu_rounded_clips_enabled(true);
+        let scene = |second: bool| {
+            let mut scene = base_scene();
+            scene.begin_clip(
+                if second {
+                    RectF::new(20.0, 10.0, 64.0, 42.0)
+                } else {
+                    RectF::new(6.0, 4.0, 80.0, 50.0)
+                },
+                Some(RoundedCorners::uniform(if second { 4.0 } else { 16.0 })),
+            );
+            scene.push_gradient_rect(
+                RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+                0.0,
+                GradientDef {
+                    kind: if second {
+                        GradientKind::Radial
+                    } else {
+                        GradientKind::Linear
+                    },
+                    stops: vec![
+                        ColorStop {
+                            offset: 0.0,
+                            color: if second {
+                                PaintColor::from_linear(0.05, 0.1, 0.9, 0.75)
+                            } else {
+                                PaintColor::from_linear(0.2, 0.65, 0.05, 0.5)
+                            },
+                        },
+                        ColorStop {
+                            offset: 1.0,
+                            color: if second {
+                                PaintColor::from_linear(0.5, 0.05, 0.7, 1.0)
+                            } else {
+                                PaintColor::from_linear(0.8, 0.1, 0.1, 1.0)
+                            },
+                        },
+                    ],
+                    p0: if second { (0.5, 0.5) } else { (0.0, 0.0) },
+                    p1: if second { (1.0, 0.5) } else { (0.0, 1.0) },
+                },
+                z,
+                None,
+            );
+            scene.end_clip();
+            scene.build()
+        };
+        let first_scene = scene(false);
+        let second_scene = scene(true);
+        let first_control = render_scene(&mut renderer, &compositor, first, first_scene.clone());
+        let second_control = render_scene(&mut renderer, &compositor, second, second_scene.clone());
+        let scenes = HashMap::from([(first, first_scene), (second, second_scene)]);
+        let plan = DrawPlanBuilder::new().build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        );
+        let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+        for (surface, expected) in [(first, first_control), (second, second_control)] {
+            let actual = read_compiled_surface(&renderer, &compiled, surface).unwrap();
+            let mismatch = actual.iter().zip(&expected).position(|(a, b)| a != b);
+            assert_eq!(
+                mismatch, None,
+                "later targets must not overwrite Gradient parameters or clips for {surface:?}, z {z}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gradient_multi_surface_parameter_capacity_refuses_without_aliasing_and_recovers() {
+    use crate::core::paint::{Color as PaintColor, ColorStop, GradientDef, GradientKind};
+
+    let (mut renderer, mut compositor, first) = setup().expect("headless Gradient adapter");
+    let second = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+    let scene = |count| {
+        let mut scene = base_scene();
+        for index in 0..count {
+            scene.push_gradient_rect(
+                RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+                0.0,
+                GradientDef {
+                    kind: GradientKind::Linear,
+                    stops: vec![
+                        ColorStop {
+                            offset: 0.0,
+                            color: PaintColor::WHITE,
+                        },
+                        ColorStop {
+                            offset: 1.0,
+                            color: PaintColor::BLACK,
+                        },
+                    ],
+                    p0: (index as f32 / 513.0, 0.0),
+                    p1: (1.0, 1.0),
+                },
+                1,
+                None,
+            );
+        }
+        scene.build()
+    };
+    let within_capacity = scene(512);
+    let excess = scene(513);
+    let scenes = HashMap::from([(first, within_capacity), (second, excess)]);
+    let plan = DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    assert!(
+        matches!(
+            renderer.compile_multi(&plan),
+            Err(wgpu::SurfaceError::OutOfMemory)
+        ),
+        "the bounded Gradient table must refuse instead of substituting another uniform"
+    );
+    assert_eq!(renderer.pending_staging_work_for_test(), (0, 0));
+    let mut recovered = base_scene();
+    recovered.push_rect(
+        RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        Color::WHITE,
+        1,
+        None,
+    );
+    let pixels = render_scene(&mut renderer, &compositor, first, recovered.build());
+    assert_eq!(pixel_at(&pixels, WIDTH, 48, 32), [255; 4]);
+}
+
 fn visit_scene_nodes(nodes: &[SceneNode], visit: &mut impl FnMut(&SceneNode)) {
     for node in nodes {
         visit(node);

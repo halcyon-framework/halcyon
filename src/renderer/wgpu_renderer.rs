@@ -5748,15 +5748,43 @@ impl WgpuRenderer {
         let preparation = Arc::new(());
         self.current_preparation = Some(preparation.clone());
         let mut text_demands = HashMap::new();
+        let mut gradient_preparations = HashMap::new();
+        let mut gradient_params = HashMap::new();
         for surface in draw_plan.surface_stack.iter() {
             let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
             let demand = if let Some(scene) = draw_plan.surface_data.get(&surface.id) {
+                let (vertices, indices, params) =
+                    Self::build_gradient_buffers_from_surface_primitives(
+                        &scene.primitives,
+                        self.rounded_clip_aa_radius,
+                    );
+                if !params.is_empty() {
+                    let mut hashes = Vec::with_capacity(params.len());
+                    for (hash, uniform) in params {
+                        if !gradient_params.contains_key(&hash)
+                            && gradient_params.len() == MAX_GRADIENT_PARAMS_PER_FRAME
+                        {
+                            tracing::error!(
+                                capacity = MAX_GRADIENT_PARAMS_PER_FRAME,
+                                "Gradient parameter capacity exceeded before GPU preparation"
+                            );
+                            return Err(wgpu::SurfaceError::OutOfMemory);
+                        }
+                        gradient_params.entry(hash).or_insert(uniform);
+                        hashes.push(hash);
+                    }
+                    gradient_preparations.insert(surface.id, (vertices, indices, hashes));
+                }
                 SurfaceTextDemand::gather(&scene.primitives, &mut self.text_engine, scale)
             } else {
                 SurfaceTextDemand::default()
             };
             text_demands.insert(surface.id, demand);
         }
+        // Every target refers to the same immutable frame-wide parameter table.
+        let mut gradient_params: Vec<_> = gradient_params.into_iter().collect();
+        gradient_params.sort_unstable_by_key(|(hash, _)| *hash);
+        let gradient_params_offsets = self.upload_gradient_params(&gradient_params);
         let mut protected = std::collections::HashSet::new();
         for surface in draw_plan.surface_stack.iter() {
             let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
@@ -6150,12 +6178,14 @@ impl WgpuRenderer {
                 );
 
                 // SPEC-R-012-v2: Build and accumulate gradient vertices for this surface
-                let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_params) =
-                    Self::build_gradient_buffers_from_surface_primitives(
-                        &scene.primitives,
-                        self.rounded_clip_aa_radius,
-                    );
-                let gradient_params_offsets = self.upload_gradient_params(&surf_gradient_params);
+                let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_hashes) =
+                    gradient_preparations
+                        .remove(&surface_id)
+                        .unwrap_or_default();
+                let surface_gradient_params_offsets = surf_gradient_hashes
+                    .into_iter()
+                    .map(|hash| (hash, gradient_params_offsets[&hash]))
+                    .collect();
                 let surf_gradient_vertex_count = surf_gradient_verts.len() as u32;
                 let surf_gradient_index_count = surf_gradient_idxs.len() as u32;
                 all_gradient_vertices.extend(surf_gradient_verts);
@@ -6255,7 +6285,7 @@ impl WgpuRenderer {
                         clear_color,
                         rounded_clip_offsets,
                         shadow_params_offsets,
-                        gradient_params_offsets,
+                        gradient_params_offsets: surface_gradient_params_offsets,
                         color_picker_sv_params_offsets,
                         radial_gauge_params_offsets,
                     },
