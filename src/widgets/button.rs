@@ -37,6 +37,25 @@ pub enum ButtonState {
     Pressed,
 }
 
+#[derive(Default)]
+struct ButtonPointerActivation {
+    eligible: bool,
+}
+
+impl ButtonPointerActivation {
+    fn begin(&mut self) {
+        self.eligible = true;
+    }
+
+    fn cancel(&mut self) {
+        self.eligible = false;
+    }
+
+    fn take(&mut self) -> bool {
+        std::mem::take(&mut self.eligible)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ButtonAppearanceError {
     UnresolvedStyle(UnresolvedButtonStyle),
@@ -117,7 +136,9 @@ pub struct Button {
     /// Explicit padding override. None = use theme geometry tokens.
     /// Set via `.with_padding()` for per-instance customization.
     pub padding: Option<Padding>,
+    /// Legacy visual projection; activation eligibility is stored separately.
     pub state: ButtonState,
+    pointer_activation: ButtonPointerActivation,
     pub on_click: Option<Box<dyn FnMut()>>,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
@@ -165,6 +186,7 @@ impl Button {
             // None = use theme.geometry.button.padding_x/padding_y
             padding: None,
             state: ButtonState::Normal,
+            pointer_activation: ButtonPointerActivation::default(),
             on_click: None,
             layout_bounds: Size::zero(),
             hovered: false,
@@ -192,6 +214,7 @@ impl Button {
             text: Some(text.into()),
             padding: None,
             state: ButtonState::Normal,
+            pointer_activation: ButtonPointerActivation::default(),
             on_click: None,
             layout_bounds: Size::zero(),
             hovered: false,
@@ -413,7 +436,7 @@ impl Button {
             // Button currently exposes no disabling property or disabled input path.
             enabled: true,
             hovered: self.hovered,
-            pressed: self.state == ButtonState::Pressed || self.keyboard_pulse_active.get(),
+            pressed: self.pointer_activation.eligible || self.keyboard_pulse_active.get(),
         }
     }
 
@@ -716,6 +739,7 @@ impl Widget for Button {
 
                     // SPEC-HAL-011: On PointerDown inside rect → Pressed + capture
                     tracing::info!("Button {:?}: PointerDown at {:?}", self.id.0, pe.global_pos);
+                    self.pointer_activation.begin();
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
                         cx.capture_pointer(button);
@@ -737,7 +761,7 @@ impl Widget for Button {
                 PointerEventKind::Move => {
                     // SPEC-HAL-038 Stage 7: Hover state now handled by on_hover_enter/leave
                     // During pointer capture: update visual state based on position (for feedback)
-                    if self.state == ButtonState::Pressed {
+                    if self.pointer_activation.eligible {
                         let (local_x, local_y) = pe.local_pos;
                         let inside = local_x >= 0.0
                             && local_x <= self.layout_bounds.width
@@ -756,6 +780,7 @@ impl Widget for Button {
                         if inside {
                             self.state = ButtonState::Pressed;
                         } else {
+                            self.pointer_activation.cancel();
                             self.state = ButtonState::Normal;
                             // SPEC-HAL-021-A: Clear pressed visual when leaving bounds
                             let anim = Animation {
@@ -789,17 +814,18 @@ impl Widget for Button {
                         && local_y >= 0.0
                         && local_y <= self.layout_bounds.height;
 
+                    let activation_eligible = self.pointer_activation.take();
                     tracing::info!(
-                        "Button {:?}: PointerUp at local=({:.1}, {:.1}), inside={}, was_pressed={}",
+                        "Button {:?}: PointerUp at local=({:.1}, {:.1}), inside={}, activation_eligible={}",
                         self.id.0,
                         local_x,
                         local_y,
                         inside,
-                        self.state == ButtonState::Pressed
+                        activation_eligible
                     );
 
-                    // Fire callback only if released inside (cancellation semantics)
-                    if inside {
+                    // Only a surviving primary press can activate on release.
+                    if activation_eligible && inside {
                         tracing::info!("Button {:?}: Firing click callback", self.id.0);
                         if let Some(callback) = &mut self.on_click {
                             callback();
@@ -810,7 +836,7 @@ impl Widget for Button {
                         }
                     } else {
                         tracing::info!(
-                            "Button {:?}: Click cancelled (released outside)",
+                            "Button {:?}: Click cancelled (inactive press or outside release)",
                             self.id.0
                         );
                     }
@@ -907,13 +933,15 @@ impl Widget for Button {
     fn on_blur(&mut self, cx: &mut EventContext) {
         tracing::debug!("Button {:?}: lost focus", self.id.0);
 
-        // SPEC-HAL-038 Stage 6: Cancel keyboard press if focus is lost
-        // while a key is held. Mirrors mouse "release outside" semantics
-        // — no click fires, visual returns to normal. Without this,
-        // keyboard_pulse_active and pressed_t would remain at 1.0
-        // forever once focus moved away mid-press.
-        if self.keyboard_pulse_active.get() {
+        // SPEC-HAL-112 INV-H2: Focus loss cancels either activation lifetime.
+        let pointer_active = self.pointer_activation.take();
+        if pointer_active || self.keyboard_pulse_active.get() {
             self.keyboard_pulse_active.set(false);
+            self.state = if self.hovered {
+                ButtonState::Hovered
+            } else {
+                ButtonState::Normal
+            };
             let release_anim = Animation {
                 from: self.pressed_t.get(),
                 to: 0.0,
@@ -1013,6 +1041,7 @@ impl Widget for Button {
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
         self.keyboard_pulse_active.set(false);
+        self.pointer_activation.cancel();
         self.pending_hover_animation = None;
         self.pending_pressed_animation = None;
         self.hovered = false;

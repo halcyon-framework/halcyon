@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Button pointer activation** — A private interaction record now arms primary presses and consumes each valid release once. Leaving the canonical bounds or losing focus cancels activation and its current pressed appearance; re-entry and stale releases cannot click. Visual state changes do not grant or cancel input authority, and fresh pointer cycles still activate normally.
+
 - **Window focus-loss lifecycle** — Both input loops deliver the existing focus/capture leave callbacks and remember the old focus target before interaction-domain teardown clears it. Held Button keyboard presses now cancel on deactivation, restored focus does not activate a cancelled press, and focus-only changes retain sibling fragments and layout.
 
 - **Button appearance no-op scheduling** — Reapplying identical appearance inputs or the already-selected Framework default does not renew settled update demand. Pending publication, explicit padding changes, configuration generations, selection and interaction work remain live; an equivalent Image request still validates its current resource generation.

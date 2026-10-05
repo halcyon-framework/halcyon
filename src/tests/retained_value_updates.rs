@@ -2017,6 +2017,223 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
     }
 }
 
+struct PointerAppearanceFixture {
+    tree: WidgetTree,
+    root: NodeId,
+    clicks: Rc<Cell<u32>>,
+    domains: crate::core::event::InteractionDomains,
+    router: crate::core::event_router::EventRouter,
+    bindings: crate::runtime::binding_registry::BindingRegistry,
+    text: FontManagerTextEngine,
+    harness: RetainedSceneTestHarness,
+}
+
+impl PointerAppearanceFixture {
+    fn new() -> Self {
+        let mut tree = WidgetTree::new();
+        let clicks = Rc::new(Cell::new(0));
+        let count = clicks.clone();
+        let root = tree.create_root(
+            Box::new(
+                crate::widgets::button::Button::with_text("Run")
+                    .on_click(move || count.set(count.get() + 1)),
+            ),
+            None,
+            0,
+        );
+        Self {
+            tree,
+            root,
+            clicks,
+            domains: crate::core::event::InteractionDomains::new(),
+            router: crate::core::event_router::EventRouter::new(),
+            bindings: crate::runtime::binding_registry::BindingRegistry::new(),
+            text: FontManagerTextEngine::new(),
+            harness: RetainedSceneTestHarness::new(),
+        }
+    }
+
+    fn button_mut(&mut self) -> &mut crate::widgets::button::Button {
+        self.tree
+            .node_mut(self.root)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut()
+            .unwrap()
+    }
+
+    fn pressed(&self) -> bool {
+        self.tree
+            .node(self.root)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::button::Button>()
+            .unwrap()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .button()
+            .pressed
+    }
+
+    fn frame(&mut self) {
+        self.harness.frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(120.0, 40.0)),
+            &Theme::default(),
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        );
+    }
+
+    fn route(&mut self, event: crate::core::event::FusedInputEvent) {
+        use crate::core::event::FusedInputEvent;
+        assert!(self.domains.should_route_event(&event));
+        let state = if let FusedInputEvent::FocusChanged {
+            window_id, focused, ..
+        } = &event
+        {
+            crate::core::app::handle_window_focus_changed(
+                &mut self.domains,
+                &mut self.router,
+                &mut self.tree,
+                *window_id,
+                *focused,
+            )
+            .unwrap()
+        } else {
+            self.domains.resolve_window_mut(event.window_id()).unwrap()
+        };
+        self.router.route_input_event(
+            &mut self.tree,
+            event,
+            Some(self.root),
+            &mut self.text,
+            None,
+            state,
+            &mut self.bindings,
+        );
+    }
+
+    fn pointer(&mut self, kind: crate::core::event::PointerEventKind, x: f32) {
+        use crate::core::event::*;
+        let time = std::time::Instant::now();
+        let window_id = WindowId::PRIMARY;
+        let pos = crate::core::math::Point::new(x, 10.0);
+        let device = PointerDevice::Mouse;
+        self.route(match kind {
+            PointerEventKind::Down => FusedInputEvent::PointerDown {
+                window_id,
+                time,
+                pos,
+                device,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            PointerEventKind::Up => FusedInputEvent::PointerUp {
+                window_id,
+                time,
+                pos,
+                device,
+                button: PointerButton::Primary,
+            },
+            PointerEventKind::Move => FusedInputEvent::PointerMove {
+                window_id,
+                time,
+                pos,
+                device,
+                delta: (0.0, 0.0),
+                buttons: PointerButtonsState {
+                    primary: true,
+                    secondary: false,
+                    auxiliary: false,
+                },
+            },
+            _ => unreachable!("fixture routes only Down, Move and Up"),
+        });
+    }
+
+    fn window_focus(&mut self, focused: bool) {
+        self.route(crate::core::event::FusedInputEvent::FocusChanged {
+            window_id: crate::core::event::WindowId::PRIMARY,
+            time: std::time::Instant::now(),
+            focused,
+        });
+    }
+}
+
+#[test]
+fn button_appearance_pointer_activation_is_independent_of_visual_state() {
+    use crate::core::event::PointerEventKind::*;
+    use crate::widgets::button::ButtonState;
+    let mut f = PointerAppearanceFixture::new();
+    f.frame();
+    f.button_mut().state = ButtonState::Pressed;
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 0, "visual press cannot grant activation");
+    f.pointer(Down, 10.0);
+    f.button_mut().state = ButtonState::Normal;
+    f.frame();
+    assert!(
+        f.pressed(),
+        "appearance must project the real activation lifetime"
+    );
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 1, "visual removal cannot cancel activation");
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 1, "release consumes the activation once");
+}
+
+#[test]
+fn button_appearance_pointer_activation_cancels_on_exit_and_window_loss() {
+    use crate::core::event::PointerEventKind::*;
+    for window_loss in [false, true] {
+        let mut f = PointerAppearanceFixture::new();
+        f.frame();
+        let epoch = f.tree.node(f.root).unwrap().layout_epoch;
+        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+        f.pointer(Down, 10.0);
+        f.frame();
+        assert!(f.pressed());
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(owner)
+        );
+        if window_loss {
+            f.window_focus(false);
+        } else {
+            f.pointer(Move, 150.0);
+            f.pointer(Move, 10.0);
+        }
+        f.frame();
+        assert!(
+            !f.pressed(),
+            "cancelled pointer press cannot remain a current cue"
+        );
+        if window_loss {
+            f.window_focus(true);
+        }
+        f.pointer(Up, 10.0);
+        assert_eq!(f.clicks.get(), 0, "cancelled release cannot activate");
+        f.pointer(Down, 10.0);
+        f.pointer(Up, 10.0);
+        assert_eq!(
+            f.clicks.get(),
+            1,
+            "a fresh pointer cycle still activates once"
+        );
+        f.frame();
+        assert_eq!(f.tree.node(f.root).unwrap().layout_epoch, epoch);
+        assert_eq!(f.tree.widget_id_for_node(f.root), Some(owner));
+    }
+}
+
 #[test]
 fn button_appearance_noop_default_preserves_initial_and_instance_publication() {
     use crate::core::layout::Padding;
