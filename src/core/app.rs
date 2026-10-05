@@ -4120,13 +4120,14 @@ fn dispatch_engine_action(
                 // SPEC-HAL-328 §3.2 / INV-KBD-MODE-4: Escape unconditionally
                 // releases capture. No widget consultation. No veto.
                 if *key_code == crate::core::event::KeyCode::Escape {
-                    domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                    event_router.notify_capture_leave(widget_tree, domain_state, text_engine);
-                    event_router.request_continuous_frames_after_mode_transition();
-                    tracing::debug!(
-                        "SPEC-HAL-176: Escape released capture, returned to Navigation"
-                    );
-                    true
+                    event_router.handle_engine_action(
+                        widget_tree,
+                        crate::runtime::actions::ActionId::RELEASE_CAPTURE,
+                        Some(active_root),
+                        domain_state,
+                        text_engine,
+                        animation,
+                    )
                 } else if modifiers.ctrl || modifiers.alt || modifiers.meta {
                     // SPEC-HAL-328 §2.4: Modifier combos fall through so
                     // route_input_event can offer them to the widget first

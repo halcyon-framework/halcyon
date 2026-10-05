@@ -3911,7 +3911,10 @@ impl EventRouter {
                 false
             }
             ActionId::RELEASE_CAPTURE => {
-                domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                if domain_state.keyboard_mode == KeyboardAuthorityMode::Capture {
+                    domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                    self.notify_capture_leave(tree, domain_state, text_engine);
+                }
                 // SPEC-HAL-328 §15: framework guarantees a continuous frame
                 // on mode transition.
                 self.continuous_frames_requested = true;
@@ -6345,6 +6348,84 @@ mod tests {
     #[test]
     fn pointer_capture_entry_preserves_explicit_target_release() {
         assert_dispatch_capture_context(false, true);
+    }
+
+    #[test]
+    fn release_capture_action_notifies_current_engine_once_and_preserves_owners() {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::runtime::actions::ActionId;
+
+        let contexts = Rc::new(RefCell::new(Vec::new()));
+        let probe = || {
+            Box::new(CaptureContextProbe {
+                id: WidgetInternalId::new(),
+                redirect_to: None,
+                preempt_pointer_down: false,
+                release_on_down: false,
+                contexts: contexts.clone(),
+            })
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(probe(), None, 0);
+        let pointer_node = tree.add_child(root, probe(), None, 0);
+        let keyboard_owner = tree.widget_id_for_node(root).unwrap();
+        let pointer_owner = tree.widget_id_for_node(pointer_node).unwrap();
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        let engine_id = &mut text as *mut FontManagerTextEngine as usize;
+        router.request_focus_for_widget(&mut tree, keyboard_owner, &mut domain);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut domain,
+            &mut text,
+            None,
+        ));
+        domain
+            .pointer_capture_manager
+            .request_capture(PointerId::MOUSE, pointer_owner)
+            .unwrap();
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(root),
+            &mut domain,
+            &mut text,
+            None,
+        ));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(domain.focus_manager.focused(), Some(keyboard_owner));
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(pointer_owner)
+        );
+        let expected = [
+            (KeyboardAuthorityMode::Capture, engine_id),
+            (KeyboardAuthorityMode::Navigation, engine_id),
+        ];
+        assert_eq!(*contexts.borrow(), expected);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(root),
+            &mut domain,
+            &mut text,
+            None,
+        ));
+        assert_eq!(*contexts.borrow(), expected);
+        assert_eq!(domain.focus_manager.focused(), Some(keyboard_owner));
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(pointer_owner)
+        );
     }
 
     fn assert_pointer_focus_capture_context(target_capturable: bool) {
