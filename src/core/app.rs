@@ -4071,6 +4071,11 @@ pub(crate) fn handle_window_focus_changed<'a>(
             if let Some(owner) = state.focus_manager.focused() {
                 state.focus_manager.remember_focus(owner);
             }
+            event_router.cancel_all_pointer_sessions_with_tree(
+                widget_tree,
+                crate::core::event::CancellationReason::SystemCancel,
+                state,
+            );
             if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
                 event_router.notify_capture_leave(widget_tree, state, text_engine);

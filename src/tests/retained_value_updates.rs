@@ -848,6 +848,13 @@ struct FocusAppearanceReadings {
     capture_leaves: Cell<u32>,
     capture_leave_engine: Cell<Option<usize>>,
     capture_leave_mode: Cell<Option<crate::core::event::KeyboardAuthorityMode>>,
+    pointer_cancels: Cell<u32>,
+    last_pointer_cancel: Cell<
+        Option<(
+            crate::core::event::PointerId,
+            crate::core::event::CancellationReason,
+        )>,
+    >,
     defer_focus: Cell<bool>,
 }
 
@@ -942,6 +949,19 @@ impl Widget for FocusAppearanceProbe {
             engine as *mut dyn crate::core::text_engine::TextEngine as *mut () as usize
         });
         self.readings.capture_leave_engine.set(engine);
+    }
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _cx: &mut crate::core::widget::EventContext,
+        pointer_id: crate::core::event::PointerId,
+        reason: crate::core::event::CancellationReason,
+    ) {
+        self.readings
+            .pointer_cancels
+            .set(self.readings.pointer_cancels.get() + 1);
+        self.readings
+            .last_pointer_cancel
+            .set(Some((pointer_id, reason)));
     }
     fn id(&self) -> WidgetInternalId {
         self.id
@@ -1491,6 +1511,85 @@ fn focus_appearance_window_loss_delivers_lifecycle_before_authority_teardown() {
     assert_focus_appearance_recomposition(&after, &restored, &[1]);
     assert!(f.facts(1).focused());
     assert_eq!(f.layouts(), layouts);
+}
+
+fn assert_window_pointer_capture_cancellation(through_app_bridge: bool) {
+    use crate::core::event::{CancellationReason, FusedInputEvent, PointerId, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::runtime::binding_registry::BindingRegistry;
+
+    let mut f = FocusAppearanceFixture::new();
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    f.focus(1);
+    let pointer_owner = f.owner(2);
+    f.domains
+        .primary_state_mut()
+        .pointer_capture_manager
+        .request_capture(PointerId::MOUSE, pointer_owner)
+        .unwrap();
+    let before = f.frame();
+    assert!(f.facts(1).focused());
+    assert!(f.facts(2).pointer_captured());
+    let layouts = f.layouts();
+
+    for _ in 0..2 {
+        let state = if through_app_bridge {
+            crate::core::app::handle_window_focus_changed(
+                &mut f.domains,
+                &mut router,
+                &mut f.tree,
+                WindowId::PRIMARY,
+                false,
+                &mut f.text,
+            )
+            .unwrap()
+        } else {
+            f.domains.primary_state_mut()
+        };
+        router.route_input_event(
+            &mut f.tree,
+            FusedInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                focused: false,
+            },
+            Some(f.nodes[0]),
+            &mut f.text,
+            None,
+            state,
+            &mut bindings,
+        );
+        assert_eq!(f.readings[2].pointer_cancels.get(), 1);
+        assert_eq!(
+            f.readings[2].last_pointer_cancel.get(),
+            Some((PointerId::MOUSE, CancellationReason::SystemCancel)),
+        );
+        assert_eq!(f.readings[1].pointer_cancels.get(), 0);
+        assert_eq!(state.focus_manager.focused(), None);
+        assert_eq!(
+            state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+    }
+    let after = f.frame();
+    assert_focus_appearance_recomposition(&before, &after, &[1, 2]);
+    assert!(!f.facts(1).focused());
+    assert!(!f.facts(2).pointer_captured());
+    assert_eq!(f.layouts(), layouts);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn window_pointer_capture_cancel_reaches_independent_owner_before_domain_teardown() {
+    assert_window_pointer_capture_cancellation(true);
+}
+
+#[test]
+fn window_pointer_capture_cancel_reaches_independent_owner_in_fused_fallback() {
+    assert_window_pointer_capture_cancellation(false);
 }
 
 struct ButtonAppearanceFixture {

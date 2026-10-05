@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Window pointer cancellation** — Window focus loss notifies normal pointer capture owners before clearing domain records, independently of keyboard focus. The existing Fused fallback also delivers lossless cancellation; duplicate loss stays inert and pure cancellation keeps layout and unaffected retained siblings unchanged.
+
 - **Window capture teardown context** — Window focus loss now delivers capture-leave with the current App text engine before clearing focus and domain authority. Duplicate loss still notifies once; remembered focus, local repaint, sibling retention and layout remain unchanged.
 
 - **Keyboard capture lifecycle context** — Widget-requested capture entry and focus-redirection capture entry retain the current routing text engine, so capture callbacks can rebuild text immediately. Paired release reborrows the same engine; focus, mode, and routing authority remain unchanged.

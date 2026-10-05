@@ -6025,21 +6025,17 @@ impl EventRouter {
                             current_focus.0
                         );
                     }
+                    self.cancel_all_pointer_sessions_with_tree(
+                        tree,
+                        CancellationReason::SystemCancel,
+                        domain_state,
+                    );
                     self.clear_focus(tree, domain_state);
 
                     // Reset modifier state on focus loss.
                     // If user holds SHIFT, loses focus, releases SHIFT outside,
                     // then returns — we must not think SHIFT is still held.
                     self.current_modifiers = Modifiers::default();
-
-                    // SPEC-079 INV-079-FOCUS-LOSS-TEARDOWN: Cancel all pointer sessions on focus loss.
-                    // This is a hard cancel - no widget callbacks (on_gesture_cancel not called).
-                    // User may be mid-drag when switching windows; capture must not persist.
-                    // Uses cancel_pointer_session (no tree) to avoid callbacks.
-                    self.cancel_all_pointer_sessions(
-                        CancellationReason::SystemCancel,
-                        domain_state,
-                    );
 
                     tracing::debug!(
                         "SPEC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers, cancelled captures"
