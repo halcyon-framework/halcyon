@@ -71,18 +71,21 @@ impl PresentationRuntime {
             }
         }
         let owner = tree.find_by_id(inbox.configuration.owner);
+        let source_is_valid = |source: PresentationSource| {
+            tree.find_by_id(source.owner())
+                .zip(owner)
+                .is_some_and(|(node, owner)| tree.is_descendant_or_same(node, owner))
+        };
         let publication = self.coordinator.update(
             &mut inbox,
             &self.sources,
             timeline,
             now_ms,
-            |source| {
-                tree.find_by_id(source.owner())
-                    .zip(owner)
-                    .is_some_and(|(node, owner)| tree.is_descendant_or_same(node, owner))
-            },
+            &source_is_valid,
             interaction_permits_motion && owner.is_some(),
         );
+        // SPEC-HAL-354: current custody eviction cannot depend on another paint.
+        self.sources.retain(|source, _| source_is_valid(*source));
         self.claimed.clear();
         for group in &publication.groups {
             for source in &group.historical {

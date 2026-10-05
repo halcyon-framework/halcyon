@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Transient source retirement** — Update releases current certified sources when their widget or configured owning scope disappears, without waiting for paint. Surviving sources keep their existing certificates; presentation group retirement leaves input and focus authority unchanged.
+
 - **Transient source font accounting** — non-text certified sources retain no font generation and remain reusable across unrelated font changes. Text sources continue to retain, charge and validate their exact immutable font backing.
 
 - **Generation-specific Image admission** — the existing renderer issues CPU-only evidence for actual Image registrations, with explicit pending requests, replacement/revocation and exact generation validation. Ordinary Button admits square bound Image surfaces without owning GPU resources; retained resource changes repaint only consumers and ancestor composition. Legacy Image sampling and premultiplied-texture/straight-linear-tint behavior remain unchanged. `AppearanceImageSource` now uses `Clone` instead of `Copy`; `GpuResources` adds the evidence mailbox.

@@ -1016,6 +1016,73 @@ fn transient_presentation_policy_disable_and_owner_removal_retire_without_author
 }
 
 #[test]
+fn transient_presentation_removed_custody_retires_in_update_without_paint() {
+    for remove_configuration_owner in [false, true] {
+        let mut fixture = Fixture::new(true);
+        fixture.frame(0.0, true);
+        let source = fixture.source(fixture.target);
+        let sibling = fixture.source(fixture.rows[0]);
+        let historical = Arc::downgrade(
+            fixture.harness.cache.presentation.as_ref().unwrap().sources[&source]
+                .as_ref()
+                .unwrap(),
+        );
+        let ticket = fixture.replace(true, None);
+        fixture.frame(0.0, true);
+        let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
+        let current = Arc::downgrade(runtime.sources[&source].as_ref().unwrap());
+        let unchanged = Arc::downgrade(runtime.sources[&sibling].as_ref().unwrap());
+        let focused = fixture.domains.primary_state().focus_manager.focused();
+
+        // EventRouter owns authoritative teardown; this proves read-side custody retirement.
+        fixture.tree.remove_node(if remove_configuration_owner {
+            fixture.root
+        } else {
+            fixture.target
+        });
+        fixture.harness.advance_transition_time(0.3);
+        {
+            let _update_authority = UpdateAuthorityGuard::enter();
+            let harness = &mut fixture.harness;
+            harness.cache.presentation.as_mut().unwrap().update(
+                &mut fixture.tree,
+                &mut harness.transition_layer,
+                &mut harness.active_layout_transitions,
+                300,
+                true,
+            );
+        }
+
+        let runtime = fixture.harness.cache.presentation.as_ref().unwrap();
+        assert!(runtime.inspect().is_empty());
+        assert!(!fixture.harness.transition_layer.has_active_animations());
+        assert_eq!(
+            fixture.receipt(ticket),
+            PresentationOutcome::SettledCanonical
+        );
+        assert!(historical.upgrade().is_none());
+        assert!(
+            current.upgrade().is_none(),
+            "removed current certificates must retire without another paint"
+        );
+        assert!(!runtime.sources.contains_key(&source));
+        if remove_configuration_owner {
+            assert!(runtime.sources.is_empty());
+            assert!(unchanged.upgrade().is_none());
+        } else {
+            assert!(Arc::ptr_eq(
+                &unchanged.upgrade().unwrap(),
+                runtime.sources[&sibling].as_ref().unwrap(),
+            ));
+        }
+        assert_eq!(
+            fixture.domains.primary_state().focus_manager.focused(),
+            focused,
+        );
+    }
+}
+
+#[test]
 fn transient_presentation_wrong_execution_receipt_never_activates() {
     let mut fixture = Fixture::new(true);
     fixture.frame(0.0, true);
