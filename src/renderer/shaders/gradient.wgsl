@@ -103,8 +103,8 @@ fn sample_gradient(t: f32) -> vec4<f32> {
     // Interpolation factor between the two stops
     let range = upper.offset - lower.offset;
     var factor: f32;
-    if range > 0.001 {
-        factor = (tc - lower.offset) / range;
+    if range > 0.0 {
+        factor = clamp((tc - lower.offset) / range, 0.0, 1.0);
     } else {
         factor = 0.0;
     }

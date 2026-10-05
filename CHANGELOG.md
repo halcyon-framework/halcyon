@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Gradient stop interpolation** — Non-endpoint stops preserve their endpoint color and alpha outside the stop interval; every positive stop interval interpolates without an arbitrary minimum width. Equal-offset stop selection, linear premultiplication and clipping remain unchanged.
+
 - **Multi-surface Gradient parameters** — Compile prepares one bounded immutable Gradient parameter table for all targets, preserving each surface's colors, gradient coordinates and rounded clips. Capacity exhaustion refuses compilation before staging work instead of substituting offset zero.
 
 - **Transient source retirement** — Update releases current certified sources when their widget or configured owning scope disappears, without waiting for paint. Surviving sources keep their existing certificates; presentation group retirement leaves input and focus authority unchanged.

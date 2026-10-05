@@ -806,6 +806,120 @@ fn surface_material_gradient_respects_current_rounded_clip_in_main_and_overlay()
 }
 
 #[test]
+fn gradient_stop_endpoints_preserve_admitted_colors_without_extrapolation() {
+    use crate::core::paint::{
+        Color as PaintColor, ColorStop, GradientDef, GradientKind, PaintSink, SurfaceFill,
+        SurfaceGradient,
+    };
+
+    let (mut renderer, compositor, surface) = setup().expect("headless Gradient adapter");
+    let first = PaintColor::from_linear(0.2, 0.8, 0.1, 0.4);
+    let last = PaintColor::from_linear(0.9, 0.1, 0.4, 0.8);
+    for kind in [GradientKind::Linear, GradientKind::Radial] {
+        let mut scene = base_scene();
+        scene.push_rect(RectF::new(0.0, 0.0, 24.0, 64.0), first.into(), 1, None);
+        scene.push_rect(RectF::new(24.0, 0.0, 24.0, 64.0), last.into(), 1, None);
+        scene.push_surface_fill(
+            RectF::new(48.0, 0.0, 48.0, 64.0),
+            &SurfaceFill::Gradient(
+                SurfaceGradient::new(GradientDef {
+                    kind,
+                    stops: vec![
+                        ColorStop {
+                            offset: 0.25,
+                            color: first,
+                        },
+                        ColorStop {
+                            offset: 0.75,
+                            color: last,
+                        },
+                    ],
+                    p0: if kind == GradientKind::Linear {
+                        (0.0, 0.0)
+                    } else {
+                        (0.5, 0.5)
+                    },
+                    p1: if kind == GradientKind::Linear {
+                        (0.0, 1.0)
+                    } else {
+                        (1.0, 0.5)
+                    },
+                })
+                .expect("ordered finite non-endpoint stops are admitted"),
+            ),
+            1,
+            None,
+        );
+        let pixels = render_scene(&mut renderer, &compositor, surface, scene.build());
+        let probes = if kind == GradientKind::Linear {
+            [(72, 4), (72, 60)]
+        } else {
+            [(72, 32), (94, 3)]
+        };
+        for (index, (x, y)) in probes.into_iter().enumerate() {
+            let expected = pixel_at(&pixels, WIDTH, if index == 0 { 12 } else { 36 }, 32);
+            let actual = pixel_at(&pixels, WIDTH, x, y);
+            for channel in 0..4 {
+                assert!(
+                    actual[channel].abs_diff(expected[channel]) <= 1,
+                    "outside the stop interval {kind:?} must preserve its endpoint color/alpha: {actual:?} vs {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gradient_stop_positive_narrow_interval_interpolates() {
+    use crate::core::paint::{
+        Color as PaintColor, ColorStop, GradientDef, GradientKind, PaintSink, SurfaceFill,
+        SurfaceGradient,
+    };
+
+    let (mut renderer, compositor, surface) = setup().expect("headless Gradient adapter");
+    let midpoint = 24.5 / 48.0;
+    let mut scene = base_scene();
+    scene.push_rect(
+        RectF::new(0.0, 0.0, 48.0, 64.0),
+        Color::from_linear(0.5, 0.5, 0.25, 1.0),
+        1,
+        None,
+    );
+    scene.push_surface_fill(
+        RectF::new(48.0, 0.0, 48.0, 64.0),
+        &SurfaceFill::Gradient(
+            SurfaceGradient::new(GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop {
+                        offset: midpoint - 0.00025,
+                        color: PaintColor::from_linear(1.0, 0.0, 0.25, 1.0),
+                    },
+                    ColorStop {
+                        offset: midpoint + 0.00025,
+                        color: PaintColor::from_linear(0.0, 1.0, 0.25, 1.0),
+                    },
+                ],
+                p0: (0.0, 0.0),
+                p1: (1.0, 0.0),
+            })
+            .expect("positive finite narrow intervals are admitted"),
+        ),
+        1,
+        None,
+    );
+    let pixels = render_scene(&mut renderer, &compositor, surface, scene.build());
+    let expected = pixel_at(&pixels, WIDTH, 24, 32);
+    let actual = pixel_at(&pixels, WIDTH, 72, 32);
+    for channel in 0..4 {
+        assert!(
+            actual[channel].abs_diff(expected[channel]) <= 1,
+            "a positive stop interval must interpolate its midpoint: {actual:?} vs {expected:?}"
+        );
+    }
+}
+
+#[test]
 fn gradient_multi_surface_preserves_parameters_and_geometry() {
     use crate::core::paint::{Color as PaintColor, ColorStop, GradientDef, GradientKind};
     use crate::core::scene::RoundedCorners;
