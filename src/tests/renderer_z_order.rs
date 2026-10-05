@@ -647,6 +647,103 @@ fn pixel_at(pixels: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
     pixels[offset..offset + 4].try_into().expect("RGBA pixel")
 }
 
+#[test]
+fn surface_material_gradient_preserves_linear_color_and_fractional_alpha() {
+    use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+
+    let (mut renderer, compositor, surface) = setup().expect("headless material test adapter");
+    let color = crate::core::paint::Color::from_srgb(0.5, 0.7, 0.9, 0.5);
+    let mut scene = base_scene();
+    scene.push_rect(RectF::new(0.0, 0.0, 48.0, 64.0), color.into(), 1, None);
+    scene.push_gradient_rect(
+        RectF::new(48.0, 0.0, 48.0, 64.0),
+        0.0,
+        GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop { offset: 0.0, color },
+                ColorStop { offset: 1.0, color },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        },
+        1,
+        None,
+    );
+    let pixels = render_scene(&mut renderer, &compositor, surface, scene.build());
+    let solid = pixel_at(&pixels, WIDTH, 24, 32);
+    let gradient = pixel_at(&pixels, WIDTH, 72, 32);
+    for channel in 0..4 {
+        assert!(
+            solid[channel].abs_diff(gradient[channel]) <= 1,
+            "identical linear colors must agree (gradient dither <= one byte): {solid:?} vs {gradient:?}"
+        );
+    }
+}
+
+#[test]
+fn surface_material_gradient_respects_current_rounded_clip_in_main_and_overlay() {
+    use crate::core::paint::{ColorStop, GradientDef, GradientKind};
+    use crate::core::scene::RoundedCorners;
+
+    for scale in [1.0, 2.0] {
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(WIDTH, HEIGHT, scale)
+            .expect("headless material test adapter");
+        renderer.set_gpu_rounded_clips_enabled(true);
+        for z in [1, LAYER_OVERLAY + 1] {
+            let render = |renderer: &mut WgpuRenderer, gradient| {
+                let mut scene = base_scene();
+                scene.begin_clip(
+                    RectF::new(8.0, 8.0, 80.0, 48.0),
+                    Some(RoundedCorners {
+                        tl: 18.0,
+                        tr: 0.0,
+                        bl: 6.0,
+                        br: 14.0,
+                    }),
+                );
+                let rect = RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32);
+                if gradient {
+                    scene.push_gradient_rect(
+                        rect,
+                        0.0,
+                        GradientDef {
+                            kind: GradientKind::Radial,
+                            stops: vec![
+                                ColorStop {
+                                    offset: 0.0,
+                                    color: crate::core::paint::Color::WHITE,
+                                },
+                                ColorStop {
+                                    offset: 1.0,
+                                    color: crate::core::paint::Color::WHITE,
+                                },
+                            ],
+                            p0: (0.5, 0.5),
+                            p1: (1.0, 0.5),
+                        },
+                        z,
+                        None,
+                    );
+                } else {
+                    scene.push_rect(rect, Color::WHITE, z, None);
+                }
+                scene.end_clip();
+                render_scene_at_scale(renderer, &compositor, surface, scene.build(), scale)
+            };
+            let expected = render(&mut renderer, false);
+            let actual = render(&mut renderer, true);
+            assert_eq!(actual.len(), expected.len());
+            for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+                assert!(
+                    actual.abs_diff(*expected) <= 1,
+                    "rounded coverage differs at byte {index}, scale {scale}, z {z}: {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}
+
 fn visit_scene_nodes(nodes: &[SceneNode], visit: &mut impl FnMut(&SceneNode)) {
     for node in nodes {
         visit(node);

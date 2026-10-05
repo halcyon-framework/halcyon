@@ -32,7 +32,7 @@ Multi-stop (up to 8 stops). Gamma-correct interpolation in linear color space. S
 
 **P-2: Separate pipeline.** `PipelineId::Gradient = 8`. Gradient fragments require stop array data and interpolation logic that the rect shader does not. Same reasoning as shadow pipeline separation — don't bloat the common case.
 
-**P-3: Linear color space.** sRGB input colors are converted to linear space for interpolation, then output as premultiplied linear. The blend state and display pipeline handle final presentation. This prevents the mid-tone darkening artifact of sRGB-space interpolation.
+**P-3: Linear color space.** `Color` constructors decode authored sRGB when applicable; stored `Color` channels are straight linear RGBA. Gradient lowering only premultiplies them, once. Interpolation and output are premultiplied linear. SPEC-HAL-085A §6.8 is the binding implemented profile; this document remains Design.
 
 **P-4: Inline stop storage.** Up to 8 color stops in a uniform buffer. No storage buffer, no extra bind group. 8 stops covers virtually all UI gradient use cases. If more are needed in the future, the uniform can be replaced with a storage buffer without changing the shader math.
 
@@ -99,7 +99,7 @@ pub enum GradientKind {
 pub struct ColorStop {
     /// Position along gradient [0.0 .. 1.0]
     pub offset: f32,
-    /// Color at this stop (sRGB, will be converted to linear in shader)
+    /// Straight linear RGBA; premultiplied once before upload
     pub color: Color,
 }
 ```
@@ -139,6 +139,19 @@ struct GradientStop {
     _pad2: f32,
 }
 
+struct RoundedClip {
+    rect_logical: vec4<f32>,
+    radii_logical: vec4<f32>,
+    inner_min: vec2<f32>,
+    inner_max: vec2<f32>,
+    outer_min: vec2<f32>,
+    outer_max: vec2<f32>,
+    aa_radius_logical: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+}
+
 struct GradientParams {
     /// Rect bounds (logical coordinates) for local-space computation
     rect_origin: vec2<f32>,
@@ -153,13 +166,14 @@ struct GradientParams {
     kind: u32,
     /// Number of active stops (2..8)
     stop_count: u32,
-    _pad: u32,
+    clip_enabled: u32,
     /// Color stops, sorted by offset
     stops: array<GradientStop, 8>,
+    clip: RoundedClip,
 }
 ```
 
-Total uniform size: 16 + 16 + 8 + 8 + 4 + 4 + 4 + 4 + (32 × 8) = 320 bytes. Well within uniform buffer limits.
+Total uniform size: 48 + (32 × 8) + 80 = 384 bytes, within the existing 512-byte aligned slot.
 
 ### 4.2 Vertex Format
 
@@ -171,25 +185,11 @@ struct VertexInput {
 
 Minimal vertex — just quad corners. All gradient computation in fragment shader from uniforms.
 
-### 4.3 sRGB ↔ Linear Conversion
+### 4.3 Linear Color Boundary
 
-```wgsl
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        return c / 12.92;
-    }
-    return pow((c + 0.055) / 1.055, 2.4);
-}
-
-fn linear_to_srgb(c: f32) -> f32 {
-    if c <= 0.0031308 {
-        return c * 12.92;
-    }
-    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
-}
-```
-
-Note: Stop colors are pre-converted to linear space on the CPU before upload. The shader interpolates in linear space and outputs linear premultiplied. No per-fragment sRGB conversion needed.
+`Color` already stores linear RGB. Neither CPU Gradient lowering nor its shader
+performs another sRGB decode. CPU lowering premultiplies once; the shader
+interpolates and outputs premultiplied linear values under SPEC-HAL-085A §6.8.
 
 ### 4.4 Gradient Evaluation
 
@@ -349,27 +349,19 @@ pub fn add_gradient_rect(
     debug_assert!(gradient.stops.len() >= 2 && gradient.stops.len() <= 8);
 
     // Build 4 vertices (quad corners) + 6 indices
-    // Convert stop colors to linear premultiplied on CPU
+    // Premultiply already-linear stop colors once on CPU
     // Upload GradientParams uniform
     // Add to batch with PipelineId::Gradient
 }
 ```
 
-### 6.3 CPU Color Conversion
+### 6.3 CPU Premultiplication
 
-Stop colors are converted from sRGB to linear premultiplied before upload:
+Stop colors are already straight linear RGBA:
 
 ```rust
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 }
-    else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
 fn to_linear_premultiplied(color: Color) -> [f32; 4] {
-    let r = srgb_to_linear(color.r);
-    let g = srgb_to_linear(color.g);
-    let b = srgb_to_linear(color.b);
-    [r * color.a, g * color.a, b * color.a, color.a]
+    [color.r * color.a, color.g * color.a, color.b * color.a, color.a]
 }
 ```
 
@@ -451,7 +443,11 @@ pub fn paint_radial_gradient(
 
 ## 8. Clip Interaction
 
-Gradient rects respect the clip stack identically to regular rects. Scissor clipping and rounded clip uniforms apply. No special handling.
+SPEC-HAL-085A §6.8 defines the implemented clip profile. CPU scissor and the
+current effective rounded-clip projection apply in main and overlay layers.
+The projection is copied into the existing Gradient parameter slot, keyed with
+the clip dependency; it does not consume shared Rect/Image clip slots. This
+does not admit additional nested clip topology beyond the existing projection.
 
 The corner radius alpha masking (Section 4.5) handles the gradient rect's own rounded corners. This is independent of the clip stack's rounded clipping, which handles parent container boundaries.
 
@@ -463,7 +459,7 @@ The corner radius alpha masking (Section 4.5) handles the gradient rect's own ro
 
 **Draw calls:** One per gradient batch. Multiple gradient rects with identical params batch into one call. Varied gradients produce one call per unique definition.
 
-**Memory:** 320 bytes per GradientParams uniform. No textures. No offscreen targets.
+**Memory:** 384 bytes per GradientParams uniform in a 512-byte aligned slot. No textures. No offscreen targets. Solid-only paths acquire no new work.
 
 **Vertex count:** 4 vertices + 6 indices per gradient rect. Negligible.
 
@@ -501,10 +497,10 @@ All extensions are additive. This SPEC's shader structure accommodates them with
 
 - Gradient with 2 identical stops = solid color
 - Gradient with stops at 0.0 and 1.0 covers full rect
-- Stop colors are converted to linear premultiplied before upload
+- Already-linear stop colors are premultiplied once before upload
 - Gradient output is premultiplied alpha
 - Corner radius masking produces zero alpha outside rounded boundary
-- GradientParams uniform fits in 320 bytes
+- GradientParams uniform fits in 384 bytes within its existing 512-byte slot
 
 ---
 

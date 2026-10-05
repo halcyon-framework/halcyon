@@ -407,9 +407,7 @@ struct GradientStopUniform {
 
 /// SPEC-R-012-v2: Gradient pipeline per-batch uniform.
 /// Must match WGSL: struct GradientParams
-/// Total size: 32 (header) + 256 (8 stops × 32) = 288 bytes
-/// Padded to 512 bytes per slot for dynamic offset binding (next power of 2 above 288,
-/// aligned to 256-byte min_uniform_buffer_offset_alignment).
+/// 384 bytes, including the existing clip projection, within a 512-byte aligned slot.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct GradientParamsUniform {
@@ -420,8 +418,9 @@ struct GradientParamsUniform {
     corner_radius: f32,
     kind: u32,
     stop_count: u32,
-    _pad: u32,
+    clip_enabled: u32,
     stops: [GradientStopUniform; 8],
+    clip: RoundedClipUniform,
 }
 
 /// SPEC-HAL-272: Per-instance uniform for the color-picker SV pipeline.
@@ -3304,6 +3303,7 @@ impl WgpuRenderer {
     /// SPEC-R-012-v2: Build gradient vertex/index buffers AND collect unique gradient params.
     fn build_gradient_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
+        clip_aa_radius: f32,
     ) -> (
         Vec<GradientVertex>,
         Vec<u16>,
@@ -3317,7 +3317,7 @@ impl WgpuRenderer {
         for prim in primitives.iter() {
             if let PrimitiveData::GradientRect { rect, params, .. } = &prim.data {
                 // Collect unique params
-                let hash = params.batch_hash();
+                let hash = params.batch_hash_with_clip(prim.clip_state.hash);
                 unique_params.entry(hash).or_insert_with(|| {
                     let mut stops = [GradientStopUniform {
                         color: [0.0; 4],
@@ -3343,8 +3343,21 @@ impl WgpuRenderer {
                         corner_radius: params.corner_radius,
                         kind: params.kind,
                         stop_count: params.stops.len().min(8) as u32,
-                        _pad: 0,
+                        clip_enabled: u32::from(!prim.clip_state.is_none()),
                         stops,
+                        clip: RoundedClipUniform::new(
+                            [
+                                prim.clip_state.rect.x,
+                                prim.clip_state.rect.y,
+                                prim.clip_state.rect.width,
+                                prim.clip_state.rect.height,
+                            ],
+                            prim.clip_state
+                                .rounded
+                                .as_ref()
+                                .map_or([0.0; 4], |r| [r.tl, r.tr, r.bl, r.br]),
+                            clip_aa_radius,
+                        ),
                     }
                 });
 
@@ -5985,7 +5998,10 @@ impl WgpuRenderer {
 
                 // SPEC-R-012-v2: Build and accumulate gradient vertices for this surface
                 let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_params) =
-                    Self::build_gradient_buffers_from_surface_primitives(&scene.primitives);
+                    Self::build_gradient_buffers_from_surface_primitives(
+                        &scene.primitives,
+                        self.rounded_clip_aa_radius,
+                    );
                 let gradient_params_offsets = self.upload_gradient_params(&surf_gradient_params);
                 let surf_gradient_vertex_count = surf_gradient_verts.len() as u32;
                 let surf_gradient_index_count = surf_gradient_idxs.len() as u32;

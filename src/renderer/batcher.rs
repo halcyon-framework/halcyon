@@ -654,6 +654,14 @@ pub struct GradientStopData {
 }
 
 impl GradientParamsData {
+    pub fn batch_hash_with_clip(&self, clip_hash: u64) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.batch_hash().hash(&mut hasher);
+        clip_hash.hash(&mut hasher);
+        hasher.finish()
+    }
+
     pub fn batch_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1637,17 +1645,14 @@ impl Batcher {
             paint::GradientKind::Radial => 1,
         };
 
-        // Convert stops to linear premultiplied
+        // Color is already linear; premultiply exactly once for interpolation.
         let stops: Vec<GradientStopData> = gradient
             .stops
             .iter()
             .map(|s| {
-                let r = paint::srgb_to_linear(s.color.r);
-                let g = paint::srgb_to_linear(s.color.g);
-                let b = paint::srgb_to_linear(s.color.b);
                 let a = s.color.a;
                 GradientStopData {
-                    color: [r * a, g * a, b * a, a],
+                    color: [s.color.r * a, s.color.g * a, s.color.b * a, a],
                     offset: s.offset,
                 }
             })
@@ -1664,7 +1669,7 @@ impl Batcher {
         };
 
         let clip_state = self.clip_state();
-        let params_hash = params.batch_hash();
+        let params_hash = params.batch_hash_with_clip(clip_state.hash);
         let key = DrawBatchKey::gradient(clip_state.hash, params_hash, z_index);
         let order_key = self.next_order_key();
 

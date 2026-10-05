@@ -831,7 +831,7 @@ pub enum GradientKind {
 pub struct ColorStop {
     /// Position along gradient [0.0 .. 1.0]
     pub offset: f32,
-    /// Color at this stop (sRGB, converted to linear before upload)
+    /// Straight linear RGBA; premultiplied once before GPU interpolation.
     pub color: Color,
 }
 

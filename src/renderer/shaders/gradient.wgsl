@@ -6,7 +6,7 @@
 //   0 = Linear: color interpolation along a direction vector
 //   1 = Radial: color interpolation from center outward
 //
-// Color stops are pre-converted to linear premultiplied on CPU.
+// Color stops arrive linear and are premultiplied once on CPU.
 // Interpolation happens in linear color space for correct results.
 
 // SPEC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
@@ -21,6 +21,20 @@ struct Globals {
 struct GradientStop {
     color: vec4<f32>,   // linear-space, premultiplied RGBA
     offset: f32,        // [0..1]
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+}
+
+// SPEC-HAL-085A: the existing clip projection shares the gradient parameter slot.
+struct RoundedClip {
+    rect_logical: vec4<f32>,
+    radii_logical: vec4<f32>,
+    inner_min: vec2<f32>,
+    inner_max: vec2<f32>,
+    outer_min: vec2<f32>,
+    outer_max: vec2<f32>,
+    aa_radius_logical: f32,
     _pad0: f32,
     _pad1: f32,
     _pad2: f32,
@@ -41,9 +55,10 @@ struct GradientParams {
     kind: u32,
     // Number of active stops (2..8)
     stop_count: u32,
-    _pad: u32,
+    clip_enabled: u32,
     // Color stops array (max 8)
     stops: array<GradientStop, 8>,
+    clip: RoundedClip,
 }
 
 // SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
@@ -104,6 +119,55 @@ fn sd_rounded_rect(p: vec2<f32>, center: vec2<f32>, half_size: vec2<f32>, radius
     return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - radius;
 }
 
+// Same coverage law and AA owner as the Rect/Image clip projection.
+fn rounded_clip_coverage(frag_position: vec4<f32>) -> f32 {
+    if gradient_params.clip_enabled == 0u || (globals.flags & 1u) == 0u {
+        return 1.0;
+    }
+    let clip = gradient_params.clip;
+    let scale = globals.view_proj[0][0] * globals.surface_size.x / 2.0;
+    let local = frag_position.xy / scale - clip.rect_logical.xy;
+    let size = clip.rect_logical.zw;
+    let aa = clip.aa_radius_logical;
+    if any(local < clip.outer_min) || any(local > clip.outer_max) {
+        return 0.0;
+    }
+    let tl = clip.radii_logical.x;
+    let tr = clip.radii_logical.y;
+    let bl = clip.radii_logical.z;
+    let br = clip.radii_logical.w;
+    if !any(clip.radii_logical > vec4(0.0)) {
+        return 1.0;
+    }
+    if all(local >= clip.inner_min) && all(local <= clip.inner_max) {
+        return 1.0;
+    }
+    var radius = 0.0;
+    var center = vec2(0.0);
+    if local.x < tl && local.y < tl {
+        radius = tl;
+        center = vec2(tl);
+    } else if local.x > size.x - tr && local.y < tr {
+        radius = tr;
+        center = vec2(size.x - tr, tr);
+    } else if local.x < bl && local.y > size.y - bl {
+        radius = bl;
+        center = vec2(bl, size.y - bl);
+    } else if local.x > size.x - br && local.y > size.y - br {
+        radius = br;
+        center = size - vec2(br);
+    }
+    if radius > 0.0 {
+        return 1.0 - smoothstep(radius, radius + aa, distance(local, center));
+    }
+    var coverage = 1.0;
+    if local.x < aa { coverage = min(coverage, smoothstep(0.0, aa, local.x)); }
+    if local.y < aa { coverage = min(coverage, smoothstep(0.0, aa, local.y)); }
+    if local.x > size.x - aa { coverage = min(coverage, smoothstep(0.0, aa, size.x - local.x)); }
+    if local.y > size.y - aa { coverage = min(coverage, smoothstep(0.0, aa, size.y - local.y)); }
+    return coverage;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Compute position in normalized rect-local space [0..1]
@@ -155,5 +219,5 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Multiply by alpha to preserve premultiplied invariant
     color = vec4(color.rgb + vec3(dither) * color.a, color.a);
 
-    return color;
+    return color * rounded_clip_coverage(input.position);
 }

@@ -312,6 +312,42 @@ Active analytic SDF module for the constrained SPEC-R-003 primitive set.
 
 ---
 
+### 6.8 `gradient.wgsl`: rectangular Gradient profile
+
+This scoped amendment defines the existing linear/radial rectangular Gradient
+pipeline and its current clip projection. It does not adopt the remaining
+Design-status SPEC-R-012 proposals or admit arbitrary materials or clip topology.
+
+* Entry points: `vs_main`, `fs_main`.
+* Vertex location 0: absolute logical position, `vec2<f32>`; transform through
+  `Globals.view_proj`. Group 0 remains the unchanged canonical Globals ABI.
+* Group 1 binding 0: dynamic `GradientParams` uniform. Its ordered fields are
+  `rect_origin`, `rect_size`, `p0`, `p1` (four `vec2<f32>`), then
+  `corner_radius: f32`, `kind: u32`, `stop_count: u32`, `clip_enabled: u32`,
+  eight 32-byte GradientStop records, and one 80-byte RoundedClip record.
+  The uniform is 384 bytes in the existing 512-byte aligned slot.
+* A GradientStop is premultiplied linear `vec4<f32>`, offset `f32`, and three
+  padding scalars. Input `Color` is already straight linear RGBA. CPU lowering
+  MUST multiply RGB by alpha exactly once and MUST NOT decode it as sRGB again.
+  Interpolation and fragment output remain premultiplied linear.
+* RoundedClip uses the existing Rect/Image projection: rectangle and four
+  radii (`vec4<f32>` each), inner and outer min/max (`vec2<f32>` each),
+  logical AA radius and three padding scalars. Compile MUST derive it from the
+  primitive's current effective clip and the existing renderer AA policy.
+  The parameter key MUST include that clip dependency.
+* CPU scissor remains active. With the existing rounded-clip execution flag
+  enabled and `clip_enabled != 0`, the shader MUST apply the existing
+  Rect/Image rounded coverage law, including asymmetric corners, to all four
+  premultiplied channels. Own-radius coverage and parent coverage are independent.
+  The existing diagnostic flag semantics are unchanged.
+* This applies in each admitted render layer/target; it does not infer support
+  for additional nested clip topology beyond the existing effective projection.
+* Clip storage MUST remain within Gradient-owned parameter slots. Gradient use
+  MUST NOT consume the bounded shared Rect/Image clip slots, add a GPU pass, or
+  add allocation/resource preparation to Solid-only paths.
+
+---
+
 ## 7. Premultiplied Alpha Rule (Binding)
 
 All fragment shaders MUST output **premultiplied alpha**:
