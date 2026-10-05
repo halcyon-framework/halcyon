@@ -4674,10 +4674,11 @@ pub fn run_ui_loop<F>(
 
             let input_root = app_root.active_input_root_node();
             if let Some(modal_root) = app_root.active_modal_input_root_node() {
-                event_router.enforce_modal_input_boundary(
+                event_router.enforce_modal_input_boundary_with_text_engine(
                     &mut widget_tree,
                     modal_root,
                     domain_state,
+                    Some(text_engine.as_mut()),
                 );
             }
 

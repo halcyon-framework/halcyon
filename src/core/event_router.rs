@@ -3023,6 +3023,15 @@ impl EventRouter {
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.clear_focus_with_text_engine(tree, domain_state, None);
+    }
+
+    fn clear_focus_with_text_engine(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) {
         use crate::core::widget::EventContext;
 
         let clipboard_ptr = self.clipboard_ptr();
@@ -3039,7 +3048,7 @@ impl EventRouter {
                             tree_ptr,
                             self.frame_time_ms,
                             clipboard_ptr,
-                            None,
+                            text_engine,
                             None,
                             false,
                             false,
@@ -3059,8 +3068,8 @@ impl EventRouter {
                         tree_ptr,
                         self.frame_time_ms,
                         clipboard_ptr,
-                        None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None,
+                        None,  // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                         domain_state.keyboard_mode,
@@ -3089,9 +3098,19 @@ impl EventRouter {
         modal_root: crate::core::widget_tree::NodeId,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.enforce_modal_input_boundary_with_text_engine(tree, modal_root, domain_state, None);
+    }
+
+    pub(crate) fn enforce_modal_input_boundary_with_text_engine(
+        &mut self,
+        tree: &mut WidgetTree,
+        modal_root: crate::core::widget_tree::NodeId,
+        domain_state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             if !tree.is_descendant_of_node(focused_id, modal_root) {
-                self.clear_focus(tree, domain_state);
+                self.clear_focus_with_text_engine(tree, domain_state, text_engine);
             }
         }
     }
@@ -6420,6 +6439,73 @@ mod tests {
         ));
         assert_eq!(*contexts.borrow(), expected);
         assert_eq!(domain.focus_manager.focused(), Some(keyboard_owner));
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(pointer_owner)
+        );
+    }
+
+    #[test]
+    fn modal_boundary_capture_context_keeps_current_engine_and_pointer_owner() {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::runtime::actions::ActionId;
+
+        let contexts = Rc::new(RefCell::new(Vec::new()));
+        let probe = || {
+            Box::new(CaptureContextProbe {
+                id: WidgetInternalId::new(),
+                redirect_to: None,
+                preempt_pointer_down: false,
+                release_on_down: false,
+                contexts: contexts.clone(),
+            })
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(probe(), None, 0);
+        let modal_root = tree.add_child(root, probe(), None, 0);
+        let keyboard_owner = tree.widget_id_for_node(root).unwrap();
+        let pointer_owner = tree.widget_id_for_node(modal_root).unwrap();
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        let engine_id = &mut text as *mut FontManagerTextEngine as usize;
+        router.request_focus_for_widget(&mut tree, keyboard_owner, &mut domain);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut domain,
+            &mut text,
+            None,
+        ));
+        domain
+            .pointer_capture_manager
+            .request_capture(PointerId::MOUSE, pointer_owner)
+            .unwrap();
+        router.enforce_modal_input_boundary_with_text_engine(
+            &mut tree,
+            modal_root,
+            &mut domain,
+            Some(&mut text),
+        );
+        assert_eq!(domain.focus_manager.focused(), None);
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert!(router.pending_focus_reveal.is_none());
+        let expected = [
+            (KeyboardAuthorityMode::Capture, engine_id),
+            (KeyboardAuthorityMode::Navigation, engine_id),
+        ];
+        assert_eq!(*contexts.borrow(), expected);
+        router.enforce_modal_input_boundary_with_text_engine(
+            &mut tree,
+            modal_root,
+            &mut domain,
+            Some(&mut text),
+        );
+        assert_eq!(*contexts.borrow(), expected);
         assert_eq!(
             domain
                 .pointer_capture_manager

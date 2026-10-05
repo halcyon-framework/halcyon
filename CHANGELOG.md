@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Modal capture teardown context** — App's polling input boundary supplies its current text engine when clearing a captured focus outside the modal root. Existing focus clearing, capture-leave ordering, pointer ownership and public helper compatibility remain unchanged.
+
 - **Capture release action lifecycle** — `RELEASE_CAPTURE` delivers capture-leave with the current text engine after publishing Navigation, once per actual capture transition. App Escape reuses that action; focus, independent pointer capture, widget values and paired text suppression remain unchanged.
 
 - **Pointer keyboard-capture entry** — A normal primary click on the focused capturable target now enters Capture through the existing action owner after target directives. Slider arrow editing works immediately after the click; capture preemption, explicit release, existing capture requests and ordinary Button activation remain intact.
