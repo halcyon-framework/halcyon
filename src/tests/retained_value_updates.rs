@@ -1625,6 +1625,17 @@ fn button_appearance_surface_fill_gradient_reuses_identity_layout_and_siblings()
     assert_eq!(surfaces.len(), 1);
     assert_eq!(&surfaces[0].gradient, gradient.definition());
     assert_eq!(surfaces[0].radius, 11.0);
+    let inspection = f.button().inspect_appearance();
+    let surface = inspection
+        .layers
+        .iter()
+        .find(|layer| layer.role == AppearanceRole::Surface)
+        .unwrap();
+    assert_eq!(
+        surface.profile,
+        crate::widgets::button::ButtonAppearancePrimitiveProfile::GradientRoundedRect
+    );
+    assert_eq!(surface.z_index, surfaces[0].z_index);
     assert!(
         f.button()
             .resolved_appearance()
@@ -1756,6 +1767,334 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
     );
     assert_eq!(f.layouts.get(), 1);
     assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_appearance_inspection_describes_the_published_result_without_changing_it() {
+    use crate::core::appearance::*;
+    use crate::core::scene::SceneNode;
+    use crate::widgets::button::{ButtonAppearancePrimitiveProfile, ButtonAppearanceScope};
+
+    let mut f = ButtonAppearanceFixture::new();
+    let owner = f.owner(1);
+    let first_frame = f.frame();
+    let first = f.button().inspect_appearance();
+    assert_eq!(first.scope, ButtonAppearanceScope::InheritedWidget);
+    assert_eq!(first.resolution.as_ref(), f.button().resolved_appearance());
+    assert_eq!(
+        first
+            .layers
+            .iter()
+            .map(|layer| layer.profile)
+            .collect::<Vec<_>>(),
+        vec![
+            ButtonAppearancePrimitiveProfile::SolidRoundedRect,
+            ButtonAppearancePrimitiveProfile::BorderRoundedRect,
+        ]
+    );
+    let nodes = button_scene_nodes(&first_frame);
+    let surface = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::RoundedRect(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    let border = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::BorderRect(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(first.layers[0].z_index, surface.z_index);
+    assert_eq!(first.layers[1].z_index, border.z_index);
+    let content = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::Text(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(first.content_z_index, content.z_index);
+
+    let product = ProductAppearanceOwner(77);
+    let selector = AppearanceSelector::new(
+        AppearanceAddress::BUTTON_BODY,
+        AppearanceVariant::Default,
+        vec![AppearanceQualifier {
+            owner: product,
+            key: 9,
+            value: QualifierValue::Flag(true),
+        }],
+    )
+    .unwrap();
+    let contract = ButtonAppearanceContract::new(vec![selector.clone()], Some(product)).unwrap();
+    let padding = first.resolution.as_ref().unwrap().metrics().padding;
+    let values = button_product_values(&contract, padding);
+    f.button_mut()
+        .set_appearance(
+            button_product_style(contract, values, 23).unwrap(),
+            Some(ProductSelectionFact {
+                owner: product,
+                selected: true,
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        f.button().inspect_appearance(),
+        first,
+        "pending authoring must not replace the published inspection"
+    );
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owner));
+    f.event(|button, cx| button.on_hover_enter(cx));
+    let product_frame = f.frame();
+    let inspected = f.button().inspect_appearance();
+    let resolved = inspected.resolution.as_ref().unwrap();
+    assert_eq!(resolved.request().configuration.generation, 23);
+    assert_eq!(
+        resolved.request().configuration.owner,
+        AppearanceConfigurationOwner::Product(product)
+    );
+    assert_eq!(resolved.request().selector, selector);
+    assert!(resolved.request().input.framework().focused());
+    assert!(resolved.request().input.button().hovered);
+    assert!(resolved.request().input.selection().unwrap().selected);
+    assert_eq!(resolved.paint_case(), ButtonPaintCase::Hovered);
+    assert_eq!(resolved.metrics().padding, padding);
+    assert_eq!(
+        inspected
+            .layers
+            .iter()
+            .map(|layer| layer.role)
+            .collect::<Vec<_>>(),
+        resolved
+            .composition()
+            .iter()
+            .map(|layer| layer.role)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        inspected
+            .layers
+            .iter()
+            .filter(|layer| layer.role == AppearanceRole::FocusCue)
+            .count(),
+        1
+    );
+    assert_eq!(
+        button_scene_nodes(&product_frame)
+            .iter()
+            .filter(|node| matches!(node,
+        SceneNode::BorderRect(value) if value.border_width == 3.0))
+            .count(),
+        1
+    );
+    assert_eq!(f.button().inspect_appearance(), inspected);
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.clicks.get(), 0);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(
+        first.resolution.unwrap().request().configuration.owner,
+        AppearanceConfigurationOwner::Framework
+    );
+}
+
+#[test]
+fn button_appearance_inspection_preserves_fallback_absence_and_unpublished_outcomes() {
+    use crate::core::appearance::*;
+    use crate::widgets::button::ButtonAppearanceError;
+
+    let mut f = ButtonAppearanceFixture::new();
+    let unpublished = f.button().inspect_appearance();
+    assert_eq!(
+        unpublished.resolution,
+        Err(ButtonAppearanceError::MissingFrameworkPublication)
+    );
+    assert!(unpublished.layers.is_empty());
+    let product = ProductAppearanceOwner(77);
+    let fallback = AppearanceFallbackId {
+        owner: product,
+        key: 12,
+    };
+    let contract = ButtonAppearanceContract::standard();
+    let selector = AppearanceSelector::button();
+    let mut values = f.theme.button_appearance_values(&contract);
+    values.resting.as_mut().unwrap().border = None;
+    let configuration = ButtonAppearanceConfiguration::new(
+        AppearanceConfigurationId {
+            owner: AppearanceConfigurationOwner::Product(product),
+            generation: 31,
+        },
+        contract,
+        vec![],
+        vec![ButtonAppearanceFallback {
+            id: fallback,
+            selector: selector.clone(),
+            values,
+        }],
+    )
+    .unwrap();
+    let style = configuration
+        .prepare_style(selector, AppearanceFallbackPolicy::Approve(fallback))
+        .unwrap();
+    f.button_mut().set_appearance(style, None).unwrap();
+    let frame = f.frame();
+    let inspected = f.button().inspect_appearance();
+    let resolved = inspected.resolution.as_ref().unwrap();
+    assert_eq!(
+        resolved.coverage(),
+        AppearanceCoverage::Fallback {
+            id: fallback,
+            primary_problem: AppearanceProblem::Missing(MissingAppearanceValue::Definition),
+        }
+    );
+    assert_eq!(
+        resolved.request().fallback,
+        AppearanceFallbackPolicy::Approve(fallback)
+    );
+    assert!(
+        resolved
+            .optional_absences()
+            .contains(&AppearanceRole::Border)
+    );
+    assert_eq!(inspected.layers.len(), 1);
+    assert!(
+        !button_scene_nodes(&frame)
+            .iter()
+            .any(|node| matches!(node, crate::core::scene::SceneNode::BorderRect(_)))
+    );
+    assert_eq!(
+        resolved.admission(),
+        AppearanceAdmission::PendingCapabilityAdmission
+    );
+}
+
+#[test]
+fn button_appearance_inspection_observes_image_generation_failure_without_fallback() {
+    use crate::core::appearance::*;
+    use crate::core::scene::{ImageTextureSource, SceneNode};
+    use crate::renderer::image_binding::{ImageBindingFailure, ImageBindingSampling};
+    use crate::renderer::wgpu_renderer::WgpuRenderer;
+    use crate::widgets::button::ButtonAppearancePrimitiveProfile;
+
+    let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    renderer.register_image_rgba8_srgb(263_261, 1, 1, &[255, 128, 0, 255]);
+    let binding = renderer.admit_image(263_261).unwrap();
+    let mut f = ButtonAppearanceFixture::new();
+    f.frame();
+    let contract = ButtonAppearanceContract::standard();
+    let mut values = button_product_values(
+        &contract,
+        f.button().resolved_appearance().unwrap().metrics().padding,
+    );
+    for paint in [
+        &mut values.resting,
+        &mut values.hovered,
+        &mut values.pressed,
+        &mut values.disabled,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        paint.radius = 0.0;
+        paint.surface = AppearanceSurface::Image(AppearanceImage {
+            source: AppearanceImageSource::Admitted(binding.clone()),
+            uv_rect: RectF::new(0.1, 0.2, 0.6, 0.7),
+            tint: Color::from_srgb(0.8, 0.4, 0.2, 0.5),
+        });
+        paint.underlay = Some(paint.surface.clone());
+    }
+    f.button_mut()
+        .set_appearance(button_product_style(contract, values, 41).unwrap(), None)
+        .unwrap();
+    let frame = f.frame();
+    let before = f.button().inspect_appearance();
+    let image_profile = |inspection: &crate::widgets::button::ButtonAppearanceInspection| {
+        inspection
+            .layers
+            .iter()
+            .find(|layer| layer.role == AppearanceRole::Surface)
+            .unwrap()
+            .profile
+    };
+    assert_eq!(
+        image_profile(&before),
+        ButtonAppearancePrimitiveProfile::ImageRect {
+            identity: binding.identity(),
+            sampling: ImageBindingSampling::Linear,
+            availability: Ok(()),
+        }
+    );
+    let shared_profiles: Vec<_> = before
+        .layers
+        .iter()
+        .filter(|layer| {
+            matches!(
+                layer.role,
+                AppearanceRole::Underlay | AppearanceRole::Surface
+            )
+        })
+        .map(|layer| layer.profile)
+        .collect();
+    assert_eq!(shared_profiles, vec![image_profile(&before); 2]);
+    assert_eq!(
+        button_scene_nodes(&frame)
+            .iter()
+            .filter(|node| matches!(node, SceneNode::Image(_)))
+            .count(),
+        2
+    );
+    let image = button_scene_nodes(&frame)
+        .into_iter()
+        .find_map(|node| match node {
+            SceneNode::Image(value) => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        image.texture_source,
+        ImageTextureSource::Admitted(binding.identity())
+    );
+    assert_eq!(image.tint, Color::from_srgb(0.8, 0.4, 0.2, 0.5).into());
+    assert!(!f.frame().scene_built);
+    renderer.unregister_image(263_261);
+    let after = f.button().inspect_appearance();
+    assert_eq!(before.resolution, after.resolution);
+    assert_eq!(
+        image_profile(&after),
+        ButtonAppearancePrimitiveProfile::ImageRect {
+            identity: binding.identity(),
+            sampling: ImageBindingSampling::Linear,
+            availability: Err(ImageBindingFailure::Unregistered),
+        }
+    );
+    assert!(
+        after
+            .layers
+            .iter()
+            .filter(|layer| matches!(
+                layer.role,
+                AppearanceRole::Underlay | AppearanceRole::Surface
+            ))
+            .all(|layer| layer.profile == image_profile(&after))
+    );
+    assert_eq!(
+        image_profile(&before),
+        ButtonAppearancePrimitiveProfile::ImageRect {
+            identity: binding.identity(),
+            sampling: ImageBindingSampling::Linear,
+            availability: Ok(()),
+        }
+    );
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.clicks.get(), 0);
 }
 
 #[test]

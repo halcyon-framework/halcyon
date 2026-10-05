@@ -10,14 +10,14 @@ use crate::core::appearance::{
     AppearanceSelector, AppearanceSurface, AppearanceValueResolution,
     ButtonAppearanceConfiguration, ButtonAppearanceContract, ButtonAppearanceDefinition,
     ButtonAppearanceFacts, ButtonAppearanceMetrics, ButtonInstanceAppearance, PreparedButtonStyle,
-    ProductSelectionFact, ResolvedButtonAppearance, UnresolvedButtonStyle,
+    ProductSelectionFact, ResolvedButtonAppearance, UnresolvedAppearance, UnresolvedButtonStyle,
 };
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners};
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, ZIndex};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::theme::Theme;
@@ -25,6 +25,9 @@ use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
+use crate::renderer::image_binding::{
+    ImageBindingFailure, ImageBindingIdentity, ImageBindingSampling,
+};
 use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,7 @@ pub enum ButtonState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ButtonAppearanceError {
     UnresolvedStyle(UnresolvedButtonStyle),
+    UnresolvedRequest(UnresolvedAppearance),
     InvalidInput(AppearanceProblem),
     PendingCapabilityAdmission {
         surface: AppearanceSurface,
@@ -46,6 +50,58 @@ pub enum ButtonAppearanceError {
         failure: crate::renderer::image_binding::ImageBindingFailure,
     },
     MissingFrameworkPublication,
+}
+
+/// The consumer inherits its paint owner's surface, canonical clips and
+/// main/overlay scope; appearance cannot select or escape them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonAppearanceScope {
+    InheritedWidget,
+}
+
+/// Supported Button lowering, not evidence of Compile, submission or presentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonAppearancePrimitiveProfile {
+    SolidRoundedRect,
+    GradientRoundedRect,
+    BorderRoundedRect,
+    ImageRect {
+        identity: ImageBindingIdentity,
+        sampling: ImageBindingSampling,
+        /// CPU resource observation taken when inspection is requested. Failure
+        /// does not change the published values or select a fallback.
+        availability: Result<(), ImageBindingFailure>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ButtonAppearanceLayerInspection {
+    pub role: AppearanceRole,
+    pub z_index: ZIndex,
+    pub profile: ButtonAppearancePrimitiveProfile,
+}
+
+/// An on-demand copy of the coherent last Update publication and its consumer
+/// profile. It does not resolve a pending replacement or refresh framework facts.
+/// Image availability is a separate observation, not execution evidence or a lease.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ButtonAppearanceInspection {
+    pub resolution: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+    pub scope: ButtonAppearanceScope,
+    pub content_z_index: ZIndex,
+    pub layers: Vec<ButtonAppearanceLayerInspection>,
+}
+
+const BUTTON_CONTENT_Z_INDEX: ZIndex = LAYER_CONTENT + 2;
+
+fn appearance_layer_z_index(role: AppearanceRole) -> ZIndex {
+    match role {
+        AppearanceRole::Underlay => LAYER_CONTENT - 1,
+        AppearanceRole::Surface => LAYER_CONTENT,
+        AppearanceRole::Border => LAYER_CONTENT + 1,
+        AppearanceRole::Overlay => LAYER_FOCUS,
+        AppearanceRole::FocusCue => LAYER_FOCUS + 1,
+    }
 }
 
 /// Interactive button widget with state machine
@@ -232,6 +288,66 @@ impl Button {
         self.resolved_appearance.as_ref()
     }
 
+    /// Describes the published request, values, coverage and actual finite Button
+    /// paint profile without changing input, layout, retained validity or Timeline.
+    /// Each Image generation is observed once per description. Storage is
+    /// allocated only by this call, never by ordinary frame processing.
+    pub fn inspect_appearance(&self) -> ButtonAppearanceInspection {
+        let resolution = self.resolved_appearance.clone();
+        let mut layers = Vec::new();
+        if let Ok(appearance) = &resolution {
+            layers.reserve(appearance.composition().len());
+            for layer in appearance.composition() {
+                let profile = match &layer.primitive {
+                    AppearancePrimitive::Surface(AppearanceSurface::Solid(_)) => {
+                        ButtonAppearancePrimitiveProfile::SolidRoundedRect
+                    }
+                    AppearancePrimitive::Surface(AppearanceSurface::Gradient(_)) => {
+                        ButtonAppearancePrimitiveProfile::GradientRoundedRect
+                    }
+                    AppearancePrimitive::Stroke(_) => {
+                        ButtonAppearancePrimitiveProfile::BorderRoundedRect
+                    }
+                    AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
+                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
+                            &image.source
+                        else {
+                            unreachable!("Button rejects unadmitted Image before publication");
+                        };
+                        let identity = binding.identity();
+                        layers
+                            .iter()
+                            .find_map(|layer: &ButtonAppearanceLayerInspection| {
+                                match layer.profile {
+                                    ButtonAppearancePrimitiveProfile::ImageRect {
+                                        identity: previous,
+                                        ..
+                                    } if previous == identity => Some(layer.profile),
+                                    _ => None,
+                                }
+                            })
+                            .unwrap_or_else(|| ButtonAppearancePrimitiveProfile::ImageRect {
+                                identity,
+                                sampling: binding.sampling(),
+                                availability: binding.availability(),
+                            })
+                    }
+                };
+                layers.push(ButtonAppearanceLayerInspection {
+                    role: layer.role,
+                    z_index: appearance_layer_z_index(layer.role),
+                    profile,
+                });
+            }
+        }
+        ButtonAppearanceInspection {
+            resolution,
+            scope: ButtonAppearanceScope::InheritedWidget,
+            content_z_index: BUTTON_CONTENT_Z_INDEX,
+            layers,
+        }
+    }
+
     fn appearance_style(
         &self,
         theme: &Theme,
@@ -359,7 +475,7 @@ impl Widget for Button {
             match style.resolve(input) {
                 AppearanceValueResolution::Resolved(value) => Ok(value),
                 AppearanceValueResolution::Unresolved(failure) => {
-                    Err(ButtonAppearanceError::InvalidInput(failure.problem))
+                    Err(ButtonAppearanceError::UnresolvedRequest(failure))
                 }
             }
         });
@@ -466,13 +582,7 @@ impl Widget for Button {
             // All five roles occupy distinct ordinary-paint Z values. Text stays
             // at its existing layer; decoration cannot enter overlay scope.
             for layer in appearance.composition() {
-                let z = match layer.role {
-                    AppearanceRole::Underlay => LAYER_CONTENT - 1,
-                    AppearanceRole::Surface => LAYER_CONTENT,
-                    AppearanceRole::Border => LAYER_CONTENT + 1,
-                    AppearanceRole::Overlay => LAYER_FOCUS,
-                    AppearanceRole::FocusCue => LAYER_FOCUS + 1,
-                };
+                let z = appearance_layer_z_index(layer.role);
                 match &layer.primitive {
                     AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
                         cx.scene.push_rounded_rect(
@@ -550,7 +660,7 @@ impl Widget for Button {
                     label_x,
                     label_y,
                     appearance.content_color(),
-                    LAYER_CONTENT + 2,
+                    BUTTON_CONTENT_Z_INDEX,
                     cx.scene,
                 );
                 draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);

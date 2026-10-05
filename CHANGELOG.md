@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Button appearance inspection** — `Button::inspect_appearance` describes the coherent last Update request/result, padding, ordered layers and supported inherited paint profile on demand. Image generation availability is reported separately from semantic resolution and does not claim execution or select a fallback. Failed resolution retains its complete request; ordinary frame processing adds no inspection storage or allocation.
+
 - **Image admission mailbox retirement** — Renderer teardown cancels outstanding admission requests and closes its CPU mailbox to later requests from surviving `GpuResources` clones. Concurrent enqueue cannot leave work behind a retired renderer; unused mailboxes allocate no pending queue during cleanup.
 
 - **Image execution generation custody** — Replacing or unregistering an Image registration retires the current compiled preparation before target acquisition or encoding. An admitted generation cannot silently execute with a same-number replacement; a missing-registration unregistration remains a no-op.
