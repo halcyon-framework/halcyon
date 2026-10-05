@@ -1090,6 +1090,14 @@ pub struct WgpuRenderer {
     multi_targets: crate::renderer::render_target::RenderTargetRegistry,
 }
 
+impl Drop for WgpuRenderer {
+    fn drop(&mut self) {
+        if let Some(mailbox) = self.image_admission.get() {
+            mailbox.close();
+        }
+    }
+}
+
 /// SPEC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
 ///
 /// Returns true when the GPU adapter is known to have issues with discard-heavy

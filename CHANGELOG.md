@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Image admission mailbox retirement** — Renderer teardown cancels outstanding admission requests and closes its CPU mailbox to later requests from surviving `GpuResources` clones. Concurrent enqueue cannot leave work behind a retired renderer; unused mailboxes allocate no pending queue during cleanup.
+
 - **Image execution generation custody** — Replacing or unregistering an Image registration retires the current compiled preparation before target acquisition or encoding. An admitted generation cannot silently execute with a same-number replacement; a missing-registration unregistration remains a no-op.
 
 - **Gradient stop interpolation** — Non-endpoint stops preserve their endpoint color and alpha outside the stop interval; every positive stop interval interpolates without an arbitrary minimum width. Equal-offset stop selection, linear premultiplication and clipping remain unchanged.

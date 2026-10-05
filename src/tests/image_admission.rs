@@ -36,6 +36,35 @@ fn image_admission_pending_work_wakes_and_drains_when_the_scene_is_reused() {
     assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
 
+#[test]
+fn image_admission_renderer_teardown_cancels_pending_and_late_requests() {
+    let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[255; 4]);
+    let gpu = renderer.gpu_resources();
+    let pending = gpu.request_image_binding(IMAGE);
+    assert_eq!(pending.try_resolve(), Ok(None));
+    assert!(gpu.image_admission.has_pending());
+
+    drop(renderer);
+    assert_eq!(
+        pending.try_resolve(),
+        Err(ImageAdmissionError::RequestCancelled),
+        "a surviving GpuResources clone must not preserve work for a retired renderer"
+    );
+    assert!(!gpu.image_admission.has_pending());
+    let late = gpu.request_image_binding(IMAGE);
+    assert_eq!(
+        late.try_resolve(),
+        Err(ImageAdmissionError::RequestCancelled)
+    );
+    assert!(
+        !gpu.image_admission.has_pending(),
+        "retired admission mailboxes must not accumulate requests"
+    );
+}
+
 fn admitted_image_plan(
     renderer: &mut WgpuRenderer,
     binding: &crate::renderer::image_binding::ImageBinding,

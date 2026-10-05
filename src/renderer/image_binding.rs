@@ -260,14 +260,15 @@ pub struct ImageAdmissionMailbox {
 
 #[derive(Default)]
 struct ImageAdmissionMailboxState {
-    pending: OnceLock<PendingImageAdmissions>,
+    pending: Mutex<PendingImageAdmissions>,
+    has_items: AtomicBool,
     wake: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
 struct PendingImageAdmissions {
-    items: Mutex<Vec<PendingImageAdmission>>,
-    has_items: AtomicBool,
+    items: Option<Vec<PendingImageAdmission>>,
+    closed: bool,
 }
 
 pub(crate) struct PendingImageAdmission {
@@ -290,25 +291,25 @@ impl ImageAdmissionMailbox {
     }
 
     pub(crate) fn has_pending(&self) -> bool {
-        self.state
-            .pending
-            .get()
-            .is_some_and(|queue| queue.has_items.load(Ordering::Acquire))
+        self.state.has_items.load(Ordering::Acquire)
     }
 
     pub(crate) fn request(&self, texture_id: u64) -> ImageBindingRequest {
         let (sender, receiver) = mpsc::channel();
-        let queue = self.state.pending.get_or_init(Default::default);
-        let mut items = queue
-            .items
+        let mut pending = self
+            .state
+            .pending
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let newly_pending = items.is_empty();
-        items.push(PendingImageAdmission { texture_id, sender });
-        queue.has_items.store(true, Ordering::Release);
-        drop(items);
-        if newly_pending {
-            self.notify();
+        if !pending.closed {
+            let items = pending.items.get_or_insert_with(Vec::new);
+            let newly_pending = items.is_empty();
+            items.push(PendingImageAdmission { texture_id, sender });
+            self.state.has_items.store(true, Ordering::Release);
+            drop(pending);
+            if newly_pending {
+                self.notify();
+            }
         }
         ImageBindingRequest {
             receiver,
@@ -316,19 +317,78 @@ impl ImageAdmissionMailbox {
         }
     }
 
-    pub(crate) fn take(&self) -> Vec<PendingImageAdmission> {
-        self.state
+    pub(crate) fn close(&self) {
+        let mut pending = self
+            .state
             .pending
-            .get()
-            .map(|queue| {
-                let mut items = queue
-                    .items
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                let requests = std::mem::take(&mut *items);
-                queue.has_items.store(false, Ordering::Release);
-                requests
-            })
-            .unwrap_or_default()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        pending.closed = true;
+        let requests = pending.items.take().unwrap_or_default();
+        self.state.has_items.store(false, Ordering::Release);
+        let had_requests = !requests.is_empty();
+        drop(pending);
+        drop(requests);
+        if had_requests {
+            self.notify();
+        }
+    }
+
+    pub(crate) fn take(&self) -> Vec<PendingImageAdmission> {
+        if !self.has_pending() {
+            return Vec::new();
+        }
+        let mut pending = self
+            .state
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let requests = pending.items.take().unwrap_or_default();
+        self.state.has_items.store(false, Ordering::Release);
+        requests
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_admission_unused_mailbox_retirement_allocates_no_pending_queue() {
+        let mailbox = ImageAdmissionMailbox::default();
+        assert!(mailbox.take().is_empty());
+        assert!(mailbox.state.pending.lock().unwrap().items.is_none());
+        mailbox.close();
+        assert!(mailbox.take().is_empty());
+        assert!(mailbox.state.pending.lock().unwrap().items.is_none());
+        assert!(!mailbox.has_pending());
+    }
+
+    #[test]
+    fn image_admission_mailbox_retirement_serializes_concurrent_requests() {
+        let mailbox = ImageAdmissionMailbox::default();
+        let pending = mailbox.request(1);
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let producer = mailbox.clone();
+        let producer_barrier = barrier.clone();
+        let worker = std::thread::spawn(move || {
+            producer_barrier.wait();
+            (0..64)
+                .map(|texture_id| producer.request(texture_id))
+                .collect::<Vec<_>>()
+        });
+        barrier.wait();
+        mailbox.close();
+        assert_eq!(
+            pending.try_resolve(),
+            Err(ImageAdmissionError::RequestCancelled)
+        );
+        for request in worker.join().unwrap() {
+            assert_eq!(
+                request.try_resolve(),
+                Err(ImageAdmissionError::RequestCancelled)
+            );
+        }
+        assert!(!mailbox.has_pending());
     }
 }
