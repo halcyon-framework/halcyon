@@ -1,5 +1,15 @@
 # SPEC-HAL-328: Keyboard Authority, Focus, and Capture
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 ### *Single Source of Truth for the Entire Focus/Capture Domain*
 
 **Author:** JC
@@ -840,6 +850,12 @@ A skin MAY change existing colors, border widths, supported materials, radii or 
 
 The result MUST be a finite bounded composition of supported values consumed by existing paint paths. It is not an executable effect program, free-form SceneGraph, recursive graph or new renderer/region runtime.
 
+**363/364 scoped amendment:** SPEC-HAL-363/364 SHALL consume the current authoritative fact snapshot
+for current/incoming presentation. Historical paint SHALL never acquire current
+focus/capture authority or compensate for a stale cue by appending a second
+indicator. Every required current cue remains part of the one complete current
+projection.
+
 ### 12.3 Geometry, clipping and Z
 
 Every decorative primitive MUST derive from geometry supplied by the component/layout owner and from admitted decorative parameters. It MUST NOT produce another canonical widget rect or move the semantic target.
@@ -877,6 +893,25 @@ This permission does not require outgoing tails and does not authorize infinite 
 **INV-FC-ENCLOSURE:** For a labeled control governed by SPEC-HAL-208, the focus treatment MUST cover its indicator, label and intervening gap as one control. An indicator-only ring is insufficient. The component may supply its unified target rect or an equivalent coordinated complete treatment; it MUST NOT split semantic ownership or introduce label widgets. Indicator-before-label content ordering and existing typography restrictions remain binding.
 
 Required indication remains subject to accepted clipping and visibility eligibility. Enclosure is defined against the full logical labeled-control target and clipped by the existing owner; it is not permission to escape a viewport, reveal a hidden target or change scroll behavior.
+
+**363/364 scoped amendment:** Historical capture requires producer-certified cue safety before
+pixels/primitives are flattened. Unknown cue provenance is refusal, not
+permission to infer from color, erase matching pixels, fabricate a neutral
+framework snapshot or assume opacity makes an ownership cue harmless.
+A declared historical-safe paint purpose may produce non-ownership values
+without falsifying facts; it applies only to the separate historical source.
+
+The neutral outgoing-tail permission remains limited to the same still-live
+owner/geometry and bounded Once effect. It does not authorize retaining that
+tail after unmount or turning a current ownership cue into a movable ghost.
+SPEC-HAL-363/364 historical admission has its own stricter certificate.
+
+Presentation transforms, masks, opacity and order SHALL NOT delay, duplicate,
+ambiguate or conceal a required current cue within the target's accepted visible
+scope. Current indication, capture distinction and enclosure are tested against
+the consuming control's contract. A recipe that cannot preserve them SHALL
+settle/refuse as a complete group; it cannot append a compensating ring or alter
+input authority.
 
 ### 12.5 Default border adapter and component examples
 
@@ -924,6 +959,13 @@ Retarget or replacement MUST cancel the superseded handle and bind the new one t
 Registered resources used by retained or transitioning decoration remain subject to their existing resource lifetime owner. Appearance cannot release or reconstruct them itself.
 
 Settled/cancelled effects report no continuing animation demand. Active admitted effects report demand through the existing owner; they do not wake the platform directly. Immediate repaint obligations remain in §15.
+
+**363/364 scoped amendment:** Relevant focus/mode/domain/capture/configuration changes invalidate
+current projections and every capture/admission certificate that depends on
+them, even when callbacks request no repaint. The owning Update settles or
+replaces active presentation control; immutable same-frame admission rejects
+stale cue-bearing history before publication. Authoritative teardown and
+deferred-focus semantics remain with their current owners.
 
 ### 12.7 Rendering capability boundary
 
@@ -1058,6 +1100,11 @@ Widgets remain responsible for correct invalidation after their own authorized i
 The current EventRouter continuous_frames_requested flag is one implementation path for requesting that work. It is not permission for indefinite rendering after the change settles.
 
 An actually unsettled admitted Timeline effect may keep the existing engine's animation demand active under 021/042/354. Once settled, cancelled, unmounted or replaced without a continuing effect, that demand ends. No mandatory 80 ms duration, framework-owned alpha animator or independent focus scheduler is specified here.
+
+**363/364 scoped amendment:** The §12.6 occurrence dependencies inherit this unconditional
+next-admitted-paint obligation. Domain absence remains explicit, and keyboard,
+pointer and scroll channels remain independent. No Category-A keyboard capture
+or focus-manager algorithm change is authorized.
 
 ---
 

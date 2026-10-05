@@ -344,6 +344,18 @@ transparent-edge oracles above.
 No scene phase, renderer authority, widget authority, batching key, or resource
 lifetime is introduced or relaxed.
 
+**Proposed relationship to SPEC-HAL-363/364 (2026-10-05):** The paired
+documents remain Proposed pending joint adoption. This annotation changes no
+declared status, implemented scope or substantive law in this document.
+
+SPEC-HAL-364 §7 cites this contract's straight-linear tint, premultiplied-linear
+sampled content and exactly-once association/coverage rules. An internal
+historical lease derived from an already admitted exact generation is not a new
+public upload/registration boundary and performs no content normalization.
+INV-263A-004's public set stays closed: any profile needing another operative
+public boundary requires its exact amendment first. No mask API or asset
+loading is admitted by this relationship.
+
 ---
 
 ## 9. Adoption and Backlinks

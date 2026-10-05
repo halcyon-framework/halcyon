@@ -160,6 +160,10 @@ impl TextShaper {
         self.units_per_em
     }
 
+    pub(crate) fn font_data(&self) -> Arc<Vec<u8>> {
+        self._font_data.clone()
+    }
+
     /// Shape text into positioned glyph clusters.
     ///
     /// # Arguments

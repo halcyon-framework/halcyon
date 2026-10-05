@@ -1,5 +1,15 @@
 # SPEC-HAL-354: Retained Value Updates and Scene Fragments
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 ## Pre-Flight
 
 - SPEC: SPEC-HAL-002, SPEC-HAL-015, SPEC-HAL-021, SPEC-HAL-026, SPEC-HAL-035, SPEC-HAL-042, SPEC-HAL-083, and SPEC-HAL-083A read before writing/amending this task: YES
@@ -143,6 +153,14 @@ One retained widget entry contains:
 The implementation may use immutable shared ownership for scene values. It must not retain `&Widget`, `&WidgetTree`,
 layout borrows, paint contexts, native renderer references, or other cross-frame borrows.
 
+**363/364 scoped amendment:** A current retained widget fragment and a SPEC-HAL-364 historical generation
+are distinct lifetime classes. Current fragments remain keyed by live
+TreeWidgetId plus mount lifetime. A historical generation is a bounded owned
+immutable paint-value closure certified by SPEC-HAL-364; it contains no
+widget/tree/layout/text-run borrows and no semantic sidecars. It does not
+preserve widget membership, input, focus, capture, hit regions or tooltip
+registration.
+
 ### 3.1 Local versus composed dirtiness
 
 A child paint change dirties the child's local fragment and the composition chain to the root. It does not repaint the
@@ -167,23 +185,49 @@ widget local primitives
 Clip, scroll, layer, z-order, focus-indicator, tooltip, and overlay-hit-region behavior must be byte-for-byte or
 structurally equivalent to a fresh scene for the same snapshots.
 
+**363/364 scoped amendment:** Ordinary fresh/retained equivalence is unchanged. Historical capture
+SHALL preserve the exact local → viewport clip → widget clip → scroll →
+ordered children → close → overlay topology, with SPEC-HAL-364's explicit
+internal/live coverage classification. A root crop, wrong-scope flattened mask
+or captured sidecar is not equivalent.
+
 ### 3.3 Lifetime and eviction
 
-Removing or replacing a widget invalidates its mount lifetime and evicts its retained entries before they can be reused.
-Cache size is bounded by live WidgetTree membership plus explicitly bounded renderer resources. Historical widget IDs,
-removed fragments, and stale generations must not accumulate.
+Removing or replacing a widget immediately invalidates its mount lifetime and
+evicts its current reusable retained entries. Current-cache size remains bounded
+by live WidgetTree membership plus explicitly bounded renderer resources.
+
+**363/364 scoped amendment:** Before legal eviction, already-certified paint values MAY enter bounded
+SPEC-HAL-364 source custody through the existing lifecycle owner. This handoff
+SHALL NOT repaint a removed producer or defer authoritative teardown. Only the
+independently certified historical generation and required resource leases may
+survive, subject to SPEC-HAL-363/364 age and capacity limits. Live-cache bounds
+do not count removed identities as live; historical holdings are separately
+and fully charged. Unowned historical IDs, fragments and stale generations
+must not accumulate.
 
 **INV-354-FRAGMENT-1:** A clean retained fragment is immutable.
 
 **INV-354-FRAGMENT-2:** Reuse is permitted only when every declared dependency generation matches.
 
-**INV-354-FRAGMENT-3:** Reused sidecars are replayed with the fragment; they are not silently dropped.
+**INV-354-FRAGMENT-3:** Reused current sidecars are replayed with the current
+fragment; they are not silently dropped.
+
+**363/364 scoped amendment:** Historical occurrences SHALL neither retain nor replay sidecars.
+This is lawful only for the separate paint-only value class; a reused current
+fragment cannot be relabelled historical to suppress current sidecars.
 
 **INV-354-FRAGMENT-4:** Ephemeral `SceneNodeKey::None` primitives may be retained only as part of an otherwise clean
 widget fragment. Dirtying that fragment recreates them.
 
-**INV-354-FRAGMENT-5:** `SceneNodeKey` uniqueness, widget affinity, and SPEC-HAL-083 lifecycle guarantees remain
-unchanged.
+**INV-354-FRAGMENT-5:** Ordinary `SceneNodeKey` uniqueness, widget affinity
+and SPEC-HAL-083 lifecycle guarantees remain unchanged.
+
+**363/364 scoped amendment:** For FRAGMENT-4/5, anonymous source leaves MAY be addressed within one
+immutable SPEC-HAL-364 generation/occurrence, without a cross-generation stability
+claim. Known authored keys retain source affinity, while occurrence qualification
+supplies distinct paint identity. SPEC-HAL-363/364 SHALL NOT fabricate WidgetIds
+or reuse one SceneNodeKey for coexisting occurrences.
 
 ---
 
@@ -215,6 +259,12 @@ purely paint-owned finite consumer may retain SPEC-HAL-021 read-only Paint
 sampling only when no earlier phase depends on that value and Paint performs no
 state mutation.
 
+**363/364 scoped amendment:** A group parameter needed after layout SHALL be sampled/published in
+Update. Post-layout admission and retained composition may derive immutable
+values from it; they SHALL NOT sample/mutate Timeline or revise semantic/control
+state. A post-layout outcome is an immutable observation reconciled by the next
+legal Update, not a late write to the group controller.
+
 ### 4.2 Layout phase
 
 If the root is layout-clean and root constraints are unchanged, layout is a no-op that reuses the last completed geometry
@@ -226,6 +276,10 @@ merely to prove unchanged geometry remains valid.
 The scene phase replaces dirty local fragments, recomposes only dirty ancestor paths, replays retained sidecars, and
 publishes one immutable presented scene snapshot. If no visual dependency changed, it reuses the previous presented
 snapshot.
+
+**363/364 scoped amendment:** One complete current presented scene containing admitted occurrences
+SHALL be selected before SceneGraph diff. A fallback changing that scene MUST
+be selected before this final scene-choice cutoff.
 
 ### 4.4 Renderer preparation and presentation
 
@@ -259,6 +313,13 @@ layout, scene replacement, draw-plan rebuild, GPU compilation, or presentation.
 same-frame custom preparation is published as immutable widget-owned state before
 layout. Custom preparation observes that exact state/revision in the same frame;
 it cannot defer the observation to paint or pull it from Timeline itself.
+
+**363/364 scoped amendment:** From the §4.3 scene-choice cutoff through diff, dispatch, Build,
+Compile and Execute, a new canonical scene SHALL NOT be spliced in and the
+sequence SHALL NOT restart. Unavailability discovered later follows
+SPEC-HAL-364 B-9.9's complete surface-failure contract; unforeseeable failure
+after execution begins follows B-9.18. Ordinary unchanged-scene reuse remains
+legal only when exact dependencies remain valid.
 
 ---
 
@@ -307,6 +368,13 @@ merely because retained presentation suppresses visual work.
 
 Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
 text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
+
+**363/364 scoped amendment:** Dependencies SHALL include the source/configuration/cue,
+capture/content generation, live coverage/order/host, target metric, execution
+profile, resource/pipeline/font and group-projection values actually consumed.
+Changed occurrences and required ancestor composition invalidate; unrelated
+clean siblings do not. Projection/focus/capture alone SHALL NOT dirty layout.
+Current-style metrics enter layout through their existing owner.
 
 ---
 

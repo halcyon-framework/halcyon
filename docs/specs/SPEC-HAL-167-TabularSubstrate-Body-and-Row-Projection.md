@@ -201,3 +201,15 @@ SPEC-HAL-168 will define:
 ## 14. Closure
 
 **This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/body.rs` (BodyDomain, RowProjection, CellProjection), `row.rs` (RowId, RowModel, CellId). All invariants (INVARIANT-1 through INVARIANT-6) enforced by structural domain separation, identity-based row/cell projection, and virtualization lifecycle. No further work permitted under this SPEC.
+
+**Proposed relationship to SPEC-HAL-363/364 (2026-10-05):** The paired
+documents remain Proposed pending joint adoption. This annotation changes no
+declared status, implemented scope or substantive law in this document.
+
+SPEC-HAL-363 §10 and SPEC-HAL-364 §§2–3/12 govern only a new owned immutable
+paint-output handoff from an already-realized producer. They do not extend the
+lifetime of RowProjection, frame-local derived data, layout borrows or a row
+model, and do not reopen this closed semantic scope. Source provenance uses
+existing substrate/RowId/ColumnId identities and their owner lifetime, never
+indices or recycled slots. No per-row WidgetId, offscreen geometry query,
+new realization policy or column/header/body/footer authority is introduced.

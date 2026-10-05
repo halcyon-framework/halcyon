@@ -1,5 +1,15 @@
 # SPEC-HAL-084 — RenderGraph v2 (GPU Pass Orchestration Law)
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **SPEC-HAL-084**
 **RenderGraph v2 (GPU Pass Orchestration Law)**
 **Author:** Halcyon Architect
@@ -167,19 +177,21 @@ Physical GPU resources are acquired via SPEC-HAL-040 pools during Compile/Execut
 * RenderGraph owning GPU memory directly
 * Pass executors storing GPU handles across frames
 
+**363/364 scoped amendment:** Cross-frame physical content leases are SPEC-HAL-040-owner records,
+not raw handles stashed in RenderGraph, SceneNodes or pass executors.
+
 ---
 
 ### INV-RG-008 — Resource Lifetime Is Frame-Scoped
 
-All RenderGraph resources are valid for **one frame epoch** unless explicitly marked external (swapchain).
-
-**Forbidden:**
-
-* Stashing GPU resources across frames
-* Caching render targets without explicit lifetime tier assignment (SPEC-HAL-040)
-* Assuming resource validity beyond current frame
-
-Resources follow SPEC-HAL-040 lifetime tiers. RenderGraph internal resources are Tier 2 (frame-bound) by default.
+**363/364 scoped amendment:** Frame-created graph resources remain frame-scoped by default.
+A resource may persist only through an expressly assigned SPEC-HAL-040 lifetime,
+including SPEC-HAL-364's named Retained Presentation Generation lifetime.
+RenderGraph retains only logical external lease references for that lifetime;
+physical GPU holdings and safe retirement remain with the existing renderer
+resource owner. Keeping a graph descriptor or pass executor alive SHALL NOT
+extend a physical resource's validity. Unassigned cross-frame retention remains
+forbidden; graph-internal resources remain Tier 2 by default.
 
 ---
 
@@ -235,6 +247,11 @@ domain only while it operates exclusively on participant-owned offscreen
 resources and obeys SPEC-HAL-295A. Its display result is represented in graph
 topology by the ordinary `ImageNode` composition pass. This exception grants
 no access to renderer-owned resources and cannot be extended by analogy.
+
+**363/364 scoped amendment:** SPEC-HAL-364 composition, isolation, mask and copy passes are
+renderer-owned work and SHALL be represented in Build topology. The
+SPEC-HAL-295A participant-owned exception SHALL NOT be used for renderer
+snapshotting or mask/isolation passes.
 
 ---
 
@@ -327,6 +344,11 @@ New behaviors include:
 
 Extensions must explicitly declare compatibility with all INV-RG-* invariants.
 
+**363/364 scoped amendment:** SPEC-HAL-364 §12 is the explicit new extension for occurrence
+composition and named retained content leases. It declares compatibility with
+INV-RG-001/002/003/004/009: no semantic/geometry inference, no SceneCache read
+beyond Build, no new phase, deterministic topology and swapchains as sinks.
+
 ---
 
 ## SECTION C — Authority Boundaries
@@ -387,6 +409,15 @@ RenderGraph MUST NOT:
 * No command encoding
 * SceneCache access permitted ONLY in this phase
 
+**363/364 scoped amendment:** Build consumes the already-selected immutable scene/cache inputs
+after mandatory dispatch and declares all composition passes, dependencies and
+logical resources. No widget callback, widget/member realization or producer
+paint may be invoked by Compile or Execute. Renderer-owned text/resource
+realization from complete admitted owned descriptors remains at its established
+Compile boundary under SPEC-HAL-360/SPEC-HAL-084. The final scene-choice cutoff
+precedes diff, and therefore also precedes Build; Build is not a late
+scene-fallback boundary.
+
 ### D.2 Compile Phase
 
 **Trigger:** Build phase complete
@@ -409,6 +440,12 @@ RenderGraph MUST NOT:
 * GPU textures/buffers acquired but not written
 * No command encoding
 
+**363/364 scoped amendment:** Topology and descriptors freeze after Build. Compile SHALL resolve
+each required source/resource/profile and either produce a complete executable
+surface plan or its typed complete-unavailability outcome. Known admission or
+binding failures SHALL be detected before Execute. They SHALL NOT create a
+late branch, drop a required occurrence or restart scene/diff/dispatch.
+
 ### D.3 Execute Phase
 
 **Trigger:** Compile phase complete
@@ -430,6 +467,12 @@ RenderGraph MUST NOT:
 * Only pass executors may encode commands
 * No new resource allocation
 * No SceneCache access
+
+**363/364 scoped amendment:** Execute consumes the frozen complete plan only, without allocating
+a new target or realizing sources. A failure first learned after encoding,
+submission or a present call follows SPEC-HAL-364 B-9.18: record actual operations,
+stop further invalid use and retire safely; never claim rollback or physical
+atomicity. This does not permit ignoring a known pre-execution failure.
 
 ---
 

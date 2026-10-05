@@ -1,5 +1,15 @@
 # **SPEC-HAL-024 — Coordinate Model (Authoritative)**
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Stable
 **Implementation:** Complete
 **Supersedes:** All coordinate-related content in SPEC-HAL-001…011
@@ -90,6 +100,13 @@ Renderer must NEVER do this.
 
 Traversal owns absolute space.
 
+**363/364 scoped amendment:** Traversal remains sole producer of canonical absolute logical
+coordinates, authoritative clip/scroll scope and hit-test geometry. The engine
+may additionally publish a SPEC-HAL-364-certified presentation occurrence with
+an explicit source-to-host mapping. The renderer MAY execute that already-resolved
+mapping only under its admitted profile; it SHALL NOT infer parent geometry,
+recompute layout or choose a logical transform.
+
 ---
 
 ## **4. Widgets NEVER:**
@@ -119,6 +136,13 @@ Widgets operate ONLY in relative logical coordinates.
 
 Clips are axis-aligned rectangles in **absolute logical** space.
 
+**363/364 scoped amendment:** Canonical clips retain their owner-generated geometry and ordering.
+SPEC-HAL-364 presentation masks and certified transported historical internal
+coverage are distinct engine-authored paint data, not widget-generated canonical
+ClipNodes. No widget gains child-paint, absolute-coordinate, scroll or clipping
+authority. Ordinary axis-aligned/scissor behavior is unchanged; affine or
+soft-mask execution needs an explicit pipeline profile.
+
 ---
 
 ## **6. Scroll offsets are applied ONLY by traversal**
@@ -139,6 +163,10 @@ content_abs_y = parent_abs_y + rect.y - scroll_y
 Widgets do NOT offset their children.
 Widgets do NOT compute clipped child rects.
 
+**363/364 scoped amendment:** An occurrence records actual pre/applied-scroll provenance and
+applies each owner mapping once. It cannot change the scroll owner's state or
+invent a second scroll transform.
+
 ---
 
 ## **7. Logical → Physical conversion happens ONLY inside renderer**
@@ -151,6 +179,10 @@ Allowed conversion operations:
 * logical → NDC (width/height)
 
 Widgets NEVER touch physical space.
+
+**363/364 scoped amendment:** SPEC-HAL-364 source/host mappings remain logical presentation
+values. Exactly-once DPR conversion still belongs to the existing renderer
+owner; a profile must preserve each pipeline's admitted conversion path.
 
 ---
 
@@ -187,6 +219,11 @@ Scroll offsets MUST be respected.
 
 Same formula, same ordering, same rules.
 
+**363/364 scoped amendment:** Paint and hit testing SHALL share canonical traversal geometry,
+authoritative clips and scroll computation. Additional admitted presentation
+mapping affects paint only and SHALL NOT be inverted into input geometry.
+“Exactly” in this section refers to canonical traversal, not projected pixels.
+
 ---
 
 ## **11. No ad-hoc math anywhere**
@@ -217,10 +254,16 @@ Renderer must not:
 * recompute layout
 * interpret child-parent relationships
 * reorder clips
-* transform logical → logical
+* invent logical → logical transforms; only upstream-certified SPEC-HAL-364 mapping execution is permitted within the paired scope
 * compute absolute logical
 
 Renderer = pure translation layer.
+
+**363/364 scoped amendment:** Renderer-invented logical transforms are forbidden. Mechanical
+execution of an upstream-certified SPEC-HAL-364 transform is permitted only
+under its admitted profile; coordinate bases, clip classes, mapping order and
+exactly-once DPR conversion SHALL be explicit. This is no canonical coordinate
+system or permission to infer absolute positions.
 
 ---
 
@@ -271,6 +314,10 @@ absolute logical → local logical (event routing only)
 ```
 
 All other conversions forbidden.
+
+**363/364 scoped amendment:** The Layer A §12 exception is mechanical execution of a resolved
+presentation mapping, not an additional canonical conversion or inferred layout.
+“All other conversions” does not prohibit that expressly admitted execution.
 
 ---
 
@@ -331,6 +378,11 @@ Traversal creates:
 SceneNode::Clip { rect: abs_clip_rect, children: [...] }
 ```
 
+**363/364 scoped amendment:** Layer A §§5/12 and SPEC-HAL-364 C1–C10 distinguish current
+authoritative clips, certified historical InternalCoverage, live barriers and
+additional presentation masks. Their scope, geometry and coverage multiplicity
+cannot be collapsed into one root crop.
+
 ### **4.3 Scroll propagation**
 
 When entering content node of ScrollArea:
@@ -389,6 +441,10 @@ TextBounds {
 
 If this does not match clip, violation.
 
+**363/364 scoped amendment:** The Layer A §12 exception permits only mechanical execution of
+upstream-certified presentation values. It transfers no logical-geometry,
+clip-policy, layout, timing or source-admission authority to the renderer.
+
 ---
 
 # **6. Hit-Testing Model**
@@ -408,6 +464,9 @@ physical → logical (platform)
 logical → absolute (unchanged)
 local = absolute − widget_abs
 ```
+
+**363/364 scoped amendment:** The canonical traversal equivalence in Layer A §10 remains;
+presentation projection never changes these hit-test conversions or regions.
 
 ---
 
@@ -451,6 +510,10 @@ Renderer converts logical → physical.
 4. Nested ScrollAreas allowed
 5. Widgets never manipulate scroll of parent
 
+**363/364 scoped amendment:** For occurrences, the Layer A §§5–7/12 scoped distinction applies.
+Canonical clips and scroll mappings remain owner-generated; transported
+historical coverage and presentation masks require SPEC-HAL-364 certification.
+
 ---
 
 # **10. Forbidden Operations (Formal)**
@@ -481,6 +544,10 @@ LayoutContext may NOT:
 * access renderer
 * use scale_factor
 
+**363/364 scoped amendment:** The logical-transform prohibition excludes only mechanical
+execution expressly admitted by Layer A §12. All widget-specific coordinate,
+layout, clip, scroll and DPR prohibitions remain.
+
 ---
 
 # **11. Invariants**
@@ -494,6 +561,10 @@ The following MUST hold at all times:
 5. Paint traversal = only producer of absolute & clip
 6. Event routing uses the same absolute model as paint
 7. No coordinate math exists outside these rules
+
+**363/364 scoped amendment:** Canonical absolute positions remain traversal-produced.
+The separate immutable presentation mapping described in Layer A §12 may be
+executed downstream; it is not another source of canonical coordinates.
 
 ---
 

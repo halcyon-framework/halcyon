@@ -88,6 +88,16 @@ Any of the above constitutes an **architectural violation**.
 
 SPEC-HAL-083A **overrides convenience** in favor of structural correctness.
 
+**Proposed relationship to SPEC-HAL-363/364 (2026-10-05):** The paired
+documents remain Proposed pending joint adoption. This annotation changes no
+declared status, implemented scope or substantive law in this document.
+
+SPEC-HAL-364 §12 is the explicit new follow-up required by frozen
+SPEC-HAL-083 §§15–16. Its presented-value path still performs ordinary diff,
+mandatory dispatch and render preparation in that order. Frozen SPEC-HAL-083
+is not edited; this relationship adds neither another cache nor a dispatch
+exception.
+
 ## Exit Criteria
 
 This SPEC is considered satisfied when:

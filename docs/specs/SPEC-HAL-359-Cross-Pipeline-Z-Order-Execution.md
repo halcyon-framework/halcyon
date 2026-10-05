@@ -1,5 +1,15 @@
 # SPEC-HAL-359: Cross-Pipeline Z-Order Execution
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 ## Pre-Flight
 
 - Governing SPEC and read status: SPEC-HAL-002, SPEC-HAL-002A,
@@ -102,6 +112,23 @@ remains the compositor's immutable `SurfaceStackSnapshot` authority under
 SPEC-HAL-081A and SPEC-HAL-150. Halcyon MUST NOT merge draw commands across
 surfaces into one visual Z space.
 
+**363/364 scoped amendment:** An admitted SPEC-HAL-364 closed composition scope MAY contain an
+explicit finite order of source occurrences. Within each occurrence, authored
+source order—including strict primitive Z and the contiguous text background/
+glyph run—SHALL be preserved. Across occurrences, explicitly admitted occurrence
+order governs only inside that scope. It is normative scoped order, not
+inference from equal Z, insertion order, clip hash or pipeline family.
+
+The host paint owner SHALL allocate the scope's external placement in the
+existing per-surface order. Admission SHALL prove closure: no unowned external
+contribution requires interleaving with its contents, and no main/overlay/modal/
+surface boundary is crossed. Without that proof the scope is refused. Isolation
+into an intermediate target SHALL NOT conceal an external order change.
+
+Outside the scope, strictly different Z ordering and SurfaceStackSnapshot
+authority remain unchanged. A scope neither merges surfaces nor selects global Z
+nor grants the compositor product layering policy.
+
 ---
 
 ## 3. Main and Overlay Scope
@@ -141,6 +168,10 @@ former fixed text-last dispatch sequence.
 **INV-359-EXPLICIT-TEXT-Z:** No visible `TextEngine::draw*` operation admits a
 text run without a producer-supplied `ZIndex`.
 
+**363/364 scoped amendment:** The §2.3 occurrence-order scope cannot cross the main/overlay
+threshold or move text into another semantic surface. Internal text-run order
+under §4 and Compile/Execute ownership under §5 remain unchanged.
+
 ---
 
 ## 4. Text Run Integrity
@@ -179,6 +210,12 @@ resources, perform buffer writes, or consult compositor mutable state.
 
 **INV-359-FINAL-PLAN:** Every command index and range refers to the final
 executable per-surface data after Compile validation.
+
+**363/364 scoped amendment:** Step 3 retains ordinary batch rejection under its existing owner.
+A required SPEC-HAL-363/364 member cannot be removed independently; a known
+failure invalidates the affected complete surface plan under SPEC-HAL-364
+before schedule execution. Unforeseen later failure follows B-9.18. Compile
+remains sole owner of the final immutable schedule; Execute cannot rebuild it.
 
 ---
 
@@ -248,3 +285,7 @@ This SPEC does not add:
 - depth ordering between 2D primitives and contents of an offscreen 3D image;
 - automatic Z allocation for widgets; or
 - any Eidos- or consumer-specific rendering rule.
+
+**363/364 scoped amendment:** SPEC-HAL-364 supplies only the explicit closed occurrence scope
+in §2.3, not general producer control of a RenderGraph. The exclusions above
+remain unchanged for ordinary callers and outside that scope.

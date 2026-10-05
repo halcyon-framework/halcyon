@@ -1,5 +1,15 @@
 # SPEC-HAL-266A: Per-Target Custom Render Preparation Boundary
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Adopted / Binding
 **Date:** 2026-08-21
 **Amendment Type:** C — Structural Amendment
@@ -115,6 +125,11 @@ still spans the final logical rect with full `[0, 1]` UVs, and source texture
 dimensions do not change its vertices or target coverage. Deriving allocation
 from coverage would instead resize or resample the full logical content merely
 because its fractional origin moved, or would crop it when visibility changed.
+
+**363/364 scoped amendment:** Moving a presentation mask or occurrence SHALL NOT resize the
+participant resource to its crop, rewrite full-UV interpretation or fabricate
+another target-metrics snapshot. Full content extent and visible coverage remain
+distinct under SPEC-HAL-364.
 
 ### 3.4 Custom Render Preparation
 
@@ -315,6 +330,11 @@ It must not mutate layout results, WidgetTree structure, application/domain
 state, interaction semantics, navigation, compositor intent, or another
 participant's state.
 
+**363/364 scoped amendment:** Preparation MAY cooperate with a SPEC-HAL-364 resource lease only
+through existing GPU-cache/lifecycle authority and already-published immutable
+inputs. It SHALL NOT decide choreography, mutate Timeline, defer semantic
+teardown or introduce a second preparation callback/pass.
+
 ### INV-266A-006 — Paint Is Image Emission Only
 
 Paint emits an `ImageNode` containing either a target-independent registered
@@ -327,6 +347,11 @@ lifecycle mutation and lowers to the unchanged ordinary Image primitive.
 
 Paint performs no device query, DPR conversion, GPU allocation, resize, buffer
 write, encoding, submission, registration, or lifecycle mutation.
+
+**363/364 scoped amendment:** Ordinary absent-target omission remains unchanged. For a required
+SPEC-HAL-363/364 contribution, missing current or historical binding instead
+follows SPEC-HAL-364 B-9.8/B-9.9 complete settlement/unavailability; it cannot
+silently omit a required Image.
 
 ### INV-266A-007 — Per-Target Resource Isolation
 
@@ -345,6 +370,13 @@ A preparation outcome may publish at most one binding from its node's
 callback's renderer-owned `SurfaceId`. The engine verifies that admission
 identity and owns and reuses the exact `(identity, SurfaceId)` binding table. A
 binding for one `SurfaceId` can never satisfy another.
+
+**363/364 scoped amendment:** The current per-target presentation table continues to contain
+at most one current binding per admitted participant and SurfaceId.
+SPEC-HAL-364 historical leases SHALL NOT append old fronts to that table, change
+lookup semantics or let one target's binding satisfy another. Historical
+occurrence binding uses a separate renderer-owned generation reference with
+its own admitted target validity.
 
 ### INV-266A-008 — Canonical Conversion Is Engine-Owned
 
@@ -372,6 +404,11 @@ metrics.
 If no valid front exists, paint must omit the Image or use a separately
 authorized non-GPU placeholder; it must not sample a mismatched front.
 
+**363/364 scoped amendment:** The ordinary omission/authorized-placeholder alternative above
+does not admit partial occurrence success. Required SPEC-HAL-363/364 content
+uses its explicit complete scene settlement or surface-unavailability outcome;
+no mismatched front or implicit placeholder is permitted.
+
 ### INV-266A-011 — No All-Widget Traversal
 
 The engine invokes preparation only for the registered participant set. When
@@ -392,6 +429,12 @@ local retained paint. The callback outcome instead forces cached-scene
 materialization and presentation for that application frame. The engine must
 neither skip the frame because the root fragment is clean nor repaint/descend
 through the whole WidgetTree merely to observe the new registered view.
+
+**363/364 scoped amendment:** Historical-generation validity changes invalidate only dependent
+occurrences and necessary ancestor composition. Current-front publication still
+uses the existing materialization/presentation signal without repainting
+unchanged widgets. INV-266A-003/007/014 coherent target isolation and same-frame
+Update inputs, and INV-266A-011 no-global-scan behavior, are unchanged.
 
 ### INV-266A-014 — Same-Frame Update-Owned Input
 

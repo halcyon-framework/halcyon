@@ -1828,6 +1828,9 @@ pub fn build_scene_with_appearance(
     .expect("fresh build_scene_with_appearance must produce a scene")
 }
 
+mod transient_presentation;
+use transient_presentation::PresentationRuntime;
+
 #[allow(clippy::too_many_arguments)]
 fn build_scene_reusing(
     widget_tree: &mut WidgetTree,
@@ -1908,6 +1911,10 @@ fn build_scene_reusing(
 
     // 0c. Per-frame widget update (time-based state changes like auto-scroll)
     // SPEC-HAL-146: Update phase is the only legal time for visual state mutations.
+    let mut presentation = retained_cache.presentation.take();
+    if presentation.is_none() && widget_tree.presentation_inbox.is_some() {
+        presentation = Some(Box::new(PresentationRuntime::default()));
+    }
     {
         let _update_authority = UpdateAuthorityGuard::enter();
         pre_layout_update_widgets(
@@ -1918,6 +1925,26 @@ fn build_scene_reusing(
             theme,
             appearance.as_ref(),
         );
+        if let Some(runtime) = &mut presentation {
+            let window_active = widget_tree
+                .presentation_inbox
+                .as_ref()
+                .is_some_and(|inbox| {
+                    appearance.as_ref().is_some_and(|snapshot| {
+                        let facts = snapshot.for_owner(inbox.configuration.owner);
+                        facts.window_active && facts.interaction_domain_active
+                    })
+                });
+            runtime.update(
+                widget_tree,
+                transition_layer,
+                active_layout_transitions,
+                frame_time_ms,
+                !any_pointer_captured
+                    && window_active
+                    && !widget_tree.has_blocking_overlay_hit_region(),
+            );
+        }
     }
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
@@ -1973,6 +2000,10 @@ fn build_scene_reusing(
     crate::core::animation::debug_mark_layout_ended();
 
     if post_layout_scroll_sync.layout_deferred {
+        if let Some(runtime) = &mut presentation {
+            runtime.expire_frame();
+        }
+        retained_cache.presentation = presentation;
         return SceneBuildOutcome {
             scene: None,
             visual_changed: false,
@@ -2034,6 +2065,12 @@ fn build_scene_reusing(
             .candidates()
             .iter()
             .filter(|c| {
+                if presentation
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.claimed.contains(&c.id))
+                {
+                    return false;
+                }
                 if let Some(node_id) = widget_tree.find_by_id(c.id) {
                     if let Some(node) = widget_tree.node(node_id) {
                         // Only bind if dirty_layout is false (widget was properly laid out)
@@ -2106,14 +2143,20 @@ fn build_scene_reusing(
             focused_widget,
             keyboard_mode,
             appearance.as_ref(),
-            force_scene || custom_render_outcome.front_publication_changed,
+            force_scene
+                || custom_render_outcome.front_publication_changed
+                || presentation.as_ref().is_some_and(|runtime| runtime.changed),
             recycled_scene,
             retained_cache,
+            presentation.as_deref_mut(),
+            custom_render_target,
         )
     };
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.set_overlay_hit_regions(paint_outcome.overlay_hit_regions);
+    let presentation_changed = presentation.as_ref().is_some_and(|runtime| runtime.changed);
+    retained_cache.presentation = presentation;
 
     // SPEC-HAL-087 Stage 2: Verify tree consistency after scene build
     #[cfg(debug_assertions)]
@@ -2122,7 +2165,8 @@ fn build_scene_reusing(
     SceneBuildOutcome {
         scene: paint_outcome.scene,
         visual_changed: paint_outcome.visual_changed
-            || custom_render_outcome.front_publication_changed,
+            || custom_render_outcome.front_publication_changed
+            || presentation_changed,
         needs_next_frame: false,
     }
 }
@@ -2134,6 +2178,7 @@ pub(crate) struct RetainedSceneTestHarness {
     transition_layer: TransitionLayer,
     active_layout_transitions: ActiveLayoutTransitions,
     custom_render_presentation_bindings: CustomRenderPresentationBindings,
+    frame_time_ms: u64,
 }
 
 #[cfg(test)]
@@ -2145,7 +2190,23 @@ impl RetainedSceneTestHarness {
             transition_layer: TransitionLayer::default(),
             active_layout_transitions: ActiveLayoutTransitions::default(),
             custom_render_presentation_bindings: CustomRenderPresentationBindings::default(),
+            frame_time_ms: 0,
         }
+    }
+
+    pub(crate) fn advance_transition_time(&mut self, now_secs: f64) {
+        self.transition_layer.advance(now_secs);
+        self.frame_time_ms = (now_secs * 1000.0) as u64;
+    }
+
+    pub(crate) fn interpolated_rect(&self, widget_id: TreeWidgetId) -> Option<RectF> {
+        let _guard = crate::core::rect_authority::TransitionAuthorityGuard::enter();
+        compute_interpolated_visual_rects(
+            &self.active_layout_transitions,
+            self.transition_layer.timeline(),
+        )
+        .get(&widget_id)
+        .copied()
     }
 
     pub(crate) fn custom_render_presentation_binding_stats(&self) -> (usize, usize) {
@@ -2244,7 +2305,7 @@ impl RetainedSceneTestHarness {
             theme,
             text_engine,
             icon_registry,
-            0,
+            self.frame_time_ms,
             0.0,
             &mut self.transition_layer,
             &mut self.active_layout_transitions,
@@ -2942,6 +3003,8 @@ struct RetainedSceneCache {
     structure_generation: u64,
     transient_state: Option<RetainedTransientState>,
     appearance: Option<FrameworkAppearanceSnapshot>,
+    presentation: Option<Box<PresentationRuntime>>,
+    interpolated_rects: InterpolatedVisualRects,
 }
 
 fn publish_framework_appearance(
@@ -3353,6 +3416,8 @@ fn paint_tree_reusing(
     force_scene: bool,
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
+    mut presentation: Option<&mut PresentationRuntime>,
+    presentation_target: Option<CustomRenderTargetSnapshot>,
 ) -> RetainedPaintOutcome {
     let structure_generation = tree.structure_generation();
     if retained_cache.structure_generation != structure_generation {
@@ -3377,11 +3442,23 @@ fn paint_tree_reusing(
         != Some(context_key.scale_factor_bits)
         || debug_outlines_enabled()
         || cfg!(debug_assertions) && std::env::var("HALCYON_DEBUG_CLIPS").is_ok()
-        || !interpolated_rects.is_empty()
     {
         tree.mark_subtree_paint_dirty(root);
     }
     retained_cache.context_key = Some(context_key);
+    for (owner, rect) in &retained_cache.interpolated_rects {
+        if interpolated_rects.get(owner) != Some(rect) {
+            tree.mark_paint_dirty_by_widget_id(*owner);
+        }
+    }
+    for (owner, rect) in interpolated_rects {
+        if retained_cache.interpolated_rects.get(owner) != Some(rect) {
+            tree.mark_paint_dirty_by_widget_id(*owner);
+        }
+    }
+    retained_cache
+        .interpolated_rects
+        .clone_from(interpolated_rects);
 
     let transient_state = RetainedTransientState {
         drag: active_drag.map(|drag| RetainedDragState {
@@ -3445,6 +3522,20 @@ fn paint_tree_reusing(
         }
     }
 
+    let root_scene = match presentation.as_deref_mut() {
+        Some(runtime) => runtime.compose(
+            tree,
+            retained_cache,
+            root,
+            &root_scene,
+            text_engine,
+            scale_factor,
+            presentation_target,
+            interpolated_rects,
+            appearance,
+        ),
+        None => root_scene,
+    };
     tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
     let mut overlay_hit_regions = root_scene.overlay_hit_regions;
     let mut scene_builder = recycled_scene.take().map_or_else(
@@ -11878,7 +11969,8 @@ impl App {
                                 // SPEC-HAL-021: Keep engine active while timeline animations run.
                                 // Must be BEFORE should_throttle — otherwise throttled frames
                                 // never reach the animation_needed check, starving the animation.
-                                if transition_layer.has_active_animations() {
+                                if transition_layer.has_active_animations()
+                                    || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation()) {
                                     ticker.notify_reason(FrameReason::Animation);
                                     animation_needed = true;
                                 }
@@ -12626,6 +12718,7 @@ impl App {
                                 let mut tooltip_triggers = Vec::new();
                                 let custom_render_target = if widget_tree
                                     .has_custom_render_participants()
+                                    || widget_tree.presentation_inbox.is_some()
                                 {
                                     Some(
                                         renderer
@@ -12716,6 +12809,7 @@ impl App {
                                 // and layout can set a new smooth-scroll target.
                                 if widget_tree.any_widget_needs_update()
                                     || widget_tree.any_scroll_needs_animation()
+                                    || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation())
                                 {
                                     animation_needed = true;
                                 }
@@ -12917,6 +13011,9 @@ impl App {
                                                 recorder.output_produced(surface_id);
                                             }
                                             renderer.submit_and_present(output);
+                                            if let Some(runtime) = &mut retained_scene_cache.presentation {
+                                                runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
+                                            }
                                             if let Some(recorder) = &mut frame_recorder {
                                                 recorder.submitted_and_presented(surface_id);
                                             }

@@ -2143,3 +2143,115 @@ fn button_appearance_scene_entry_requires_the_real_framework_publication() {
     assert_eq!(facts.focus_domain(), None);
     assert_eq!(f.layouts.get(), 1);
 }
+
+fn assert_label_layout_transition_clip(new_text: &str, clipped: bool) {
+    use crate::core::layout::{Alignment, Justification};
+    use crate::core::scene::{SceneNode, TextNode};
+    use crate::widgets::{flex::Flex, label::Label};
+
+    fn collect(nodes: &[SceneNode], clips: &mut Vec<RectF>, texts: &mut Vec<TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, clips, texts),
+                SceneNode::Clip(clip) => {
+                    clips.push(clip.rect);
+                    collect(&clip.children, clips, texts);
+                }
+                SceneNode::Text(text) => texts.push(text.clone()),
+                _ => {}
+            }
+        }
+    }
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(
+            Flex::row()
+                .with_justify_content(Justification::Center)
+                .with_align_items(Alignment::Center),
+        ),
+        None,
+        0,
+    );
+    let label = tree.add_child(root, Box::new(Label::new("Short")), None, 0);
+    let owner = tree.widget_id_for_node(label).unwrap();
+    let mut harness = RetainedSceneTestHarness::new();
+    let constraints = Constraints::tight(Size::new(320.0, 80.0));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    harness.advance_transition_time(0.0);
+    tree.begin_layout_transition_frame();
+    harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let previous = tree.get_absolute_paint_rect(label).unwrap();
+    let previous_root = tree.get_absolute_paint_rect(root).unwrap();
+    {
+        let _guard = UpdateAuthorityGuard::enter();
+        tree.node_mut(label)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .unwrap()
+            .set_text(new_text);
+        tree.mark_layout_dirty(label);
+    }
+    tree.begin_layout_transition_frame();
+    harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let authoritative = tree.get_absolute_paint_rect(label).unwrap();
+    let layout_rect = tree.get_rect(label).unwrap();
+    let absolute_xy = tree.get_absolute_xy(label).unwrap();
+    let viewport = tree.get_viewport(label).unwrap();
+    let layout_epoch = tree.node(label).unwrap().layout_epoch;
+    assert!(authoritative.width > previous.width);
+
+    for time in [0.025, 0.1, 0.2] {
+        harness.advance_transition_time(time);
+        tree.begin_layout_transition_frame();
+        let frame = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let visual = harness.interpolated_rect(owner).unwrap_or_else(|| {
+            panic!(
+                "missing Label transition: {previous:?} -> {authoritative:?}; root {previous_root:?} -> {:?}",
+                tree.get_absolute_paint_rect(root).unwrap()
+            )
+        });
+        assert!(visual.width > previous.width && visual.width < authoritative.width);
+        let mut clips = Vec::new();
+        let mut texts = Vec::new();
+        collect(&frame.scene_root, &mut clips, &mut texts);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].text, new_text);
+        assert!((texts[0].position.x - visual.x).abs() < 0.001);
+        if clipped {
+            assert_eq!(
+                clips,
+                vec![authoritative],
+                "clip must use completed layout geometry"
+            );
+        } else {
+            assert!(
+                clips.is_empty(),
+                "interpolated width must not clip newly laid out content"
+            );
+        }
+        assert_eq!(tree.get_absolute_paint_rect(label), Some(authoritative));
+        assert_eq!(tree.get_rect(label), Some(layout_rect));
+        assert_eq!(tree.get_absolute_xy(label), Some(absolute_xy));
+        assert_eq!(tree.get_viewport(label), Some(viewport));
+        assert_eq!(tree.node(label).unwrap().layout_epoch, layout_epoch);
+        assert!(!tree.node(label).unwrap().dirty_layout);
+    }
+}
+
+#[test]
+fn label_layout_transition_content_growth_does_not_reveal_a_clipped_suffix() {
+    assert_label_layout_transition_clip("A longer status message", false);
+}
+
+#[test]
+fn label_layout_transition_overflow_keeps_authoritative_clip() {
+    assert_label_layout_transition_clip(
+        "A much longer status message that cannot fit inside the assigned label width.",
+        true,
+    );
+}

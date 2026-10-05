@@ -32,6 +32,15 @@ SPEC-HAL-295A custom-render preparation reports admitted offscreen image
 publication, not subsequent ordinary text preparation. Its API and Viewport3D
 semantics are unchanged.
 
+**Proposed relationship to SPEC-HAL-363/364 (2026-10-05):** The paired
+documents remain Proposed pending joint adoption. This annotation changes no
+declared status, implemented scope or substantive law in this document.
+
+SPEC-HAL-364 historical text sources must re-realize through this complete-text
+owner. They gain no persistent shaping/atlas/compiled-plan validity or late
+fallback. Composition/resource unavailability remains distinct from
+SurfaceTextRealization; Complete text alone does not prove output.
+
 ## 2. Surface preparation result
 
 INV-TEXT-COMPLETE: A surface is complete only when every requested text primitive

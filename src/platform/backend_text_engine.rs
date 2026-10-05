@@ -299,6 +299,14 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 }
 
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
+    fn presentation_text_generation(
+        &self,
+    ) -> Option<crate::core::text_engine::TextGenerationLease> {
+        self.shaper.as_ref().map(|shaper| {
+            crate::core::text_engine::TextGenerationLease::new(self.font_id, shaper.font_data())
+        })
+    }
+
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
         // HAL_PROFILE_RESIZE: Count text measure calls
         crate::core::app::profiler_inc_text_measure_call();

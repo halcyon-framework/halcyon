@@ -13,21 +13,43 @@
 //!
 //! These rules are load-bearing for future diff logic. Do not weaken them.
 
-/// Widget-owned stable token for scene node identity.
+/// Authored paint identity, optionally qualified by an engine-owned occurrence.
 /// Uniqueness is enforced per frame in debug builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SceneNodeKey(u64);
+pub struct SceneNodeKey {
+    leaf: u64,
+    occurrence: u64,
+    anonymous: bool,
+}
 
 impl SceneNodeKey {
     /// Create a key from a u64 value.
     pub const fn new(value: u64) -> Self {
-        Self(value)
+        Self {
+            leaf: value,
+            occurrence: 0,
+            anonymous: false,
+        }
+    }
+
+    pub(crate) fn for_occurrence(self, occurrence: u64) -> Self {
+        debug_assert_ne!(occurrence, 0);
+        Self { occurrence, ..self }
+    }
+
+    pub(crate) fn anonymous_occurrence(occurrence: u64, ordinal: u64) -> Self {
+        debug_assert_ne!(occurrence, 0);
+        Self {
+            leaf: ordinal,
+            occurrence,
+            anonymous: true,
+        }
     }
 }
 
 impl From<u64> for SceneNodeKey {
     fn from(value: u64) -> Self {
-        Self(value)
+        Self::new(value)
     }
 }
 

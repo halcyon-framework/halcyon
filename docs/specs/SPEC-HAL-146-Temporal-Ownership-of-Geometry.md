@@ -1,5 +1,15 @@
 # SPEC-HAL-146: Temporal Ownership of Geometry
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Satisfied by Enforcement
 **Layer:** Geometry, Layout, Animation Timing
 **Scope:** Time-scoped ownership of geometric state and transitions
@@ -66,6 +76,10 @@ Each rect exists in exactly one of the following temporal states:
 
 No other temporal ownership states are permitted.
 
+**363/364 scoped amendment:** A Timeline reservation grants no geometry ownership.
+SPEC-HAL-363/364 visual admission begins only after geometry finalization and
+pure ownership resolution; no additional temporal ownership state is created.
+
 ---
 
 ## SECTION D — Ownership Entry Rules
@@ -87,6 +101,9 @@ Animation ownership begins only after geometry is finalized
 **INV-TIME-ENTER-VIEWPORT**
 Viewport ownership applies only after all other geometry resolution.
 
+**363/364 scoped amendment:** Update timing reservation is distinct from visual admission under
+Section C. It cannot enter geometry ownership before finalization.
+
 ---
 
 ## SECTION E — Ownership Exit Rules
@@ -98,43 +115,36 @@ At transition end, ownership MUST return to layout state.
 Animation ownership ends without mutating canonical geometry.
 
 **INV-TIME-EXIT-REFLOW**
-Any reflow immediately terminates:
-
-* active transitions
-* active geometry animations
-
-Ownership snaps back to layout.
+**363/364 scoped amendment:** Reflow terminates the previous non-layout geometry interval and
+returns canonical ownership to current layout. Canonical geometry SHALL NOT
+blend with prior geometry. Only Section F's separately admitted new presentation
+interval may follow; the terminated interval does not survive.
 
 ---
 
 ## SECTION F — Reflow and Temporal Reset
 
-Reflow is a **temporal hard reset**.
+**363/364 scoped amendment:** **INV-REFLOW-CANCELS-TIME:** Reflow terminates the previous non-layout
+geometry interval and returns canonical ownership to current layout.
 
-**INV-REFLOW-CANCELS-TIME**
-Reflow cancels all non-layout ownership intervals.
-
-**INV-REFLOW-NO-BLEND**
-Reflow MUST NOT interpolate with prior geometry.
-
-Layout produces a new discrete truth.
+**INV-REFLOW-NO-BLEND:** Canonical geometry SHALL NOT blend with prior geometry.
+SPEC-HAL-363/364 MAY then admit a new presentation-only continuation, reserved at
+a legal Update boundary, from certified execution-backed values to the current
+presentation. This is a new visual interval with fresh dependency validation,
+not survival of the terminated canonical interval. Failure to admit SHALL
+settle canonically. Layout produces a new discrete truth.
 
 ---
 
 ## SECTION G — Frame Semantics
 
-Within a single frame:
+**363/364 scoped amendment:** This order is geometry resolution: canonical layout commit,
+ordinary transition eligibility/resolution, admitted pure presentation
+projection, viewport mapping at its established basis, then render execution.
 
-1. Layout commit (optional)
-2. Transition tick (optional)
-3. Animation tick (optional)
-4. Viewport transform
-5. Render
-
-**INV-FRAME-ORDERING**
-Temporal ownership MUST follow this order strictly.
-
-No subsystem may reorder itself.
+**INV-FRAME-ORDERING:** Geometry resolution MUST follow that order. The literal
+frame/time order remains SPEC-HAL-042/021. This sequence SHALL NOT authorize a
+post-layout Timeline tick, sample or control mutation.
 
 ---
 
@@ -144,7 +154,7 @@ The following are categorically forbidden:
 
 * changing ownership mid-frame
 * animating geometry during layout ownership
-* continuing transitions after reflow
+* continuing a terminated interval after reflow; Section F alone admits a distinct new presentation interval
 * mutating canonical rects during animation
 * implicit time-based overrides
 
@@ -177,7 +187,7 @@ SPEC-HAL-146 is satisfied when:
 
 * [ ] Every rect has exactly one owner at any time
 * [ ] Ownership transfers are explicit and bounded
-* [ ] Reflow cancels all temporal ownership
+* [ ] Reflow cancels prior temporal ownership; any new presentation interval satisfies Section F
 * [ ] Animations never affect canonical geometry
 * [ ] Frame order is deterministic and enforced
 
@@ -187,7 +197,7 @@ SPEC-HAL-146 is satisfied when:
 
 **AUTH-146-1:** "Geometry exists in time, not just space."
 **AUTH-146-2:** "If time is implicit, bugs are inevitable."
-**AUTH-146-3:** "Reflow resets history."
+**AUTH-146-3:** "Reflow resets canonical history; Section F never fabricates it."
 
 ---
 

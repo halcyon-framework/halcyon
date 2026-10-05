@@ -57,7 +57,7 @@ Those are defined elsewhere (e.g. SPEC-R-020, SPEC-R-021, layout SPECs).
 
 * SPEC-HAL-085A is the sole binding shader contract.
 * Enforcement applies to shader modules/pipelines that are wired/compiled and used by the renderer.
-* Pipelines not yet wired/compiled (e.g., Image) are deferred; when wired, they MUST conform to 085A invariants (including existing INV-IMG-ALPHA-1 + deferral note).
+* Pipelines not yet wired/compiled remain deferred and require their owning admission. Image is already governed by adopted SPEC-HAL-263A/263B and §6.4; the former Image deferral and INV-IMG-ALPHA-1 reference are obsolete.
 
 ---
 
@@ -346,6 +346,16 @@ The following are **explicitly not guaranteed**:
 * Layout / coordinate SPECs define **what data is fed**, not shader contracts
 
 Shader behavior MUST respect those SPECs but is not defined by them.
+
+**Proposed relationship to SPEC-HAL-363/364 (2026-10-05):** The paired
+documents remain Proposed pending joint adoption. This annotation changes no
+declared status, implemented scope or substantive law in this document.
+
+SPEC-HAL-364 B-6.13 preserves §10's ABI gate: changing vertex format, bindings,
+shader set/entry points or coordinate-transform expectations requires an exact
+owning amendment and compatibility proof before profile execution admission.
+The current text CPU-NDC and premultiplied-output rules remain unchanged.
+A generic transform or mask descriptor grants no shader capability.
 
 ---
 

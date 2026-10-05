@@ -1,5 +1,15 @@
 # **SPEC-HAL-040 — GPU Resource Lifetime Management**
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Implemented
@@ -75,6 +85,10 @@ This SPEC defines:
 * when it must be recreated,
 * what happens on device-lost,
 * how to guarantee safety.
+
+**363/364 scoped amendment:** The four ordinary tiers remain unchanged. Section 3 additionally
+names the explicit SPEC-HAL-364 retained-content lifetime; “exactly one tier”
+does not authorize an unlabelled extension of ordinary Tier 2.
 
 ---
 
@@ -161,6 +175,37 @@ Allocated per-frame; discarded at end of frame.
 1. Exist only during a single `RenderPass`.
 2. Not stored anywhere.
 3. Automatically discarded after encoder submission.
+
+## Retained Presentation Generation — explicit paired lifetime
+
+**363/364 scoped amendment:** Retained Presentation Generation is the cross-frame content lifetime
+admitted by SPEC-HAL-364. It is assigned explicitly to immutable offscreen/content
+resources or pinned producer generations needed by admitted historical
+occurrences. Physical backing and lease accounting are owned by the existing
+renderer/resource producer, never by RenderGraph or an ordinary widget.
+It is neither an unlabelled Tier 2 extension nor a new allocator/service.
+
+Every lease SHALL name exact content generation, device compatibility,
+target/surface dependence where applicable, extent/sampling/alpha interpretation,
+future-use holders and submitted-work safety obligation. Content SHALL remain
+immutable and unavailable for writable reuse until all readers and submitted
+uses retire.
+
+Logical retirement releases future-use rights. Physical backing returns to
+its owner/pool only after safety is established. All retained and retiring bytes
+remain charged under SPEC-HAL-364's finite bounds. Pooling cannot excuse
+overwrite while a historical reader remains possible.
+
+Surface-bound dependencies invalidated by resize/reconfiguration prevent further
+publication/use under obsolete admission; physical destruction waits for safe
+release. Target-independent immutable content may be re-admitted only when exact
+metrics/coverage/device dependencies permit it. Device loss invalidates
+device-bound leases separately from same-device pipeline revalidation.
+
+This is an explicit lifetime assignment for SPEC-HAL-084. Ordinary Tier 0–3
+rules remain unchanged. Sections 4–6 retain their owner boundaries; this pair
+makes no recovery implementation or cross-device validity claim and grants no
+persistent glyph-atlas/UV lease for historical text.
 
 ---
 
@@ -312,6 +357,11 @@ Device-lost must not cascade into undefined state.
 ### Invariant 5
 
 Timed expiration (for old batches / glyphs) must be explicit and safe.
+
+**363/364 scoped amendment:** Invariant 1 still forbids GPU resources in SceneNodes and ordinary
+Widget state. The SPEC-HAL-295A participant exception is not widened. Invariants
+2–5 additionally require Section 3's explicit generation leases and safe,
+accounted retirement for the admitted historical lifetime.
 
 ---
 

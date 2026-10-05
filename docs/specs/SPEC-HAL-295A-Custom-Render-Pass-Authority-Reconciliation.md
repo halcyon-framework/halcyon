@@ -1,5 +1,15 @@
 # SPEC-HAL-295A: Custom Render Pass Authority Reconciliation
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Adopted / Binding
 **Date:** 2026-08-21
 **Amendment Type:** D — Emergency Correction
@@ -193,6 +203,14 @@ The producer cannot inspect or mutate the target-bound presentation table,
 `DrawPlan`, surface selection, or Image lowering. Its only additional output is
 the participant-local binding returned from the authorized per-target callback.
 
+**363/364 scoped amendment:** For INV-295A-004/006 the producer still contributes only its ordinary
+current Image publication. Private historical binding/certification is an
+engine/resource-owner capability; it grants no producer placement, mask, order,
+surface-selection, presentation-timing or graph-topology authority.
+Capturability is separate from CustomRenderAdmission opt-in; that marker
+authenticates neither device nor immutable content. INV-295A-009 retains
+baseline-only validity; no public device epoch or recovery promise is added.
+
 ### INV-295A-007 — GPU State Is Never Semantic Authority
 
 A custom-render participant may retain only rebuildable GPU state and
@@ -231,6 +249,24 @@ later sampling submission. A second queue or second device is not admitted.
 No texture may be written while it is the registered front sampled by Halcyon.
 Retirement must unregister every published view before the participant drops
 the final resource that keeps that view valid.
+
+**363/364 scoped amendment:** An admitted producer MAY support SPEC-HAL-364 capture only by
+supplying an exact content-generation read lease at its existing resource
+publication/lifecycle boundary. While that generation may be sampled by history
+or submitted work, the producer SHALL NOT write, clear, resize in place, recycle
+it as a back buffer or republish different content under that generation.
+Removing current registration is not permission to overwrite a historical lease.
+
+Lease acquisition and withdrawal/reuse SHALL be ordered by the actual producer/
+resource owner so no capture/write race exists. An uncooperative producer or
+unverifiable generation refuses historical capture; ordinary current Image
+publication remains possible.
+
+An independent copy, when separately execution-admitted, SHALL be an explicit
+renderer-owned SPEC-HAL-084 operation with a protected source and a newly owned
+destination generation. It SHALL NOT use this participant exception to inspect
+renderer-private output, SceneCache, DrawPlan or a swapchain. Existing same-queue
+enqueue-before-publication and unregister-before-final-drop laws remain.
 
 ### INV-295A-009 — Baseline Device Lifetime Only
 

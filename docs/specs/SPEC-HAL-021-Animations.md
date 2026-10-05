@@ -1,5 +1,15 @@
 # SPEC-HAL-021: Generic Animation Timeline
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Author:** JC
 **Original Date:** 2025-12-27
 **Binding Amendment:** 2026-08-23
@@ -72,11 +82,14 @@ custom preparation, GPU state, or readback.
 
 ### 2.3 Geometry-transition boundary
 
-SPEC-HAL-147 remains the separate post-layout authority for pure interpolation
-between layout-authorized geometry states. Its projection occurs after layout
-and does not make generic Timeline sampling a geometry owner. Generic Timeline
-values do not authorize mutation of layout rects, hit-test geometry, constraints,
-or canonical transition endpoints.
+**363/364 scoped amendment:** SPEC-HAL-147 owns pure post-layout geometry projection.
+Ordinary layout transitions use their actual authorized layout endpoints.
+SPEC-HAL-363 may reserve a bounded Timeline parameter in Update and publish that
+frame's immutable parameter with a causal request. SPEC-HAL-364 may derive a
+complete presentation occurrence after canonical layout and ownership resolution
+using that publication and certified presentation endpoints. Neither operation
+makes Timeline a geometry owner. Canonical layout, hit geometry, constraints and
+previous/current layout history SHALL remain unchanged.
 
 ---
 
@@ -185,6 +198,16 @@ Type erasure is an implementation choice, not permission to hide unsupported
 types or ambiguous retrieval. Large semantic snapshots, cross-widget shared
 values, and application models are not Timeline payloads; owners animate bounded
 parameters and derive their complete immutable state during Widget update.
+
+**363/364 scoped amendment:** For SPEC-HAL-363/364, the final paragraph's requirement to derive all
+complete state during Widget update is replaced within this scope: Timeline
+payloads SHALL remain explicitly admitted bounded parameters. A group may
+distribute one published parameter to multiple participants; source generations,
+participant state, semantic snapshots and composition graphs SHALL NOT be
+Timeline payloads. The owning Update SHALL publish all mutable control decisions
+and the coherent parameter. Post-layout work MAY derive immutable geometry,
+coverage and execution values from those inputs, but SHALL NOT mutate control
+state or sample Timeline. Outside this scope the original requirement remains.
 
 ### ANIM-INV-12 — Explicit Initial State
 
@@ -342,6 +365,13 @@ paint, and rendering is immutable for that frame. Custom preparation does not
 sample Timeline directly because SPEC-HAL-354 forbids it from mutating
 WidgetTree/application state and SPEC-HAL-266A grants only GPU cache/lifecycle
 mutation from already-authorized inputs.
+
+**363/364 scoped amendment:** Causal reservation and prior-outcome reconciliation occur within the
+existing Update boundary. Post-layout admission and pure projection occur at the
+existing SPEC-HAL-147 boundary, while source completeness may be established
+during the ordinary retained scene pass. No group receives a post-layout start,
+restart, cancellation, sampling capability or second advance. A failed same-frame
+first admission expires; it cannot join later at advanced progress.
 
 ---
 

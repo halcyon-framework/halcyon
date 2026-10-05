@@ -262,6 +262,7 @@ pub struct WidgetTree {
     /// A sequence preserves each intermediate lifecycle boundary instead of
     /// collapsing a requested cancellation-and-entry transition to its endpoint.
     deferred_focus_sequence: Vec<NodeId>,
+    pub(crate) presentation_inbox: Option<Box<crate::core::presentation::PresentationInbox>>,
 }
 
 impl WidgetTree {
@@ -289,7 +290,45 @@ impl WidgetTree {
             structure_generation: 0,
             deferred_focus: None,
             deferred_focus_sequence: Vec::new(),
+            presentation_inbox: None,
         }
+    }
+
+    /// Opt into bounded source custody. App applies policy and source admission
+    /// in Update; this never starts an animation or changes input/layout truth.
+    pub fn configure_presentation(
+        &mut self,
+        configuration: crate::core::presentation::PresentationConfiguration,
+    ) -> Result<(), crate::core::presentation::PresentationFailure> {
+        match &mut self.presentation_inbox {
+            Some(inbox) => inbox.configure(configuration),
+            None => {
+                self.presentation_inbox = Some(Box::new(
+                    crate::core::presentation::PresentationInbox::new(configuration)?,
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// Queue a causal presentation request through the existing deferred owner.
+    pub fn request_presentation(
+        &mut self,
+        request: crate::core::presentation::PresentationRequest,
+    ) -> Result<
+        crate::core::presentation::PresentationTicket,
+        crate::core::presentation::PresentationFailure,
+    > {
+        self.presentation_inbox
+            .as_mut()
+            .ok_or(crate::core::presentation::PresentationFailure::RefusedOwnership)?
+            .request(request)
+    }
+
+    pub fn presentation_receipts(&self) -> &[crate::core::presentation::PresentationReceipt] {
+        self.presentation_inbox
+            .as_ref()
+            .map_or(&[], |inbox| &inbox.receipts)
     }
 
     /// Queue an ordered focus transition for the existing post-layout router path.

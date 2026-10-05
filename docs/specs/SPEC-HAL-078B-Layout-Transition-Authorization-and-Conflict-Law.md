@@ -1,5 +1,15 @@
 # SPEC-HAL-078B: Layout Transition Authorization and Conflict Law
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Implemented / Binding
 **Layer:** Layout → Animation → Rendering Boundary
 **Depends on:** SPEC-HAL-078, SPEC-HAL-078A
@@ -83,6 +93,20 @@ No mixing. No averaging. No heuristics.
 * **Dominant System** — the system that wins the conflict
 * **Suppressed System** — the system that is disabled for that widget/frame
 
+**363/364 scoped amendment:** For SPEC-HAL-363/364, a participant is a certified source occurrence
+with an explicit affected geometric channel set. One effective presentation
+owner SHALL govern each participant/channel in a frame. Coupled affine channels
+SHALL be arbitrated together. A group may consume an otherwise eligible ordinary
+reflow projection only through an explicit engine ownership plan that suppresses
+duplicate ordinary projection. Source identity, causal ownership and dependency
+certificates determine eligibility, never animation progress/easing.
+
+For this scope, PRINCIPLE-4's “one is denied” means: an already admitted owner
+retains its channels unless an authorized replacement or higher-priority existing
+authority requires settlement. Incompatible new groups without an authorized
+replacement relationship SHALL be denied as complete groups. No area, width,
+WidgetId or sibling motion-envelope heuristic selects a winner.
+
 ---
 
 ## 5. Conflict Detection Scope
@@ -102,6 +126,13 @@ It does **not** observe:
 * easing
 * widget type internals
 * user code
+
+**363/364 scoped amendment:** Static intersection of independent sibling swept envelopes is not a
+conflict under this law. A conflict requires competing ownership of the same
+affected contribution/channel or violation of an explicit input, coverage,
+scroll, anchor or order contract. SPEC-HAL-363/364 adds certified occurrence
+scope/channel facts to the listed geometry inputs, not widget internals,
+progress/easing or user callbacks.
 
 ---
 
@@ -189,13 +220,21 @@ Multiple layout transitions in ancestor/child relationships are allowed **only i
 
 Otherwise, child transitions are denied.
 
+**363/364 scoped amendment:** The rule above remains for ordinary nested layout transitions.
+SPEC-HAL-363/364 ancestor/descendant contributions require one resolved ownership
+plan over the actual leaf closure; two live projections SHALL NOT transform the
+same leaf twice. A certified frozen inner expression is paint data, not an
+independently running controller. Scroll/overlay/anchor authority is preserved
+or admission fails.
+
 ---
 
 ### CONFLICT-COND-2: Clip vs Visual Rect
 
-Clipping always uses **authoritative rect**, never visual rect.
-
-This is not a denial, but a forced precedence rule.
+**363/364 scoped amendment:** Current/incoming authoritative clipping SHALL use canonical geometry
+and scope, never a visual rect. Historical source-internal coverage and surviving
+live barriers SHALL follow SPEC-HAL-364 C1–C10. A presentation mask is a distinct
+admitted restriction. It cannot redefine authoritative clip or hit geometry.
 
 ---
 
@@ -211,6 +250,13 @@ Highest → Lowest priority:
 6. Render-time transforms
 
 Lower-priority systems are suppressed automatically.
+
+**363/364 scoped amendment:** For SPEC-HAL-363/364 the first four priorities remain unchanged.
+The final two entries resolve as follows: eligible layout reflow and admitted
+presentation composition are resolved into one effective projection before
+render execution. Render execution consumes that projection and has no
+independent competing motion authority. Ordinary hard conflict rules remain;
+source admission cannot silently waive them.
 
 ---
 

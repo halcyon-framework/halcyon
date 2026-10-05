@@ -1,5 +1,15 @@
 # SPEC-HAL-078A: Layout Transition Authorization & Policy Gate (v1)
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Implemented / Binding
 **Layer:** Layout → Animation Boundary
 **Depends on:** SPEC-HAL-078
@@ -48,7 +58,12 @@ Stage 3  Visual Application
 ```
 
 **Key rule:**
-Authorization happens **before** any animation is created.
+**363/364 scoped amendment:** An ordinary layout transition SHALL pass geometry authorization before
+transition binding. A SPEC-HAL-363 request MAY create a bounded Timeline timing
+reservation in Update after preliminary request admission and before current
+layout is known. Reservation SHALL confer no visual authorization.
+SPEC-HAL-363/364 complete post-layout/source admission MUST succeed in that same
+request frame before first publication; otherwise the reservation expires.
 
 ---
 
@@ -126,6 +141,12 @@ Same input → same output.
 ### AUTH-INV-5: Authorization is frame-local
 
 No cross-frame memory.
+
+**363/364 scoped amendment:** AUTH-INV-1–5 remain a pure, deterministic, frame-local geometry filter,
+independent of animation progress/easing. The filter SHALL neither read retained
+animation history nor mutate Timeline, Tree or transition control.
+SPEC-HAL-363/364 lifecycle and coverage admission are distinct owner checks;
+they SHALL NOT be smuggled into this filter as widget callbacks.
 
 ---
 
@@ -207,6 +228,17 @@ These rules may allow animation **only if all conditions pass**.
 ### AUTH-COND-3: Non-interactive widget
 
 Widgets with active input capture are denied.
+
+**363/364 scoped amendment:** AUTH-DENY-1–5 and AUTH-COND-1–3 govern ordinary same-widget layout
+transitions. SPEC-HAL-363/364 MAY admit an already-realized stable member,
+explicit enter/exit, replacement or reparent paint source through its own
+certified source/profile contract. This SHALL NOT authorize ordinary
+virtualization-based rect matching, offscreen realization, scroll-induced
+animation, overlay-lifetime interference, text-editor motion or capture/input
+contradiction. Each source profile must identify the owner law it satisfies and
+the dependencies it preserves. An unadmitted profile is PendingCapability; a
+failed source proof is refusal. Preserved WidgetId alone SHALL NOT prove
+reparent continuity. The ordinary denial rules are not deleted.
 
 ---
 

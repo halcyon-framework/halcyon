@@ -1,6 +1,29 @@
 use crate::core::math::RectF;
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
 use crate::core::text_shaper::TextShaper;
+use std::sync::Arc;
+
+/// Exact immutable font backing for re-realizable presentation text. This holds
+/// font bytes, never a shaped run, glyph atlas address or compiled text quad.
+#[derive(Debug, Clone)]
+pub struct TextGenerationLease {
+    font_id: u64,
+    data: Arc<Vec<u8>>,
+}
+
+impl TextGenerationLease {
+    pub(crate) fn new(font_id: u64, data: Arc<Vec<u8>>) -> Self {
+        Self { font_id, data }
+    }
+
+    pub(crate) fn same_generation(&self, other: &Self) -> bool {
+        self.font_id == other.font_id && Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.data.capacity() + std::mem::size_of::<Vec<u8>>() + 2 * std::mem::size_of::<usize>()
+    }
+}
 
 /// A single shaped glyph with position information
 #[derive(Debug, Clone)]
@@ -219,6 +242,11 @@ pub struct TextMetrics {
 /// Core text rendering abstraction
 /// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
 pub trait TextEngine {
+    /// Absent means historical text is not admitted by this text owner.
+    fn presentation_text_generation(&self) -> Option<TextGenerationLease> {
+        None
+    }
+
     /// Measure text dimensions without full shaping
     /// Returns (width, height) in logical pixels
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32);

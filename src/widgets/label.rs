@@ -147,12 +147,13 @@ impl Widget for Label {
         let run = cx.text_engine.shape(&self.text, font_size);
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
 
-        // Clip text that exceeds allocated width to prevent overflow
-        // into adjacent siblings.
-        let needs_clip = run.width > rect.width + 0.5;
+        // SPEC-HAL-078B §7: Interpolated geometry positions text; completed
+        // layout owns clipping. An unbound caller supplies its own bounds.
+        let clip_rect = cx.authoritative_rect_for_paint().unwrap_or(rect);
+        let needs_clip = run.width > clip_rect.width + 0.5;
 
         if needs_clip {
-            cx.scene.begin_clip(rect, None);
+            cx.scene.begin_clip(clip_rect, None);
         }
 
         // SPEC-HAL-315: Draw with selection highlight if active.

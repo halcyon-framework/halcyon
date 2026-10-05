@@ -1,5 +1,15 @@
 # SPEC-HAL-042: Frame Loop & Engine Ticker
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 Status: Implemented baseline; 2026-08-23 binding animation amendment pending
 Author: JC / JC
 Depends on: SPEC-HAL-032 (Hit-Test Acceleration), SPEC-HAL-033 (Input Fusion Layer), SPEC-HAL-036 (Input Coalescing)
@@ -100,6 +110,10 @@ Within a single frame:
 7. **Layout** precedes post-layout geometry-transition projection.
 8. Post-layout projection precedes custom-render preparation and retained scene paint.
 9. Scene materialization precedes render, presentation, and frame completion.
+
+**363/364 scoped amendment:** Items 6–9 are elaborated by §§6.6–6.7 for the paired contracts. This
+adds no phase and moves none of input fusion, scroll advance, Timeline advance,
+routing, layout, custom preparation or presentation.
 
 ### 3.3 Safety/consistency invariants
 
@@ -411,6 +425,11 @@ Timeline advance, and this Update-owned sampling boundary. It is not a legal
 ordering shorthand. Timeline itself never schedules a frame. Active Timeline or
 scroll state reports animation demand to the existing EngineTicker owner.
 
+**363/364 scoped amendment:** SPEC-HAL-363 request/control mutation, timing reservation, interruption
+and outcome reconciliation SHALL occur in Update. Their output SHALL be immutable
+for the rest of the frame. Event routing may emit already-authorized actions; a
+presentation request SHALL NOT create a new routing or scheduling phase.
+
 ### 6.7 Layout and Scene Phase
 
 After Widget update completes:
@@ -425,10 +444,17 @@ layout_tree(&mut widget_tree, root, constraints, &theme, text_engine);
 let scene = scene_builder.build(&widget_tree, &theme, text_engine);
 ```
 
-Layout uses the stable Widget-update result. SPEC-HAL-147 geometry-transition
-projection then runs after layout. SPEC-HAL-266A custom-render preparation consumes
-already-authorized immutable widget state after that projection and before
-retained paint. Scene building and paint do not advance or mutate Timeline.
+**363/364 scoped amendment:** Layout consumes stable Update/style inputs and remains independent of
+presentation projection and framework focus/capture publication. After layout,
+SPEC-HAL-147 and SPEC-HAL-363/364 resolve geometry eligibility and effective
+presentation ownership, then derive pure visual values from Update-published
+parameters. SPEC-HAL-266A custom preparation follows that projection and precedes
+retained paint. Retained scene construction may complete certified-source
+admission without calling a widget twice. One complete presented scene is selected
+before ordinary diff, mandatory dispatch and render preparation. Later
+preparation failure SHALL use the owning complete failure path, not restart that
+sequence. No listed phase samples or mutates Timeline except the capabilities
+expressly granted by SPEC-HAL-021/354.
 
 ### 6.8 Render and Present Phase
 

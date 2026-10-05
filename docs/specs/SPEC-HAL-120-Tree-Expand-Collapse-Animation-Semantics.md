@@ -1,5 +1,15 @@
 # SPEC-HAL-120
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Tree Expand / Collapse Animation Semantics**
 
 **Status:** Design — Approved  
@@ -142,6 +152,14 @@ Animations:
 
 VirtualizedTreeView MUST be able to disable animations entirely.
 
+**363/364 scoped amendment:** A realized Tree/member paint source MAY be captured under
+SPEC-HAL-363/364 using its existing stable owner-qualified member address and
+an owned immutable paint-value closure. This is not an ordinary SPEC-HAL-078
+transition of a recycled widget rect. It SHALL NOT query unrealized geometry,
+force offscreen realization, retain a RowProjection or create a WidgetId.
+Recycling invalidates current bindings; already-certified historical generations
+remain only under their independent bounded lifetime.
+
 ---
 
 ## 8. Configuration
@@ -187,6 +205,14 @@ Any such dependency is invalid.
 
 Animation system MUST NOT mutate Tree state.
 
+**363/364 scoped amendment:** Tree retains expansion, visible order, focus/selection and semantic
+lifetime. SPEC-HAL-363 coordinates the single Timeline parameter and group
+lifetime; SPEC-HAL-364 owns occurrences, coverage and execution admission.
+Visual masks never become Tree hit/scroll geometry. SPEC-HAL-078A/078B ordinary
+virtualization/topology denials remain; the pair supplies only an explicitly
+admitted member-source route. Section 8 default-off, explicit enablement and
+runtime disable remain unchanged.
+
 ---
 
 ## 11. Test Requirements
@@ -217,7 +243,9 @@ Planned approach:
 - Physics-based animation
 - Per-node animation customization
 - Animated structural guides
-- Accessibility animation preferences
+- Framework motion-policy handling for SPEC-HAL-363/364 follows
+  SPEC-HAL-363 §4's explicit policy boundary. Tree-specific preference UI,
+  platform mapping and unadopted timing defaults are not supplied here.
 
 ---
 

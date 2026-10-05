@@ -1,8 +1,18 @@
 # SPEC-HAL-147: Animation as Authorized Geometry-State Interpolation
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Satisfied by Enforcement
 **Layer:** Post-layout geometry-transition projection
-**Scope:** Visual interpolation between authorized layout geometry states only; generic value sampling/playback remains owned by SPEC-HAL-021
+**Scope:** Visual interpolation between authorized geometry states under Section C; generic value sampling/playback remains owned by SPEC-HAL-021
 **Depends on:** SPEC-HAL-021, SPEC-HAL-078, SPEC-HAL-145, SPEC-HAL-146
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
@@ -55,15 +65,17 @@ Predictable systems outrank flashy motion.
 
 ## SECTION C — Canonical Geometry States
 
-A **canonical geometry state** is defined as:
+**363/364 scoped amendment:** Canonical geometry states are actual layout-authorized records.
+Ordinary SPEC-HAL-078 projection uses its expressly authorized previous/current
+layout states; the projection itself remains visual. SPEC-HAL-363/364 additionally
+permits a certified presentation endpoint: an owned immutable source/projection
+value with exact occurrence, basis, coverage, cue and execution provenance.
+It SHALL be labelled presentation-only and SHALL NOT be passed as canonical
+layout history. These are the only endpoint classes authorized for their
+respective paths.
 
-* produced by the layout engine, or
-* produced by a layout transition (SPEC-HAL-078)
-
-Only these states are valid animation endpoints.
-
-**INV-ANIM-ENDPOINT-AUTH**
-Animation endpoints MUST be authorized geometry states.
+**INV-ANIM-ENDPOINT-AUTH:** Animation endpoints MUST belong to the authorized
+endpoint class for the consuming path. Interpolation does not certify them.
 
 ---
 
@@ -84,6 +96,11 @@ Where:
 **INV-ANIM-PURE**
 Geometry-transition interpolation MUST NOT mutate state.
 
+**363/364 scoped amendment:** A SPEC-HAL-363/364 projection is a pure finite function of its
+certified source/endpoints, admitted operation descriptor, current authoritative
+dependencies and one Update-published group parameter. Interpolation never
+certifies its own endpoint or source.
+
 ---
 
 ## SECTION E — Ownership and Time
@@ -100,12 +117,12 @@ Geometry-transition projection MUST run after layout and transition resolution.
 
 ## SECTION F — Interaction with Reflow
 
-Reflow terminates active geometry-transition projection immediately.
-
-**INV-ANIM-REFLOW-CANCEL**
-Any reflow cancels active geometry transitions.
-
-No blending, no catch-up, no continuity preservation.
+**363/364 scoped amendment:** **INV-ANIM-REFLOW-CANCEL:** Reflow ends the previous geometry projection.
+Canonical blending and catch-up remain forbidden. Only an explicit
+SPEC-HAL-363/364 request admitted after current layout and effective-ownership
+resolution may preserve presentation continuity using a new certified visual
+interval. The request must have been reserved in Update; no post-layout
+controller/timing mutation is permitted.
 
 ---
 
@@ -133,6 +150,11 @@ The following are categorically forbidden:
 * interpolating from non-authorized states
 * animation-driven hit-testing
 
+**363/364 scoped amendment:** “Animating during reflow” forbids projection feeding or running as
+layout authority. Applying the admitted pure projection after layout is the
+sole scoped continuation exception in Section F. Canonical hit-testing and
+Sections E/G are unchanged.
+
 ---
 
 ## SECTION I — Interaction with Existing SPECs
@@ -142,9 +164,9 @@ The following are categorically forbidden:
 * SPEC-HAL-145 defines geometry authority
 * SPEC-HAL-146 defines temporal ownership
 
-SPEC-HAL-147 constrains only how animation may project layout-authorized geometry
-after layout. It neither narrows nor duplicates SPEC-HAL-021 generic value
-sampling.
+SPEC-HAL-147 constrains post-layout projection of Section C's authorized
+endpoint classes. It neither narrows nor duplicates SPEC-HAL-021 generic value
+sampling. SPEC-HAL-363/364 supplies only the explicitly scoped presentation class.
 
 ---
 
@@ -164,7 +186,7 @@ SPEC-HAL-147 is satisfied when:
 
 * [ ] Geometry transitions interpolate only between authorized states
 * [ ] Canonical geometry is never mutated by transition projection
-* [ ] Reflow cancels geometry transition immediately
+* [ ] Reflow cancels the old geometry transition immediately; a new presentation interval satisfies Section F
 * [ ] Hit-testing ignores animated geometry
 * [ ] Geometry-transition output is deterministic and inspectable
 

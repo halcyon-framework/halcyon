@@ -148,6 +148,18 @@ type, GPU handle, renderer ownership or private consumer access is introduced.
 Draft agent `FrameRendered` retains its existing monitoring behavior and is not
 an authority for this receipt.
 
+**Proposed relationship to SPEC-HAL-363/364 (2026-10-05):** The paired
+documents remain Proposed pending joint adoption. This annotation changes no
+declared status, implemented scope or substantive law in this document.
+
+SPEC-HAL-364 internal bounded group outcomes are separate from this opt-in,
+latest-only public observer. Disabling observation does not disable internal
+lifecycle reconciliation. Real AppFrameAttemptId, per-surface output/submission/
+present-call meanings and post-execution publication remain unchanged. No new
+receipt queue, callback, semantic re-entry, physical-display guarantee or
+cross-surface atomicity is implied. Both inactive capabilities add no observer
+or capture work.
+
 ## 4. Required Proof
 
 1. Startup absence, opt-in access through AppConfig/AppContext and cloned handles.

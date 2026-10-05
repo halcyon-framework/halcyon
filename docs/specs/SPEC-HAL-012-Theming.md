@@ -1,5 +1,15 @@
 # SPEC-HAL-012: Theme Configuration and Resolved Component Appearance
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Author:** JC
 **Status:** Adopted / Binding
 **Adopted:** 2026-10-03
@@ -52,6 +62,12 @@ The component continues to own part placement and any mapping from its events/mo
 
 Existing independently justified child widgets keep their existing ownership. This contract neither requires nor removes them. The need to style a painted part is not justification to introduce a child widget.
 
+**363/364 scoped amendment:** An appearance component/part address does not designate a capturable
+source or create a presentation lifetime. SPEC-HAL-363/364 source address,
+occurrence and capture generation are supplied only by the existing component/
+member paint owner. Styling a repeated part SHALL NOT allocate a WidgetId,
+member identity, retained region, input target or scheduler.
+
 ## 4. Independent facts and deterministic composition
 
 Facts that can coexist on an intended supported path MUST remain independently representable. Examples include hovered plus focused, selected plus focused, pressed plus focused, validation error plus capture, and disabled plus selected where the component actually admits that combination.
@@ -91,6 +107,19 @@ Content remains supplied and drawn by its existing component owner. Appearance m
 The paint/composition owner maps declared local ordering to actual explicit Z and existing traversal scopes. Required front/back order MUST use ordering supported by SPEC-HAL-359. Equal Z or incidental emission order across pipelines MUST NOT stand in for required ordering. Appearance owns neither global Z allocation nor a surface/compositor hierarchy.
 
 Not every component needs every role. An admitted minimal component contract may expose fewer roles when that is its correct bounded design. A complete general skinning implementation, however, MUST NOT advertise the full contract while silently ignoring declared material, content or decorative outputs.
+
+**363/364 scoped amendment:** A paint producer MAY explicitly declare a finite historical-safe
+output purpose under its own component contract. It SHALL derive owned values
+from honest owner-qualified inputs and identify which current-authority cues
+are excluded and why the retained result remains non-authoritative. This purpose
+is not a fabricated framework fact snapshot, new visual-state owner or permission
+to omit a cue from current/incoming appearance. If safe capture cannot be
+certified before flattening, capture refuses or settles canonically.
+
+The appearance result remains a finite component-owned composition.
+SPEC-HAL-364 receives certified paint values from the paint owner; this
+appearance contract SHALL NOT grow a recursive occurrence graph, general
+transform/mask language or renderer registry to carry it.
 
 ## 7. Typed surfaces, borders, content and typography
 
@@ -139,6 +168,12 @@ Emission, retained replacement, and any culling or damage calculation already pe
 
 Generic subtree transforms, rotation/pivot, group opacity, masks and blur are not inferred from decorative overflow. Any such operation needs its exact accepted owner and implemented consumer. Geometry transitions remain under SPEC-HAL-078/145/147; the compositor under SPEC-HAL-150 receives authorized values and does not invent positions.
 
+**363/364 scoped amendment:** SPEC-HAL-363/364 projection needs its own complete source, coverage
+and execution admission. Successful appearance resolution does not admit
+historical capture, group opacity, affine transformation, mask execution or
+resource lifetime. Canonical clips, layout metrics and required current cues
+remain governed by their existing owners.
+
 ## 10. Focus/capture appearance under the paired 328 amendment
 
 Under the paired SPEC-HAL-328 amendment, a selected skin MAY modulate existing primitives and add a finite admitted composition of halo, glow, ring, image treatment or decorative overlay for focus/capture. Primitive count, type, resting visibility and relative Z need not match resting appearance.
@@ -174,6 +209,10 @@ A configuration activation boundary MUST validate the declared used contract and
 
 Strict validation MUST distinguish explicit coverage, permitted declared fallback, valid optional absence and unresolved required appearance for the declared used component/part/variant/qualifier and supported state cases. The supported set is bounded by the intended integration. This is not a requirement for a stylesheet parser, exhaustive unsupported-state matrix or independent validation service.
 
+**363/364 scoped amendment:** Appearance resolution, historical-source certification and renderer/
+resource execution are distinct admissions. A successful result here does not
+replace the SPEC-HAL-363/364 complete-source and operation outcome.
+
 ## 12. Images: authored identity and current binding
 
 An authored skin may name an opaque resource reference supplied by its application/asset owner. A current renderer registration number MUST NOT be required to act as a portable or persistent authored asset identity.
@@ -188,6 +227,11 @@ Source density and representation metadata belong to the asset owner. Source pix
 
 SPEC-HAL-063 remains a Design/Not Implemented candidate for future generalized image-loading/asset authority. This revision does not adopt, revise or implement it. SPEC-HAL-263B's same-device registration persistence is not a substitute for that missing asset contract.
 
+**363/364 scoped amendment:** Authored Image identity, current appearance binding and retained
+historical content-generation binding are distinct. The resource owner supplies
+the latter under SPEC-HAL-364/040/263A/263B/295A; appearance SHALL NOT preserve a
+stale current registration number as a lease.
+
 ## 13. Runtime skin replacement
 
 A supported runtime replacement MUST preserve stable widget identity, component semantics, focus/capture ownership, selection, navigation and content ownership. It changes configuration through the existing authorized update path.
@@ -201,6 +245,11 @@ Skin replacement MUST NOT require reconstructing the WidgetTree as a styling mec
 Replacement during a live presentation effect MUST cancel or retarget owner-bound handles under 021, preserve truthful current ownership under 328, invalidate obsolete decorative coverage and release resources only through their existing lifetime owner. It cannot leave stale fragments or anonymous frame demand.
 
 This section does not introduce a ThemeManager singleton, inter-theme animation runtime, authoring hot reload or persistence format.
+
+**363/364 scoped amendment:** Historical values may coexist during replacement only as separately
+certified SPEC-HAL-364 paint generations. They SHALL NOT provide old metrics or
+facts to current layout/paint. Current configuration still changes coherently
+through Update; §8 ownership and explicit instance precedence are unchanged.
 
 ## 14. Presentation timing and lifecycle
 
@@ -217,6 +266,10 @@ Once is the default. Loop or Alternate requires an explicit admitted descriptor 
 Owner initialization is explicit; there is no implicit mount animation or assumption that every neutral value is zero. Retargeting uses the current authorized value and 021 cancellation/replacement semantics. No handle survives anonymously after its owner or target lifetime ends.
 
 Invalidation follows actual effects under 354. Settled values create no animation demand. A live admitted effect may report demand to the existing scheduler; it does not wake the platform itself. Focus/capture timing additionally obeys 328's immediate truthful-cue and outgoing-tail rules.
+
+**363/364 scoped amendment:** Coordinated occurrence timing remains SPEC-HAL-021-owned and
+SPEC-HAL-363-controlled. This does not grant post-layout Timeline mutation,
+move framework facts into layout or expand Button typography ownership.
 
 ## 15. Standard controls and custom-painted components
 

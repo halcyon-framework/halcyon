@@ -39,6 +39,7 @@ pub mod overlay_root;
 pub mod paint;
 pub mod paragraph;
 pub mod popup;
+pub mod presentation;
 pub mod rect_authority;
 pub mod relative_pointer;
 pub(crate) mod relative_pointer_authority;

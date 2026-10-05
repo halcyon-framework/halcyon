@@ -1,5 +1,15 @@
 # SPEC-HAL-150: Compositor Authority and Limits
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Binding
 **Layer:** Rendering & Composition
 **Scope:** Authority boundaries of the compositor and its interaction with layout, animation, and input
@@ -84,20 +94,26 @@ All geometry must originate from:
 * layout engine (SPEC-HAL-145)
 * animation interpolation (SPEC-HAL-147)
 
+**363/364 scoped amendment:** The origin list additionally admits SPEC-HAL-364-certified
+presentation values produced after SPEC-HAL-145/147 ownership resolution.
+This grants the compositor no geometry ownership.
+
 ---
 
 ## SECTION E — Allowed Operations
 
-The compositor MAY:
+**363/364 scoped amendment:** For SPEC-HAL-363/364 occurrences, the compositor MAY execute only
+the exact admitted operation/pipeline/resource/target profile under
+SPEC-HAL-364. Translation, finite affine, mask, isolated group opacity and
+scoped occurrence order are vocabulary, not blanket execution admission.
+Animation sampling and policy remain upstream.
 
-* apply visual transforms (translate, scale, opacity)
-* clip and mask
-* reorder draw layers
-* batch draw calls
-* interpolate frames already authorized by animation
+Outside this scoped path, existing separately admitted visual transforms,
+clipping, masking, draw-layer order and batching retain their owning contracts.
+The compositor consumes frames already resolved by animation; it never chooses
+or samples the motion.
 
-**INV-COMP-VISUAL-ONLY**
-All compositor operations MUST be visual-only.
+**INV-COMP-VISUAL-ONLY:** All compositor operations MUST be visual-only.
 
 ---
 
@@ -108,11 +124,15 @@ The compositor MUST NOT:
 * move hit-test regions independently
 * animate geometry without authorization
 * override layout results
-* create “visual-only” positions
+* invent visual positions not supplied by an admitted upstream presentation owner
 * correct logical bugs visually
 
 **INV-COMP-NO-LIES**
-Rendered geometry MUST match logical geometry.
+**363/364 scoped amendment:** The compositor SHALL NOT invent visual positions, correct canonical
+errors through paint, mutate hit geometry or override layout. Rendered geometry
+SHALL equal the upstream-authorized presentation projection subject to
+authoritative coverage. Where no projection is admitted, it SHALL equal ordinary
+canonical presentation. Canonical input/layout truth remains unchanged.
 
 ---
 
@@ -126,6 +146,11 @@ The compositor receives animation output; it does not run animations.
 **INV-COMP-ANIM-CONSISTENT**
 Animation frames MUST be hit-test consistent.
 
+**363/364 scoped amendment:** Input consistency means canonical routing plus SPEC-HAL-078's
+existing contradiction/settlement rule. It does not require every pixel to occupy
+a hit-test position during an authorized transition. The compositor SHALL NOT
+perform hit testing or transform input regions.
+
 ---
 
 ## SECTION H — Input and Hit-Testing
@@ -136,6 +161,10 @@ Input resolution is upstream of the compositor.
 The compositor MUST NOT perform hit-testing.
 
 Rendered transforms MUST NOT invalidate hit-testing results.
+
+**363/364 scoped amendment:** Rendered transforms cannot revise canonical hit-test results.
+The Section G distinction governs admitted projection, not visual-to-input
+feedback.
 
 ---
 
@@ -159,6 +188,14 @@ If the compositor receives invalid or conflicting data:
 
 **INV-COMP-FAIL-LOUD**
 Silently correcting invalid state is forbidden.
+
+**363/364 scoped amendment:** For SPEC-HAL-363/364's complete required composition, the instruction
+to render exactly the supplied data means faithful execution only after complete
+admission; it does not require execution of a known invalid group. The specific
+SPEC-HAL-364 B-9.8/B-9.9 scene-choice cutoff and complete surface-unavailability
+rule governs known admission failure, with B-9.18 for unforeseen later failure.
+No compositor correction or alternative scene is authorized. Ordinary non-group
+failure ownership is unchanged.
 
 ---
 
@@ -191,6 +228,10 @@ SPEC-HAL-150 is satisfied when:
 * [ ] Hit-testing never desyncs from visuals
 * [ ] Animations are fully authorized upstream
 * [ ] Debugging reveals exact compositor inputs
+
+**363/364 scoped amendment:** The logical-geometry and hit-test criteria use Sections F–H's
+canonical/projection distinction. They do not forbid admitted visual projection
+or transfer canonical hit testing to it.
 
 ---
 

@@ -1,5 +1,15 @@
 # SPEC-HAL-078 — Layout Transitions v1
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Implemented / Binding
 **Layer:** Core / Layout / Transition
 **Scope:** Engine-level geometry transitions only
@@ -51,6 +61,12 @@ Transitions never feed back into layout, routing, or input logic.
 * **ghost**
   An engine-owned paint record representing a widget that no longer exists in the layout tree but is still visually transitioning out.
 
+**363/364 scoped amendment:** from_rect and to_rect SHALL retain their literal previous/current
+authoritative-layout meanings. A presentation continuation endpoint is a distinct
+SPEC-HAL-363/364 value and SHALL never be stored or reported as from_rect.
+A ghost admitted by that pair is a historical paint occurrence, not a WidgetTree
+node or a new semantic identity.
+
 ---
 
 ## 4. High-Level Flow
@@ -68,20 +84,13 @@ For each frame:
 
 ## 5. Phase Placement (Authoritative)
 
-Layout transitions operate across **strict engine phases**:
-
-```
-raw input
-→ input fusion
-→ routing
-→ transition evaluation (pre-layout)
-→ layout
-→ transition capture (post-layout)
-→ paint
-→ present
-```
-
-No phase reordering is permitted.
+**363/364 scoped amendment:** SPEC-HAL-042 owns the literal frame order. Pre-layout transition
+bookkeeping belongs to the existing legal pre-layout owner boundary;
+SPEC-HAL-363/364 control decisions and Timeline reservations belong to Update.
+Canonical layout commits before geometry authorization/projection. Post-layout
+work may capture/derive immutable transition and presentation values; it SHALL
+NOT start, stop or mutate Timeline/control state. Custom preparation, retained
+paint and rendering retain SPEC-HAL-042's order. No phase reordering is permitted.
 
 ---
 
@@ -140,6 +149,10 @@ Layout is a pure function of widget state + constraints + style.
     * may read interpolated geometry
     * may not start, stop, or mutate transitions
 
+**363/364 scoped amendment:** Permission to write transition bookkeeping SHALL NOT authorize writes
+during paint or bypass SPEC-HAL-363's Update-only control boundary. Pure
+frame-result construction is not a mutable transition-state update.
+
 ---
 
 ### LT-INV-4 — Single time authority
@@ -197,6 +210,12 @@ Ghost record must include:
 
 Ghosts are engine-owned and not part of the widget tree.
 
+**363/364 scoped amendment:** For a historical occurrence under SPEC-HAL-363/364, the minimum
+payload list above is replaced by SPEC-HAL-364's complete certified source
+closure, immutable paint/content generations, cue safety, coverage provenance,
+dependencies and leases. A last rect plus an Arc or cached fragment is
+insufficient. The occurrence remains engine-owned and outside the WidgetTree.
+
 ---
 
 ### LT-INV-8 — Ghost lifetime
@@ -210,13 +229,23 @@ A ghost is destroyed when **any** of the following occurs:
 
 No ghost may persist indefinitely.
 
+**363/364 scoped amendment:** For SPEC-HAL-363/364 ghosts, logical retirement occurs on completion,
+cancellation, invalid source/host/coverage, policy disable or an enforced bound.
+Physical resource release follows the resource owner's safety rules.
+No semantic teardown waits for a ghost. This replaces the lifetime list above
+only for that admitted historical-value class.
+
 ---
 
 ### LT-INV-9 — Clip correctness
 
-* Interpolated paint uses **target clip chain**
-* Ghosts use the clip chain captured at creation
-* Clip chains must never be recomputed from interpolated geometry
+**363/364 scoped amendment:** Current/incoming presentation uses current authoritative clip geometry
+and scope; neither origin nor extent is reconstructed from interpolation.
+A historical occurrence preserves certified source-internal coverage topology
+and transports it only as SPEC-HAL-364 §4 permits. Surviving external host,
+surface and ancestor constraints remain live in their authoritative bases.
+Presentation masks are additional paint restrictions and never replace either
+class. Incomplete provenance refuses or settles the occurrence.
 
 ---
 
@@ -284,6 +313,10 @@ v1 does **not** define entry transitions by default.
 * Newly appearing nodes render directly at `to_rect`
 * Future SPECs may define optional entry behavior
 
+**363/364 scoped amendment:** Default entry behavior remains immediate canonical presentation.
+Explicit SPEC-HAL-363/364 entry admission MAY supply a presentation-only
+occurrence; it SHALL NOT fabricate previous layout or implicit mount animation.
+
 ---
 
 ## 9. Exit Transitions (v1 behavior)
@@ -291,7 +324,7 @@ v1 does **not** define entry transitions by default.
 * Exiting nodes may animate via ghosts
 * Ghosts are paint-only
 * Ghosts do not participate in routing or input
-* Ghosts respect captured clip chains
+* Ghost coverage obeys LT-INV-9 and SPEC-HAL-364 §4's certified internal/live split; an undifferentiated captured clip chain does not authorize replay.
 
 ---
 
@@ -301,6 +334,12 @@ v1 does **not** define entry transitions by default.
 * Scroll offset is applied **after** interpolation
 * Transition system must not modify scroll state
 * Scroll virtualization may exclude off-screen nodes from transitions (future SPEC)
+
+**363/364 scoped amendment:** Ordinary SPEC-HAL-078 transitions retain logical pre-scroll
+interpolation followed by the existing scroll application. A SPEC-HAL-363/364
+occurrence SHALL record actual pre/applied-scroll factorization and apply each
+owner mapping once. This does not authorize animating scroll state or waive
+SPEC-HAL-078A/078B ordinary scroll exclusions.
 
 ---
 

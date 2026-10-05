@@ -535,6 +535,15 @@ impl Default for FontManagerTextEngine {
 }
 
 impl TextEngine for FontManagerTextEngine {
+    fn presentation_text_generation(
+        &self,
+    ) -> Option<crate::core::text_engine::TextGenerationLease> {
+        Some(crate::core::text_engine::TextGenerationLease::new(
+            self.font_id,
+            self.font_data.clone(),
+        ))
+    }
+
     fn measure(&mut self, text: &str, font_size: f32) -> (f32, f32) {
         // HAL_PROFILE_RESIZE: Count text measure calls
         crate::core::app::profiler_inc_text_measure_call();

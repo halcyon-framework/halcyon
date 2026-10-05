@@ -648,6 +648,12 @@ impl<'a> PaintContext<'a> {
         self.current_node = Some(node_id);
     }
 
+    /// SPEC-HAL-078B §7: Clipping uses completed layout geometry, without
+    /// presentation interpolation. Unbound low-level contexts return `None`.
+    pub fn authoritative_rect_for_paint(&self) -> Option<RectF> {
+        self.tree.get_absolute_paint_rect(self.current_node?)
+    }
+
     /// Framework facts for the current consumer, from the same publication
     /// supplied to update. Reading does not mutate input authority.
     pub fn appearance_facts(&self) -> Option<FrameworkAppearanceFacts> {

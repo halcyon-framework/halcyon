@@ -1,5 +1,15 @@
 # SPEC-HAL-145: Layout Transitions and Reflow — Authority Model
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Implemented / Binding
 **Layer:** Layout & Geometry Engine
 **Scope:** Authority, ownership, and legality of layout transitions and reflow
@@ -77,6 +87,11 @@ Halcyon recognizes exactly four geometry authority domains:
 
 At any instant, **exactly one** domain owns a rect.
 
+**363/364 scoped amendment:** These remain exactly four geometry-authority domains. Canonical
+layout records and separate immutable presentation values SHALL NOT be conflated
+into a jointly mutable rect. SPEC-HAL-363/364 adds no fifth geometry domain;
+it coordinates existing animation/presentation ownership and certifies execution.
+
 ---
 
 ## SECTION D — Layout Authority
@@ -124,7 +139,11 @@ Animations MUST NOT mutate layout rects.
 **INV-ANIM-PURE-PROJECTION**
 Animated geometry is a visual projection, not canonical state.
 
-Animations may coexist with transitions but never override them.
+**363/364 scoped amendment:** An admitted SPEC-HAL-363/364 group MAY consume an eligible transition
+result under one explicit effective-ownership plan. The consumed channel SHALL
+NOT also receive the ordinary transition transform. Unrelated channels may
+coexist only when composition order and ownership are proven. No presentation
+operation overrides canonical layout.
 
 ---
 
@@ -154,7 +173,13 @@ Reflow may occur only due to:
 * explicit invalidation
 
 **INV-REFLOW-CANCELS-TRANSITION**
-Active layout transitions MUST be cancelled or re-based on reflow.
+**363/364 scoped amendment:** Reflow immediately ends the previous canonical geometry interval
+and commits fresh layout truth. Ordinary transition endpoints remain actual
+previous/current layout outputs. After that commit, a request lawfully reserved
+in Update MAY admit a separately labelled presentation continuation under
+SPEC-HAL-363/364 using certified prior execution and current dependencies.
+Such continuation SHALL neither fabricate layout history nor retain pre-reflow
+canonical ownership. Without that admission, presentation settles canonically.
 
 ---
 
@@ -167,6 +192,9 @@ The following are categorically forbidden:
 * scrolling by mutating layout geometry
 * widgets nudging their own rects
 * multiple subsystems writing geometry in one frame
+
+**363/364 scoped amendment:** An immutable presentation projection is not an additional canonical
+geometry writer. The multiple-writer prohibition remains binding.
 
 ---
 

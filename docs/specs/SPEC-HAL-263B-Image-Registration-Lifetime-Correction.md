@@ -1,5 +1,15 @@
 # SPEC-HAL-263B: Image Registration Lifetime Correction
 
+> **Paired amendment status — Proposed (2026-10-05):** The scoped
+> SPEC-HAL-363/364 text in this document is part of the proposed paired adoption
+> package, not an independent adoption or implementation claim. It becomes
+> effective only with joint adoption of
+> [SPEC-HAL-363](SPEC-HAL-363-Transient-Presentation-Coordination-and-Lifetime.md)
+> and [SPEC-HAL-364](SPEC-HAL-364-Presentation-Occurrences-Coverage-and-Execution-Admission.md)
+> and their required scoped amendments. The existing declared status and
+> implementation evidence apply to the pre-existing contract. All unlisted
+> clauses and ordinary-owner boundaries remain unchanged.
+
 **Status:** Adopted / Binding; Implemented  
 **Date:** 2026-09-13  
 **Amendment Type:** D — Emergency Correction  
@@ -35,6 +45,13 @@ Glyph-atlas growth, target scale-factor change, surface-format pipeline
 revalidation, and any other same-device pipeline-generation change MUST NOT
 remove or replace the registered texture/view identity.
 
+**363/364 scoped amendment:** unregister_image ends the current public registration exactly as
+before. A previously acquired SPEC-HAL-364 content-generation lease MAY continue
+through a distinct private historical binding owned by SPEC-HAL-364/040.
+It SHALL NOT resurrect ordinary lookup of the unregistered public texture_id
+or substitute another generation. A bare texture_id or retained view pointer
+is insufficient.
+
 ### INV-263B-002 — Sampling policy is registration state
 
 Each registration retains whether its Image sampler is Linear or Nearest.
@@ -52,6 +69,11 @@ generation is marked validated.
 This is Compile-phase GPU resource resolution. It creates no command encoder,
 render pass, submission, scene mutation, or caller callback.
 
+**363/364 scoped amendment:** A private historical binding SHALL preserve its exact generation
+and the INV-263B-002 admitted sampling policy across same-device revalidation.
+Bind groups remain derived Compile resources, not immutable historical content;
+each rebuilt binding uses current compatible layout and live coverage inputs.
+
 ### INV-263B-004 — Compile validates final executable state
 
 `INV-IMG-005` validation occurs after same-compile pipeline and bind-group
@@ -66,6 +88,21 @@ For a genuinely unregistered `texture_id`:
 
 Execute MUST NOT be the first phase to discover a missing Image registration.
 
+**363/364 scoped amendment:** For an Image contribution required by an admitted SPEC-HAL-363/364
+composition, the Debug-panic/Release-batch-drop rule above is replaced:
+Compile SHALL validate its exact historical/current binding and content
+generation after pipeline revalidation. Known unavailability makes the affected
+complete surface plan unavailable before Execute in every build mode. The
+required batch SHALL NOT be dropped independently, and a debug-only panic SHALL
+NOT substitute for the typed complete-group outcome. Unavailable composition
+SHALL NOT be reported as missing text.
+
+Ordinary non-group Image batches retain INV-IMG-005 Debug panic and Release
+rejection/log behavior. A valid internal historical binding is not an ordinary
+unregistered texture_id lookup. Failure first learned after encoding, submission
+or a present call follows SPEC-HAL-364 B-9.18; this never permits ignoring known
+pre-execution failure.
+
 ### INV-263B-005 — Device loss remains distinct
 
 Actual device loss invalidates device-bound textures, views, layouts, and bind
@@ -77,6 +114,11 @@ and MUST NOT use that policy.
 ---
 
 ## 3. Literal parent replacements
+
+**363/364 scoped amendment:** The quoted parent replacements in §§3.1–3.4 retain their ordinary
+Image scope. The explicit paired qualifications in INV-263B-001–004 govern only
+required occurrence contributions and separately leased historical generations;
+they do not change ordinary public registration lookup or device-loss policy.
 
 ### 3.1 Replace SPEC-HAL-263 §5.2
 
