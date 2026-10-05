@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Button appearance no-op scheduling** — Reapplying identical appearance inputs or the already-selected Framework default does not renew settled update demand. Pending publication, explicit padding changes, configuration generations, selection and interaction work remain live; an equivalent Image request still validates its current resource generation.
+
 - **Button appearance inspection** — `Button::inspect_appearance` describes the coherent last Update request/result, padding, ordered layers and supported inherited paint profile on demand. Image generation availability is reported separately from semantic resolution and does not claim execution or select a fallback. Failed resolution retains its complete request; ordinary frame processing adds no inspection storage or allocation.
 
 - **Image admission mailbox retirement** — Renderer teardown cancels outstanding admission requests and closes its CPU mailbox to later requests from surviving `GpuResources` clones. Concurrent enqueue cannot leave work behind a retired renderer; unused mailboxes allocate no pending queue during cleanup.

@@ -1732,6 +1732,18 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
 
     renderer.unregister_image(263_250);
     let previous = f.button().resolved_appearance().unwrap().clone();
+    let same_generation = f.button_mut().set_appearance(
+        button_product_style(contract.clone(), values.clone(), 10).unwrap(),
+        None,
+    );
+    assert!(
+        matches!(same_generation,
+            Err(crate::widgets::button::ButtonAppearanceError::ImageResourceUnavailable {
+                identity, failure: crate::renderer::image_binding::ImageBindingFailure::Unregistered,
+            }) if identity == binding.identity()
+        ),
+        "unchanged input must not bypass current resource admission"
+    );
     let rejected = f.button_mut().set_appearance(
         button_product_style(contract.clone(), values, 11).unwrap(),
         None,
@@ -1767,6 +1779,199 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
     );
     assert_eq!(f.layouts.get(), 1);
     assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_appearance_noop_default_preserves_initial_and_instance_publication() {
+    use crate::core::layout::Padding;
+
+    let mut f = ButtonAppearanceFixture::new();
+    assert!(f.button().needs_update());
+    f.button_mut().use_default_appearance();
+    assert!(
+        f.button().needs_update(),
+        "initial publication must remain queued"
+    );
+    f.frame();
+    let published = f.button().inspect_appearance();
+    assert!(!f.button().needs_update());
+    f.button_mut().use_default_appearance();
+    assert!(
+        !f.button().needs_update(),
+        "unchanged default must not demand another update"
+    );
+    assert_eq!(f.button().inspect_appearance(), published);
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.layouts.get(), 1);
+
+    let padding = Padding {
+        top: 17.0,
+        right: 23.0,
+        bottom: 17.0,
+        left: 23.0,
+    };
+    f.button_mut().padding = Some(padding);
+    f.button_mut().use_default_appearance();
+    assert!(
+        f.button().needs_update(),
+        "changed instance input needs publication"
+    );
+    f.frame();
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        padding
+    );
+    assert_eq!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .instance
+            .padding,
+        Some(padding)
+    );
+    assert_eq!(f.layouts.get(), 2);
+    f.button_mut().use_default_appearance();
+    assert!(!f.button().needs_update());
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_appearance_noop_product_preserves_pending_generation_and_instance_changes() {
+    use crate::core::appearance::*;
+    use crate::core::layout::Padding;
+
+    let mut f = ButtonAppearanceFixture::new();
+    let owner = f.owner(1);
+    f.frame();
+    let contract = ButtonAppearanceContract::standard();
+    let values = button_product_values(
+        &contract,
+        f.button().resolved_appearance().unwrap().metrics().padding,
+    );
+    let style = button_product_style(contract.clone(), values.clone(), 51).unwrap();
+    f.button_mut().set_appearance(style.clone(), None).unwrap();
+    f.button_mut().set_appearance(style.clone(), None).unwrap();
+    assert!(
+        f.button().needs_update(),
+        "an equivalent pending request must not erase publication"
+    );
+    f.frame();
+    let published = f.button().inspect_appearance();
+    f.button_mut().set_appearance(style, None).unwrap();
+    assert!(
+        !f.button().needs_update(),
+        "unchanged product must not demand another update"
+    );
+    assert_eq!(f.button().inspect_appearance(), published);
+    assert!(!f.frame().scene_built);
+
+    let next = button_product_style(contract, values, 52).unwrap();
+    f.button_mut().set_appearance(next.clone(), None).unwrap();
+    assert!(f.button().needs_update());
+    assert!(
+        !f.frame().scene_built,
+        "new identity with equal paint retains the scene"
+    );
+    assert_eq!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .configuration
+            .generation,
+        52
+    );
+    assert_eq!(f.layouts.get(), 1);
+
+    let padding = Padding {
+        top: 15.0,
+        right: 27.0,
+        bottom: 15.0,
+        left: 27.0,
+    };
+    f.button_mut().padding = Some(padding);
+    f.button_mut().set_appearance(next.clone(), None).unwrap();
+    assert!(f.button().needs_update());
+    f.frame();
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        padding
+    );
+    assert_eq!(f.layouts.get(), 2);
+    f.button_mut().set_appearance(next, None).unwrap();
+    assert!(!f.button().needs_update());
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.clicks.get(), 0);
+}
+
+#[test]
+fn button_appearance_noop_preserves_pending_interaction_and_selection_changes() {
+    use crate::core::appearance::*;
+
+    let mut f = ButtonAppearanceFixture::new();
+    f.frame();
+    let product = ProductAppearanceOwner(77);
+    let contract =
+        ButtonAppearanceContract::new(vec![AppearanceSelector::button()], Some(product)).unwrap();
+    let values = button_product_values(
+        &contract,
+        f.button().resolved_appearance().unwrap().metrics().padding,
+    );
+    let style = button_product_style(contract, values, 61).unwrap();
+    let selection = Some(ProductSelectionFact {
+        owner: product,
+        selected: false,
+    });
+    f.button_mut()
+        .set_appearance(style.clone(), selection)
+        .unwrap();
+    f.frame();
+    f.event(|button, cx| button.on_hover_enter(cx));
+    f.button_mut()
+        .set_appearance(style.clone(), selection)
+        .unwrap();
+    assert!(
+        f.button().needs_update(),
+        "no-op appearance must preserve interaction work"
+    );
+    f.frame();
+    assert!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .button()
+            .hovered
+    );
+    assert!(
+        !f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .selection()
+            .unwrap()
+            .selected
+    );
+    f.button_mut()
+        .set_appearance(
+            style,
+            Some(ProductSelectionFact {
+                owner: product,
+                selected: true,
+            }),
+        )
+        .unwrap();
+    assert!(f.button().needs_update());
+    f.frame();
+    let resolved = f.button().resolved_appearance().unwrap();
+    assert!(resolved.request().input.button().hovered);
+    assert!(resolved.request().input.selection().unwrap().selected);
+    assert_eq!(resolved.paint_case(), ButtonPaintCase::Hovered);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.clicks.get(), 0);
 }
 
 #[test]

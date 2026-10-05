@@ -272,14 +272,39 @@ impl Button {
                 }
             }
         }
+        // Equivalent input still requires the resource admission checked above.
+        if self
+            .requested_appearance
+            .as_ref()
+            .is_some_and(|(current, current_selection)| {
+                current == &style && *current_selection == selection
+            })
+            && (self.appearance_pending || self.appearance_instance_is_published())
+        {
+            return Ok(());
+        }
         self.requested_appearance = Some((style, selection));
         self.appearance_pending = true;
         Ok(())
     }
 
     pub fn use_default_appearance(&mut self) {
+        if self.requested_appearance.is_none()
+            && (self.appearance_pending || self.appearance_instance_is_published())
+        {
+            return;
+        }
         self.requested_appearance = None;
         self.appearance_pending = true;
+    }
+
+    fn appearance_instance_is_published(&self) -> bool {
+        self.resolved_appearance.as_ref().is_ok_and(|current| {
+            current.request().instance
+                == ButtonInstanceAppearance {
+                    padding: self.padding,
+                }
+        })
     }
 
     /// Last immutable semantic result. Its generic admission status remains
