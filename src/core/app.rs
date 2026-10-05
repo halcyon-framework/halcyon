@@ -4032,27 +4032,35 @@ where
     })
 }
 
-/// SPEC-HAL-176: Dispatch engine-level actions from keyboard events.
-///
-/// Checks KeyDown and TextInput events against the binding registry.
-/// If an engine action (ActionId 100..199) matches, dispatches it via EventRouter.
-///
-/// Returns `true` if the event was consumed by an engine action.
+/// Apply layout-produced focus/capture requests through the existing interaction owner.
+/// The immutable appearance publication observes them on the next frame.
 pub(crate) fn apply_deferred_focus_requests(
     widget_tree: &mut WidgetTree,
     event_router: &mut EventRouter,
     domain_state: &mut crate::core::event::InteractionDomainState,
+    text_engine: &mut dyn TextEngine,
 ) {
     for focus_node in widget_tree.take_deferred_focus_requests() {
         let Some(widget_id) = widget_tree.widget_id_for_node(focus_node) else {
             continue;
         };
-        event_router.request_focus_for_widget(widget_tree, widget_id, domain_state);
+        event_router.request_focus_with_text_engine(
+            widget_tree,
+            widget_id,
+            domain_state,
+            Some(&mut *text_engine),
+        );
         let is_capture_eligible = widget_tree
             .node(focus_node)
             .is_some_and(|node| node.widget.capture_eligible());
         if is_capture_eligible {
-            event_router.enter_capture_for_widget(widget_tree, widget_id, focus_node, domain_state);
+            event_router.enter_capture_with_text_engine(
+                widget_tree,
+                widget_id,
+                focus_node,
+                domain_state,
+                Some(&mut *text_engine),
+            );
         }
     }
 }
@@ -4990,6 +4998,7 @@ pub fn run_ui_loop<F>(
             &mut widget_tree,
             &mut event_router,
             interaction_domains.primary_state_mut(),
+            text_engine.as_mut(),
         );
         // Deferred focus or layout-owned scroll changes may need another frame.
         if widget_tree.any_widget_needs_update() || widget_tree.any_scroll_needs_animation() {
@@ -7433,7 +7442,7 @@ mod app_root_toast_tests {
         let mut text_engine = FontManagerTextEngine::new();
         let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
         tree.defer_focus_sequence([toggle_node, viewport_node]);
-        apply_deferred_focus_requests(&mut tree, &mut router, &mut domain_state);
+        apply_deferred_focus_requests(&mut tree, &mut router, &mut domain_state, &mut text_engine);
 
         let viewport_id = tree.widget_id_for_node(viewport_node).unwrap();
         assert_eq!(domain_state.focus_manager.focused(), Some(viewport_id));
@@ -7635,7 +7644,7 @@ mod app_root_toast_tests {
             .unwrap()
             .set_fly(fly);
         tree.defer_focus_sequence([toggle_node, viewport_node]);
-        apply_deferred_focus_requests(&mut tree, &mut router, &mut domain_state);
+        apply_deferred_focus_requests(&mut tree, &mut router, &mut domain_state, &mut text_engine);
         router.reset_continuous_frames_request();
 
         router.route_input_event(
@@ -8352,6 +8361,7 @@ mod app_root_overlay_input_tests {
         let viewport_id = tree.widget_id_for_node(viewport_node).unwrap();
         let mut event_router = EventRouter::new();
         let mut domain_state = InteractionDomainState::new();
+        let mut text_engine = FontManagerTextEngine::new();
 
         event_router.request_focus_for_widget(&mut tree, viewport_id, &mut domain_state);
         event_router.enter_capture_for_widget(
@@ -8369,7 +8379,12 @@ mod app_root_overlay_input_tests {
             .capture(viewport_id, PointerButton::Primary);
 
         tree.defer_focus_sequence([control_node, viewport_node]);
-        apply_deferred_focus_requests(&mut tree, &mut event_router, &mut domain_state);
+        apply_deferred_focus_requests(
+            &mut tree,
+            &mut event_router,
+            &mut domain_state,
+            &mut text_engine,
+        );
 
         assert_eq!(viewport_probe.capture_leaves.get(), 1);
         assert_eq!(viewport_probe.blurs.get(), 1);
@@ -12932,6 +12947,7 @@ impl App {
                                     &mut widget_tree,
                                     &mut event_router,
                                     interaction_domains.primary_state_mut(),
+                                    renderer.text_engine_mut(),
                                 );
 
                                 // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.

@@ -2759,7 +2759,7 @@ impl EventRouter {
         self.request_focus_with_text_engine(tree, widget_id, domain_state, None);
     }
 
-    fn request_focus_with_text_engine(
+    pub(crate) fn request_focus_with_text_engine(
         &mut self,
         tree: &mut WidgetTree,
         widget_id: TreeWidgetId,
@@ -2953,6 +2953,17 @@ impl EventRouter {
         node_id: crate::core::widget_tree::NodeId,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.enter_capture_with_text_engine(tree, widget_id, node_id, domain_state, None);
+    }
+
+    pub(crate) fn enter_capture_with_text_engine(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        node_id: crate::core::widget_tree::NodeId,
+        domain_state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) {
         use crate::core::widget::EventContext;
 
         domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
@@ -2965,7 +2976,7 @@ impl EventRouter {
                 tree_ptr,
                 self.frame_time_ms,
                 clipboard_ptr,
-                None,
+                text_engine,
                 None,
                 false,
                 false,

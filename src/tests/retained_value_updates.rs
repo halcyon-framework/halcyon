@@ -845,6 +845,9 @@ struct FocusAppearanceReadings {
     paints: Cell<u32>,
     focuses: Cell<u32>,
     blurs: Cell<u32>,
+    capture_enters: Cell<u32>,
+    capture_enter_engine: Cell<Option<usize>>,
+    capture_enter_mode: Cell<Option<crate::core::event::KeyboardAuthorityMode>>,
     capture_leaves: Cell<u32>,
     capture_leave_engine: Cell<Option<usize>>,
     capture_leave_mode: Cell<Option<crate::core::event::KeyboardAuthorityMode>>,
@@ -937,6 +940,18 @@ impl Widget for FocusAppearanceProbe {
     }
     fn on_blur(&mut self, _cx: &mut crate::core::widget::EventContext) {
         self.readings.blurs.set(self.readings.blurs.get() + 1);
+    }
+    fn on_capture_enter(&mut self, cx: &mut crate::core::widget::EventContext) {
+        self.readings
+            .capture_enters
+            .set(self.readings.capture_enters.get() + 1);
+        self.readings.capture_enter_mode.set(Some(cx.keyboard_mode));
+        let engine = cx.try_text_engine().map(|engine| {
+            let (width, height) = engine.measure("Capture", 16.0);
+            assert!(width > 0.0 && height > 0.0);
+            engine as *mut dyn crate::core::text_engine::TextEngine as *mut () as usize
+        });
+        self.readings.capture_enter_engine.set(engine);
     }
     fn on_capture_leave(&mut self, cx: &mut crate::core::widget::EventContext) {
         self.readings
@@ -1380,32 +1395,85 @@ fn focus_appearance_focus_resolver_domain_transition_repaints_old_and_new_target
     assert!(!f.frame().scene_built);
 }
 
-#[test]
-fn focus_appearance_layout_deferred_focus_is_published_on_the_next_frame() {
+fn assert_layout_deferred_focus_context(old_captured: bool) {
+    use crate::core::event::KeyboardAuthorityMode;
+
     let mut f = FocusAppearanceFixture::new();
     let next_owner = f.owner(2);
     f.focus(1);
+    let mut router = crate::core::event_router::EventRouter::new();
+    let engine_id = &mut f.text as *mut FontManagerTextEngine as usize;
+    if old_captured {
+        assert!(router.handle_engine_action(
+            &mut f.tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(f.nodes[0]),
+            f.domains.primary_state_mut(),
+            &mut f.text,
+            None,
+        ));
+    }
     f.readings[2].defer_focus.set(true);
     f.frame();
     assert!(f.facts(1).focused());
     assert!(!f.facts(2).focused());
     assert!(!f.readings[2].paint.get().unwrap().focused());
-    let mut router = crate::core::event_router::EventRouter::new();
     crate::core::app::apply_deferred_focus_requests(
         &mut f.tree,
         &mut router,
         f.domains.primary_state_mut(),
+        &mut f.text,
     );
     assert_eq!(
         f.domains.primary_state().focus_manager.focused(),
         Some(next_owner)
     );
+    assert_eq!(
+        f.domains.primary_state().keyboard_mode,
+        KeyboardAuthorityMode::Capture
+    );
+    assert_eq!(f.readings[2].capture_enters.get(), 1);
+    assert_eq!(f.readings[2].capture_enter_engine.get(), Some(engine_id));
+    assert_eq!(
+        f.readings[2].capture_enter_mode.get(),
+        Some(KeyboardAuthorityMode::Capture)
+    );
+    if old_captured {
+        assert_eq!(f.readings[1].capture_leaves.get(), 1);
+        assert_eq!(f.readings[1].capture_leave_engine.get(), Some(engine_id));
+        assert_eq!(
+            f.readings[1].capture_leave_mode.get(),
+            Some(KeyboardAuthorityMode::Navigation)
+        );
+    } else {
+        assert_eq!(f.readings[1].capture_leaves.get(), 0);
+    }
     assert!(!f.facts(2).focused());
+    crate::core::app::apply_deferred_focus_requests(
+        &mut f.tree,
+        &mut router,
+        f.domains.primary_state_mut(),
+        &mut f.text,
+    );
+    assert_eq!(f.readings[2].capture_enters.get(), 1);
+    assert_eq!(f.readings[1].capture_leaves.get(), u32::from(old_captured));
     assert!(f.frame().scene_built);
     assert!(f.facts(2).focused());
+    assert!(f.facts(2).keyboard_captured());
+    assert!(!f.facts(1).keyboard_captured());
     assert_eq!(f.paints(), [1, 2, 2, 1]);
     assert_eq!(f.layouts(), [1; 4]);
     assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn focus_appearance_layout_deferred_focus_is_published_on_the_next_frame() {
+    assert_layout_deferred_focus_context(false);
+}
+
+#[test]
+fn focus_appearance_layout_deferred_focus_preserves_capture_transfer_engine() {
+    assert_layout_deferred_focus_context(true);
 }
 
 #[test]
