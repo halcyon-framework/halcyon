@@ -4057,6 +4057,25 @@ pub(crate) fn apply_deferred_focus_requests(
     }
 }
 
+pub(crate) fn handle_window_focus_changed<'a>(
+    interaction_domains: &'a mut InteractionDomains,
+    event_router: &mut EventRouter,
+    widget_tree: &mut WidgetTree,
+    window_id: WindowId,
+    focused: bool,
+) -> Option<&'a mut crate::core::event::InteractionDomainState> {
+    if !focused {
+        if let Some(state) = interaction_domains.resolve_window_mut(window_id) {
+            // Preserve lifecycle delivery before domain teardown erases its owner.
+            if let Some(owner) = state.focus_manager.focused() {
+                state.focus_manager.remember_focus(owner);
+            }
+            event_router.clear_focus(widget_tree, state);
+        }
+    }
+    interaction_domains.handle_focus_changed(window_id, focused)
+}
+
 fn dispatch_engine_action(
     event: &FusedInputEvent,
     binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
@@ -4551,7 +4570,13 @@ pub fn run_ui_loop<F>(
                 window_id, focused, ..
             } = &event
             {
-                match interaction_domains.handle_focus_changed(*window_id, *focused) {
+                match handle_window_focus_changed(
+                    &mut interaction_domains,
+                    &mut event_router,
+                    &mut widget_tree,
+                    *window_id,
+                    *focused,
+                ) {
                     Some(state) => state,
                     None => {
                         tracing::debug!(
@@ -11873,7 +11898,13 @@ impl App {
                                         if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
                                             &event
                                         {
-                                            match interaction_domains.handle_focus_changed(*window_id, *focused)
+                                            match handle_window_focus_changed(
+                                                &mut interaction_domains,
+                                                &mut event_router,
+                                                &mut widget_tree,
+                                                *window_id,
+                                                *focused,
+                                            )
                                             {
                                                 Some(state) => state,
                                                 None => {

@@ -1373,6 +1373,98 @@ fn focus_appearance_layout_deferred_focus_is_published_on_the_next_frame() {
     assert!(!f.frame().scene_built);
 }
 
+#[test]
+fn focus_appearance_window_loss_delivers_lifecycle_before_authority_teardown() {
+    use crate::core::app::handle_window_focus_changed;
+    use crate::core::event::{FusedInputEvent, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use std::time::Instant;
+
+    let mut f = FocusAppearanceFixture::new();
+    let mut router = EventRouter::new();
+    let mut bindings = BindingRegistry::new();
+    let owner = f.owner(1);
+    f.focus(1);
+    router.enter_capture_for_widget(
+        &mut f.tree,
+        owner,
+        f.nodes[1],
+        f.domains.primary_state_mut(),
+    );
+    let before = f.frame();
+    assert!(f.facts(1).keyboard_captured());
+    let layouts = f.layouts();
+
+    for _ in 0..2 {
+        let state = handle_window_focus_changed(
+            &mut f.domains,
+            &mut router,
+            &mut f.tree,
+            WindowId::PRIMARY,
+            false,
+        )
+        .unwrap();
+        router.route_input_event(
+            &mut f.tree,
+            FusedInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                focused: false,
+            },
+            Some(f.nodes[0]),
+            &mut f.text,
+            None,
+            state,
+            &mut bindings,
+        );
+        assert_eq!(f.readings[1].blurs.get(), 1, "one loss, one blur");
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
+        assert_eq!(f.domains.active_window(), None);
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Navigation,
+        );
+    }
+    let after = f.frame();
+    assert_focus_appearance_recomposition(&before, &after, &[1]);
+    assert!(!f.facts(1).focused());
+    assert!(!f.facts(1).keyboard_captured());
+    assert_eq!(f.layouts(), layouts);
+    assert!(!f.frame().scene_built);
+
+    let state = handle_window_focus_changed(
+        &mut f.domains,
+        &mut router,
+        &mut f.tree,
+        WindowId::PRIMARY,
+        true,
+    )
+    .unwrap();
+    router.route_input_event(
+        &mut f.tree,
+        FusedInputEvent::FocusChanged {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            focused: true,
+        },
+        Some(f.nodes[0]),
+        &mut f.text,
+        None,
+        state,
+        &mut bindings,
+    );
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    assert_eq!(f.readings[1].focuses.get(), 1);
+    let restored = f.frame();
+    assert_focus_appearance_recomposition(&after, &restored, &[1]);
+    assert!(f.facts(1).focused());
+    assert_eq!(f.layouts(), layouts);
+}
+
 struct ButtonAppearanceFixture {
     tree: WidgetTree,
     nodes: [NodeId; 4],
@@ -1779,6 +1871,150 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
     );
     assert_eq!(f.layouts.get(), 1);
     assert!(!f.frame().scene_built);
+}
+
+#[test]
+fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation() {
+    use crate::core::appearance::ButtonPaintCase;
+    use crate::core::event::{FusedInputEvent, KeyCode, Modifiers, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use std::time::Instant;
+
+    fn route(
+        f: &mut ButtonAppearanceFixture,
+        router: &mut EventRouter,
+        bindings: &mut BindingRegistry,
+        event: FusedInputEvent,
+    ) {
+        assert!(f.domains.should_route_event(&event));
+        let state = if let FusedInputEvent::FocusChanged {
+            window_id, focused, ..
+        } = &event
+        {
+            crate::core::app::handle_window_focus_changed(
+                &mut f.domains,
+                router,
+                &mut f.tree,
+                *window_id,
+                *focused,
+            )
+            .unwrap()
+        } else {
+            f.domains.resolve_window_mut(event.window_id()).unwrap()
+        };
+        router.route_input_event(
+            &mut f.tree,
+            event,
+            Some(f.nodes[0]),
+            &mut f.text,
+            None,
+            state,
+            bindings,
+        );
+    }
+
+    for key_code in [KeyCode::Enter, KeyCode::Space] {
+        let mut f = ButtonAppearanceFixture::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        f.frame();
+        let owner = f.owner(1);
+        router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        route(
+            &mut f,
+            &mut router,
+            &mut bindings,
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+        );
+        assert!(f.button().keyboard_pulse_active.get());
+        let pressed = f.frame();
+        let resolved = f.button().resolved_appearance().unwrap();
+        assert!(resolved.request().input.button().pressed);
+        assert!(resolved.request().input.framework().focused());
+        assert_eq!(resolved.paint_case(), ButtonPaintCase::Pressed);
+
+        route(
+            &mut f,
+            &mut router,
+            &mut bindings,
+            FusedInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                focused: false,
+            },
+        );
+        assert!(
+            !f.button().keyboard_pulse_active.get(),
+            "window loss must deliver the existing press cancellation"
+        );
+        let inactive = f.frame();
+        assert_focus_appearance_recomposition(&pressed, &inactive, &[1]);
+        let resolved = f.button().resolved_appearance().unwrap();
+        assert!(!resolved.request().input.button().pressed);
+        assert!(!resolved.request().input.framework().focused());
+        assert_eq!(resolved.paint_case(), ButtonPaintCase::Resting);
+        assert_eq!(f.clicks.get(), 0);
+        assert_eq!(f.layouts.get(), 1);
+
+        route(
+            &mut f,
+            &mut router,
+            &mut bindings,
+            FusedInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                focused: true,
+            },
+        );
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            Some(owner)
+        );
+        route(
+            &mut f,
+            &mut router,
+            &mut bindings,
+            FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_eq!(
+            f.clicks.get(),
+            0,
+            "cancelled press cannot activate on return"
+        );
+        for event in [
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            },
+            FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            route(&mut f, &mut router, &mut bindings, event);
+        }
+        assert_eq!(f.clicks.get(), 1, "a fresh press still activates once");
+        f.frame();
+        assert_eq!(f.layouts.get(), 1);
+        assert_eq!(f.owner(1), owner);
+    }
 }
 
 #[test]

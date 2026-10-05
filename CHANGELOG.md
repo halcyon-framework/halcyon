@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Window focus-loss lifecycle** — Both input loops deliver the existing focus/capture leave callbacks and remember the old focus target before interaction-domain teardown clears it. Held Button keyboard presses now cancel on deactivation, restored focus does not activate a cancelled press, and focus-only changes retain sibling fragments and layout.
+
 - **Button appearance no-op scheduling** — Reapplying identical appearance inputs or the already-selected Framework default does not renew settled update demand. Pending publication, explicit padding changes, configuration generations, selection and interaction work remain live; an equivalent Image request still validates its current resource generation.
 
 - **Button appearance inspection** — `Button::inspect_appearance` describes the coherent last Update request/result, padding, ordered layers and supported inherited paint profile on demand. Image generation availability is reported separately from semantic resolution and does not claim execution or select a fallback. Failed resolution retains its complete request; ordinary frame processing adds no inspection storage or allocation.
