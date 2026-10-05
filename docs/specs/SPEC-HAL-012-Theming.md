@@ -257,6 +257,19 @@ Pure appearance/layout/paint consumers receive the current admitted binding from
 
 Already-bound programmatic Image values are valid on an explicitly declared path. They do not establish a generalized durable asset namespace, automatic density selection, hot reload or device recovery.
 
+The ordinary Button Image profile admits `SurfaceFill::Image` with a current
+SPEC-HAL-263 §5.3 `ImageBinding`, explicit normalized UVs, straight-linear tint,
+and zero own surface radius. The existing Image pipeline and ancestor clipping
+execute it; no new rounded Image surface capability is implied. A raw
+registration-number-shaped value or opaque authored reference remains pending
+resource admission. A nonzero own Image surface radius remains pending execution
+capability. Activation SHALL reject unavailable required evidence atomically;
+pure resolution SHALL NOT poll its mutable availability. Subsequent revocation
+uses the resource owner's INV-IMG-005 law and narrow SPEC-HAL-354 dependency
+invalidation, never another generation or an implicit Solid fallback. This
+profile does not admit historical Image content under SPEC-HAL-364 or future
+Stretch/NinePatch execution.
+
 The producing application/asset contract owns the mapping from authored reference to current image representation. SPEC-HAL-263/263A/263B and the existing renderer own admitted binding, sampling, alpha/color association and registration lifetime; SPEC-HAL-040 retains device/resource execution authority. SPEC-HAL-266A remains the owner for its existing target-bound custom presentation path. No such identity becomes skin-owned GPU state.
 
 Source density and representation metadata belong to the asset owner. Source pixels, logical destination size and target DPR MUST remain distinct. Selecting a higher-density source MUST NOT silently alter layout or apply device scale twice.

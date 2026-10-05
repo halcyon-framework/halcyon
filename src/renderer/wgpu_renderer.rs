@@ -590,6 +590,22 @@ struct ImageTextureEntry {
     view: wgpu::TextureView,
     sampling: ImageSampling,
     bind_group: wgpu::BindGroup,
+    generation: std::num::NonZeroU64,
+    admission: Option<Arc<crate::renderer::image_binding::ImageBindingState>>,
+}
+
+impl ImageTextureEntry {
+    fn revoke(&self, reason: crate::renderer::image_binding::ImageBindingFailure) {
+        if let Some(state) = &self.admission {
+            state.revoke(reason);
+        }
+    }
+}
+
+impl Drop for ImageTextureEntry {
+    fn drop(&mut self) {
+        self.revoke(crate::renderer::image_binding::ImageBindingFailure::RendererDestroyed);
+    }
 }
 
 /// SPEC-HAL-295: GPU resource handles for widgets that perform custom rendering.
@@ -631,6 +647,7 @@ pub struct GpuResources {
     pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Deferred texture unregistrations. Drained before registrations.
     pub pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+    pub image_admission: crate::renderer::image_binding::ImageAdmissionMailbox,
     /// Legacy primary-window scale metadata retained for source compatibility.
     /// It is not target authority and must not size conforming custom resources;
     /// SPEC-HAL-266A preparation supplies renderer-owned per-surface metrics.
@@ -638,6 +655,14 @@ pub struct GpuResources {
 }
 
 impl GpuResources {
+    /// Requests CPU evidence from the renderer after its existing queue drain.
+    pub fn request_image_binding(
+        &self,
+        texture_id: u64,
+    ) -> crate::renderer::image_binding::ImageBindingRequest {
+        self.image_admission.request(texture_id)
+    }
+
     pub(crate) fn observe_device_lifetime(&self) -> DeviceLifetimeObservation {
         DeviceLifetimeObservation::for_device(&self.device)
     }
@@ -680,6 +705,8 @@ impl std::error::Error for GpuDeviceFailure {}
 #[derive(Default)]
 struct DeviceLifetimeState {
     failure: std::sync::Mutex<Option<GpuDeviceFailure>>,
+    image_bindings:
+        std::sync::Mutex<Vec<std::sync::Weak<crate::renderer::image_binding::ImageBindingState>>>,
 }
 
 impl DeviceLifetimeState {
@@ -704,6 +731,19 @@ impl DeviceLifetimeState {
                 message: Arc::from(message),
             });
         }
+        drop(failure);
+        let mut bindings = self
+            .image_bindings
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        bindings.retain(|binding| {
+            if let Some(binding) = binding.upgrade() {
+                binding.revoke(crate::renderer::image_binding::ImageBindingFailure::DeviceLost);
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 
@@ -713,24 +753,51 @@ pub(crate) struct DeviceLifetimeObservation {
 }
 
 impl DeviceLifetimeObservation {
+    pub(crate) fn observe_image_binding(
+        &self,
+        binding: &Arc<crate::renderer::image_binding::ImageBindingState>,
+    ) {
+        let mut bindings = self
+            .state
+            .image_bindings
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        bindings.retain(|binding| {
+            binding
+                .upgrade()
+                .is_some_and(|binding| !binding.is_revoked())
+        });
+        bindings.push(Arc::downgrade(binding));
+        if self.failure().is_some() {
+            binding.revoke(crate::renderer::image_binding::ImageBindingFailure::DeviceLost);
+        }
+    }
+
     fn for_device(device: &Arc<wgpu::Device>) -> Self {
         static OBSERVATIONS: std::sync::OnceLock<
             std::sync::Mutex<
-                std::collections::HashMap<usize, std::sync::Weak<DeviceLifetimeState>>,
+                std::collections::HashMap<
+                    usize,
+                    (
+                        std::sync::Weak<wgpu::Device>,
+                        std::sync::Weak<DeviceLifetimeState>,
+                    ),
+                >,
             >,
         > = std::sync::OnceLock::new();
 
         // GpuResources clones preserve the renderer-owned Arc identity. The
-        // weak registry entry neither retains the Device nor survives its
-        // callback-owned observation state.
+        // Weak device identity prevents a surviving CPU observation from matching
+        // a later device allocated at a retired Arc address. Neither weak value
+        // retains the GPU device.
         let key = Arc::as_ptr(device) as usize;
         let registry =
             OBSERVATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
         let mut registry = registry
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        registry.retain(|_, state| state.strong_count() > 0);
-        if let Some(state) = registry.get(&key).and_then(std::sync::Weak::upgrade) {
+        registry.retain(|_, (device, state)| device.strong_count() > 0 && state.strong_count() > 0);
+        if let Some(state) = registry.get(&key).and_then(|(_, state)| state.upgrade()) {
             return Self { state };
         }
 
@@ -739,7 +806,7 @@ impl DeviceLifetimeObservation {
         device.set_device_lost_callback(move |reason, message| {
             callback_state.record(reason, message);
         });
-        registry.insert(key, Arc::downgrade(&state));
+        registry.insert(key, (Arc::downgrade(device), Arc::downgrade(&state)));
 
         #[cfg(test)]
         {
@@ -924,6 +991,7 @@ pub struct WgpuRenderer {
     pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Shared unregistration queue (same Arc as GpuResources clones)
     pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+    image_admission: std::sync::OnceLock<crate::renderer::image_binding::ImageAdmissionMailbox>,
 
     // Last frame's batch layout, for SPEC-039 diffing
     last_batches: Option<FrameBatches>,
@@ -1591,6 +1659,7 @@ impl WgpuRenderer {
             image_textures: std::collections::HashMap::new(),
             pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_unregistrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            image_admission: std::sync::OnceLock::new(),
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // SPEC-R-020 Stage 10+11: Disabled on fallback
@@ -4320,6 +4389,7 @@ impl WgpuRenderer {
             format: self.surface_format,
             pending_registrations: self.pending_registrations.clone(),
             pending_unregistrations: self.pending_unregistrations.clone(),
+            image_admission: self.image_admission.get_or_init(Default::default).clone(),
             scale_factor: 1.0,
         }
     }
@@ -4393,6 +4463,65 @@ impl WgpuRenderer {
     // SPEC-HAL-263: Image Texture Registration API
     // ========================================================================
 
+    pub(crate) fn set_image_admission_wake(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        self.image_admission
+            .get_or_init(Default::default)
+            .set_wake(wake);
+    }
+
+    pub(crate) fn has_pending_image_admissions(&self) -> bool {
+        self.image_admission
+            .get()
+            .is_some_and(|mailbox| mailbox.has_pending())
+    }
+
+    /// Issues CPU-only evidence for the actual current registration generation.
+    /// The value neither registers a resource nor extends its GPU lifetime.
+    pub fn admit_image(
+        &mut self,
+        texture_id: u64,
+    ) -> Result<
+        crate::renderer::image_binding::ImageBinding,
+        crate::renderer::image_binding::ImageAdmissionError,
+    > {
+        use crate::renderer::image_binding::{
+            ImageAdmissionError, ImageBinding, ImageBindingIdentity, ImageBindingSampling,
+            ImageBindingState,
+        };
+        if !self.image_textures.contains_key(&texture_id) {
+            return Err(ImageAdmissionError::MissingRegistration(texture_id));
+        }
+        let device = DeviceLifetimeObservation::for_device(&self.device);
+        let entry = self
+            .image_textures
+            .get_mut(&texture_id)
+            .expect("checked current Image entry");
+        let state = entry
+            .admission
+            .get_or_insert_with(|| {
+                ImageBindingState::new(
+                    ImageBindingIdentity::new(texture_id, entry.generation),
+                    match entry.sampling {
+                        ImageSampling::Linear => ImageBindingSampling::Linear,
+                        ImageSampling::Nearest => ImageBindingSampling::Nearest,
+                    },
+                    device,
+                )
+            })
+            .clone();
+        let binding = ImageBinding { state };
+        binding
+            .availability()
+            .map_err(ImageAdmissionError::Unavailable)?;
+        Ok(binding)
+    }
+
+    fn insert_image_entry(&mut self, texture_id: u64, entry: ImageTextureEntry) {
+        if let Some(previous) = self.image_textures.insert(texture_id, entry) {
+            previous.revoke(crate::renderer::image_binding::ImageBindingFailure::Replaced);
+        }
+    }
+
     /// SPEC-HAL-263: Register an image texture for use by the Image pipeline.
     ///
     /// This is the ONLY legal way to make a `texture_id` usable by ImageNode.
@@ -4417,13 +4546,15 @@ impl WgpuRenderer {
             &self.rounded_clip_buffer,
         );
 
-        self.image_textures.insert(
+        self.insert_image_entry(
             texture_id,
             ImageTextureEntry {
                 _texture: Some(texture),
                 view,
                 sampling: ImageSampling::Linear,
                 bind_group,
+                generation: crate::renderer::image_binding::next_image_generation(),
+                admission: None,
             },
         );
     }
@@ -4447,13 +4578,15 @@ impl WgpuRenderer {
             &self.rounded_clip_buffer,
         );
 
-        self.image_textures.insert(
+        self.insert_image_entry(
             texture_id,
             ImageTextureEntry {
                 _texture: None,
                 view,
                 sampling: ImageSampling::Linear,
                 bind_group,
+                generation: crate::renderer::image_binding::next_image_generation(),
+                admission: None,
             },
         );
     }
@@ -4473,13 +4606,15 @@ impl WgpuRenderer {
             &self.rounded_clip_buffer,
         );
 
-        self.image_textures.insert(
+        self.insert_image_entry(
             texture_id,
             ImageTextureEntry {
                 _texture: None,
                 view,
                 sampling: ImageSampling::Nearest,
                 bind_group,
+                generation: crate::renderer::image_binding::next_image_generation(),
+                admission: None,
             },
         );
     }
@@ -4522,6 +4657,22 @@ impl WgpuRenderer {
                 self.register_image_from_view(entry.texture_id, entry.view);
             }
         }
+        let requests = self
+            .image_admission
+            .get()
+            .map(|mailbox| mailbox.take())
+            .unwrap_or_default();
+        let mut delivered = false;
+        for request in requests {
+            let result = self.admit_image(request.texture_id);
+            delivered |= request.sender.send(result).is_ok();
+        }
+        if delivered {
+            self.image_admission
+                .get()
+                .expect("requested Image admission mailbox")
+                .notify();
+        }
     }
 
     /// SPEC-HAL-263: Unregister an image texture, releasing all GPU resources.
@@ -4532,7 +4683,9 @@ impl WgpuRenderer {
     ///
     /// Safe to call even if texture_id is not currently registered (no-op).
     pub fn unregister_image(&mut self, texture_id: u64) {
-        self.image_textures.remove(&texture_id);
+        if let Some(entry) = self.image_textures.remove(&texture_id) {
+            entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
+        }
     }
 
     /// SPEC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
@@ -6183,7 +6336,7 @@ impl WgpuRenderer {
         // SPEC-HAL-263B / INV-IMG-005: Validate the final executable state,
         // after same-compile pipeline and bind-group revalidation. In release,
         // remove rejected image batches rather than leaving Execute to discover
-        // the missing registration.
+        // an unavailable registration or obsolete admitted generation.
         for target in &target_descriptors {
             let Some(surface_compiled) = surface_data.get_mut(&target.surface_id) else {
                 continue;
@@ -6194,21 +6347,28 @@ impl WgpuRenderer {
                 }
 
                 let texture_id = batch.key.texture_id;
-                if texture_id.is_some_and(|id| self.image_textures.contains_key(&id)) {
+                if texture_id.is_some_and(|id| self.image_textures.get(&id).is_some_and(|entry| {
+                    batch.key.image_generation.is_none_or(|generation| generation == entry.generation)
+                    && entry.admission.as_ref().is_none_or(|state| {
+                        crate::renderer::image_binding::ImageBinding { state: state.clone() }.availability().is_ok()
+                    })
+                })) {
                     return true;
                 }
 
                 #[cfg(debug_assertions)]
                 panic!(
-                    "INV-IMG-005: Image batch references texture_id={texture_id:?} which is not registered. \
+                    "INV-IMG-005: Image batch references texture_id={texture_id:?} with an unavailable registration or generation {:?}. \
                      Register the texture before submitting ImageNodes to the scene."
+                    , batch.key.image_generation
                 );
 
                 #[cfg(not(debug_assertions))]
                 {
                     tracing::warn!(
                         texture_id = ?texture_id,
-                        "INV-IMG-005: Skipping image batch — texture_id not registered"
+                        image_generation = ?batch.key.image_generation,
+                        "INV-IMG-005: Skipping image batch — registration or admitted generation unavailable"
                     );
                     false
                 }

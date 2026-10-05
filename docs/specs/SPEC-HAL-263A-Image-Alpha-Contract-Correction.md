@@ -156,6 +156,12 @@ closed set:
    `queue_front_registration()`, `register_front_now()`, `submit_and_swap()`,
    `resize()`, and `resize_registered()` are low-level wrappers over the direct
    or deferred boundaries above.
+5. `WgpuRenderer::admit_image()` and the renderer resolution of
+   `GpuResources::request_image_binding()` issue generation-specific CPU
+   evidence for an already registered entry under SPEC-HAL-263 §5.3. They admit
+   no new pixels, perform no upload/conversion, and certify no historical
+   content lease. The entry retains the association supplied at its actual
+   registration boundary; receipt issuance cannot normalize low-level content.
 
 Every low-level boundary in items 2–4 performs no alpha conversion or content
 rewrite. Its caller/producer contract is:

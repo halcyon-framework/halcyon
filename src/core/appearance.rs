@@ -417,9 +417,10 @@ pub struct ImageResourceReference {
     pub key: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppearanceImageSource {
     Resource(ImageResourceReference),
+    Admitted(crate::renderer::image_binding::ImageBinding),
     /// Existing Image registration-number shape; no lifetime/admission proof.
     CurrentBinding {
         texture_id: u64,

@@ -1640,6 +1640,125 @@ fn button_appearance_surface_fill_gradient_reuses_identity_layout_and_siblings()
 }
 
 #[test]
+fn image_admission_button_retains_generation_and_invalidates_only_its_consumers() {
+    use crate::core::appearance::*;
+    use crate::core::scene::{ImageTextureSource, SceneNode};
+    use crate::renderer::wgpu_renderer::WgpuRenderer;
+    let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    renderer.register_image_rgba8_srgb(263_250, 1, 1, &[255, 0, 0, 255]);
+    let binding = renderer.admit_image(263_250).unwrap();
+    let mut f = ButtonAppearanceFixture::new();
+    let before = f.frame();
+    let contract = ButtonAppearanceContract::standard();
+    let mut values = button_product_values(
+        &contract,
+        f.button().resolved_appearance().unwrap().metrics().padding,
+    );
+    for paint in [
+        &mut values.resting,
+        &mut values.hovered,
+        &mut values.pressed,
+        &mut values.disabled,
+        &mut values.selected,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        paint.radius = 0.0;
+        paint.surface = AppearanceSurface::Image(AppearanceImage {
+            source: AppearanceImageSource::Admitted(binding.clone()),
+            uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+            tint: Color::from_srgb(0.8, 0.4, 0.2, 0.5),
+        });
+    }
+    assert_eq!(f.harness.image_dependency_counts(), None);
+    f.button_mut()
+        .set_appearance(
+            button_product_style(contract.clone(), values.clone(), 10).unwrap(),
+            None,
+        )
+        .unwrap();
+    let after = f.frame();
+    assert_eq!(f.harness.image_dependency_counts(), Some((1, 1)));
+    assert_focus_appearance_recomposition(&before, &after, &[1]);
+    assert_eq!(f.layouts.get(), 1);
+    let image = button_scene_nodes(&after)
+        .into_iter()
+        .find_map(|node| match node {
+            SceneNode::Image(image) => Some(image),
+            _ => None,
+        })
+        .expect("ordinary Button must emit its admitted Image");
+    assert_eq!(
+        image.texture_source,
+        ImageTextureSource::Admitted(binding.identity())
+    );
+    assert_eq!(image.tint, Color::from_srgb(0.8, 0.4, 0.2, 0.5).into());
+
+    let bounds = RectF::new(0.0, 0.0, 320.0, 180.0);
+    let mut compositor = crate::compositor::Compositor::new(bounds);
+    let surface = compositor.create_surface(0, bounds, crate::compositor::SceneKey::BASE);
+    renderer
+        .register_headless_render_target(surface, (320, 180), 1.0)
+        .unwrap();
+    let mut scene = crate::core::scene::SceneGraph::new();
+    scene.root = after.scene_root.clone();
+    let scenes = std::collections::HashMap::from([(surface, scene)]);
+    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut crate::renderer::mesh_cache::MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    assert!(
+        renderer.compile_multi(&plan).unwrap().is_some(),
+        "actual Button scene must reach the admitted renderer path"
+    );
+    assert!(!f.frame().scene_built);
+
+    renderer.unregister_image(263_250);
+    let previous = f.button().resolved_appearance().unwrap().clone();
+    let rejected = f.button_mut().set_appearance(
+        button_product_style(contract.clone(), values, 11).unwrap(),
+        None,
+    );
+    assert!(
+        matches!(rejected, Err(crate::widgets::button::ButtonAppearanceError::ImageResourceUnavailable {
+        identity, failure: crate::renderer::image_binding::ImageBindingFailure::Unregistered,
+    }) if identity == binding.identity())
+    );
+    assert_eq!(f.button().resolved_appearance(), Ok(&previous));
+    let invalidated = f.frame();
+    assert!(
+        invalidated.scene_built,
+        "resource revocation must invalidate its retained consumer before reuse"
+    );
+    assert_focus_appearance_recomposition(&after, &invalidated, &[1]);
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.clicks.get(), 0);
+    assert!(
+        !f.frame().scene_built,
+        "terminal resource loss must not create polling/animation demand"
+    );
+
+    let solid = button_product_values(&contract, previous.metrics().padding);
+    f.button_mut()
+        .set_appearance(button_product_style(contract, solid, 12).unwrap(), None)
+        .unwrap();
+    f.frame();
+    assert_eq!(
+        f.harness.image_dependency_counts(),
+        None,
+        "replacing the last Image consumer retires its dependency storage"
+    );
+    assert_eq!(f.layouts.get(), 1);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
 fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
     use crate::core::appearance::*;
     use crate::core::scene::SceneNode;

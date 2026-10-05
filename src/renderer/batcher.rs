@@ -28,7 +28,7 @@
 //! Ensures fully deterministic draw ordering for all primitives:
 //!
 //! - Each primitive gets a monotonically increasing `order_key` at insertion time
-//! - `DrawBatchKey` sorts by `(z_layer, clip_hash, pipeline, texture_id, shape_type_id)`
+//! - `DrawBatchKey` sorts by `(z_layer, clip_hash, pipeline, texture_id, image_generation, shape_type_id)`
 //! - `order_key` is only the tiebreaker within an identical `DrawBatchKey`
 //! - Visual layering across different batch keys requires a strictly higher z-layer
 //!   under SPEC-PM-007; insertion order is not cross-batch layering authority
@@ -280,9 +280,9 @@ pub enum PipelineId {
 /// ## SPEC-R-002 Stage 2: Field Ordering
 ///
 /// Fields are ordered with `z_layer` first for emphasis. The `Ord` implementation
-/// compares in order: `(z_layer, clip_hash, pipeline, texture_id, shape_type_id)`.
+/// compares in order: `(z_layer, clip_hash, pipeline, texture_id, image_generation, shape_type_id)`.
 /// This ensures batches are strictly grouped by Z-layer first.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawBatchKey {
     /// Z-layer for ordering (batches cannot cross Z boundaries)
     /// SPEC-R-002: Primary sort key - z_layer is always compared first
@@ -293,6 +293,7 @@ pub struct DrawBatchKey {
     pub pipeline: PipelineId,
     /// Optional texture ID for text/image batches
     pub texture_id: Option<u64>,
+    pub image_generation: Option<std::num::NonZeroU64>,
     /// SPEC-R-003: Shape type ID for batching different shape types.
     /// 0 = Circle, 1 = Ellipse, 2 = Line, 3 = Polyline.
     ///
@@ -302,9 +303,22 @@ pub struct DrawBatchKey {
     pub shape_type_id: Option<u8>,
 }
 
+impl std::hash::Hash for DrawBatchKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.z_layer.hash(state);
+        self.clip_hash.hash(state);
+        self.pipeline.hash(state);
+        self.texture_id.hash(state);
+        self.shape_type_id.hash(state);
+        if let Some(generation) = self.image_generation {
+            generation.hash(state);
+        }
+    }
+}
+
 /// SPEC-R-002 Stage 2: Explicit ordering with z_layer as primary key.
 ///
-/// Comparison order: (z_layer, clip_hash, pipeline, texture_id, shape_type_id)
+/// Comparison order: (z_layer, clip_hash, pipeline, texture_id, image_generation, shape_type_id)
 impl Ord for DrawBatchKey {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.z_layer
@@ -312,6 +326,7 @@ impl Ord for DrawBatchKey {
             .then_with(|| self.clip_hash.cmp(&other.clip_hash))
             .then_with(|| self.pipeline.cmp(&other.pipeline))
             .then_with(|| self.texture_id.cmp(&other.texture_id))
+            .then_with(|| self.image_generation.cmp(&other.image_generation))
             .then_with(|| self.shape_type_id.cmp(&other.shape_type_id))
     }
 }
@@ -334,6 +349,7 @@ impl DrawBatchKey {
             clip_hash,
             pipeline,
             texture_id,
+            image_generation: None,
             shape_type_id: None,
         }
     }
@@ -407,6 +423,7 @@ impl DrawBatchKey {
             clip_hash,
             pipeline: PipelineId::Shape,
             texture_id: None,
+            image_generation: None,
             shape_type_id: Some(shape_type_id),
         }
     }
@@ -1383,6 +1400,22 @@ impl Batcher {
         });
     }
 
+    fn add_admitted_image(
+        &mut self,
+        rect: RectF,
+        identity: crate::renderer::image_binding::ImageBindingIdentity,
+        uv_rect: RectF,
+        tint: Color,
+        z_index: ZIndex,
+    ) {
+        self.add_image(rect, identity.texture_id(), uv_rect, tint, z_index);
+        self.primitives
+            .last_mut()
+            .expect("new Image primitive")
+            .key
+            .image_generation = Some(identity.generation());
+    }
+
     // SPEC-R-003: Shape primitive methods.
 
     /// Add a circle shape primitive
@@ -1987,6 +2020,16 @@ impl Batcher {
             SceneNode::Image(image_node) => {
                 let texture_id = match image_node.texture_source {
                     ImageTextureSource::Registered(texture_id) => Some(texture_id),
+                    ImageTextureSource::Admitted(identity) => {
+                        self.add_admitted_image(
+                            image_node.rect,
+                            identity,
+                            image_node.uv_rect,
+                            image_node.tint,
+                            image_node.z_index,
+                        );
+                        None
+                    }
                     ImageTextureSource::TargetBound(presentation_id) => {
                         target.and_then(|(surface_id, bindings)| {
                             bindings.resolve(presentation_id, surface_id)

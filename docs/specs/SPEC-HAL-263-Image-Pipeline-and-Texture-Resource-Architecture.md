@@ -60,6 +60,7 @@ ImageNode is expanded to:
 ```rust
 pub enum ImageTextureSource {
     Registered(u64),
+    Admitted(ImageBindingIdentity),
     TargetBound(CustomRenderPresentationId),
 }
 
@@ -93,8 +94,9 @@ pub struct ImageNode {
 > when no binding exists. Resolution performs no GPU or lifecycle mutation.
 
 * `rect` is logical layout rectangle.
-* `texture_source` is either the exact legacy registered texture identity or the
-  admitted per-target extension defined above.
+* `texture_source` is the exact legacy registered texture identity, the
+  generation-specific CPU identity admitted under §5.3, or the admitted
+  per-target extension defined above. `Admitted` contains no GPU reference.
 * `uv_rect` is normalized [0..1] UV domain.
 * `tint` is a straight, linear RGBA multiplier; the Image shader applies tint
   alpha exactly once.
@@ -160,6 +162,69 @@ If Compile encounters an unregistered or never-registered `texture_id`:
 * Release build → remove the batch from the executable per-surface batch list.
 
 No placeholder rendering. Execute is not a fallback validation phase.
+
+## **5.3 Generation-specific CPU admission evidence**
+
+The existing renderer registration owner MAY issue an immutable `ImageBinding`
+for an actual current entry. An authored asset reference, registration number,
+queued registration, or pending evidence request MUST NOT be treated as that
+evidence. The binding SHALL identify the exact registration number and a
+non-reused registration generation. It SHALL expose the existing sampling
+interpretation and CPU-only availability observation, never a GPU handle,
+renderer reference, resource ownership, or resource lease.
+
+`WgpuRenderer::admit_image()` SHALL issue only from the current registration.
+`GpuResources::request_image_binding()` SHALL queue a CPU evidence request to
+that same owner. The existing renderer drain SHALL resolve such requests after
+queued removals and registrations; pending and rejected requests are not
+bindings. A producer MUST obtain successful evidence and validate its current
+availability before activating a required Image appearance. This does not
+change the producer's content/alpha obligations under SPEC-HAL-263A.
+The producer retains its existing obligation to schedule the registration drain
+and a later legal Update that receives its result. Issuance after scene assembly
+MUST NOT activate a skin or splice a replacement into that same assembled scene.
+The production frame owner SHALL service requested admission even when the
+retained scene is unchanged. Pending request and completed result notification
+SHALL reuse its existing wake-only frame ingress; completion enables the next
+legal Update, not post-layout activation. This is causal queue servicing, not
+resource-availability polling or a new clock/animation owner. No pending-request
+storage or GPU work is introduced when this profile is unused.
+
+Every successful registration, including replacement under the same number,
+SHALL receive a fresh generation. Replacement SHALL irrevocably revoke old
+evidence as Replaced. Explicit unregistration SHALL revoke it as Unregistered;
+renderer destruction and actual device loss SHALL expire it under those exact
+causes. Pipeline/bind-group revalidation on the same device SHALL preserve
+registration generation and evidence. Revocation is monotonic; re-registration
+MUST NOT revive an old value or redirect it to another generation.
+
+An admitted Image scene value and batch SHALL retain exact generation identity.
+Batches of different generations MUST NOT merge. Compile SHALL validate both
+registration and generation against the existing registry after revalidation.
+Missing, revoked, cross-renderer, and replaced evidence follows INV-IMG-005:
+Debug panic; Release warning and removal of that Image batch. Execute MUST NOT
+look up a replacement or silently reinterpret stale evidence. Ordinary legacy
+registered-number and admitted target-bound paths remain unchanged. This
+explicitly extends INV-IMG-002's CPU identity vocabulary; its GPU-reference ban
+and INV-IMG-003's immediate resource removal remain binding.
+
+CPU dependency observation SHALL be event-driven and pay-for-use. The renderer
+may publish resource identity/revocation observations; it MUST NOT know widget
+identity or mutate WidgetTree. The existing retained scene owner SHALL map
+consumed bindings to affected local fragments and their ancestor composition
+under SPEC-HAL-354. Resource-only revocation MUST NOT dirty layout or unrelated
+siblings. No global resource polling, registry traversal, or Image preparation
+may be added to unused/non-Image consumers. Evidence neither pins GPU content
+nor certifies immutable historical content under SPEC-HAL-364. Future Stretch
+materials may consume the same binding identity without changing this owner.
+
+Required proof: real registration-only issuance; deferred pending versus
+resolved/rejected evidence; replacement/unregistration/renderer and device
+teardown; unchanged same-device revalidation; generation-separated batches;
+stale-generation Debug/Release behavior; narrow retained invalidation; and
+unchanged unused/Solid allocation and resource-preparation behavior. The proof
+SHALL also cover request/result wake and successful queue servicing with a
+reused scene, without unrelated input or repeated scheduling after completion.
 
 ---
 
@@ -272,20 +337,22 @@ No caller re-registration is required for ordinary pipeline revalidation.
 
 # **11. Deterministic Batching**
 
-DrawBatchKey remains unchanged:
+DrawBatchKey includes the exact admitted generation when present:
 
 ```
 z_layer
 clip_hash
 pipeline
 texture_id
+image_generation (absent for legacy/non-Image paths)
 shape_type_id
 ```
 
 `texture_id` ensures:
 
-* Same texture + same clip → batch merge.
+* Same texture + same admitted generation (or both legacy) + same clip → batch merge.
 * Different texture → batch split.
+* Different admitted generation, or legacy versus admitted identity → batch split.
 * No pipeline switch required between different textures.
 
 ---
@@ -304,7 +371,10 @@ Execute may only: set pipeline, set bind group, set vertex/index buffer, set sci
 
 **INV-IMG-002 — Identity by Handle**
 
-SceneGraph stores only `u64` `texture_id`; never GPU references.
+SceneGraph stores only CPU image identities: legacy `u64` registration numbers,
+generation-specific `ImageBindingIdentity` (§5.3), or the admitted target-bound
+identity (§3.2). It MUST NOT store GPU references. CPU admission/dependency
+records outside ImageNode do not own or lease the registered GPU resource.
 
 * **Enforcement point:** SceneGraph (structural — no GPU types in ImageNode)
 

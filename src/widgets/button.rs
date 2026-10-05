@@ -38,7 +38,13 @@ pub enum ButtonState {
 pub enum ButtonAppearanceError {
     UnresolvedStyle(UnresolvedButtonStyle),
     InvalidInput(AppearanceProblem),
-    PendingCapabilityAdmission { surface: AppearanceSurface },
+    PendingCapabilityAdmission {
+        surface: AppearanceSurface,
+    },
+    ImageResourceUnavailable {
+        identity: crate::renderer::image_binding::ImageBindingIdentity,
+        failure: crate::renderer::image_binding::ImageBindingFailure,
+    },
     MissingFrameworkPublication,
 }
 
@@ -176,7 +182,7 @@ impl Button {
 
     /// Select a complete programmatic style through the existing widget update
     /// path. Rejection leaves the previous selection and publication intact.
-    /// This consumer admits the existing Solid/Gradient rounded surface and border paths.
+    /// Admits rounded Solid/Gradient paths and square Image surfaces with renderer evidence.
     pub fn set_appearance(
         &mut self,
         style: PreparedButtonStyle,
@@ -190,7 +196,20 @@ impl Button {
                 .into_iter()
                 .flatten()
             {
-                if matches!(surface, AppearanceSurface::Image(_)) {
+                if let AppearanceSurface::Image(image) = surface {
+                    if let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
+                        &image.source
+                    {
+                        binding.availability().map_err(|failure| {
+                            ButtonAppearanceError::ImageResourceUnavailable {
+                                identity: binding.identity(),
+                                failure,
+                            }
+                        })?;
+                        if paint.radius == 0.0 {
+                            continue;
+                        }
+                    }
                     return Err(ButtonAppearanceError::PendingCapabilityAdmission {
                         surface: surface.clone(),
                     });
@@ -483,8 +502,20 @@ impl Widget for Button {
                             None,
                         );
                     }
-                    AppearancePrimitive::Surface(AppearanceSurface::Image(_)) => {
-                        unreachable!("Button rejects pending Image admission before publication");
+                    AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
+                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
+                            &image.source
+                        else {
+                            unreachable!("Button rejects unadmitted Image before publication");
+                        };
+                        cx.scene.push_admitted_image(
+                            rect,
+                            binding,
+                            image.uv_rect,
+                            image.tint,
+                            z,
+                            (layer.role == AppearanceRole::Surface).then_some(key),
+                        );
                     }
                 }
             }

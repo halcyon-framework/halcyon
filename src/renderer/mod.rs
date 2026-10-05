@@ -8,6 +8,7 @@ pub mod draw_plan_builder;
 mod draw_plan_guard;
 pub mod glyph_atlas;
 pub mod gpu_arena;
+pub mod image_binding;
 pub mod mesh_cache;
 pub mod path;
 pub mod path_renderer;

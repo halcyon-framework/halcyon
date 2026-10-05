@@ -190,6 +190,15 @@ No caller re-registration is required for ordinary pipeline revalidation.
 
 ## 4. Required proof
 
+**Current binding evidence extension:** SPEC-HAL-263 §5.3 additionally names
+registration generation and its CPU-only evidence. A same-number replacement
+is a new registration generation and revokes prior evidence; same-device
+pipeline/bind-group revalidation is not replacement. Unregistration remains
+immediate and neither evidence nor retained CPU dependencies extend GPU
+lifetime. INV-IMG-005 also rejects an obsolete admitted generation even when
+the number currently names a replacement. No new content or device recovery
+contract is implied.
+
 1. A scene containing registered Image and Text primitives must survive a
    same-compile pipeline-generation change and encode the Image in that frame.
 2. The unchanged retained scene must compile and encode again without

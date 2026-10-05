@@ -56,13 +56,16 @@ use crate::prelude::ScrollArea;
 use crate::renderer::custom_render_prepare::{
     CustomRenderPresentationBindings, CustomRenderTargetSnapshot,
 };
+use crate::renderer::image_binding::{
+    ImageBinding, ImageBindingIdentity, ImageBindingInvalidations,
+};
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::screen_host::ScreenHost;
 use crate::widgets::toast::ToastWidget;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -2216,6 +2219,13 @@ impl RetainedSceneTestHarness {
         )
     }
 
+    pub(crate) fn image_dependency_counts(&self) -> Option<(usize, usize)> {
+        self.cache
+            .image_dependencies
+            .as_ref()
+            .map(|dependencies| (dependencies.by_owner.len(), dependencies.by_identity.len()))
+    }
+
     pub(crate) fn frame(
         &mut self,
         widget_tree: &mut WidgetTree,
@@ -3005,6 +3015,89 @@ struct RetainedSceneCache {
     appearance: Option<FrameworkAppearanceSnapshot>,
     presentation: Option<Box<PresentationRuntime>>,
     interpolated_rects: InterpolatedVisualRects,
+    image_dependencies: Option<Box<RetainedImageDependencies>>,
+    image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
+}
+
+struct RetainedImageDependencies {
+    invalidations: Arc<ImageBindingInvalidations>,
+    by_identity: HashMap<ImageBindingIdentity, HashSet<TreeWidgetId>>,
+    by_owner: HashMap<TreeWidgetId, Vec<ImageBinding>>,
+}
+
+impl RetainedImageDependencies {
+    fn new(wake: Option<&winit::event_loop::EventLoopProxy<()>>) -> Self {
+        let wake = wake.cloned().map(|proxy| {
+            Box::new(move || {
+                let _ = proxy.send_event(());
+            }) as Box<dyn Fn() + Send + Sync>
+        });
+        Self {
+            invalidations: Arc::new(ImageBindingInvalidations::new(wake)),
+            by_identity: HashMap::new(),
+            by_owner: HashMap::new(),
+        }
+    }
+
+    fn replace(&mut self, owner: TreeWidgetId, bindings: Vec<ImageBinding>) {
+        if let Some(previous) = self.by_owner.remove(&owner) {
+            for binding in previous {
+                let identity = binding.identity();
+                if let Some(owners) = self.by_identity.get_mut(&identity) {
+                    owners.remove(&owner);
+                    if owners.is_empty() {
+                        self.by_identity.remove(&identity);
+                    }
+                }
+            }
+        }
+        let mut unique = Vec::new();
+        for binding in bindings {
+            if unique.contains(&binding) {
+                continue;
+            }
+            self.by_identity
+                .entry(binding.identity())
+                .or_default()
+                .insert(owner);
+            binding.observe(&self.invalidations);
+            unique.push(binding);
+        }
+        if !unique.is_empty() {
+            self.by_owner.insert(owner, unique);
+        }
+    }
+
+    fn invalidate(&self, tree: &mut WidgetTree) {
+        for identity in self.invalidations.take() {
+            if let Some(owners) = self.by_identity.get(&identity) {
+                for owner in owners {
+                    tree.mark_paint_dirty_by_widget_id(*owner);
+                }
+            }
+        }
+    }
+}
+
+impl RetainedSceneCache {
+    fn replace_image_dependencies(&mut self, owner: TreeWidgetId, bindings: Vec<ImageBinding>) {
+        if bindings.is_empty() && self.image_dependencies.is_none() {
+            return;
+        }
+        let dependencies = self.image_dependencies.get_or_insert_with(|| {
+            Box::new(RetainedImageDependencies::new(self.image_wake.as_ref()))
+        });
+        dependencies.replace(owner, bindings);
+        if dependencies.by_owner.is_empty() {
+            self.image_dependencies = None;
+        }
+    }
+}
+
+pub(crate) fn drain_requested_images_for_reused_scene(renderer: &mut WgpuRenderer) {
+    if renderer.has_pending_image_admissions() {
+        renderer.drain_pending_image_registrations();
+    }
 }
 
 fn publish_framework_appearance(
@@ -3258,6 +3351,7 @@ impl RetainedPaintEnvironment<'_> {
             }
             cx.scene.clear_current_painting_widget();
         }
+        let mut image_dependencies = local_builder.take_admitted_image_dependencies();
         let local_scene = local_builder.build();
         #[cfg(debug_assertions)]
         let mut own_key_widget_map = local_scene.key_widget_map().clone();
@@ -3288,6 +3382,9 @@ impl RetainedPaintEnvironment<'_> {
             node.widget.paint_overlay(&mut cx, abs_rect, widget_id);
             cx.scene.clear_current_painting_widget();
         }
+        image_dependencies.extend(overlay_builder.take_admitted_image_dependencies());
+        self.cache
+            .replace_image_dependencies(widget_id, image_dependencies);
         let overlay_scene = overlay_builder.build();
         #[cfg(debug_assertions)]
         merge_retained_key_widget_map(&mut own_key_widget_map, overlay_scene.key_widget_map());
@@ -3422,7 +3519,11 @@ fn paint_tree_reusing(
     let structure_generation = tree.structure_generation();
     if retained_cache.structure_generation != structure_generation {
         retained_cache.entries.clear();
+        retained_cache.image_dependencies = None;
         retained_cache.structure_generation = structure_generation;
+    }
+    if let Some(dependencies) = &retained_cache.image_dependencies {
+        dependencies.invalidate(tree);
     }
     let context_key = RetainedPaintContextKey {
         scale_factor_bits: scale_factor.to_bits(),
@@ -10442,7 +10543,15 @@ impl App {
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
             DrawPlanBuilder::new();
         let mut recycled_primary_scene: Option<RecycledSceneStorage> = None;
-        let mut retained_scene_cache = RetainedSceneCache::default();
+        let image_wake = event_loop.create_proxy();
+        let admission_wake = image_wake.clone();
+        renderer.set_image_admission_wake(Box::new(move || {
+            let _ = admission_wake.send_event(());
+        }));
+        let mut retained_scene_cache = RetainedSceneCache {
+            image_wake: Some(image_wake),
+            ..RetainedSceneCache::default()
+        };
         let mut custom_render_presentation_bindings = CustomRenderPresentationBindings::default();
 
         let mut theme = self.config.theme.clone();
@@ -12816,6 +12925,9 @@ impl App {
 
                                 let should_present = scene_outcome.visual_changed
                                     || !runtime_child_windows.is_empty();
+                                if !should_present {
+                                    drain_requested_images_for_reused_scene(&mut renderer);
+                                }
                                 if should_present {
                                     let scene = scene_outcome
                                         .scene
@@ -13134,7 +13246,7 @@ impl App {
                         window.request_redraw();
                     }
                     WinitEvent::UserEvent(()) => {
-                        // Agent action arrived — request a frame to process it
+                        // Wake-only ingress for agent actions and resource dependency changes.
                         pending_render = true;
                     }
                     WinitEvent::AboutToWait => {

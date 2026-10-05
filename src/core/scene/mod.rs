@@ -721,6 +721,7 @@ pub struct TextQuadBatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageTextureSource {
     Registered(u64),
+    Admitted(crate::renderer::image_binding::ImageBindingIdentity),
     TargetBound(CustomRenderPresentationId),
 }
 
@@ -1280,6 +1281,7 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// - `key == None` means the node is ephemeral (recreated every frame).
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
+    admitted_image_dependencies: Option<Box<Vec<crate::renderer::image_binding::ImageBinding>>>,
     recycled_node_vectors: Vec<Vec<SceneNode>>,
     /// SPEC-HAL-266: Device pixel ratio for DPR-aware snapping. Immutable after construction.
     scale_factor: f32,
@@ -1329,6 +1331,7 @@ impl SceneBuilder {
         );
         Self {
             nodes: Vec::new(),
+            admitted_image_dependencies: None,
             recycled_node_vectors: Vec::new(),
             scale_factor,
             clip_stack: Vec::new(),
@@ -1915,6 +1918,39 @@ impl SceneBuilder {
             z_index,
             key,
         }));
+    }
+
+    pub fn push_admitted_image(
+        &mut self,
+        rect: RectF,
+        binding: &crate::renderer::image_binding::ImageBinding,
+        uv_rect: RectF,
+        tint: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        #[cfg(debug_assertions)]
+        self.assert_key_unique(key.as_ref());
+        self.admitted_image_dependencies
+            .get_or_insert_with(Default::default)
+            .push(binding.clone());
+        self.nodes.push(SceneNode::Image(ImageNode {
+            rect,
+            texture_source: ImageTextureSource::Admitted(binding.identity()),
+            uv_rect,
+            tint,
+            z_index,
+            key,
+        }));
+    }
+
+    pub(crate) fn take_admitted_image_dependencies(
+        &mut self,
+    ) -> Vec<crate::renderer::image_binding::ImageBinding> {
+        self.admitted_image_dependencies
+            .take()
+            .map(|dependencies| *dependencies)
+            .unwrap_or_default()
     }
 
     pub fn push_target_bound_image(
@@ -2970,6 +3006,18 @@ impl PaintSink for SceneBuilder {
         key: Option<SceneNodeKey>,
     ) {
         self.push_image(rect, texture_id, uv_rect, tint.into(), z_index, key);
+    }
+
+    fn push_admitted_image(
+        &mut self,
+        rect: RectF,
+        binding: &crate::renderer::image_binding::ImageBinding,
+        uv_rect: RectF,
+        tint: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_admitted_image(rect, binding, uv_rect, tint.into(), z_index, key);
     }
 
     fn push_target_bound_image(

@@ -150,6 +150,18 @@ One retained widget entry contains:
 6. exact dependency generations for theme, display scale, geometry, focus/capture presentation, animation, and child
    composition.
 
+For an actually emitted SPEC-HAL-263 §5.3 admitted Image, the existing retained
+scene owner SHALL retain its CPU generation dependency and consumer mapping.
+Resource revocation observations SHALL be event-driven, with wake-only delivery
+through the existing application frame ingress. Before retained scene reuse or
+scene-choice cutoff, affected consumers SHALL receive local paint dirtiness and
+ancestor recomposition; layout and unrelated siblings remain clean. The resource
+owner MUST NOT acquire WidgetTree identity or mutate its authority. Repaint
+replaces dependencies; consumer/tree/window teardown removes them. These CPU
+records do not pin GPU resources or certify historical content. No dependency
+table, observer, per-frame registry lookup, resource polling or preparation is
+allocated for unused/non-Image consumers.
+
 The implementation may use immutable shared ownership for scene values. It must not retain `&Widget`, `&WidgetTree`,
 layout borrows, paint contexts, native renderer references, or other cross-frame borrows.
 

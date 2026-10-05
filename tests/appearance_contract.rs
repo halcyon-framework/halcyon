@@ -703,7 +703,7 @@ fn appearance_contract_image_values_never_imply_resource_success_or_solid_fallba
             uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
             tint: Color::WHITE,
         };
-        values.resting.as_mut().unwrap().surface = AppearanceSurface::Image(image);
+        values.resting.as_mut().unwrap().surface = AppearanceSurface::Image(image.clone());
         let config = ButtonAppearanceConfiguration::new(
             CONFIGURATION,
             contract.clone(),

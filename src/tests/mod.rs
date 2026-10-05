@@ -72,6 +72,7 @@ mod icon_palette;
 mod icon_scene_integration;
 mod icon_types;
 mod icon_validate;
+mod image_admission;
 mod image_alpha;
 mod interaction_domain_isolation;
 mod interaction_fuzz;

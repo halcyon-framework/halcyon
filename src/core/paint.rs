@@ -1184,6 +1184,42 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
+    /// Preserve exact CPU admission identity through the existing Image path.
+    fn push_admitted_image(
+        &mut self,
+        _rect: RectF,
+        _binding: &crate::renderer::image_binding::ImageBinding,
+        _uv_rect: RectF,
+        _tint: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+        panic!("this PaintSink does not support admitted Image identities")
+    }
+
+    fn push_admitted_surface_fill(
+        &mut self,
+        rect: RectF,
+        fill: &SurfaceFill<crate::renderer::image_binding::ImageBinding>,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        match fill {
+            SurfaceFill::Solid(color) => self.push_rect(rect, *color, z_index, key),
+            SurfaceFill::Gradient(gradient) => {
+                self.push_gradient_rect(rect, 0.0, gradient.definition(), z_index, key)
+            }
+            SurfaceFill::Image(image) => self.push_admitted_image(
+                rect,
+                &image.source,
+                image.uv_rect,
+                image.tint,
+                z_index,
+                key,
+            ),
+        }
+    }
+
     /// SPEC-HAL-266A: Push an admitted per-target Image identity. The actual
     /// registered texture is resolved later for the renderer-owned SurfaceId.
     fn push_target_bound_image(

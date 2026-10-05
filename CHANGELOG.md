@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Generation-specific Image admission** — the existing renderer issues CPU-only evidence for actual Image registrations, with explicit pending requests, replacement/revocation and exact generation validation. Ordinary Button admits square bound Image surfaces without owning GPU resources; retained resource changes repaint only consumers and ancestor composition. Legacy Image sampling and premultiplied-texture/straight-linear-tint behavior remain unchanged. `AppearanceImageSource` now uses `Clone` instead of `Copy`; `GpuResources` adds the evidence mailbox.
+
 - **Typed rectangular SurfaceFill** — share Solid, immutable bounded Gradient and owner-typed Image values between paint and appearance. The rectangular helper reuses existing primitives; ordinary Button also accepts Gradient while Image/resource admission stays explicit and pending there. Solid emission adds no material allocation. Appearance values containing Gradient use `Clone` instead of `Copy`; configuration, metrics, input and focus ownership are unchanged.
 
 - **Gradient material correctness** — preserve the already-linear `Color` input when premultiplying gradient stops, and apply the current rounded parent clip in main and overlay rendering. Clip data stays in existing Gradient uniform slots without extra Solid work or shared Rect/Image clip capacity.
