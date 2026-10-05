@@ -4063,12 +4063,17 @@ pub(crate) fn handle_window_focus_changed<'a>(
     widget_tree: &mut WidgetTree,
     window_id: WindowId,
     focused: bool,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> Option<&'a mut crate::core::event::InteractionDomainState> {
     if !focused {
         if let Some(state) = interaction_domains.resolve_window_mut(window_id) {
             // Preserve lifecycle delivery before domain teardown erases its owner.
             if let Some(owner) = state.focus_manager.focused() {
                 state.focus_manager.remember_focus(owner);
+            }
+            if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
+                event_router.notify_capture_leave(widget_tree, state, text_engine);
             }
             event_router.clear_focus(widget_tree, state);
         }
@@ -4576,6 +4581,7 @@ pub fn run_ui_loop<F>(
                     &mut widget_tree,
                     *window_id,
                     *focused,
+                    text_engine.as_mut(),
                 ) {
                     Some(state) => state,
                     None => {
@@ -11904,6 +11910,7 @@ impl App {
                                                 &mut widget_tree,
                                                 *window_id,
                                                 *focused,
+                                                renderer.text_engine_mut(),
                                             )
                                             {
                                                 Some(state) => state,

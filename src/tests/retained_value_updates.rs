@@ -845,6 +845,9 @@ struct FocusAppearanceReadings {
     paints: Cell<u32>,
     focuses: Cell<u32>,
     blurs: Cell<u32>,
+    capture_leaves: Cell<u32>,
+    capture_leave_engine: Cell<Option<usize>>,
+    capture_leave_mode: Cell<Option<crate::core::event::KeyboardAuthorityMode>>,
     defer_focus: Cell<bool>,
 }
 
@@ -927,6 +930,18 @@ impl Widget for FocusAppearanceProbe {
     }
     fn on_blur(&mut self, _cx: &mut crate::core::widget::EventContext) {
         self.readings.blurs.set(self.readings.blurs.get() + 1);
+    }
+    fn on_capture_leave(&mut self, cx: &mut crate::core::widget::EventContext) {
+        self.readings
+            .capture_leaves
+            .set(self.readings.capture_leaves.get() + 1);
+        self.readings.capture_leave_mode.set(Some(cx.keyboard_mode));
+        let engine = cx.try_text_engine().map(|engine| {
+            let (width, height) = engine.measure("Capture", 16.0);
+            assert!(width > 0.0 && height > 0.0);
+            engine as *mut dyn crate::core::text_engine::TextEngine as *mut () as usize
+        });
+        self.readings.capture_leave_engine.set(engine);
     }
     fn id(&self) -> WidgetInternalId {
         self.id
@@ -1395,6 +1410,7 @@ fn focus_appearance_window_loss_delivers_lifecycle_before_authority_teardown() {
     let before = f.frame();
     assert!(f.facts(1).keyboard_captured());
     let layouts = f.layouts();
+    let engine_id = &mut f.text as *mut FontManagerTextEngine as usize;
 
     for _ in 0..2 {
         let state = handle_window_focus_changed(
@@ -1403,6 +1419,7 @@ fn focus_appearance_window_loss_delivers_lifecycle_before_authority_teardown() {
             &mut f.tree,
             WindowId::PRIMARY,
             false,
+            &mut f.text,
         )
         .unwrap();
         router.route_input_event(
@@ -1419,6 +1436,16 @@ fn focus_appearance_window_loss_delivers_lifecycle_before_authority_teardown() {
             &mut bindings,
         );
         assert_eq!(f.readings[1].blurs.get(), 1, "one loss, one blur");
+        assert_eq!(f.readings[1].capture_leaves.get(), 1, "one capture loss");
+        assert_eq!(
+            f.readings[1].capture_leave_engine.get(),
+            Some(engine_id),
+            "capture leave must receive the current App text engine before teardown",
+        );
+        assert_eq!(
+            f.readings[1].capture_leave_mode.get(),
+            Some(crate::core::event::KeyboardAuthorityMode::Navigation),
+        );
         assert_eq!(f.domains.primary_state().focus_manager.focused(), None);
         assert_eq!(f.domains.active_window(), None);
         assert_eq!(
@@ -1439,6 +1466,7 @@ fn focus_appearance_window_loss_delivers_lifecycle_before_authority_teardown() {
         &mut f.tree,
         WindowId::PRIMARY,
         true,
+        &mut f.text,
     )
     .unwrap();
     router.route_input_event(
@@ -1898,6 +1926,7 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 &mut f.tree,
                 *window_id,
                 *focused,
+                &mut f.text,
             )
             .unwrap()
         } else {
@@ -2105,6 +2134,7 @@ impl PointerAppearanceFixture {
                 &mut self.tree,
                 *window_id,
                 *focused,
+                &mut self.text,
             )
             .unwrap()
         } else {
