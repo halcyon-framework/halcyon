@@ -257,7 +257,7 @@ impl PresentationRuntime {
                         PendingPresentationCapability::ExecutionTarget,
                     ),
                 )?;
-                let prepared = prepare_group(group, &self.sources, host, limits)?;
+                let prepared = prepare_group(group, &self.sources, font.as_ref(), host, limits)?;
                 let mut candidate_charge = frame_charge;
                 candidate_charge.add(prepared.charge)?;
                 let mut candidate_generations = frame_generations.clone();
@@ -439,7 +439,7 @@ fn certify_source(
             && previous.scale_bits == scale.to_bits()
             && match (&previous.font, font) {
                 (Some(a), Some(b)) => a.same_generation(b),
-                (None, None) => true,
+                (None, _) => true,
                 _ => false,
             }
         {
@@ -560,7 +560,7 @@ fn certify_source(
             && previous.scale_bits == scale.to_bits()
             && match (&previous.font, font) {
                 (Some(a), Some(b)) => a.same_generation(b),
-                (None, None) => true,
+                (None, _) => true,
                 _ => false,
             }
         {
@@ -599,7 +599,8 @@ fn certify_source(
         paint,
         members: members.into(),
         host_path: host_path.into(),
-        font: font.cloned(),
+        // Admission charges font backing only when the paint values consume text.
+        font: font.filter(|_| charge.font_bytes != 0).cloned(),
         scale_bits: scale.to_bits(),
         structure_generation: tree.structure_generation(),
         charge,

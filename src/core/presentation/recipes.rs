@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::core::math::{Point, RectF};
 use crate::core::scene::SceneNode;
+use crate::core::text_engine::TextGenerationLease;
 
 use super::*;
 
@@ -79,9 +80,21 @@ fn mask_interval(host: RectF, low: f32, high: f32, axis: PresentationAxis) -> Re
         PresentationAxis::Vertical => RectF::new(host.x, low, host.width, high - low),
     }
 }
+fn validate_text_generation(
+    source: &CertifiedSource,
+    font: Option<&TextGenerationLease>,
+) -> Result<(), PresentationFailure> {
+    if let Some(required) = &source.font {
+        if !font.is_some_and(|current| required.same_generation(current)) {
+            return Err(PresentationFailure::UnavailableResource);
+        }
+    }
+    Ok(())
+}
 pub(crate) fn prepare_group(
     publication: &GroupPublication,
     current: &CurrentSources,
+    font: Option<&TextGenerationLease>,
     host: RectF,
     limits: PresentationLimits,
 ) -> Result<Arc<PreparedGroup>, PresentationFailure> {
@@ -107,15 +120,7 @@ pub(crate) fn prepare_group(
             {
                 return Err(PresentationFailure::RefusedCoverage);
             }
-            if let Some(font) = &previous.font {
-                if !source
-                    .font
-                    .as_ref()
-                    .is_some_and(|now| font.same_generation(now))
-                {
-                    return Err(PresentationFailure::UnavailableResource);
-                }
-            }
+            validate_text_generation(previous, font)?;
             Ok(source)
         })
         .collect::<Result<_, _>>()?;
@@ -225,6 +230,7 @@ pub(crate) fn prepare_group(
         }))
     {
         if !generations.contains(&source.generation) {
+            validate_text_generation(source, font)?;
             generations.push(source.generation);
             prepared.charge.add(source.charge)?;
         }

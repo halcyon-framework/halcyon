@@ -577,6 +577,171 @@ fn transient_presentation_idle_custody_reuses_certificates_when_an_unrelated_own
     ));
 }
 
+fn certify_font_source(
+    fixture: &Fixture,
+    node: NodeId,
+    font: Option<&TextGenerationLease>,
+    previous: Option<&Arc<CertifiedSource>>,
+    limits: PresentationLimits,
+    work: &mut usize,
+) -> Result<Arc<CertifiedSource>, PresentationFailure> {
+    certify_source(
+        &fixture.tree,
+        &fixture.harness.cache,
+        fixture.source(node),
+        fixture.tree.widget_id_for_node(fixture.root).unwrap(),
+        fixture.root,
+        font,
+        1.0,
+        &fixture.harness.cache.interpolated_rects,
+        fixture.harness.cache.appearance.as_ref(),
+        limits,
+        work,
+        previous,
+    )
+}
+
+#[test]
+fn transient_presentation_font_non_text_source_has_no_lease_or_generation_dependency() {
+    let mut fixture = Fixture::new(false);
+    let mut button = Button::with_text("");
+    button.text = None;
+    fixture
+        .tree
+        .replace_widget_only(fixture.target, Box::new(button));
+    fixture.frame(0.0, false);
+    let bytes = Arc::new(vec![0; 1024]);
+    let weak = Arc::downgrade(&bytes);
+    let font = TextGenerationLease::new(1, bytes.clone());
+    let owners = Arc::strong_count(&bytes);
+    let mut limits = limits();
+    limits.font_bytes = 0;
+    let source =
+        certify_font_source(&fixture, fixture.target, Some(&font), None, limits, &mut 0).unwrap();
+    assert!(texts(&source.paint).is_empty());
+    assert_eq!(source.charge.font_bytes, 0);
+    assert!(
+        source.font.is_none(),
+        "non-text source retained a font lease"
+    );
+    assert_eq!(Arc::strong_count(&bytes), owners);
+
+    let replacement = TextGenerationLease::new(2, Arc::new(vec![0; 2048]));
+    for font in [Some(&replacement), None] {
+        let mut work = 0;
+        let reused = certify_font_source(
+            &fixture,
+            fixture.target,
+            font,
+            Some(&source),
+            limits,
+            &mut work,
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&source, &reused));
+        assert_eq!(work, 0, "unconsumed font generation caused recapture");
+    }
+    drop(font);
+    drop(bytes);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn transient_presentation_font_text_source_retains_charges_and_tracks_exact_generation() {
+    let mut fixture = Fixture::new(false);
+    fixture.frame(0.0, false);
+    let bytes = Arc::new(vec![0; 1024]);
+    let weak = Arc::downgrade(&bytes);
+    let font = TextGenerationLease::new(1, bytes.clone());
+    let owners = Arc::strong_count(&bytes);
+    let source = certify_font_source(
+        &fixture,
+        fixture.rows[1],
+        Some(&font),
+        None,
+        limits(),
+        &mut 0,
+    )
+    .unwrap();
+    assert!(!texts(&source.paint).is_empty());
+    assert!(source.font.as_ref().unwrap().same_generation(&font));
+    assert_eq!(source.charge.font_bytes, font.retained_bytes());
+    assert_eq!(Arc::strong_count(&bytes), owners + 1);
+
+    let replacement = TextGenerationLease::new(2, Arc::new(vec![0; 2048]));
+    let replaced = certify_font_source(
+        &fixture,
+        fixture.rows[1],
+        Some(&replacement),
+        Some(&source),
+        limits(),
+        &mut 0,
+    )
+    .unwrap();
+    assert_ne!(source.generation, replaced.generation);
+    assert!(
+        replaced
+            .font
+            .as_ref()
+            .unwrap()
+            .same_generation(&replacement)
+    );
+    assert_eq!(replaced.charge.font_bytes, replacement.retained_bytes());
+    assert!(matches!(
+        certify_font_source(
+            &fixture,
+            fixture.rows[1],
+            None,
+            Some(&source),
+            limits(),
+            &mut 0,
+        ),
+        Err(PresentationFailure::PendingCapability(
+            PendingPresentationCapability::TextGeneration
+        ))
+    ));
+    drop(font);
+    drop(bytes);
+    assert!(weak.upgrade().is_some());
+    drop(source);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn transient_presentation_font_text_to_non_text_replacement_keeps_historical_backing() {
+    let mut fixture = Fixture::new(true);
+    fixture.frame(0.0, true);
+    let source_address = fixture.source(fixture.target);
+    let historical = fixture.harness.cache.presentation.as_ref().unwrap().sources[&source_address]
+        .as_ref()
+        .unwrap()
+        .clone();
+    assert!(historical.font.is_some());
+    let ticket = fixture.replace(true, None);
+    fixture
+        .tree
+        .node_mut(fixture.target)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<Button>()
+        .unwrap()
+        .text = None;
+    fixture.frame(0.0, true);
+    let current = fixture.harness.cache.presentation.as_ref().unwrap().sources[&source_address]
+        .as_ref()
+        .unwrap();
+    assert!(current.font.is_none());
+    assert_eq!(current.charge.font_bytes, 0);
+    let middle = fixture.frame(0.5, true);
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Admitted);
+    assert!(
+        texts(&middle.scene_root)
+            .iter()
+            .any(|(text, _)| text == "Target")
+    );
+}
+
 #[test]
 fn transient_presentation_subtree_certifies_descendant_scope_without_new_widget_identity() {
     let mut fixture = Fixture::new(false);
@@ -984,6 +1149,7 @@ fn transient_presentation_peak_depth_includes_occurrence_mask_scopes() {
         prepare_group(
             group,
             &runtime.sources,
+            fixture.text.presentation_text_generation().as_ref(),
             RectF::new(0.0, 0.0, 800.0, 600.0),
             limits
         ),
