@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Captured pointer focus redirect context** — Widget-initiated pointer focus redirection retains the current routing text engine while releasing the old captured owner. New-owner capture entry and paired release use the same engine; existing focus, mode and redirect behavior remain intact.
+
 - **Modal capture teardown context** — App's polling input boundary supplies its current text engine when clearing a captured focus outside the modal root. Existing focus clearing, capture-leave ordering, pointer ownership and public helper compatibility remain unchanged.
 
 - **Capture release action lifecycle** — `RELEASE_CAPTURE` delivers capture-leave with the current text engine after publishing Navigation, once per actual capture transition. App Escape reuses that action; focus, independent pointer capture, widget values and paired text suppression remain unchanged.

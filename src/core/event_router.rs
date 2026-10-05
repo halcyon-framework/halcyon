@@ -1654,8 +1654,12 @@ impl EventRouter {
                 }
                 if let Some(redirect_id) = cx.focus_redirect() {
                     // Cross-widget focus transfer with proper lifecycle.
-                    // request_focus_for_widget calls on_blur/on_focus.
-                    self.request_focus_for_widget(tree, redirect_id, domain_state);
+                    self.request_focus_with_text_engine(
+                        tree,
+                        redirect_id,
+                        domain_state,
+                        cx.try_text_engine().is_some().then(|| cx.text_engine()),
+                    );
 
                     // Adjust keyboard mode for the target widget.
                     if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
@@ -6247,9 +6251,14 @@ mod tests {
         }
     }
 
-    fn assert_dispatch_capture_context(redirect: bool, release_on_down: bool) {
+    fn assert_dispatch_capture_context(
+        redirect: bool,
+        release_on_down: bool,
+        initial_capture: bool,
+    ) {
         use crate::core::event::{KeyboardAuthorityMode, PointerDevice, WindowId};
         use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::runtime::actions::ActionId;
 
         let contexts = Rc::new(RefCell::new(Vec::new()));
         let probe = || {
@@ -6293,6 +6302,20 @@ mod tests {
         let mut text = FontManagerTextEngine::new();
         let engine_id = &mut text as *mut FontManagerTextEngine as usize;
         let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        let mut expected = Vec::new();
+        if initial_capture {
+            let old_owner = tree.widget_id_for_node(root).unwrap();
+            router.request_focus_for_widget(&mut tree, old_owner, &mut domain);
+            assert!(router.handle_engine_action(
+                &mut tree,
+                ActionId::ENTER_WIDGET,
+                Some(root),
+                &mut domain,
+                &mut text,
+                None,
+            ));
+            expected.push((KeyboardAuthorityMode::Capture, engine_id));
+        }
 
         router.route_input_event(
             &mut tree,
@@ -6311,22 +6334,18 @@ mod tests {
             &mut bindings,
         );
         assert_eq!(domain.focus_manager.focused(), Some(owner));
+        if initial_capture {
+            expected.push((KeyboardAuthorityMode::Navigation, engine_id));
+        }
+        expected.push((KeyboardAuthorityMode::Capture, engine_id));
         if release_on_down {
+            expected.push((KeyboardAuthorityMode::Navigation, engine_id));
             assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
-            assert_eq!(
-                *contexts.borrow(),
-                [
-                    (KeyboardAuthorityMode::Capture, engine_id),
-                    (KeyboardAuthorityMode::Navigation, engine_id),
-                ]
-            );
+            assert_eq!(*contexts.borrow(), expected);
             return;
         }
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
-        assert_eq!(
-            *contexts.borrow(),
-            [(KeyboardAuthorityMode::Capture, engine_id)]
-        );
+        assert_eq!(*contexts.borrow(), expected);
 
         router.route_input_event(
             &mut tree,
@@ -6345,28 +6364,28 @@ mod tests {
         );
         assert_eq!(domain.focus_manager.focused(), Some(owner));
         assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
-        assert_eq!(
-            *contexts.borrow(),
-            [
-                (KeyboardAuthorityMode::Capture, engine_id),
-                (KeyboardAuthorityMode::Navigation, engine_id),
-            ]
-        );
+        expected.push((KeyboardAuthorityMode::Navigation, engine_id));
+        assert_eq!(*contexts.borrow(), expected);
     }
 
     #[test]
     fn capture_context_widget_request_keeps_current_routing_text_engine() {
-        assert_dispatch_capture_context(false, false);
+        assert_dispatch_capture_context(false, false, false);
     }
 
     #[test]
     fn capture_context_focus_redirect_keeps_current_routing_text_engine() {
-        assert_dispatch_capture_context(true, false);
+        assert_dispatch_capture_context(true, false, false);
+    }
+
+    #[test]
+    fn capture_context_captured_focus_redirect_keeps_old_and_new_current_engine() {
+        assert_dispatch_capture_context(true, false, true);
     }
 
     #[test]
     fn pointer_capture_entry_preserves_explicit_target_release() {
-        assert_dispatch_capture_context(false, true);
+        assert_dispatch_capture_context(false, true, false);
     }
 
     #[test]
