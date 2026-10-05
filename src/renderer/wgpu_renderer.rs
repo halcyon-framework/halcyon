@@ -4518,6 +4518,7 @@ impl WgpuRenderer {
 
     fn insert_image_entry(&mut self, texture_id: u64, entry: ImageTextureEntry) {
         if let Some(previous) = self.image_textures.insert(texture_id, entry) {
+            self.current_preparation = None;
             previous.revoke(crate::renderer::image_binding::ImageBindingFailure::Replaced);
         }
     }
@@ -4684,6 +4685,7 @@ impl WgpuRenderer {
     /// Safe to call even if texture_id is not currently registered (no-op).
     pub fn unregister_image(&mut self, texture_id: u64) {
         if let Some(entry) = self.image_textures.remove(&texture_id) {
+            self.current_preparation = None;
             entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
         }
     }

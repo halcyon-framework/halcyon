@@ -313,6 +313,67 @@ fn image_admission_compile_never_substitutes_a_same_number_replacement() {
 }
 
 #[test]
+fn image_admission_registration_mutation_retires_compiled_preparation() {
+    let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        return;
+    };
+    renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[255; 4]);
+    let binding = renderer.admit_image(IMAGE).unwrap();
+    let (surface, plan) = admitted_image_plan(&mut renderer, &binding);
+    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    let gpu = renderer.gpu_resources();
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Image admission execution custody proof"),
+        size: wgpu::Extent3d {
+            width: 32,
+            height: 32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: gpu.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    assert!(
+        renderer
+            .encode_compiled_target_for_test(&compiled, surface, &view)
+            .is_some()
+    );
+
+    renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[0, 0, 255, 255]);
+    assert_eq!(binding.availability(), Err(ImageBindingFailure::Replaced));
+    assert!(
+        renderer
+            .encode_compiled_target_for_test(&compiled, surface, &view)
+            .is_none(),
+        "Execute must not resolve a compiled admitted Image to its replacement"
+    );
+    assert!(renderer.render_multi(compiled).is_empty());
+
+    let replacement = renderer.admit_image(IMAGE).unwrap();
+    let (surface, plan) = admitted_image_plan(&mut renderer, &replacement);
+    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    renderer.unregister_image(IMAGE + 1);
+    assert!(
+        renderer
+            .encode_compiled_target_for_test(&compiled, surface, &view)
+            .is_some(),
+        "a missing-registration no-op must preserve a valid preparation"
+    );
+    renderer.unregister_image(IMAGE);
+    assert!(
+        renderer
+            .encode_compiled_target_for_test(&compiled, surface, &view)
+            .is_none(),
+        "resource retirement must refuse encoding before Image lookup"
+    );
+    assert!(renderer.render_multi(compiled).is_empty());
+}
+
+#[test]
 fn image_admission_survives_pipeline_revalidation_but_not_device_loss() {
     let Some(mut renderer) = pollster::block_on(WgpuRenderer::new_headless()) else {
         return;
