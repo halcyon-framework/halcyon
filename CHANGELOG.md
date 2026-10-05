@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Pointer focus-transfer context** — A primary click transferring focus from a keyboard-captured widget delivers capture-leave with the current App routing text engine. Capturable peers still enter capture and ordinary Buttons still activate once through the same click; focus, routing and retained invalidation behavior remain unchanged.
+
 - **Window pointer cancellation** — Window focus loss notifies normal pointer capture owners before clearing domain records, independently of keyboard focus. The existing Fused fallback also delivers lossless cancellation; duplicate loss stays inert and pure cancellation keeps layout and unaffected retained siblings unchanged.
 
 - **Window capture teardown context** — Window focus loss now delivers capture-leave with the current App text engine before clearing focus and domain authority. Duplicate loss still notifies once; remembered focus, local repaint, sibling retention and layout remain unchanged.

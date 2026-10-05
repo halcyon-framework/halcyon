@@ -2756,6 +2756,16 @@ impl EventRouter {
         widget_id: TreeWidgetId,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.request_focus_with_text_engine(tree, widget_id, domain_state, None);
+    }
+
+    fn request_focus_with_text_engine(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        domain_state: &mut InteractionDomainState,
+        text_engine: Option<&mut dyn crate::core::text_engine::TextEngine>,
+    ) {
         use crate::core::widget::EventContext;
 
         let (old_focus, new_focus) = domain_state.focus_manager.request_focus(widget_id);
@@ -2797,7 +2807,7 @@ impl EventRouter {
                             tree_ptr,
                             self.frame_time_ms,
                             clipboard_ptr,
-                            None,
+                            text_engine,
                             None,
                             false,
                             false,
@@ -4699,7 +4709,12 @@ impl EventRouter {
                         self.find_focusable_ancestor(tree, target_id)
                     };
                     if let Some(widget_id) = focus_target {
-                        self.request_focus_for_widget(tree, widget_id, domain_state);
+                        self.request_focus_with_text_engine(
+                            tree,
+                            widget_id,
+                            domain_state,
+                            Some(text_engine),
+                        );
                     }
                 }
 
@@ -6265,6 +6280,152 @@ mod tests {
     #[test]
     fn capture_context_focus_redirect_keeps_current_routing_text_engine() {
         assert_dispatch_capture_context(true);
+    }
+
+    fn assert_pointer_focus_capture_context(target_capturable: bool) {
+        use crate::core::event::{KeyboardAuthorityMode, PointerDevice, WindowId};
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::runtime::actions::ActionId;
+
+        let old_contexts = Rc::new(RefCell::new(Vec::new()));
+        let new_contexts = Rc::new(RefCell::new(Vec::new()));
+        let clicks = Rc::new(std::cell::Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(CaptureContextProbe {
+                id: WidgetInternalId::new(),
+                redirect_to: None,
+                contexts: old_contexts.clone(),
+            }),
+            None,
+            0,
+        );
+        let mut text = FontManagerTextEngine::new();
+        let engine_id = &mut text as *mut FontManagerTextEngine as usize;
+        let target_widget: Box<dyn Widget> = if target_capturable {
+            Box::new(CaptureContextProbe {
+                id: WidgetInternalId::new(),
+                redirect_to: None,
+                contexts: new_contexts.clone(),
+            })
+        } else {
+            let clicks = clicks.clone();
+            let mut button = crate::widgets::button::Button::with_text("Target")
+                .on_click(move || clicks.set(clicks.get() + 1));
+            let theme = crate::core::theme::Theme::default();
+            let mut cx = LayoutContext::new(&mut tree, &mut text, &theme);
+            button.layout(&mut cx, Constraints::tight(Size::new(100.0, 50.0)), &[]);
+            Box::new(button)
+        };
+        let target = tree.add_child(root, target_widget, None, 0);
+        {
+            let _guard = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 240.0, 50.0));
+            tree.set_rect(target, RectF::new(120.0, 0.0, 100.0, 50.0));
+            crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        let old_owner = tree.widget_id_for_node(root).unwrap();
+        let target_owner = tree.widget_id_for_node(target).unwrap();
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        router.request_focus_for_widget(&mut tree, old_owner, &mut domain);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut domain,
+            &mut text,
+            None,
+        ));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                pos: Point::new(130.0, 10.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(target_owner));
+        assert_eq!(
+            *old_contexts.borrow(),
+            [
+                (KeyboardAuthorityMode::Capture, engine_id),
+                (KeyboardAuthorityMode::Navigation, engine_id),
+            ]
+        );
+        assert_eq!(clicks.get(), 0);
+        if target_capturable {
+            assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+            assert_eq!(
+                *new_contexts.borrow(),
+                [(KeyboardAuthorityMode::Capture, engine_id)]
+            );
+        } else {
+            assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert_eq!(
+                domain
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                Some(target_owner)
+            );
+        }
+
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                pos: Point::new(130.0, 10.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(target_owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(clicks.get(), usize::from(!target_capturable));
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+        if target_capturable {
+            assert_eq!(
+                *new_contexts.borrow(),
+                [
+                    (KeyboardAuthorityMode::Capture, engine_id),
+                    (KeyboardAuthorityMode::Navigation, engine_id),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn capture_context_pointer_focus_to_capturable_keeps_current_engine() {
+        assert_pointer_focus_capture_context(true);
+    }
+
+    #[test]
+    fn capture_context_pointer_focus_to_button_keeps_current_engine_and_one_click() {
+        assert_pointer_focus_capture_context(false);
     }
 
     /// Test widget that records received events for verification
