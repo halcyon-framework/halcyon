@@ -1674,7 +1674,7 @@ impl EventRouter {
                                     tree_ptr2,
                                     self.frame_time_ms,
                                     clipboard_ptr2,
-                                    None,
+                                    cx.try_text_engine().is_some().then(|| cx.text_engine()),
                                     None,
                                     false,
                                     false,
@@ -1728,7 +1728,7 @@ impl EventRouter {
                                     tree_ptr2,
                                     self.frame_time_ms,
                                     clipboard_ptr2,
-                                    None,
+                                    cx.try_text_engine().is_some().then(|| cx.text_engine()),
                                     None,
                                     false,
                                     false,
@@ -1759,7 +1759,7 @@ impl EventRouter {
                                 tree_ptr2,
                                 self.frame_time_ms,
                                 clipboard_ptr2,
-                                text_engine_ptr.map(|p| unsafe { &mut *p }),
+                                cx.try_text_engine().is_some().then(|| cx.text_engine()),
                                 None,
                                 false,
                                 false,
@@ -6079,6 +6079,197 @@ mod tests {
     use crate::utils::id::{TreeWidgetId, WidgetInternalId};
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    struct CaptureContextProbe {
+        id: WidgetInternalId,
+        redirect_to: Option<TreeWidgetId>,
+        contexts: Rc<RefCell<Vec<(crate::core::event::KeyboardAuthorityMode, usize)>>>,
+    }
+
+    impl WidgetDowncast for CaptureContextProbe {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl CaptureContextProbe {
+        fn record_context(&self, cx: &mut crate::core::widget::EventContext) {
+            let mode = cx.keyboard_mode;
+            let engine = cx.text_engine();
+            let engine_id =
+                engine as *mut dyn crate::core::text_engine::TextEngine as *mut () as usize;
+            let (width, height) = engine.measure("Capture", 16.0);
+            assert!(width > 0.0 && height > 0.0);
+            self.contexts.borrow_mut().push((mode, engine_id));
+        }
+    }
+
+    impl Widget for CaptureContextProbe {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(100.0, 50.0))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn focusable(&self) -> bool {
+            true
+        }
+
+        fn capture_eligible(&self) -> bool {
+            true
+        }
+
+        fn handle_event(
+            &mut self,
+            cx: &mut crate::core::widget::EventContext,
+            event: &Event,
+            phase: EventPhase,
+        ) -> bool {
+            if phase != EventPhase::Target {
+                return false;
+            }
+            match event {
+                Event::Pointer(pe) if pe.kind == PointerEventKind::Down => {
+                    if let Some(target) = self.redirect_to {
+                        cx.redirect_focus(target);
+                    } else {
+                        cx.request_keyboard_capture();
+                    }
+                    true
+                }
+                Event::Pointer(pe) if pe.kind == PointerEventKind::Up => {
+                    cx.release_keyboard_capture();
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        fn on_capture_enter(&mut self, cx: &mut crate::core::widget::EventContext) {
+            self.record_context(cx);
+        }
+
+        fn on_capture_leave(&mut self, cx: &mut crate::core::widget::EventContext) {
+            self.record_context(cx);
+        }
+    }
+
+    fn assert_dispatch_capture_context(redirect: bool) {
+        use crate::core::event::{KeyboardAuthorityMode, PointerDevice, WindowId};
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+        let contexts = Rc::new(RefCell::new(Vec::new()));
+        let probe = || {
+            Box::new(CaptureContextProbe {
+                id: WidgetInternalId::new(),
+                redirect_to: None,
+                contexts: contexts.clone(),
+            })
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(probe(), None, 0);
+        let target = if redirect {
+            let target = tree.add_child(root, probe(), None, 0);
+            let owner = tree.widget_id_for_node(target).unwrap();
+            tree.node_mut(root)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<CaptureContextProbe>()
+                .unwrap()
+                .redirect_to = Some(owner);
+            target
+        } else {
+            root
+        };
+        {
+            let _guard = LayoutAuthorityGuard::enter();
+            tree.set_rect(root, RectF::new(0.0, 0.0, 200.0, 50.0));
+            if redirect {
+                tree.set_rect(target, RectF::new(100.0, 0.0, 100.0, 50.0));
+            }
+            crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        let owner = tree.widget_id_for_node(target).unwrap();
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        let engine_id = &mut text as *mut FontManagerTextEngine as usize;
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                pos: Point::new(10.0, 10.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(
+            *contexts.borrow(),
+            [(KeyboardAuthorityMode::Capture, engine_id)]
+        );
+
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                pos: Point::new(if redirect { 150.0 } else { 10.0 }, 10.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(
+            *contexts.borrow(),
+            [
+                (KeyboardAuthorityMode::Capture, engine_id),
+                (KeyboardAuthorityMode::Navigation, engine_id),
+            ]
+        );
+    }
+
+    #[test]
+    fn capture_context_widget_request_keeps_current_routing_text_engine() {
+        assert_dispatch_capture_context(false);
+    }
+
+    #[test]
+    fn capture_context_focus_redirect_keeps_current_routing_text_engine() {
+        assert_dispatch_capture_context(true);
+    }
 
     /// Test widget that records received events for verification
     struct RecordingWidget {
