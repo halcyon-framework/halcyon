@@ -2166,6 +2166,120 @@ impl PointerAppearanceFixture {
             focused,
         });
     }
+
+    fn cancel_pointer(&mut self) {
+        use crate::core::event::{CancellationReason, PointerId, WindowId};
+        self.router.cancel_pointer_session_with_tree(
+            &mut self.tree,
+            PointerId::MOUSE,
+            CancellationReason::OverlayTakeover,
+            self.domains.resolve_window_mut(WindowId::PRIMARY).unwrap(),
+        );
+    }
+
+    fn key(&mut self, down: bool) {
+        use crate::core::event::{FusedInputEvent, KeyCode, Modifiers, WindowId};
+        let time = std::time::Instant::now();
+        self.route(if down {
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code: KeyCode::Enter,
+                modifiers: Modifiers::default(),
+                repeat: false,
+            }
+        } else {
+            FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time,
+                key_code: KeyCode::Enter,
+                modifiers: Modifiers::default(),
+            }
+        });
+    }
+}
+
+#[test]
+fn button_appearance_pointer_cancel_clears_press_without_focus_or_layout_change() {
+    use crate::core::event::{PointerEventKind::*, PointerId};
+    let mut f = PointerAppearanceFixture::new();
+    f.frame();
+    let epoch = f.tree.node(f.root).unwrap().layout_epoch;
+    let owner = f.tree.widget_id_for_node(f.root).unwrap();
+    f.pointer(Down, 10.0);
+    f.frame();
+    assert!(f.pressed());
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(owner)
+    );
+    assert!(
+        f.domains
+            .primary_state()
+            .gesture_registry
+            .candidates(PointerId::MOUSE)
+            .is_empty(),
+        "ordinary Button is a capture-only owner, not a gesture candidate"
+    );
+    f.cancel_pointer();
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    f.frame();
+    assert!(
+        !f.pressed(),
+        "capture cancellation must end the pointer press"
+    );
+    assert_eq!(f.clicks.get(), 0);
+    assert_eq!(f.tree.node(f.root).unwrap().layout_epoch, epoch);
+    f.cancel_pointer();
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 0, "cancelled release cannot activate");
+    f.pointer(Down, 10.0);
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 1, "a fresh pointer cycle still activates");
+    assert_eq!(f.tree.widget_id_for_node(f.root), Some(owner));
+}
+
+#[test]
+fn button_appearance_pointer_cancel_preserves_independent_keyboard_press() {
+    use crate::core::event::PointerEventKind::*;
+    let mut f = PointerAppearanceFixture::new();
+    f.frame();
+    f.pointer(Down, 10.0);
+    let owner = f.tree.widget_id_for_node(f.root).unwrap();
+    f.key(true);
+    f.cancel_pointer();
+    f.frame();
+    assert!(
+        f.pressed(),
+        "the independent held keyboard press remains current"
+    );
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    f.pointer(Up, 10.0);
+    assert_eq!(f.clicks.get(), 0, "pointer cancellation cannot activate");
+    f.key(false);
+    assert_eq!(
+        f.clicks.get(),
+        1,
+        "the real keyboard release still activates once"
+    );
+    f.frame();
+    assert!(!f.pressed());
 }
 
 #[test]

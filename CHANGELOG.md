@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Pointer capture cancellation** — Actual captured owners now receive a terminal callback after capture revocation, independently of gesture candidates. Button clears cancelled pointer activation and its pressed appearance, preserves an independent keyboard press, and rejects stale releases without changing focus or layout. Cancellation repaints only the affected owner and its composition ancestors.
+
 - **Button pointer activation** — A private interaction record now arms primary presses and consumes each valid release once. Leaving the canonical bounds or losing focus cancels activation and its current pressed appearance; re-entry and stale releases cannot click. Visual state changes do not grant or cancel input authority, and fresh pointer cycles still activate normally.
 
 - **Window focus-loss lifecycle** — Both input loops deliver the existing focus/capture leave callbacks and remember the old focus target before interaction-domain teardown clears it. Held Button keyboard presses now cancel on deactivation, restored focus does not activate a cancelled press, and focus-only changes retain sibling fragments and layout.

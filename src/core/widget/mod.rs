@@ -2800,6 +2800,18 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ) {
     }
 
+    /// SPEC-HAL-128 INV-PC5: Terminal notification to the actual capture owner,
+    /// including owners with no gesture candidate. Capture is already revoked.
+    /// Restore pointer interaction state without activation, recapture, or changes
+    /// to independent keyboard/focus state. Timeline writes remain Update-owned.
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _cx: &mut EventContext,
+        _pointer_id: crate::core::event::PointerId,
+        _reason: crate::core::event::CancellationReason,
+    ) {
+    }
+
     /// Owner-only terminal outcome for a RelativeLocked gesture.
     fn on_relative_pointer_terminal(
         &mut self,

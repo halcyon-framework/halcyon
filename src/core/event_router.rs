@@ -2208,6 +2208,10 @@ impl EventRouter {
             reason
         );
 
+        let capture_owner = domain_state
+            .pointer_capture_manager
+            .current_capture(pointer_id);
+
         // INV-GA-CANCEL: Drain any pending commits first (cancellation beats priority)
         // This prevents any commit from happening after cancel is initiated.
         let _ = domain_state
@@ -2260,6 +2264,29 @@ impl EventRouter {
             .pointer_capture_manager
             .cancel_capture(pointer_id);
         domain_state.pointer_capture.release();
+
+        // INV-PC5: Capture-only owners also need terminal rollback, without a
+        // fabricated gesture candidate or a keyboard-focus lifecycle change.
+        if let Some(owner) = capture_owner {
+            if let Some(node_id) = tree.find_node_by_widget_id(owner) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = crate::core::widget::EventContext::new(
+                        owner,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        clipboard_ptr,
+                        None,
+                        None,
+                        false,
+                        false,
+                        domain_state.keyboard_mode,
+                    );
+                    node.widget
+                        .on_pointer_capture_cancel(&mut cx, pointer_id, reason);
+                }
+                tree.mark_paint_dirty(node_id);
+            }
+        }
 
         tracing::debug!(
             "SPEC-HAL-128 Stage 4: Session cancelled - committed={}, captured={}, has_session={}",

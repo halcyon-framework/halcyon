@@ -953,6 +953,35 @@ impl Widget for Button {
         }
     }
 
+    fn on_pointer_capture_cancel(
+        &mut self,
+        cx: &mut EventContext,
+        _pointer_id: crate::core::event::PointerId,
+        _reason: crate::core::event::CancellationReason,
+    ) {
+        if !self.pointer_activation.take() {
+            return;
+        }
+        // INV-H2: Cancel only the pointer lifetime; a held keyboard press is
+        // independent and must still activate on its own valid release.
+        let keyboard_pressed = self.keyboard_pulse_active.get();
+        self.state = if keyboard_pressed {
+            ButtonState::Pressed
+        } else if self.hovered {
+            ButtonState::Hovered
+        } else {
+            ButtonState::Normal
+        };
+        let release_anim = Animation {
+            from: self.pressed_t.get(),
+            to: if keyboard_pressed { 1.0 } else { 0.0 },
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        self.pressed_t.set(release_anim.to);
+        self.pending_pressed_animation = Some((release_anim, cx.has_animation()));
+    }
+
     // ========================================================================
     // SPEC-HAL-038 Stage 6: Keyboard Activation
     // ========================================================================
