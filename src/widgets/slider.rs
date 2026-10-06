@@ -547,6 +547,44 @@ impl Slider {
         }
     }
 
+    fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
+        if self.state.disabled || !(cx.is_focused() || cx.has_capture()) {
+            return;
+        }
+        let captured = cx.has_capture();
+        let chrome = cx.theme.control_chrome(
+            ControlChromeCategory::TrackRange,
+            if captured {
+                ControlChromeState::Captured
+            } else {
+                ControlChromeState::Focused
+            },
+            ControlValidationState::Neutral,
+        );
+        let width = if captured && chrome.focus_width == cx.theme.focus_ring.focused_width {
+            chrome.focus_width + cx.one_px()
+        } else {
+            chrome.focus_width
+        };
+        let Some(cue_rect) = target.expand(width).intersection(&bounds) else {
+            return;
+        };
+        let radius = match self.display_style {
+            TrackDisplayStyle::Track => target.height * 0.5,
+            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => 0.0,
+            TrackDisplayStyle::Radial => chrome.radius,
+        };
+        let cue_radius = (radius + width).min(cue_rect.width.min(cue_rect.height) * 0.5);
+        cx.scene.push_border_rounded_rect(
+            cue_rect,
+            chrome.focus_color,
+            width,
+            RoundedCorners::uniform(cue_radius),
+            crate::core::paint::LAYER_FOCUS,
+            None,
+        );
+    }
+
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
@@ -702,6 +740,7 @@ impl Slider {
             None,
         );
 
+        self.paint_focus_cue(cx, thumb_rect, rect);
         self.paint_label(cx, rect, track_x, actual_track_w, value_field_width);
     }
 
@@ -830,6 +869,7 @@ impl Slider {
         );
         cx.scene.push_rect(handle_rect, handle_color, 4, None);
 
+        self.paint_focus_cue(cx, handle_rect, rect);
         self.paint_label(cx, rect, track_x, actual_track_w, value_field_width);
     }
 
@@ -902,6 +942,7 @@ impl Slider {
             None,
         );
 
+        self.paint_focus_cue(cx, gauge_rect, rect);
         self.cached_track_offset_x.set(track_offset_x);
         self.paint_label(cx, rect, track_x, size, value_field_width);
     }
@@ -1139,32 +1180,6 @@ impl Widget for Slider {
             TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
             TrackDisplayStyle::Radial => self.paint_radial_style(cx, rect),
-        }
-
-        if !self.state.disabled && (cx.is_focused() || cx.has_capture()) {
-            let chrome = cx.theme.control_chrome(
-                ControlChromeCategory::TrackRange,
-                if cx.has_capture() {
-                    ControlChromeState::Captured
-                } else {
-                    ControlChromeState::Focused
-                },
-                ControlValidationState::Neutral,
-            );
-            let focus_width =
-                if cx.has_capture() && chrome.focus_width == cx.theme.focus_ring.focused_width {
-                    chrome.focus_width + cx.one_px()
-                } else {
-                    chrome.focus_width
-                };
-            cx.scene.push_border_rounded_rect(
-                rect,
-                chrome.focus_color,
-                focus_width,
-                RoundedCorners::uniform(chrome.radius),
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
         }
     }
 

@@ -4,11 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Slider indicator-local focus and capture** — Navigation and keyboard Capture outline only the Track thumb, Bar/Pill edge handle or Radial dial. The paint-only outset stays within the existing control paint rect, remains visible at endpoints and excludes owned label/value regions. Equal configured widths still add one device pixel only in Capture; distinct widths are preserved. Shared Theme defaults, input, value, layout and hit geometry remain unchanged.
+
 - **Radial Slider value-field side** — A Left-side value field now uses the width already reserved by layout: the dial and label shift right, and radial pointer angles use the same existing cached offset. Right-side placement, value editing and Track/Bar/Pill behavior remain unchanged; no public API or new state is added.
 
 - **RangeSlider focus and capture visibility** — All RangeSlider display styles paint an outline around the current handle, bounded by the existing control paint rect so endpoint cues remain inside an unchanged parent clip. When configured focus/capture widths are equal, only RangeSlider adds one device pixel in Capture; distinct configured widths are preserved. Shared Theme defaults, handle ownership, value, input, layout and hit geometry remain unchanged.
-
-- **Slider focus and capture visibility** — All Slider display styles paint one authoritative focus stroke around the complete control. When Theme supplies equal focus/capture widths, only Slider adds one device pixel in Capture; distinct configured widths are preserved. Shared Theme defaults, value, input, layout and existing hover/press behavior remain unchanged.
 
 - **Captured pointer focus redirect context** — Widget-initiated pointer focus redirection retains the current routing text engine while releasing the old captured owner. New-owner capture entry and paired release use the same engine; existing focus, mode and redirect behavior remain intact.
 
