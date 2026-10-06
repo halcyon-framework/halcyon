@@ -183,6 +183,10 @@ pub struct Slider {
     /// Cached geometry from layout for use in handle_event.
     cached_track_length: f32,
     cached_thumb_diameter: f32,
+    /// Layout-measured label rect relative to the track end and control center.
+    cached_label_rect: Option<RectF>,
+    /// Layout-reserved width for the label, value field, and their gaps.
+    cached_part_width: f32,
     /// Actual rendered track width from last paint.
     cached_paint_width: Cell<f32>,
     cached_thumb_snapped: Cell<f32>,
@@ -238,6 +242,8 @@ impl Slider {
             layout_bounds: Cell::new(Size::zero()),
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
+            cached_label_rect: None,
+            cached_part_width: 0.0,
             cached_paint_width: Cell::new(0.0),
             cached_thumb_snapped: Cell::new(0.0),
             hover_t: Cell::new(0.0),
@@ -417,6 +423,13 @@ impl Slider {
         self.domain.denormalize(t)
     }
 
+    fn label_rect(&self, track_end: f32, control_height: f32) -> Option<RectF> {
+        let mut rect = self.cached_label_rect?;
+        rect.x += track_end;
+        rect.y += control_height * 0.5;
+        Some(rect)
+    }
+
     fn paint_label(
         &self,
         cx: &mut PaintContext,
@@ -433,26 +446,20 @@ impl Slider {
         let mut label_w = 0.0_f32;
 
         // SPEC-HAL-208 INV-C2: Paint label text after track
-        if let Some(label_text) = &self.label {
-            label_x += geom.label_gap;
+        if let (Some(label_text), Some(label_rect)) = (
+            &self.label,
+            self.label_rect(track_x + actual_track_w - rect.x, rect.height),
+        ) {
+            label_x = rect.x + label_rect.x;
+            label_w = label_rect.width;
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
-            let label_y = baseline_y - metrics.ascent;
+            let label_y = rect.y + label_rect.y;
             let text_color = if self.state.disabled {
                 theme.colors.typography.muted
             } else {
                 theme.colors.typography.primary
             };
-            let (w, _) = cx.text_engine.measure(label_text, font_size);
-            label_w = w;
             cx.text_engine
                 .draw(&run, label_x, label_y, text_color, LAYER_CONTENT, cx.scene);
         }
@@ -1072,6 +1079,25 @@ impl Widget for Slider {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.slider;
+        self.cached_label_rect = self.label.as_ref().map(|label_text| {
+            let font_size = cx.theme.typography.font_size;
+            let (width, _) = cx.text_engine.measure(label_text, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            RectF::new(
+                geom.label_gap,
+                compute_control_text_baseline_y(
+                    0.0,
+                    metrics.ascent,
+                    metrics.descent,
+                    cx.theme.typography.baseline_offset,
+                ) - metrics.ascent,
+                width,
+                metrics.ascent + metrics.descent,
+            )
+        });
+        self.cached_part_width = self
+            .cached_label_rect
+            .map_or(0.0, |rect| rect.x + rect.width);
         if self.display_style == TrackDisplayStyle::Radial {
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
             self.cached_track_length = size;
@@ -1084,10 +1110,8 @@ impl Widget for Slider {
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
             }
-            if let Some(label_text) = &self.label {
-                let font_size = cx.theme.typography.font_size;
-                let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-                total_width += geom.label_gap + text_width;
+            if let Some(label_rect) = self.cached_label_rect {
+                total_width += label_rect.x + label_rect.width;
             }
             if self.show_value {
                 let max_text = self.max_value_text();
@@ -1097,6 +1121,7 @@ impl Widget for Slider {
                 self.cached_text_field_padding_x = padding_x;
                 let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
                 let value_field_width = text_w + padding_x * 2.0;
+                self.cached_part_width += geom.label_gap + value_field_width;
                 total_width += geom.label_gap + value_field_width;
                 if self.value_editing {
                     let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
@@ -1134,10 +1159,8 @@ impl Widget for Slider {
             height = height.max(label_height);
         }
 
-        if let Some(label_text) = &self.label {
-            let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            total_width += geom.label_gap + text_width;
+        if let Some(label_rect) = self.cached_label_rect {
+            total_width += label_rect.x + label_rect.width;
         }
 
         if self.show_value {
@@ -1148,6 +1171,7 @@ impl Widget for Slider {
             self.cached_text_field_padding_x = padding_x;
             let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
             let value_field_width = text_w + padding_x * 2.0;
+            self.cached_part_width += geom.label_gap + value_field_width;
             total_width += geom.label_gap + value_field_width;
             if self.value_editing {
                 let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
@@ -1301,6 +1325,21 @@ impl Widget for Slider {
                                     self.on_semantic_event(SliderEvent::FocusGain);
                                     return true;
                                 }
+                            }
+
+                            let track_width = match self.display_style {
+                                TrackDisplayStyle::Radial => self.cached_track_length,
+                                _ => (bounds.width - self.cached_part_width).max(0.0),
+                            };
+                            if self
+                                .label_rect(
+                                    self.cached_track_offset_x.get() + track_width,
+                                    bounds.height,
+                                )
+                                .is_some_and(|rect| rect.contains(Point::new(local_x, local_y)))
+                            {
+                                self.on_semantic_event(SliderEvent::FocusGain);
+                                return true;
                             }
 
                             // Pointer down on slider proper exits any in-progress edit (revert).

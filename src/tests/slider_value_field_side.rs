@@ -8,7 +8,7 @@ use crate::core::event::{
 use crate::core::icon::IconRegistry;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::ActiveLayoutTransitions;
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::TrackDisplayStyle;
 use crate::core::scene::{Color, SceneNode};
 use crate::core::text_engine::TextEngine;
@@ -164,6 +164,18 @@ impl Fixture {
             .value()
     }
 
+    fn focused(&self) -> bool {
+        self.tree
+            .node(self.root)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Slider>()
+            .unwrap()
+            .state()
+            .focused
+    }
+
     fn event(&mut self, event: Event, captured: bool, mode: KeyboardAuthorityMode) -> Requests {
         let owner = self.tree.widget_id_for_node(self.root).unwrap();
         let bounds = self.tree.get_absolute_paint_rect(self.root).unwrap();
@@ -255,6 +267,128 @@ fn assert_placement(geometry: &Geometry, bounds: RectF, side: ValueFieldSide, ga
             assert!((field.x - after_body - gap).abs() <= 1.0);
         }
     }
+}
+
+#[test]
+fn slider_label_pointer_click_does_not_change_value_or_start_drag() {
+    let theme = Theme::light();
+    for (style, side) in [
+        (TrackDisplayStyle::Track, ValueFieldSide::Right),
+        (TrackDisplayStyle::Bar, ValueFieldSide::Right),
+        (TrackDisplayStyle::Pill, ValueFieldSide::Right),
+        (TrackDisplayStyle::Radial, ValueFieldSide::Right),
+        (TrackDisplayStyle::Track, ValueFieldSide::Left),
+    ] {
+        let mut fixture = Fixture::new(style, side, true, true);
+        let (geometry, _) = fixture.scene(&theme, style);
+        let label = geometry.label.unwrap();
+        let requests = fixture.pointer(
+            PointerEventKind::Down,
+            label.x + label.width * 0.5,
+            label.y + label.height * 0.5,
+            false,
+        );
+        assert!(requests.handled, "{style:?}: label remains hit-testable");
+        assert!(fixture.focused(), "{style:?}: label did not focus Slider");
+        assert_eq!(
+            fixture.value(),
+            42.0,
+            "{style:?}: label click changed value"
+        );
+        assert_eq!(requests.pointer, None, "{style:?}: label started capture");
+        assert!(!requests.keyboard);
+        let body = geometry.body.unwrap();
+        let moved = fixture.pointer(
+            PointerEventKind::Move,
+            body.x + body.width * 0.75,
+            body.y + body.height * 0.5,
+            false,
+        );
+        assert!(!moved.handled, "{style:?}: label click started a drag");
+        assert_eq!(fixture.value(), 42.0);
+
+        let down = fixture.pointer(
+            PointerEventKind::Down,
+            body.x + body.width * 0.25,
+            body.y + body.height * 0.5,
+            false,
+        );
+        assert!(down.handled);
+        assert_eq!(down.pointer, Some(PointerButton::Primary));
+        let initial = fixture.value();
+        assert_ne!(initial, 42.0, "{style:?}: body click did not change value");
+        let moved = fixture.pointer(
+            PointerEventKind::Move,
+            body.x + body.width * 0.75,
+            body.y + body.height * 0.5,
+            true,
+        );
+        assert!(moved.handled);
+        assert_ne!(
+            fixture.value(),
+            initial,
+            "{style:?}: body drag did not move"
+        );
+    }
+}
+
+#[test]
+fn slider_label_pointer_outside_actual_label_preserves_slider_input() {
+    for (style, side) in [
+        (TrackDisplayStyle::Track, ValueFieldSide::Left),
+        (TrackDisplayStyle::Radial, ValueFieldSide::Right),
+    ] {
+        let mut fixture = Fixture::new(style, side, true, true);
+        let (geometry, bounds) = fixture.scene(&Theme::light(), style);
+        let body = geometry.body.unwrap();
+        let label = geometry.label.unwrap();
+        let (x, y) = match style {
+            TrackDisplayStyle::Track => (
+                (body.x + body.width + label.x) * 0.5,
+                label.y + label.height * 0.5,
+            ),
+            _ => (label.x + label.width * 0.5, bounds.y + bounds.height - 1.0),
+        };
+        let point = Point::new(x, y);
+        assert!(bounds.contains(point));
+        assert!(x > body.x + body.width);
+        assert!(!label.contains(point));
+        assert!(!geometry.field.unwrap().contains(point));
+        let down = fixture.pointer(PointerEventKind::Down, x, y, false);
+        assert!(down.handled && fixture.focused());
+        assert_eq!(down.pointer, Some(PointerButton::Primary));
+        assert_ne!(
+            fixture.value(),
+            42.0,
+            "{style:?}: non-label click was swallowed"
+        );
+    }
+}
+
+#[test]
+fn slider_label_pointer_absence_preserves_track_drag() {
+    let style = TrackDisplayStyle::Track;
+    let mut fixture = Fixture::new(style, ValueFieldSide::Right, false, false);
+    let (geometry, _) = fixture.scene(&Theme::light(), style);
+    assert!(geometry.label.is_none());
+    let body = geometry.body.unwrap();
+    let down = fixture.pointer(
+        PointerEventKind::Down,
+        body.x + body.width * 0.25,
+        body.y + body.height * 0.5,
+        false,
+    );
+    assert!(down.handled);
+    assert_eq!(down.pointer, Some(PointerButton::Primary));
+    let initial = fixture.value();
+    let moved = fixture.pointer(
+        PointerEventKind::Move,
+        body.x + body.width * 0.75,
+        body.y + body.height * 0.5,
+        true,
+    );
+    assert!(moved.handled);
+    assert!(initial > 0.0 && fixture.value() > initial && fixture.value() < 100.0);
 }
 
 #[test]
