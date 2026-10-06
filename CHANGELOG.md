@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Slider focus and capture visibility** — All Slider display styles paint one authoritative focus stroke around the complete control. When Theme supplies equal focus/capture widths, only Slider adds one device pixel in Capture; distinct configured widths are preserved. Shared Theme defaults, value, input, layout and existing hover/press behavior remain unchanged.
+
 - **Captured pointer focus redirect context** — Widget-initiated pointer focus redirection retains the current routing text engine while releasing the old captured owner. New-owner capture entry and paired release use the same engine; existing focus, mode and redirect behavior remain intact.
 
 - **Modal capture teardown context** — App's polling input boundary supplies its current text engine when clearing a captured focus outside the modal root. Existing focus clearing, capture-leave ordering, pointer ownership and public helper compatibility remain unchanged.

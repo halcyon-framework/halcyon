@@ -605,26 +605,12 @@ impl Slider {
         self.cached_paint_width.set(bw);
         self.cached_track_offset_x.set(track_x - rect.x);
 
-        // SPEC-HAL-328 §12 (amended): coordinated emphasis pass for Slider
-        // Track. Two channels driven by focus/capture state:
-        //   (a) Shadow ring (next block): theme.focus_ring values, emitted
-        //       only when focused or captured; spread doubles in Capture
-        //       for INV-FC-3 distinction (mirrors §12.3 focused_width vs
-        //       captured_width pattern for bordered controls).
-        //   (b) Accent fill saturation (later in this method): jumps to
-        //       full hover saturation (lerp 1.0) when focused or captured —
-        //       matches the visual the slider produces on pointer hover.
-        //       `focus_emphasis` is the binary signal feeding the fill block.
+        // Coordinate track emphasis with the complete control focus stroke.
         let focus_emphasis = if cx.is_focused() || cx.has_capture() {
             1.0
         } else {
             0.0
         };
-
-        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke on the
-        // thumb (ControlFocusStyle::IndicatorStroke), painted after the thumb
-        // below — never a shadow ring. The accent fill saturation channel
-        // (focus_emphasis) is unchanged.
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
@@ -669,10 +655,6 @@ impl Slider {
         let fill_width = thumb_center_x - bx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(bx, by, fill_width, bh);
-            // SPEC-HAL-328 §12.4 (amended): accent fill saturation is one
-            // channel of the coordinated emphasis pass; the shadow ring
-            // above is the other. Both modulate from the same focus_emphasis
-            // signal hoisted at the top of the method.
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
@@ -716,30 +698,6 @@ impl Slider {
             5,
             None,
         );
-
-        // SPEC-HAL-332 Phase 2: focus = 1px borders.focus stroke around the
-        // round thumb (ControlFocusStyle::IndicatorStroke), no shadow/glow.
-        if (cx.is_focused() || cx.has_capture()) && !self.state.disabled {
-            let chrome = theme.control_chrome(
-                ControlChromeCategory::TrackRange,
-                if cx.has_capture() {
-                    ControlChromeState::Captured
-                } else {
-                    ControlChromeState::Focused
-                },
-                ControlValidationState::Neutral,
-            );
-            let ring_radius =
-                theme.chrome_radius(ControlChromeCategory::TrackRange, thumb_radius, true);
-            cx.scene.push_border_rounded_rect(
-                thumb_rect,
-                chrome.focus_color,
-                chrome.focus_width,
-                RoundedCorners::uniform(ring_radius),
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-        }
 
         self.paint_label(cx, rect, track_x, actual_track_w);
     }
@@ -1165,6 +1123,32 @@ impl Widget for Slider {
             TrackDisplayStyle::Track => self.paint_track_style(cx, rect),
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
             TrackDisplayStyle::Radial => self.paint_radial_style(cx, rect),
+        }
+
+        if !self.state.disabled && (cx.is_focused() || cx.has_capture()) {
+            let chrome = cx.theme.control_chrome(
+                ControlChromeCategory::TrackRange,
+                if cx.has_capture() {
+                    ControlChromeState::Captured
+                } else {
+                    ControlChromeState::Focused
+                },
+                ControlValidationState::Neutral,
+            );
+            let focus_width =
+                if cx.has_capture() && chrome.focus_width == cx.theme.focus_ring.focused_width {
+                    chrome.focus_width + cx.one_px()
+                } else {
+                    chrome.focus_width
+                };
+            cx.scene.push_border_rounded_rect(
+                rect,
+                chrome.focus_color,
+                focus_width,
+                RoundedCorners::uniform(chrome.radius),
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
         }
     }
 
