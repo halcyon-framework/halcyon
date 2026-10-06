@@ -855,11 +855,11 @@ impl Widget for Checkbox {
         !self.state.disabled
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         // Action system routes ACTIVATE here on KeyDown.
         // Animation context is not available in this callback (SPEC-HAL-021 Stage 2.5),
         // so snap all visual values directly.
-        self.on_semantic_event(CheckboxEvent::Activate);
+        let result = self.on_semantic_event(CheckboxEvent::Activate);
         // Snap press visual (KeyUp handler will clear it)
         self.press_t.set(1.0);
         self.press_anim.set(None);
@@ -867,6 +867,9 @@ impl Widget for Checkbox {
         let target = if self.state.checked { 1.0 } else { 0.0 };
         self.check_t.set(target);
         self.check_anim.set(None);
+        if result.is_some() {
+            cx.invalidate_paint();
+        }
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {

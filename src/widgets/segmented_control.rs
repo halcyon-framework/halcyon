@@ -499,7 +499,7 @@ impl Widget for SegmentedControl {
                 for &target in &self.invalidate_targets {
                     cx.invalidate_layout_by_id(target);
                 }
-                cx.request_continuous_frames();
+                cx.invalidate_paint();
             }
         }
     }

@@ -3,17 +3,18 @@
 
 use halcyon::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
 use halcyon::core::event::{
-    CancellationReason, Event, EventPhase, KeyCode, KeyEvent,
+    CancellationReason, Event, EventPhase, InteractionDomainState, KeyCode, KeyEvent,
     KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
     PointerType,
 };
+use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
 use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
-use halcyon::core::widget_tree::{OverlayHitRegion, WidgetTree};
+use halcyon::core::widget_tree::{OverlayHitRegion, WidgetDirty, WidgetTree};
 use halcyon::model::form_binder::FormBinder;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::TreeWidgetId;
@@ -356,6 +357,56 @@ fn arrow_up_moves_focus() {
 // ============================================================================
 // Test 4: Enter/Space activates focused member
 // ============================================================================
+
+#[test]
+fn radio_group_input_keyboard_activation_invalidates_paint_on_selection_change() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    group.set_selected(Some(RadioId(1)));
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(2)));
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&changes);
+    group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(group), None, 0);
+    let widget_id = tree.node(root).unwrap().id;
+    {
+        let node = tree.node_mut(root).unwrap();
+        node.dirty_layout = false;
+        node.dirty_paint = false;
+        node.dirty_composition = false;
+        node.dirty_flags = WidgetDirty::Unchanged;
+    }
+    assert!(!tree.node(root).unwrap().dirty_paint);
+
+    let mut domain = InteractionDomainState::new();
+    domain.focus_manager.set_focus(Some(widget_id));
+    let mut router = EventRouter::new();
+    assert!(router.activate_focused_widget(&mut tree, &mut domain, None));
+
+    let node = tree.node(root).unwrap();
+    let group = node.widget.as_any().downcast_ref::<RadioGroup>().unwrap();
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert!(node.dirty_paint);
+    assert!(node.dirty_composition);
+    assert!(!node.dirty_layout);
+    assert_eq!(node.dirty_flags, WidgetDirty::PaintOnly);
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+
+    {
+        let node = tree.node_mut(root).unwrap();
+        node.dirty_paint = false;
+        node.dirty_composition = false;
+        node.dirty_flags = WidgetDirty::Unchanged;
+    }
+    assert!(router.activate_focused_widget(&mut tree, &mut domain, None));
+    let node = tree.node(root).unwrap();
+    assert!(!node.dirty_paint);
+    assert!(!node.dirty_composition);
+    assert!(!node.dirty_layout);
+    assert_eq!(node.dirty_flags, WidgetDirty::Unchanged);
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+}
 
 #[test]
 fn radio_group_input_enter_activates_focused_member() {

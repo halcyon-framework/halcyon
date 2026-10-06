@@ -755,6 +755,9 @@ impl Widget for DisclosureSectionHeader {
         self.keyboard_pulse_active.set(true);
         self.state = DisclosureHeaderState::Pressed;
         self.animate_pressed_to(cx, 1.0, 0.035, Easing::EaseOut);
+        if self.pressed_anim.get().is_none() {
+            cx.invalidate_paint();
+        }
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {

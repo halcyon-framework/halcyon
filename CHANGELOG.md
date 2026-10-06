@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Retained paint after direct activation** — Direct keyboard activation now dirties changed retained paint in RadioGroup, Checkbox, SegmentedControl, DropdownMenu, Breadcrumbs, and static Switch/DisclosureSectionHeader fallbacks. PM-018 records the failure class, and startup doctrine requires matching PM lookup for bug/regression work.
+
 - **RadioGroup mouse and keyboard selection** — Primary mouse Down selects immediately; mouse Up and mouse capture cancellation clear armed state without another selection change. Keyboard navigation moves focus only, while `i` / `Enter` / `Space` activate the focused member. The contract distinguishes normalized input mapping from the device-agnostic semantic reducer.
 
 - **Slider label pointer targeting** — Actual label clicks focus the Slider without changing its value or starting drag. Hit testing uses layout-owned label geometry shared with paint, preserving track/body interaction and value-field editing instead of swallowing every point beyond the track end.

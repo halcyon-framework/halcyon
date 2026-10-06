@@ -639,8 +639,10 @@ impl Widget for RadioGroup {
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         // Activate the focused member
         if let Some(focused) = self.state.focused {
-            self.on_semantic_event(RadioGroupEvent::Activate(focused));
-            cx.request_continuous_frames();
+            let result = self.on_semantic_event(RadioGroupEvent::Activate(focused));
+            if result.is_some() {
+                cx.invalidate_paint();
+            }
         }
     }
 

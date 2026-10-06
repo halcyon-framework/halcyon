@@ -647,6 +647,7 @@ impl Widget for Switch {
             } else {
                 self.toggle_t.set(target);
                 self.toggle_anim.set(None);
+                cx.invalidate_paint();
             }
         }
     }

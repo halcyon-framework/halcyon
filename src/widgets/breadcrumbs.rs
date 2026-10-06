@@ -146,25 +146,28 @@ impl Breadcrumbs {
     /// Current crumb + dropdown: open dropdown.
     /// Current crumb without dropdown: no-op (INV-C2).
     /// No-op if: disabled, crumb disabled (INV-F1, INV-F2).
-    fn activate_crumb(&mut self, index: usize) {
+    /// Returns whether dropdown presentation was opened or reset.
+    fn activate_crumb(&mut self, index: usize) -> bool {
         if self.disabled {
-            return;
+            return false;
         }
         if let Some((id, _, enabled)) = self.crumbs.get(index) {
             if !enabled {
-                return; // INV-F2: disabled crumb is inert
+                return false; // INV-F2: disabled crumb is inert
             }
             if self.is_current(*id) {
                 // INV-C2: current crumb is non-navigational by default
                 // INV-C3: unless dropdown is configured
                 if self.has_dropdown() {
                     self.open_dropdown();
+                    return true;
                 }
-                return;
+                return false;
             }
             // Past crumb: emit navigation intent (INV-G1)
             self.sink.set(Some(*id));
         }
+        false
     }
 
     /// Open dropdown on current crumb.
@@ -474,11 +477,13 @@ impl Widget for Breadcrumbs {
         !self.disabled
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if self.disabled {
             return;
         }
-        self.activate_crumb(self.focus_index);
+        if self.activate_crumb(self.focus_index) {
+            cx.invalidate_paint();
+        }
     }
 
     fn hit_testable(&self) -> bool {

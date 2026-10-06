@@ -189,12 +189,13 @@ impl Widget for DropdownMenu {
         !self.disabled
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if self.disabled {
             return;
         }
         if !self.controller.borrow().is_open() {
             self.open_menu();
+            cx.invalidate_paint();
         }
     }
 
