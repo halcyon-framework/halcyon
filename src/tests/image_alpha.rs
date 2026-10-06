@@ -83,6 +83,88 @@ fn render(
 }
 
 #[test]
+fn nine_patch_production_image_pipeline_shows_stretched_and_collapsed_source_regions() {
+    use crate::core::math::RectF;
+    use crate::core::paint::{
+        Color, NinePatchDestinationInsets, NinePatchSourceInsets, PaintSink, SurfaceFill,
+        SurfaceNinePatch,
+    };
+    use crate::core::scene::{ImageTextureSource, SceneBuilder, SceneNode};
+
+    const IMAGE: u64 = 19_001;
+    const COLORS: [[u8; 4]; 9] = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+        [255, 0, 255, 255],
+        [0, 255, 255, 255],
+        [255, 255, 255, 255],
+        [128, 128, 128, 255],
+        [255, 128, 0, 255],
+    ];
+    let mut renderer =
+        setup_renderer().expect("headless adapter required for NinePatch visibility");
+    let mut pixels = Vec::with_capacity(9 * 9 * 4);
+    for row in 0..9 {
+        for column in 0..9 {
+            pixels.extend_from_slice(&COLORS[(row / 3) * 3 + column / 3]);
+        }
+    }
+    renderer.register_image_rgba8_srgb(IMAGE, 9, 9, &pixels);
+    let binding = renderer.admit_image(IMAGE).unwrap();
+    let material = SurfaceNinePatch::new(
+        binding.clone(),
+        RectF::new(0.0, 0.0, 1.0, 1.0),
+        NinePatchSourceInsets::all(1.0 / 3.0),
+        NinePatchDestinationInsets::new(4.0, 11.0, 7.0, 8.0),
+        Color::from_srgb(1.0, 1.0, 1.0, 1.0),
+    )
+    .unwrap();
+    let surviving_corners = [COLORS[0], COLORS[2], COLORS[6], COLORS[8]];
+    for (destination, expected) in [
+        (RectF::new(12.0, 7.0, 48.0, 36.0), COLORS.as_slice()),
+        (RectF::new(2.0, 3.0, 9.0, 5.0), surviving_corners.as_slice()),
+    ] {
+        let mut builder = SceneBuilder::new();
+        builder.push_admitted_surface_fill(
+            destination,
+            &SurfaceFill::NinePatch(material.clone()),
+            7,
+            None,
+        );
+        let scene = builder.build();
+        assert_eq!(scene.root.len(), expected.len());
+        for (node, expected_color) in scene.root.iter().zip(expected) {
+            let SceneNode::Image(image) = node else {
+                panic!("NinePatch must lower to the existing Image primitive");
+            };
+            assert_eq!(
+                image.texture_source,
+                ImageTextureSource::Admitted(binding.identity())
+            );
+            assert!(image.rect.width > 0.0 && image.rect.height > 0.0);
+            let uv = [
+                image.uv_rect.x + image.uv_rect.width * 0.5,
+                image.uv_rect.y + image.uv_rect.height * 0.5,
+            ];
+            assert_eq!(
+                render(
+                    &renderer,
+                    IMAGE,
+                    uv,
+                    [image.tint.r, image.tint.g, image.tint.b, image.tint.a],
+                    BLACK
+                ),
+                *expected_color,
+                "production Image sample for lowered cell {:?}",
+                image.rect,
+            );
+        }
+    }
+}
+
+#[test]
 fn production_image_pipeline_applies_texture_alpha_once() {
     let Some(mut renderer) = setup_renderer() else {
         return;

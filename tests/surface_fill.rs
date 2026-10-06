@@ -459,7 +459,7 @@ fn surface_nine_patch_lowering_does_not_allocate_cell_storage() {
 }
 
 #[test]
-fn surface_nine_patch_appearance_value_is_valid_but_button_admission_remains_pending() {
+fn surface_nine_patch_appearance_value_is_valid_but_unadmitted_button_source_remains_pending() {
     let surface: AppearanceSurface = SurfaceFill::NinePatch(
         SurfaceNinePatch::new(
             AppearanceImageSource::CurrentBinding { texture_id: 42 },
@@ -490,11 +490,11 @@ fn surface_nine_patch_appearance_value_is_valid_but_button_admission_remains_pen
     let style = configuration
         .prepare_style(selector, AppearanceFallbackPolicy::Reject)
         .unwrap();
-    let mut button = Button::with_text("NinePatch pending");
+    let mut button = Button::with_text("unadmitted NinePatch pending");
     match button.set_appearance(style, None).unwrap_err() {
         ButtonAppearanceError::PendingCapabilityAdmission { surface: rejected } => {
             assert_eq!(rejected, surface);
         }
-        error => panic!("expected pending NinePatch capability, got {error:?}"),
+        error => panic!("expected pending unadmitted NinePatch capability, got {error:?}"),
     }
 }

@@ -3,7 +3,7 @@
 **Author:** JC
 **Status:** Adopted / Binding
 **Adopted:** 2026-10-06
-**Implementation status:** Partially Implemented — core material and Image lowering; Button profile and production visibility proof pending
+**Implementation status:** Implemented
 **Layer:** Pure rectangular surface values and existing Image primitive lowering
 **Scope:** Stretch NinePatch material, its initial ordinary Button appearance profile, and required implementation proof
 **Authority:** Subordinate to SPEC-HAL-002 and SPEC-HAL-002A; existing appearance, coordinate, resource, retained-scene and renderer owners retain their authority.
@@ -349,12 +349,35 @@ The focused `surface_nine_patch_` public tests in `tests/surface_fill.rs` cover
 typed value rejection, asymmetric destination/UV mapping and inherited clips,
 independent border compression, equality/zero-inset behavior, large finite
 insets, zero-area omission, deterministic single-key emission, allocation-free
-cell partitioning, and the semantically valid appearance value's still-pending
-Button admission. The existing Solid allocation proof is unchanged.
+cell partitioning, and unadmitted-source rejection at the Button boundary. The
+existing Solid allocation proof is unchanged.
 
-The initial Button activation/replacement profile, admitted consumer lifetime
-and retained-invalidation proof, and production GPU/pixel visibility proof remain
-pending. Core lowering does not establish full completion of this contract.
+Halcyon 0.204.0-beta completes the initial ordinary Button surface/underlay
+profile: current admitted `ImageBinding`, zero own radius, atomic capability and
+resource rejection, existing admitted Image-cell lowering, and
+`NinePatchImageCells` inspection. No other consumer or rounded profile is implied.
+
+`nine_patch_button_admission_replacement_and_retained_generation_lifetime` in
+`src/tests/retained_value_updates.rs` proves real Button publication, surface and
+underlay cells with at most one widget-owned visual-root key, one exact binding
+dependency per consumer after deduplication, and compilation of the actual Button
+scene through the existing DrawPlan/renderer path. Paint-only replacement and
+same-ID generation revocation preserve identity, layout, focus and owner-qualified
+mouse pointer capture; only the consuming retained path is recomposed, no newer
+generation is substituted, and removing the last consumer retires dependency
+storage without polling or animation demand.
+
+`nine_patch_production_image_pipeline_shows_stretched_and_collapsed_source_regions`
+in `src/tests/image_alpha.rs` samples the actual lowered UV centers through the
+existing production Image shader and registered-texture GPU readback helper. It
+distinguishes all nine opaque source regions under asymmetric stretch and the
+four surviving corners after small-destination center collapse. Adapter absence
+does not count as passing this proof.
+
+The focused `verify package halcyon test nine_patch check timeout 600` invocation
+passed check with zero errors and all ten selected tests, including both proofs
+above and the eight core mapping/value tests, with zero failures or ignored tests.
+The named implementation contract is complete.
 
 ## 11. Explicit non-goals
 

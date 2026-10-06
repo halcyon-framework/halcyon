@@ -17,7 +17,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, ZIndex};
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::theme::Theme;
@@ -89,6 +89,12 @@ pub enum ButtonAppearancePrimitiveProfile {
         sampling: ImageBindingSampling,
         /// CPU resource observation taken when inspection is requested. Failure
         /// does not change the published values or select a fallback.
+        availability: Result<(), ImageBindingFailure>,
+    },
+    /// SPEC-R-019 material lowered to ordinary Image cells, without cell identity.
+    NinePatchImageCells {
+        identity: ImageBindingIdentity,
+        sampling: ImageBindingSampling,
         availability: Result<(), ImageBindingFailure>,
     },
 }
@@ -275,29 +281,25 @@ impl Button {
                 .into_iter()
                 .flatten()
             {
-                if let AppearanceSurface::NinePatch(_) = surface {
-                    return Err(ButtonAppearanceError::PendingCapabilityAdmission {
-                        surface: surface.clone(),
-                    });
-                }
-                if let AppearanceSurface::Image(image) = surface {
-                    if let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
-                        &image.source
-                    {
-                        binding.availability().map_err(|failure| {
-                            ButtonAppearanceError::ImageResourceUnavailable {
-                                identity: binding.identity(),
-                                failure,
-                            }
-                        })?;
-                        if paint.radius == 0.0 {
-                            continue;
+                let source = match surface {
+                    AppearanceSurface::Image(image) => &image.source,
+                    AppearanceSurface::NinePatch(material) => material.source(),
+                    _ => continue,
+                };
+                if let crate::core::appearance::AppearanceImageSource::Admitted(binding) = source {
+                    binding.availability().map_err(|failure| {
+                        ButtonAppearanceError::ImageResourceUnavailable {
+                            identity: binding.identity(),
+                            failure,
                         }
+                    })?;
+                    if paint.radius == 0.0 {
+                        continue;
                     }
-                    return Err(ButtonAppearanceError::PendingCapabilityAdmission {
-                        surface: surface.clone(),
-                    });
                 }
+                return Err(ButtonAppearanceError::PendingCapabilityAdmission {
+                    surface: surface.clone(),
+                });
             }
         }
         // Equivalent input still requires the resource admission checked above.
@@ -358,35 +360,54 @@ impl Button {
                     AppearancePrimitive::Surface(AppearanceSurface::Gradient(_)) => {
                         ButtonAppearancePrimitiveProfile::GradientRoundedRect
                     }
-                    AppearancePrimitive::Surface(AppearanceSurface::NinePatch(_)) => {
-                        unreachable!("Button rejects NinePatch before publication");
-                    }
                     AppearancePrimitive::Stroke(_) => {
                         ButtonAppearancePrimitiveProfile::BorderRoundedRect
                     }
-                    AppearancePrimitive::Surface(AppearanceSurface::Image(image)) => {
+                    AppearancePrimitive::Surface(
+                        surface @ (AppearanceSurface::Image(_) | AppearanceSurface::NinePatch(_)),
+                    ) => {
+                        let source = match surface {
+                            AppearanceSurface::Image(image) => &image.source,
+                            AppearanceSurface::NinePatch(material) => material.source(),
+                            _ => unreachable!(),
+                        };
                         let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
-                            &image.source
+                            source
                         else {
                             unreachable!("Button rejects unadmitted Image before publication");
                         };
                         let identity = binding.identity();
-                        layers
+                        let (sampling, availability) = layers
                             .iter()
                             .find_map(|layer: &ButtonAppearanceLayerInspection| {
                                 match layer.profile {
                                     ButtonAppearancePrimitiveProfile::ImageRect {
                                         identity: previous,
-                                        ..
-                                    } if previous == identity => Some(layer.profile),
+                                        sampling,
+                                        availability,
+                                    }
+                                    | ButtonAppearancePrimitiveProfile::NinePatchImageCells {
+                                        identity: previous,
+                                        sampling,
+                                        availability,
+                                    } if previous == identity => Some((sampling, availability)),
                                     _ => None,
                                 }
                             })
-                            .unwrap_or_else(|| ButtonAppearancePrimitiveProfile::ImageRect {
+                            .unwrap_or_else(|| (binding.sampling(), binding.availability()));
+                        if matches!(surface, AppearanceSurface::NinePatch(_)) {
+                            ButtonAppearancePrimitiveProfile::NinePatchImageCells {
                                 identity,
-                                sampling: binding.sampling(),
-                                availability: binding.availability(),
-                            })
+                                sampling,
+                                availability,
+                            }
+                        } else {
+                            ButtonAppearancePrimitiveProfile::ImageRect {
+                                identity,
+                                sampling,
+                                availability,
+                            }
+                        }
                     }
                 };
                 layers.push(ButtonAppearanceLayerInspection {
@@ -658,8 +679,18 @@ impl Widget for Button {
                             (layer.role == AppearanceRole::Surface).then_some(key),
                         );
                     }
-                    AppearancePrimitive::Surface(AppearanceSurface::NinePatch(_)) => {
-                        unreachable!("Button rejects NinePatch before publication");
+                    AppearancePrimitive::Surface(AppearanceSurface::NinePatch(material)) => {
+                        let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
+                            material.source()
+                        else {
+                            unreachable!("Button rejects unadmitted NinePatch before publication");
+                        };
+                        cx.scene.push_admitted_surface_fill(
+                            rect,
+                            &SurfaceFill::NinePatch(material.with_source(binding.clone())),
+                            z,
+                            (layer.role == AppearanceRole::Surface).then_some(key),
+                        );
                     }
                     AppearancePrimitive::Stroke(stroke) => {
                         cx.scene.push_border_rounded_rect(

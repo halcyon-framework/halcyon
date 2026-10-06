@@ -2069,6 +2069,381 @@ fn image_admission_button_retains_generation_and_invalidates_only_its_consumers(
 }
 
 #[test]
+fn nine_patch_button_admission_replacement_and_retained_generation_lifetime() {
+    use crate::core::appearance::*;
+    use crate::core::event::PointerId;
+    use crate::core::paint::{
+        LAYER_CONTENT, NinePatchDestinationInsets, NinePatchSourceInsets, SurfaceNinePatch,
+    };
+    use crate::core::scene::{ImageTextureSource, SceneNode};
+    use crate::core::scene_identity::SceneNodeKey;
+    use crate::renderer::image_binding::ImageBindingFailure;
+    use crate::renderer::wgpu_renderer::WgpuRenderer;
+    use crate::widgets::button::{ButtonAppearanceError, ButtonAppearancePrimitiveProfile};
+
+    const IMAGE: u64 = 19_250;
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("headless renderer required for the admitted NinePatch proof");
+    renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[255, 0, 0, 255]);
+    let binding = renderer.admit_image(IMAGE).unwrap();
+    let mut f = ButtonAppearanceFixture::new();
+    let owner = f.owner(1);
+    let widget_id = f.button().id();
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owner));
+    f.domains
+        .primary_state_mut()
+        .pointer_capture_manager
+        .request_capture(PointerId::MOUSE, owner)
+        .unwrap();
+    let before = f.frame();
+    let previous = f.button().resolved_appearance().unwrap().clone();
+    assert!(previous.request().input.framework().focused());
+    assert!(previous.request().input.framework().pointer_captured());
+    assert!(!previous.request().input.framework().keyboard_captured());
+    let rect = f.tree.get_rect(f.nodes[1]).unwrap();
+    let contract = ButtonAppearanceContract::standard();
+    let padding = previous.metrics().padding;
+    let tint = Color::from_srgb(0.8, 0.4, 0.2, 0.5);
+    let configured = |source: AppearanceImageSource, insets, tint| {
+        let material = SurfaceNinePatch::new(
+            source,
+            RectF::new(0.125, 0.125, 0.5, 0.5),
+            NinePatchSourceInsets::new(0.25, 0.125, 0.125, 0.25),
+            insets,
+            tint,
+        )
+        .unwrap();
+        let mut values = button_product_values(&contract, padding);
+        for paint in [
+            &mut values.resting,
+            &mut values.hovered,
+            &mut values.pressed,
+            &mut values.disabled,
+            &mut values.selected,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            paint.radius = 0.0;
+            paint.surface = AppearanceSurface::NinePatch(material.clone());
+            paint.underlay = Some(AppearanceSurface::NinePatch(material.clone()));
+        }
+        values
+    };
+    let insets = NinePatchDestinationInsets::new(2.0, 3.0, 4.0, 5.0);
+    let unadmitted = configured(
+        AppearanceImageSource::CurrentBinding { texture_id: IMAGE },
+        insets,
+        tint,
+    );
+    assert!(matches!(
+        f.button_mut().set_appearance(
+            button_product_style(contract.clone(), unadmitted, 20).unwrap(),
+            None,
+        ),
+        Err(ButtonAppearanceError::PendingCapabilityAdmission {
+            surface: AppearanceSurface::NinePatch(_),
+        })
+    ));
+    assert_eq!(f.button().resolved_appearance(), Ok(&previous));
+    assert!(!f.frame().scene_built);
+
+    let values = configured(
+        AppearanceImageSource::Admitted(binding.clone()),
+        insets,
+        tint,
+    );
+    let mut rounded = values.clone();
+    // Reject a non-current used state before publishing any of this replacement.
+    rounded.disabled.as_mut().unwrap().radius = 1.0;
+    assert!(matches!(
+        f.button_mut().set_appearance(
+            button_product_style(contract.clone(), rounded, 20).unwrap(),
+            None,
+        ),
+        Err(ButtonAppearanceError::PendingCapabilityAdmission {
+            surface: AppearanceSurface::NinePatch(_),
+        })
+    ));
+    assert_eq!(f.button().resolved_appearance(), Ok(&previous));
+    assert!(!f.frame().scene_built);
+    assert_eq!(f.harness.image_dependency_counts(), None);
+
+    f.button_mut()
+        .set_appearance(
+            button_product_style(contract.clone(), values, 20).unwrap(),
+            None,
+        )
+        .unwrap();
+    let after = f.frame();
+    assert_focus_appearance_recomposition(&before, &after, &[1]);
+    assert_eq!(f.harness.image_dependency_counts(), Some((1, 1)));
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), rect);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.button().id(), widget_id);
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    assert_eq!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .framework(),
+        previous.request().input.framework()
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(owner)
+    );
+    assert_eq!(f.clicks.get(), 0);
+
+    let images: Vec<_> = button_scene_nodes(&after)
+        .into_iter()
+        .filter_map(|node| {
+            if let SceneNode::Image(image) = node {
+                Some(image)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(images.len(), 18);
+    for z in [LAYER_CONTENT - 1, LAYER_CONTENT] {
+        let cells: Vec<_> = images.iter().filter(|image| image.z_index == z).collect();
+        assert_eq!(cells.len(), 9);
+        for (index, image) in cells.iter().enumerate() {
+            assert_eq!(
+                image.texture_source,
+                ImageTextureSource::Admitted(binding.identity())
+            );
+            assert_eq!(image.tint, tint.into());
+            assert_eq!(
+                image.key,
+                (z == LAYER_CONTENT && index == 0).then_some(SceneNodeKey::from(widget_id.0))
+            );
+        }
+    }
+    let inspection = f.button().inspect_appearance();
+    for role in [AppearanceRole::Underlay, AppearanceRole::Surface] {
+        assert!(inspection.layers.iter().any(|layer| layer.role == role
+            && layer.profile
+                == ButtonAppearancePrimitiveProfile::NinePatchImageCells {
+                    identity: binding.identity(),
+                    sampling: binding.sampling(),
+                    availability: Ok(()),
+                }));
+    }
+    assert!(
+        inspection
+            .layers
+            .iter()
+            .any(|layer| layer.role == AppearanceRole::FocusCue)
+    );
+
+    let bounds = RectF::new(0.0, 0.0, 320.0, 180.0);
+    let mut compositor = crate::compositor::Compositor::new(bounds);
+    let surface = compositor.create_surface(0, bounds, crate::compositor::SceneKey::BASE);
+    renderer
+        .register_headless_render_target(surface, (320, 180), 1.0)
+        .unwrap();
+    let mut scene = crate::core::scene::SceneGraph::new();
+    scene.root = after.scene_root.clone();
+    let scenes = std::collections::HashMap::from([(surface, scene)]);
+    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut crate::renderer::mesh_cache::MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    assert!(renderer.compile_multi(&plan).unwrap().is_some());
+    assert_eq!(binding.availability(), Ok(()));
+    assert!(!f.frame().scene_built);
+
+    let replacement_tint = Color::from_srgb(0.2, 0.7, 0.4, 0.75);
+    let mut replacement_values = configured(
+        AppearanceImageSource::Admitted(binding.clone()),
+        NinePatchDestinationInsets::all(1.0),
+        replacement_tint,
+    );
+    for paint in [
+        &mut replacement_values.resting,
+        &mut replacement_values.hovered,
+        &mut replacement_values.pressed,
+        &mut replacement_values.disabled,
+        &mut replacement_values.selected,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        paint.underlay = Some(AppearanceSurface::Image(AppearanceImage {
+            source: AppearanceImageSource::Admitted(binding.clone()),
+            uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+            tint,
+        }));
+    }
+    let replacement_style = button_product_style(contract.clone(), replacement_values, 21).unwrap();
+    f.button_mut()
+        .set_appearance(replacement_style.clone(), None)
+        .unwrap();
+    let replaced = f.frame();
+    assert_focus_appearance_recomposition(&after, &replaced, &[1]);
+    assert_eq!(f.harness.image_dependency_counts(), Some((1, 1)));
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), rect);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.button().id(), widget_id);
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    assert_eq!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .framework(),
+        previous.request().input.framework()
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(owner)
+    );
+    let replacement_images: Vec<_> = button_scene_nodes(&replaced)
+        .into_iter()
+        .filter_map(|node| {
+            if let SceneNode::Image(image) = node {
+                Some(image)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(replacement_images.len(), 10);
+    let surface_cell = replacement_images
+        .iter()
+        .find(|image| image.z_index == LAYER_CONTENT)
+        .unwrap();
+    assert_eq!(surface_cell.tint, replacement_tint.into());
+    assert_eq!(surface_cell.rect.width, 1.0);
+    assert_eq!(surface_cell.key, Some(SceneNodeKey::from(widget_id.0)));
+    let inspection = f.button().inspect_appearance();
+    assert!(
+        inspection
+            .layers
+            .iter()
+            .any(|layer| layer.role == AppearanceRole::Underlay
+                && layer.profile
+                    == ButtonAppearancePrimitiveProfile::ImageRect {
+                        identity: binding.identity(),
+                        sampling: binding.sampling(),
+                        availability: Ok(()),
+                    })
+    );
+    assert!(
+        inspection
+            .layers
+            .iter()
+            .any(|layer| layer.role == AppearanceRole::Surface
+                && layer.profile
+                    == ButtonAppearancePrimitiveProfile::NinePatchImageCells {
+                        identity: binding.identity(),
+                        sampling: binding.sampling(),
+                        availability: Ok(()),
+                    })
+    );
+    assert!(!f.frame().scene_built);
+
+    renderer.register_image_rgba8_srgb(IMAGE, 1, 1, &[0, 0, 255, 255]);
+    let new_binding = renderer.admit_image(IMAGE).unwrap();
+    assert_ne!(new_binding.identity(), binding.identity());
+    assert_eq!(binding.availability(), Err(ImageBindingFailure::Replaced));
+    let last_publication = f.button().resolved_appearance().unwrap().clone();
+    assert!(
+        matches!(f.button_mut().set_appearance(replacement_style, None),
+        Err(ButtonAppearanceError::ImageResourceUnavailable {
+            identity, failure: ImageBindingFailure::Replaced,
+        }) if identity == binding.identity())
+    );
+    assert_eq!(f.button().resolved_appearance(), Ok(&last_publication));
+    let invalidated = f.frame();
+    assert!(invalidated.scene_built);
+    assert_focus_appearance_recomposition(&replaced, &invalidated, &[1]);
+    assert!(
+        button_scene_nodes(&invalidated)
+            .into_iter()
+            .filter_map(|node| {
+                if let SceneNode::Image(image) = node {
+                    Some(image)
+                } else {
+                    None
+                }
+            })
+            .all(|image| image.texture_source == ImageTextureSource::Admitted(binding.identity()))
+    );
+    for layer in f.button().inspect_appearance().layers {
+        if let ButtonAppearancePrimitiveProfile::ImageRect { availability, .. }
+        | ButtonAppearancePrimitiveProfile::NinePatchImageCells { availability, .. } =
+            layer.profile
+        {
+            assert_eq!(availability, Err(ImageBindingFailure::Replaced));
+        }
+    }
+    assert_eq!(f.layouts.get(), 1);
+    assert_eq!(f.owner(1), owner);
+    assert_eq!(f.button().id(), widget_id);
+    assert_eq!(
+        f.domains.primary_state().focus_manager.focused(),
+        Some(owner)
+    );
+    assert_eq!(f.clicks.get(), 0);
+    assert_eq!(
+        f.button()
+            .resolved_appearance()
+            .unwrap()
+            .request()
+            .input
+            .framework(),
+        previous.request().input.framework()
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(owner)
+    );
+    assert!(!f.button().needs_animation());
+    assert!(
+        !f.frame().scene_built,
+        "revocation does not introduce resource polling"
+    );
+
+    let solid = button_product_values(&contract, padding);
+    f.button_mut()
+        .set_appearance(button_product_style(contract, solid, 22).unwrap(), None)
+        .unwrap();
+    f.frame();
+    assert_eq!(f.harness.image_dependency_counts(), None);
+    assert_eq!(f.layouts.get(), 1);
+    assert!(!f.frame().scene_built);
+}
+
+#[test]
 fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation() {
     use crate::core::appearance::ButtonPaintCase;
     use crate::core::event::{FusedInputEvent, KeyCode, Modifiers, WindowId};

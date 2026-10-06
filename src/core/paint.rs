@@ -1050,6 +1050,16 @@ impl<Source> SurfaceNinePatch<Source> {
         self.tint
     }
 
+    pub(crate) fn with_source<Other>(&self, source: Other) -> SurfaceNinePatch<Other> {
+        SurfaceNinePatch {
+            source,
+            uv_rect: self.uv_rect,
+            source_splits: self.source_splits,
+            destination_insets: self.destination_insets,
+            tint: self.tint,
+        }
+    }
+
     fn for_each_cell(&self, rect: RectF, mut emit: impl FnMut(RectF, RectF)) {
         if rect.width <= 0.0 || rect.height <= 0.0 {
             return;
