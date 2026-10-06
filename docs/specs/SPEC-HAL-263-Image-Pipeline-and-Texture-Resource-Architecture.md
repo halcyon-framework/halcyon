@@ -78,8 +78,8 @@ pub struct ImageNode {
 
 > **Adopted amendment:** SPEC-HAL-263A supplies the binding Image alpha
 > correction. SPEC-HAL-263 §§4.2–4.3, 6.1, 7.1, 8, and 12 are read subject to
-> SPEC-HAL-263A. That amendment owns the distinction between the sole high-level
-> straight-sRGB normalizing boundary and every low-level premultiplied-linear
+> SPEC-HAL-263A. That amendment owns the distinction between the high-level
+> straight-sRGB normalizing boundaries and every low-level premultiplied-linear
 > boundary, the Image shader equation, the fact that bind-group ownership does
 > not change association, straight-linear vertex tint, and the binding Image
 > alpha invariants.
@@ -138,7 +138,12 @@ Image textures are renderer-owned via `image_textures: HashMap<u64, ImageTexture
 
 Each entry owns: `wgpu::Texture` + `wgpu::TextureView` + `wgpu::BindGroup`.
 
-* Registered via `register_image_rgba8_srgb()` (high-level) or `register_image_texture()` (low-level).
+* High-level registration accepts decoded straight-sRGB RGBA8 through
+  `WgpuRenderer::register_image_rgba8_srgb()` directly or
+  `GpuResources::queue_image_rgba8_srgb()` for deferred renderer-owned work.
+  Both use the same direct normalization/upload implementation.
+* Low-level registration uses `register_image_texture()` or the direct/deferred
+  view boundaries in SPEC-HAL-263A, accepting already-premultiplied sampled content.
 * Unregistered via `unregister_image()` — immediate removal, no deferred GC.
 * No external code stores GPU texture handles.
 
@@ -189,6 +194,33 @@ SHALL reuse its existing wake-only frame ingress; completion enables the next
 legal Update, not post-layout activation. This is causal queue servicing, not
 resource-availability polling or a new clock/animation owner. No pending-request
 storage or GPU work is introduced when this profile is unused.
+
+`GpuResources::queue_image_rgba8_srgb(texture_id, width, height, Vec<u8>)` SHALL
+validate nonzero dimensions, checked RGBA8 byte count, exact byte length, and
+the existing device's 2D texture dimension limit synchronously. Typed rejection
+SHALL queue neither registration nor admission work. A valid call SHALL queue
+the owned decoded straight-sRGB pixels together with the response for its
+existing `ImageBindingRequest`. Each response SHALL be causally paired to that
+call's actual registration. The fixed drain order is removals, existing
+low-level view registrations, deferred high-level pixels in FIFO order with
+each paired response, then legacy texture-number admission resolution. For each
+pixel entry the drain SHALL invoke `WgpuRenderer::register_image_rgba8_srgb()`
+as the sole normalization/upload implementation, then `admit_image()` and
+deliver that exact fresh generation before registering the next entry. Two
+same-number calls A then B within one drain therefore return distinct g1 and g2;
+B revokes A's g1 as Replaced rather than redirecting A's response to g2.
+Arbitrary `request_image_binding(texture_id)` requests retain their existing
+current-entry semantics after registration draining. Pending pixel work and
+results reuse the existing admission wake and reused-scene servicing; receipt
+still enables only a later legal Update.
+
+Renderer retirement SHALL atomically close the high-level ingress, release all
+queued pixel buffers, and cancel their pending requests. Surviving GpuResources
+clones SHALL reject subsequent calls synchronously as `RendererDestroyed`
+before retaining pixels or creating admission work, and SHALL not schedule a
+wake for rejected work. This ingress does not decode, locate, cache, or choose
+asset identity. Pending pixel buffer storage and pixel GPU work are created
+only for a successfully used live ingress.
 
 Every successful registration, including replacement under the same number,
 SHALL receive a fresh generation. Replacement SHALL irrevocably revoke old

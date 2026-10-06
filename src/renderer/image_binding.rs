@@ -234,6 +234,17 @@ pub struct ImageBindingRequest {
 }
 
 impl ImageBindingRequest {
+    pub(crate) fn pending(texture_id: u64) -> (Self, PendingImageAdmission) {
+        let (sender, receiver) = mpsc::channel();
+        (
+            Self {
+                receiver,
+                result: OnceLock::new(),
+            },
+            PendingImageAdmission { texture_id, sender },
+        )
+    }
+
     pub fn try_resolve(&self) -> Result<Option<ImageBinding>, ImageAdmissionError> {
         if let Some(result) = self.result.get() {
             return result.clone().map(Some);
@@ -295,7 +306,7 @@ impl ImageAdmissionMailbox {
     }
 
     pub(crate) fn request(&self, texture_id: u64) -> ImageBindingRequest {
-        let (sender, receiver) = mpsc::channel();
+        let (request, admission) = ImageBindingRequest::pending(texture_id);
         let mut pending = self
             .state
             .pending
@@ -304,17 +315,14 @@ impl ImageAdmissionMailbox {
         if !pending.closed {
             let items = pending.items.get_or_insert_with(Vec::new);
             let newly_pending = items.is_empty();
-            items.push(PendingImageAdmission { texture_id, sender });
+            items.push(admission);
             self.state.has_items.store(true, Ordering::Release);
             drop(pending);
             if newly_pending {
                 self.notify();
             }
         }
-        ImageBindingRequest {
-            receiver,
-            result: OnceLock::new(),
-        }
+        request
     }
 
     pub(crate) fn close(&self) {

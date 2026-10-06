@@ -1,5 +1,14 @@
+use crate::core::app::AppContext;
+use crate::core::theme::Theme;
 use crate::renderer::custom_render_pass::{CustomRenderPass, PhysicalRect};
-use crate::renderer::wgpu_renderer::{GpuResources, PendingImageRegistration, WgpuRenderer};
+use crate::renderer::image_binding::{
+    ImageAdmissionError, ImageBindingFailure, ImageBindingSampling,
+};
+use crate::renderer::wgpu_renderer::{
+    GpuResources, ImageRgba8RegistrationError, PendingImageRegistration, WgpuRenderer,
+};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BLUE: wgpu::Color = wgpu::Color {
     r: 0.0,
@@ -274,5 +283,208 @@ fn production_image_pipeline_preserves_opaque_content_and_premultiplied_filterin
     assert_eq!(
         render(&renderer, 263_021, [0.5, 0.5], WHITE_TINT, BLUE),
         [188, 0, 188, 255]
+    );
+}
+
+#[test]
+fn image_rgba8_deferred_registration_normalizes_and_resolves_reused_scene() {
+    const IMAGE: u64 = 263_030;
+    const DIRECT: u64 = 263_031;
+    let mut renderer = setup_renderer().expect("headless Image renderer required");
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    renderer.set_image_admission_wake(Box::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    let mut app = AppContext::new(Theme::dark());
+    app.set_gpu_resources(renderer.gpu_resources());
+    let gpu = app.gpu_resources().unwrap().clone();
+    let request = gpu
+        .queue_image_rgba8_srgb(IMAGE, 1, 1, vec![255, 0, 0, 128])
+        .unwrap();
+    assert_eq!(request.try_resolve(), Ok(None));
+    assert_eq!(
+        renderer.admit_image(IMAGE),
+        Err(ImageAdmissionError::MissingRegistration(IMAGE))
+    );
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), Some(1));
+    assert!(renderer.has_pending_image_admissions());
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+    // Low-level views drain first even when queued after the high-level pixels.
+    let low_level = create_sampled_texture(
+        &gpu,
+        1,
+        1,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        &[255; 4],
+        4,
+    );
+    gpu.pending_registrations
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(PendingImageRegistration {
+            texture_id: IMAGE,
+            view: low_level.create_view(&wgpu::TextureViewDescriptor::default()),
+            nearest: false,
+        });
+    crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
+    let first = request.try_resolve().unwrap().unwrap();
+    assert_eq!(first.identity().texture_id(), IMAGE);
+    assert_eq!(first.sampling(), ImageBindingSampling::Linear);
+    assert_eq!(first.availability(), Ok(()));
+    assert_eq!(first, renderer.admit_image(IMAGE).unwrap());
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), None);
+    assert!(!renderer.has_pending_image_admissions());
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        render(&renderer, IMAGE, [0.5, 0.5], WHITE_TINT, BLUE),
+        [188, 0, 187, 255]
+    );
+    renderer.register_image_rgba8_srgb(DIRECT, 1, 1, &[255, 0, 0, 128]);
+    assert_eq!(
+        render(&renderer, IMAGE, [0.5, 0.5], WHITE_TINT, BLUE),
+        render(&renderer, DIRECT, [0.5, 0.5], WHITE_TINT, BLUE)
+    );
+    crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
+    assert_eq!(request.try_resolve().unwrap(), Some(first.clone()));
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+    let replacement = gpu
+        .queue_image_rgba8_srgb(IMAGE, 1, 1, vec![0, 0, 255, 255])
+        .unwrap();
+    assert_eq!(replacement.try_resolve(), Ok(None));
+    assert_eq!(first.availability(), Ok(()));
+    crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
+    let second = replacement.try_resolve().unwrap().unwrap();
+    assert_ne!(first.identity().generation(), second.identity().generation());
+    assert_eq!(first.availability(), Err(ImageBindingFailure::Replaced));
+    assert_eq!(second.availability(), Ok(()));
+    assert_eq!(second, renderer.admit_image(IMAGE).unwrap());
+}
+
+#[test]
+fn image_rgba8_deferred_registration_rejects_invalid_input_without_work() {
+    const IMAGE: u64 = 263_032;
+    let mut renderer = setup_renderer().expect("headless Image renderer required");
+    renderer.drain_pending_image_registrations();
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), None);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    renderer.set_image_admission_wake(Box::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    let gpu = renderer.gpu_resources();
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), None);
+    assert_eq!(
+        gpu.queue_image_rgba8_srgb(IMAGE, 0, 1, Vec::new()).err(),
+        Some(ImageRgba8RegistrationError::ZeroDimensions {
+            width: 0,
+            height: 1,
+        })
+    );
+    assert_eq!(
+        gpu.queue_image_rgba8_srgb(IMAGE, u32::MAX, u32::MAX, Vec::new())
+            .err(),
+        Some(ImageRgba8RegistrationError::ByteCountOverflow {
+            width: u32::MAX,
+            height: u32::MAX,
+        })
+    );
+    assert_eq!(
+        gpu.queue_image_rgba8_srgb(IMAGE, 1, 1, vec![0; 3]).err(),
+        Some(ImageRgba8RegistrationError::DataLengthMismatch {
+            expected: 4,
+            actual: 3,
+        })
+    );
+    let limit = gpu.device.limits().max_texture_dimension_2d;
+    let width = limit.checked_add(1).unwrap();
+    assert_eq!(
+        gpu.queue_image_rgba8_srgb(IMAGE, width, 1, vec![0; width as usize * 4])
+            .err(),
+        Some(ImageRgba8RegistrationError::DimensionLimitExceeded {
+            width,
+            height: 1,
+            limit,
+        })
+    );
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), None);
+    assert!(!renderer.has_pending_image_admissions());
+    assert!(gpu.pending_registrations.lock().unwrap().is_empty());
+    assert!(gpu.pending_unregistrations.lock().unwrap().is_empty());
+    crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
+    assert_eq!(
+        renderer.admit_image(IMAGE),
+        Err(ImageAdmissionError::MissingRegistration(IMAGE))
+    );
+    assert_eq!(wakes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn image_rgba8_deferred_registration_retires_pixels_and_rejects_surviving_clones() {
+    const IMAGE: u64 = 263_033;
+    let renderer = setup_renderer().expect("headless Image renderer required");
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    renderer.set_image_admission_wake(Box::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    let gpu = renderer.gpu_resources().clone();
+    let pending = gpu
+        .queue_image_rgba8_srgb(IMAGE, 4, 4, vec![255; 64])
+        .unwrap();
+    assert_eq!(pending.try_resolve(), Ok(None));
+    assert_eq!(gpu.image_rgba8_ingress_state_for_test(), (false, Some(64)));
+    assert!(renderer.has_pending_image_admissions());
+    assert!(!gpu.image_admission.has_pending());
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+    drop(renderer);
+    assert_eq!(gpu.image_rgba8_ingress_state_for_test(), (true, None));
+    assert_eq!(pending.try_resolve(), Err(ImageAdmissionError::RequestCancelled));
+    assert!(!gpu.image_admission.has_pending());
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        gpu.queue_image_rgba8_srgb(IMAGE, 1, 1, vec![255; 4]).err(),
+        Some(ImageRgba8RegistrationError::RendererDestroyed)
+    );
+    assert_eq!(gpu.image_rgba8_ingress_state_for_test(), (true, None));
+    assert!(!gpu.image_admission.has_pending());
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn image_rgba8_deferred_registration_pairs_same_id_calls_to_their_own_generations() {
+    const IMAGE: u64 = 263_034;
+    let mut renderer = setup_renderer().expect("headless Image renderer required");
+    let gpu = renderer.gpu_resources();
+    let first = gpu
+        .queue_image_rgba8_srgb(IMAGE, 1, 1, vec![255, 0, 0, 128])
+        .unwrap();
+    let second = gpu
+        .queue_image_rgba8_srgb(IMAGE, 1, 1, vec![0, 0, 255, 255])
+        .unwrap();
+    let legacy = gpu.request_image_binding(IMAGE);
+    assert_eq!(first.try_resolve(), Ok(None));
+    assert_eq!(second.try_resolve(), Ok(None));
+    assert_eq!(legacy.try_resolve(), Ok(None));
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), Some(2));
+
+    crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
+    let first = first.try_resolve().unwrap().unwrap();
+    let second = second.try_resolve().unwrap().unwrap();
+    assert_eq!(first.identity().texture_id(), IMAGE);
+    assert_eq!(second.identity().texture_id(), IMAGE);
+    assert_ne!(first.identity().generation(), second.identity().generation());
+    assert_eq!(first.availability(), Err(ImageBindingFailure::Replaced));
+    assert_eq!(second.availability(), Ok(()));
+    assert_eq!(renderer.admit_image(IMAGE).unwrap(), second);
+    assert_eq!(legacy.try_resolve().unwrap(), Some(second));
+    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), None);
+    assert!(!renderer.has_pending_image_admissions());
+    assert_eq!(
+        render(&renderer, IMAGE, [0.5, 0.5], WHITE_TINT, BLUE),
+        [0, 0, 255, 255]
     );
 }

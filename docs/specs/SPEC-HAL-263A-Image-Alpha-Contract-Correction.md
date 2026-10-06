@@ -3,6 +3,7 @@
 **Status:** Adopted / Binding
 **Date:** 2026-08-21
 **Amendment Type:** D — Emergency Correction
+**Owner-authorized ingress extension:** 2026-10-06 (JC)
 **Amends with literal replacement text:** SPEC-HAL-263 §3.2; SPEC-HAL-085A §6.4
 **Parent scope read subject to this amendment:** SPEC-HAL-263 §§4.2–4.3, 6.1, 7.1, 8, and 12
 **Depends on:** SPEC-HAL-024, SPEC-HAL-040, SPEC-HAL-085A, SPEC-HAL-096, SPEC-HAL-150, SPEC-HAL-263
@@ -74,8 +75,9 @@ and is not transformed by the sRGB transfer function.
 
 ### 3.3 Straight sRGB RGBA8 Input
 
-The byte input to `register_image_rgba8_srgb()` is conventional straight sRGB
-RGBA8: RGB bytes encode straight sRGB color and the alpha byte encodes linear
+The byte input to `register_image_rgba8_srgb()` and
+`GpuResources::queue_image_rgba8_srgb()` is conventional straight sRGB RGBA8:
+RGB bytes encode straight sRGB color and the alpha byte encodes linear
 coverage/opacity.
 
 ### 3.4 Coverage
@@ -141,29 +143,40 @@ For the production `Rgba8UnormSrgb` upload format, straight input
 The live public Image content-admission/publication boundaries are the following
 closed set:
 
-1. `WgpuRenderer::register_image_rgba8_srgb()` is the sole high-level
-   normalizing boundary.
-2. `WgpuRenderer::register_image_texture()`,
+1. `WgpuRenderer::register_image_rgba8_srgb()` is the direct high-level
+   normalizing boundary and the shared normalization/upload implementation.
+2. `GpuResources::queue_image_rgba8_srgb()` is the deferred high-level
+   normalizing ingress. It accepts owned decoded straight-sRGB RGBA8 pixels,
+   validates dimensions, checked byte count, exact length, and the device's 2D
+   texture dimension limit before queueing any work, and returns a pending
+   `ImageBindingRequest` paired to that call's exact registration generation.
+   Rejection is synchronous and typed. The renderer drain MUST call the direct
+   implementation in item 1 and issue that entry's evidence before a later
+   queued entry can replace it. Under SPEC-HAL-263 §5.3, renderer retirement
+   closes the ingress, releases queued pixels, cancels pending requests, and
+   rejects later calls as `RendererDestroyed` before accepting work. This ingress
+   neither normalizes on the caller nor admits a premultiplied view.
+3. `WgpuRenderer::register_image_texture()`,
    `WgpuRenderer::register_image_from_view()`, and
    `WgpuRenderer::register_image_from_view_nearest()` are direct low-level
    boundaries.
-3. A public `PendingImageRegistration` pushed through
+4. A public `PendingImageRegistration` pushed through
    `GpuResources::pending_registrations` is the deferred low-level boundary.
-   `WgpuRenderer::drain_pending_image_registrations()` only drains that queue
-   into the direct view-registration methods and performs no conversion.
-4. `CustomRenderPass::new()`, `CustomRenderPass::new_with_filter()`, and the
+   `WgpuRenderer::drain_pending_image_registrations()` drains these low-level
+   entries into the direct view-registration methods without conversion.
+5. `CustomRenderPass::new()`, `CustomRenderPass::new_with_filter()`, and the
    `CustomRenderPass` / `CustomRenderLifecycle` publication operations
    `queue_front_registration()`, `register_front_now()`, `submit_and_swap()`,
    `resize()`, and `resize_registered()` are low-level wrappers over the direct
    or deferred boundaries above.
-5. `WgpuRenderer::admit_image()` and the renderer resolution of
+6. `WgpuRenderer::admit_image()` and the renderer resolution of
    `GpuResources::request_image_binding()` issue generation-specific CPU
    evidence for an already registered entry under SPEC-HAL-263 §5.3. They admit
    no new pixels, perform no upload/conversion, and certify no historical
    content lease. The entry retains the association supplied at its actual
    registration boundary; receipt issuance cannot normalize low-level content.
 
-Every low-level boundary in items 2–4 performs no alpha conversion or content
+Every low-level boundary in items 3–5 performs no alpha conversion or content
 rewrite. Its caller/producer contract is:
 
 - the sampled view must yield premultiplied-linear RGBA;
@@ -221,10 +234,11 @@ behaviorally unchanged.
 ### INV-263A-008 — One Association Per Boundary
 
 No public API may ambiguously accept either straight or premultiplied content.
-The sole high-level boundary in INV-263A-004 accepts straight sRGB RGBA8 and
-normalizes it. Every direct, deferred, or custom-render low-level boundary in
-that closed set accepts already-premultiplied sampled content. `ImageNode.tint`
-is always straight linear. Fragment output is always premultiplied linear.
+The high-level boundaries in INV-263A-004 accept straight sRGB RGBA8 and
+normalize it through the same renderer-owned implementation. Every direct,
+deferred, or custom-render low-level boundary in that closed set accepts
+already-premultiplied sampled content. `ImageNode.tint` is always straight
+linear. Fragment output is always premultiplied linear.
 
 ---
 
@@ -260,8 +274,8 @@ The proposal backlink anchored at SPEC-HAL-263 §3.2 then becomes this normative
 parent clause:
 
 > SPEC-HAL-263 §§4.2–4.3, 6.1, 7.1, 8, and 12 are read subject to
-> SPEC-HAL-263A. That amendment owns the distinction between the sole
-> high-level straight-sRGB normalizing boundary and every low-level
+> SPEC-HAL-263A. That amendment owns the distinction between the
+> high-level straight-sRGB normalizing boundaries and every low-level
 > premultiplied-linear boundary, the Image shader equation, the fact that
 > bind-group ownership does not change association, straight-linear vertex
 > tint, and the binding Image alpha invariants.

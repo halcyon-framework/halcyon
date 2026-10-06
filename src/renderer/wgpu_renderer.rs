@@ -635,6 +635,50 @@ pub struct PendingImageUnregistration {
     pub retained_textures: Vec<wgpu::Texture>,
 }
 
+struct PendingImageRgba8Registration {
+    admission: crate::renderer::image_binding::PendingImageAdmission,
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+#[derive(Default)]
+struct PendingImageRgba8Registrations {
+    pending: std::sync::Mutex<PendingImageRgba8Entries>,
+    has_items: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Default)]
+struct PendingImageRgba8Entries {
+    items: Option<Vec<PendingImageRgba8Registration>>,
+    closed: bool,
+}
+
+/// Synchronous decoded-pixel ingress failures under SPEC-HAL-263A.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageRgba8RegistrationError {
+    RendererDestroyed,
+    ZeroDimensions { width: u32, height: u32 },
+    ByteCountOverflow { width: u32, height: u32 },
+    DataLengthMismatch { expected: usize, actual: usize },
+    DimensionLimitExceeded { width: u32, height: u32, limit: u32 },
+}
+
+impl std::fmt::Display for ImageRgba8RegistrationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Image RGBA8 registration rejected: {self:?}")
+    }
+}
+
+impl std::error::Error for ImageRgba8RegistrationError {}
+
+fn image_rgba8_byte_count(width: u32, height: u32) -> Option<usize> {
+    usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)
+}
+
 #[derive(Clone)]
 pub struct GpuResources {
     pub device: std::sync::Arc<wgpu::Device>,
@@ -647,6 +691,7 @@ pub struct GpuResources {
     pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Deferred texture unregistrations. Drained before registrations.
     pub pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+    pending_rgba8_registrations: Arc<PendingImageRgba8Registrations>,
     pub image_admission: crate::renderer::image_binding::ImageAdmissionMailbox,
     /// Legacy primary-window scale metadata retained for source compatibility.
     /// It is not target authority and must not size conforming custom resources;
@@ -655,6 +700,84 @@ pub struct GpuResources {
 }
 
 impl GpuResources {
+    /// Queues owned decoded straight-sRGB RGBA8 pixels under SPEC-HAL-263A.
+    /// Validation failures queue neither pixels nor admission work. The renderer
+    /// drains removals, low-level views, then these pixels in FIFO order, using
+    /// `register_image_rgba8_srgb` for the sole normalization/upload implementation.
+    /// Each request names its own registration generation, even if a later
+    /// same-ID entry replaces it during that drain. Renderer retirement releases
+    /// queued pixels and rejects further calls before accepting work.
+    pub fn queue_image_rgba8_srgb(
+        &self,
+        texture_id: u64,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<crate::renderer::image_binding::ImageBindingRequest, ImageRgba8RegistrationError> {
+        let mut pending = self
+            .pending_rgba8_registrations
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if pending.closed {
+            return Err(ImageRgba8RegistrationError::RendererDestroyed);
+        }
+        if width == 0 || height == 0 {
+            return Err(ImageRgba8RegistrationError::ZeroDimensions { width, height });
+        }
+        let expected = image_rgba8_byte_count(width, height)
+            .ok_or(ImageRgba8RegistrationError::ByteCountOverflow { width, height })?;
+        if rgba.len() != expected {
+            return Err(ImageRgba8RegistrationError::DataLengthMismatch {
+                expected,
+                actual: rgba.len(),
+            });
+        }
+        let limit = self.device.limits().max_texture_dimension_2d;
+        if width > limit || height > limit {
+            return Err(ImageRgba8RegistrationError::DimensionLimitExceeded {
+                width,
+                height,
+                limit,
+            });
+        }
+
+        let (request, admission) =
+            crate::renderer::image_binding::ImageBindingRequest::pending(texture_id);
+        let items = pending.items.get_or_insert_with(Vec::new);
+        let newly_pending = items.is_empty();
+        items.push(PendingImageRgba8Registration {
+            admission,
+            width,
+            height,
+            rgba,
+        });
+        self.pending_rgba8_registrations
+            .has_items
+            .store(true, std::sync::atomic::Ordering::Release);
+        drop(pending);
+        if newly_pending {
+            self.image_admission.notify();
+        }
+        Ok(request)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn image_rgba8_ingress_state_for_test(&self) -> (bool, Option<usize>) {
+        let pending = self
+            .pending_rgba8_registrations
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        (
+            pending.closed,
+            pending
+                .items
+                .as_ref()
+                .map(|entries| entries.iter().map(|entry| entry.rgba.len()).sum()),
+        )
+    }
+
     /// Requests CPU evidence from the renderer after its existing queue drain.
     pub fn request_image_binding(
         &self,
@@ -991,6 +1114,7 @@ pub struct WgpuRenderer {
     pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Shared unregistration queue (same Arc as GpuResources clones)
     pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
+    pending_rgba8_registrations: std::sync::OnceLock<Arc<PendingImageRgba8Registrations>>,
     image_admission: std::sync::OnceLock<crate::renderer::image_binding::ImageAdmissionMailbox>,
 
     // Last frame's batch layout, for SPEC-039 diffing
@@ -1092,8 +1216,28 @@ pub struct WgpuRenderer {
 
 impl Drop for WgpuRenderer {
     fn drop(&mut self) {
+        let cancelled_pixels = if let Some(queue) = self.pending_rgba8_registrations.get() {
+            let mut pending = queue
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            pending.closed = true;
+            let entries = pending.items.take().unwrap_or_default();
+            queue
+                .has_items
+                .store(false, std::sync::atomic::Ordering::Release);
+            let had_entries = !entries.is_empty();
+            drop(pending);
+            drop(entries);
+            had_entries
+        } else {
+            false
+        };
         if let Some(mailbox) = self.image_admission.get() {
             mailbox.close();
+            if cancelled_pixels {
+                mailbox.notify();
+            }
         }
     }
 }
@@ -1667,6 +1811,7 @@ impl WgpuRenderer {
             image_textures: std::collections::HashMap::new(),
             pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_unregistrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            pending_rgba8_registrations: std::sync::OnceLock::new(),
             image_admission: std::sync::OnceLock::new(),
             last_batches: None,
             window_focused: true,
@@ -4397,6 +4542,10 @@ impl WgpuRenderer {
             format: self.surface_format,
             pending_registrations: self.pending_registrations.clone(),
             pending_unregistrations: self.pending_unregistrations.clone(),
+            pending_rgba8_registrations: self
+                .pending_rgba8_registrations
+                .get_or_init(Default::default)
+                .clone(),
             image_admission: self.image_admission.get_or_init(Default::default).clone(),
             scale_factor: 1.0,
         }
@@ -4481,6 +4630,22 @@ impl WgpuRenderer {
         self.image_admission
             .get()
             .is_some_and(|mailbox| mailbox.has_pending())
+            || self.pending_rgba8_registrations.get().is_some_and(|queue| {
+                queue.has_items.load(std::sync::atomic::Ordering::Acquire)
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_image_rgba8_registrations_for_test(&self) -> Option<usize> {
+        self.pending_rgba8_registrations.get().and_then(|queue| {
+            queue
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .items
+                .as_ref()
+                .map(Vec::len)
+        })
     }
 
     /// Issues CPU-only evidence for the actual current registration generation.
@@ -4666,12 +4831,35 @@ impl WgpuRenderer {
                 self.register_image_from_view(entry.texture_id, entry.view);
             }
         }
+        let rgba8_entries = self
+            .pending_rgba8_registrations
+            .get()
+            .filter(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire))
+            .map(|queue| {
+                let mut pending = queue
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                let entries = pending.items.take().unwrap_or_default();
+                queue
+                    .has_items
+                    .store(false, std::sync::atomic::Ordering::Release);
+                entries
+            })
+            .unwrap_or_default();
         let requests = self
             .image_admission
             .get()
             .map(|mailbox| mailbox.take())
             .unwrap_or_default();
         let mut delivered = false;
+        for entry in rgba8_entries {
+            let texture_id = entry.admission.texture_id;
+            self.register_image_rgba8_srgb(texture_id, entry.width, entry.height, &entry.rgba);
+            // Issue this generation before the next entry can replace it.
+            let result = self.admit_image(texture_id);
+            delivered |= entry.admission.sender.send(result).is_ok();
+        }
         for request in requests {
             let result = self.admit_image(request.texture_id);
             delivered |= request.sender.send(result).is_ok();
@@ -4714,15 +4902,16 @@ impl WgpuRenderer {
     ///
     /// # Panics
     ///
-    /// Panics if `rgba.len() != (w * h * 4) as usize`.
+    /// Panics if the checked `w * h * 4` byte count overflows or differs from `rgba.len()`.
     pub fn register_image_rgba8_srgb(&mut self, texture_id: u64, w: u32, h: u32, rgba: &[u8]) {
+        let expected = image_rgba8_byte_count(w, h).expect("SPEC-HAL-263: RGBA8 byte count overflow");
         assert_eq!(
             rgba.len(),
-            (w * h * 4) as usize,
+            expected,
             "SPEC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}",
             w,
             h,
-            w * h * 4,
+            expected,
             rgba.len()
         );
         let normalized = Self::normalize_straight_srgb_rgba8(rgba);

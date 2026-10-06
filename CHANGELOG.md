@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Deferred decoded Image registration** — `GpuResources::queue_image_rgba8_srgb` accepts owned decoded straight-sRGB RGBA8 pixels with synchronous typed validation, reuses the renderer's existing normalization/upload path, and resolves generation-specific `ImageBinding` evidence through the existing admission wake and retained-scene servicing.
+
 - **Retained paint after direct activation** — Direct keyboard activation now dirties changed retained paint in RadioGroup, Checkbox, SegmentedControl, DropdownMenu, Breadcrumbs, and static Switch/DisclosureSectionHeader fallbacks. PM-018 records the failure class, and startup doctrine requires matching PM lookup for bug/regression work.
 
 - **RadioGroup mouse and keyboard selection** — Primary mouse Down selects immediately; mouse Up and mouse capture cancellation clear armed state without another selection change. Keyboard navigation moves focus only, while `i` / `Enter` / `Space` activate the focused member. The contract distinguishes normalized input mapping from the device-agnostic semantic reducer.
