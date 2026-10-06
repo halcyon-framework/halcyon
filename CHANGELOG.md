@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Core Stretch NinePatch material** — Added typed source/destination insets and immutable validated `SurfaceFill::NinePatch`, with non-allocating row-major partitioning into at most nine existing Image primitives on legacy and admitted-binding PaintSink paths. Small destinations compress borders proportionally; only the first emitted cell carries the caller's visual-root key. Button admission and production visibility proof remain pending.
+
 - **Stretch NinePatch architecture adopted** — SPEC-R-019 is now the binding rectangular SurfaceFill material contract: normalized source splits, logical border compression and at most nine existing Image primitives, with an initial square Button appearance profile. Implementation remains pending.
 
 - **Deferred decoded Image registration** — `GpuResources::queue_image_rgba8_srgb` accepts owned decoded straight-sRGB RGBA8 pixels with synchronous typed validation, reuses the renderer's existing normalization/upload path, and resolves generation-specific `ImageBinding` evidence through the existing admission wake and retained-scene servicing.

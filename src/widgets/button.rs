@@ -275,6 +275,11 @@ impl Button {
                 .into_iter()
                 .flatten()
             {
+                if let AppearanceSurface::NinePatch(_) = surface {
+                    return Err(ButtonAppearanceError::PendingCapabilityAdmission {
+                        surface: surface.clone(),
+                    });
+                }
                 if let AppearanceSurface::Image(image) = surface {
                     if let crate::core::appearance::AppearanceImageSource::Admitted(binding) =
                         &image.source
@@ -352,6 +357,9 @@ impl Button {
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::Gradient(_)) => {
                         ButtonAppearancePrimitiveProfile::GradientRoundedRect
+                    }
+                    AppearancePrimitive::Surface(AppearanceSurface::NinePatch(_)) => {
+                        unreachable!("Button rejects NinePatch before publication");
                     }
                     AppearancePrimitive::Stroke(_) => {
                         ButtonAppearancePrimitiveProfile::BorderRoundedRect
@@ -649,6 +657,9 @@ impl Widget for Button {
                             z,
                             (layer.role == AppearanceRole::Surface).then_some(key),
                         );
+                    }
+                    AppearancePrimitive::Surface(AppearanceSurface::NinePatch(_)) => {
+                        unreachable!("Button rejects NinePatch before publication");
                     }
                     AppearancePrimitive::Stroke(stroke) => {
                         cx.scene.push_border_rounded_rect(

@@ -906,6 +906,241 @@ pub struct SurfaceImage<Source = u64> {
     pub tint: Color,
 }
 
+/// Normalized source splits relative to a NinePatch's selected UV rectangle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NinePatchSourceInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl NinePatchSourceInsets {
+    pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+
+    pub const fn all(value: f32) -> Self {
+        Self::new(value, value, value, value)
+    }
+}
+
+/// Logical paint extents; these borders do not supply layout padding or size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NinePatchDestinationInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl NinePatchDestinationInsets {
+    pub const fn new(top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+
+    pub const fn all(value: f32) -> Self {
+        Self::new(value, value, value, value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidSurfaceNinePatch {
+    UvRect,
+    SourceSplits,
+    DestinationInsets,
+    Tint,
+}
+
+/// Immutable Stretch NinePatch material under SPEC-R-019. Source admission and
+/// lifetime remain with the existing Image owner; construction performs no lookup.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceNinePatch<Source = u64> {
+    source: Source,
+    uv_rect: RectF,
+    source_splits: NinePatchSourceInsets,
+    destination_insets: NinePatchDestinationInsets,
+    tint: Color,
+}
+
+impl<Source> SurfaceNinePatch<Source> {
+    pub fn new(
+        source: Source,
+        uv_rect: RectF,
+        source_splits: NinePatchSourceInsets,
+        destination_insets: NinePatchDestinationInsets,
+        tint: Color,
+    ) -> Result<Self, InvalidSurfaceNinePatch> {
+        let unit = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
+        let nonnegative = |value: f32| value.is_finite() && value >= 0.0;
+        if !unit(uv_rect.x)
+            || !unit(uv_rect.y)
+            || !uv_rect.width.is_finite()
+            || !uv_rect.height.is_finite()
+            || uv_rect.width <= 0.0
+            || uv_rect.height <= 0.0
+            || f64::from(uv_rect.width) > 1.0 - f64::from(uv_rect.x)
+            || f64::from(uv_rect.height) > 1.0 - f64::from(uv_rect.y)
+        {
+            return Err(InvalidSurfaceNinePatch::UvRect);
+        }
+        if ![
+            source_splits.top,
+            source_splits.right,
+            source_splits.bottom,
+            source_splits.left,
+        ]
+        .into_iter()
+        .all(nonnegative)
+            || f64::from(source_splits.left) + f64::from(source_splits.right) >= 1.0
+            || f64::from(source_splits.top) + f64::from(source_splits.bottom) >= 1.0
+        {
+            return Err(InvalidSurfaceNinePatch::SourceSplits);
+        }
+        if ![
+            destination_insets.top,
+            destination_insets.right,
+            destination_insets.bottom,
+            destination_insets.left,
+        ]
+        .into_iter()
+        .all(nonnegative)
+        {
+            return Err(InvalidSurfaceNinePatch::DestinationInsets);
+        }
+        if ![tint.r, tint.g, tint.b, tint.a].into_iter().all(unit) {
+            return Err(InvalidSurfaceNinePatch::Tint);
+        }
+        Ok(Self {
+            source,
+            uv_rect,
+            source_splits,
+            destination_insets,
+            tint,
+        })
+    }
+
+    pub const fn source(&self) -> &Source {
+        &self.source
+    }
+
+    pub const fn uv_rect(&self) -> RectF {
+        self.uv_rect
+    }
+
+    pub const fn source_splits(&self) -> NinePatchSourceInsets {
+        self.source_splits
+    }
+
+    pub const fn destination_insets(&self) -> NinePatchDestinationInsets {
+        self.destination_insets
+    }
+
+    pub const fn tint(&self) -> Color {
+        self.tint
+    }
+
+    fn for_each_cell(&self, rect: RectF, mut emit: impl FnMut(RectF, RectF)) {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        let x = nine_patch_destination_axis(
+            rect.x,
+            rect.width,
+            self.destination_insets.left,
+            self.destination_insets.right,
+        );
+        let y = nine_patch_destination_axis(
+            rect.y,
+            rect.height,
+            self.destination_insets.top,
+            self.destination_insets.bottom,
+        );
+        let u = nine_patch_source_axis(
+            self.uv_rect.x,
+            self.uv_rect.width,
+            self.source_splits.left,
+            self.source_splits.right,
+        );
+        let v = nine_patch_source_axis(
+            self.uv_rect.y,
+            self.uv_rect.height,
+            self.source_splits.top,
+            self.source_splits.bottom,
+        );
+        for row in 0..3 {
+            for column in 0..3 {
+                let destination = RectF::new(
+                    x[column],
+                    y[row],
+                    x[column + 1] - x[column],
+                    y[row + 1] - y[row],
+                );
+                let source = RectF::new(
+                    u[column],
+                    v[row],
+                    u[column + 1] - u[column],
+                    v[row + 1] - v[row],
+                );
+                if destination.width > 0.0
+                    && destination.height > 0.0
+                    && source.width > 0.0
+                    && source.height > 0.0
+                {
+                    emit(destination, source);
+                }
+            }
+        }
+    }
+}
+
+fn nine_patch_destination_axis(origin: f32, length: f32, leading: f32, trailing: f32) -> [f32; 4] {
+    // Wide intermediates keep finite border sums/products from overflowing.
+    let p = f64::from(origin);
+    let length = f64::from(length);
+    let leading = f64::from(leading);
+    let trailing = f64::from(trailing);
+    let sum = leading + trailing;
+    let end = (p + length) as f32;
+    if length <= sum {
+        let border = if length == sum {
+            leading
+        } else {
+            length * (leading / sum)
+        };
+        let shared = (p + border) as f32;
+        [origin, shared, shared, end]
+    } else {
+        [
+            origin,
+            (p + leading) as f32,
+            (p + length - trailing) as f32,
+            end,
+        ]
+    }
+}
+
+fn nine_patch_source_axis(origin: f32, length: f32, leading: f32, trailing: f32) -> [f32; 4] {
+    let p = f64::from(origin);
+    let length = f64::from(length);
+    [
+        origin,
+        (p + length * f64::from(leading)) as f32,
+        (p + length * (1.0 - f64::from(trailing))) as f32,
+        (p + length) as f32,
+    ]
+}
+
 /// Rectangular fill value, independent of geometry, theme policy and resource
 /// loading. Optional material storage exists only in its selected variant.
 #[derive(Debug, Clone, PartialEq)]
@@ -913,6 +1148,7 @@ pub enum SurfaceFill<Source = u64> {
     Solid(Color),
     Gradient(SurfaceGradient),
     Image(SurfaceImage<Source>),
+    NinePatch(SurfaceNinePatch<Source>),
 }
 
 // ============================================================================
@@ -977,6 +1213,19 @@ pub trait PaintSink {
             }
             SurfaceFill::Image(image) => {
                 self.push_image(rect, image.source, image.uv_rect, image.tint, z_index, key);
+            }
+            SurfaceFill::NinePatch(material) => {
+                let mut key = key;
+                material.for_each_cell(rect, |destination, uv_rect| {
+                    self.push_image(
+                        destination,
+                        material.source,
+                        uv_rect,
+                        material.tint,
+                        z_index,
+                        key.take(),
+                    );
+                });
             }
         }
     }
@@ -1217,6 +1466,19 @@ pub trait PaintSink {
                 z_index,
                 key,
             ),
+            SurfaceFill::NinePatch(material) => {
+                let mut key = key;
+                material.for_each_cell(rect, |destination, uv_rect| {
+                    self.push_admitted_image(
+                        destination,
+                        &material.source,
+                        uv_rect,
+                        material.tint,
+                        z_index,
+                        key.take(),
+                    );
+                });
+            }
         }
     }
 

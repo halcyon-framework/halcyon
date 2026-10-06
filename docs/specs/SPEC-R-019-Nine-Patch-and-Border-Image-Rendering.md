@@ -3,7 +3,7 @@
 **Author:** JC
 **Status:** Adopted / Binding
 **Adopted:** 2026-10-06
-**Implementation status:** Not Implemented
+**Implementation status:** Partially Implemented — core material and Image lowering; Button profile and production visibility proof pending
 **Layer:** Pure rectangular surface values and existing Image primitive lowering
 **Scope:** Stretch NinePatch material, its initial ordinary Button appearance profile, and required implementation proof
 **Authority:** Subordinate to SPEC-HAL-002 and SPEC-HAL-002A; existing appearance, coordinate, resource, retained-scene and renderer owners retain their authority.
@@ -302,8 +302,8 @@ exact owner contract and implementation proof.
 
 ## 10. Required implementation proof and completion boundary
 
-This contract remains Not Implemented until owner-correct production-path proof
-establishes all of the following. Use the existing declared test/rendering
+Full implementation requires owner-correct production-path proof establishing
+all of the following. Use the existing declared test/rendering
 surfaces at the nearest owning boundary; do not build a hypothetical mode matrix.
 
 1. Typed rejection covers malformed normalized UV/source splits, non-finite or
@@ -338,10 +338,23 @@ surfaces at the nearest owning boundary; do not build a hypothetical mode matrix
    small destination. A CPU mapping oracle or reimplemented test shader alone
    cannot establish visible execution.
 
-Adoption on 2026-10-06 changes authority only. Live `SurfaceFill` still contains
-Solid, Gradient and Image; NinePatch value/lowering and Button admission remain
-pending implementation and this proof. No source or test implementation is part
-of the adoption unit.
+Adoption on 2026-10-06 changed authority only. Halcyon 0.203.0-beta implements the
+core `SurfaceFill::NinePatch` material in `src/core/paint.rs`: immutable validated
+`SurfaceNinePatch<Source>`, distinct normalized source and logical destination
+inset types, and a shared non-allocating row-major partition. Both legacy and
+admitted-binding PaintSink helpers lower through existing Image emission, with
+the exact source/tint/Z and at most one supplied visual-root key.
+
+The focused `surface_nine_patch_` public tests in `tests/surface_fill.rs` cover
+typed value rejection, asymmetric destination/UV mapping and inherited clips,
+independent border compression, equality/zero-inset behavior, large finite
+insets, zero-area omission, deterministic single-key emission, allocation-free
+cell partitioning, and the semantically valid appearance value's still-pending
+Button admission. The existing Solid allocation proof is unchanged.
+
+The initial Button activation/replacement profile, admitted consumer lifetime
+and retained-invalidation proof, and production GPU/pixel visibility proof remain
+pending. Core lowering does not establish full completion of this contract.
 
 ## 11. Explicit non-goals
 

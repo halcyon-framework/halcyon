@@ -1151,6 +1151,7 @@ fn valid_surface(surface: &AppearanceSurface) -> bool {
     match surface {
         AppearanceSurface::Solid(color) => valid_color(*color),
         AppearanceSurface::Gradient(_) => true,
+        AppearanceSurface::NinePatch(_) => true,
         AppearanceSurface::Image(image) => {
             let uv = image.uv_rect;
             valid_color(image.tint)
