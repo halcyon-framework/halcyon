@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Stretch NinePatch architecture adopted** — SPEC-R-019 is now the binding rectangular SurfaceFill material contract: normalized source splits, logical border compression and at most nine existing Image primitives, with an initial square Button appearance profile. Implementation remains pending.
+
 - **Deferred decoded Image registration** — `GpuResources::queue_image_rgba8_srgb` accepts owned decoded straight-sRGB RGBA8 pixels with synchronous typed validation, reuses the renderer's existing normalization/upload path, and resolves generation-specific `ImageBinding` evidence through the existing admission wake and retained-scene servicing.
 
 - **Retained paint after direct activation** — Direct keyboard activation now dirties changed retained paint in RadioGroup, Checkbox, SegmentedControl, DropdownMenu, Breadcrumbs, and static Switch/DisclosureSectionHeader fallbacks. PM-018 records the failure class, and startup doctrine requires matching PM lookup for bug/regression work.

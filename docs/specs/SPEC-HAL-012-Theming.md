@@ -128,7 +128,7 @@ Rectangular surfaces are typed selections consumed within a destination rect alr
 - Solid supplies the color value required by the existing solid surface path.
 - Image supplies an admitted resource reference/current binding, source selection such as UV coordinates, and tint supported by the existing Image path.
 - Gradient may be admitted only for the actual supported gradient representation and its clipping/color/target limits. Current linear/radial and bounded-stop implementation is not a promise of arbitrary gradient families or universal rounded-ancestor clipping.
-- Stretch NinePatch is a future named surface family. It requires an explicitly revised and adopted SPEC-R-019 contract and its implementation before admission. Merely mentioning it here does not activate the current Deferred proposal.
+- Stretch NinePatch is an adopted material family under [SPEC-R-019](SPEC-R-019-Nine-Patch-and-Border-Image-Rendering.md) (Adopted / Binding, 2026-10-06; Not Implemented). Its bounded Stretch contract and initial Button profile require implementation proof before execution admission.
 
 There is no universal Brush, shader program, material graph, filter graph or generic renderer capability implied by this vocabulary.
 
@@ -149,6 +149,12 @@ lookup, loading, callbacks or a new resource registry. Appearance uses this same
 value with `AppearanceImageSource`, retaining the distinction between an authored
 resource reference and a current registration-number shape. Neither shape alone
 proves renderer/resource admission.
+
+SPEC-R-019 adopts the intended NinePatch extension to this same `SurfaceFill`
+value: relative normalized source splits, logical destination border insets and
+existing Image tint/binding semantics. Its lowering to at most nine ordinary
+Image primitives remains pending implementation; no new material graph or
+resource owner is implied.
 
 `SurfaceGradient` SHALL freeze the existing linear/radial `GradientDef` only
 after checking 2–8 ordered stops, finite normalized offsets/endpoints, and finite
@@ -174,7 +180,9 @@ Solid-only consumers MUST retain their existing primitive path without new
 material allocation, traversal, resource preparation, GPU passes or dependency
 tracking. Optional material storage and lowering are paid only by selected
 material use. This amendment creates no Theme, ControlChromeSpec,
-DecorationStack, interaction or animation authority and admits no NinePatch.
+DecorationStack, interaction or animation authority. NinePatch authority is
+supplied separately by adopted SPEC-R-019; the current Solid/Gradient/Image
+execution profile above does not establish its execution.
 
 ## 8. Layout-affecting configured values
 
@@ -267,8 +275,11 @@ capability. Activation SHALL reject unavailable required evidence atomically;
 pure resolution SHALL NOT poll its mutable availability. Subsequent revocation
 uses the resource owner's INV-IMG-005 law and narrow SPEC-HAL-354 dependency
 invalidation, never another generation or an implicit Solid fallback. This
-profile does not admit historical Image content under SPEC-HAL-364 or future
-Stretch/NinePatch execution.
+profile does not admit historical Image content under SPEC-HAL-364. Adopted
+SPEC-R-019 separately authorizes an initial square Button NinePatch surface/
+underlay profile with current binding evidence; its implementation and execution
+admission remain pending. NinePatch border insets are paint-only, never Button
+padding or measurement inputs.
 
 The producing application/asset contract owns the mapping from authored reference to current image representation. SPEC-HAL-263/263A/263B and the existing renderer own admitted binding, sampling, alpha/color association and registration lifetime; SPEC-HAL-040 retains device/resource execution authority. SPEC-HAL-266A remains the owner for its existing target-bound custom presentation path. No such identity becomes skin-owned GPU state.
 
