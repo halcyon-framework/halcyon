@@ -123,6 +123,7 @@ mod route_geometry;
 mod scene_text_ownership;
 mod scroll_layout_anchor;
 mod slider_focus_appearance;
+mod slider_value_field_side;
 mod spatial_public_contract;
 mod split_pane;
 mod svg_import;

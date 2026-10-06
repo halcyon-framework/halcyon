@@ -417,7 +417,14 @@ impl Slider {
         self.domain.denormalize(t)
     }
 
-    fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_x: f32, actual_track_w: f32) {
+    fn paint_label(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        track_x: f32,
+        actual_track_w: f32,
+        value_field_width: f32,
+    ) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
 
@@ -453,10 +460,6 @@ impl Slider {
         // SPEC-HAL-210 INV-C2 (revised): Value label may be editable.
         if self.show_value {
             let font_size = theme.typography.font_size;
-            let padding_x = theme.geometry.text_field.padding_x;
-            let max_text = self.max_value_text();
-            let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
-            let value_field_width = max_w + padding_x * 2.0;
 
             // Value field x depends on configured side.
             let value_field_x = match self.value_field_side {
@@ -699,7 +702,7 @@ impl Slider {
             None,
         );
 
-        self.paint_label(cx, rect, track_x, actual_track_w);
+        self.paint_label(cx, rect, track_x, actual_track_w, value_field_width);
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -827,12 +830,27 @@ impl Slider {
         );
         cx.scene.push_rect(handle_rect, handle_color, 4, None);
 
-        self.paint_label(cx, rect, track_x, actual_track_w);
+        self.paint_label(cx, rect, track_x, actual_track_w, value_field_width);
     }
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let size = theme.geometry.track_bar.bar_height * 2.0;
+        let value_field_width = if self.show_value {
+            let max_text = self.max_value_text();
+            cx.text_engine
+                .measure(&max_text, theme.typography.font_size)
+                .0
+                + theme.geometry.text_field.padding_x * 2.0
+        } else {
+            0.0
+        };
+        let track_offset_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
+            value_field_width + theme.geometry.slider.label_gap
+        } else {
+            0.0
+        };
+        let track_x = rect.x + track_offset_x;
 
         let track_color = theme.colors.surfaces.content;
         // SPEC-HAL-328 §12.4: the accent fill saturates from `accents.primary`
@@ -859,7 +877,7 @@ impl Slider {
         };
 
         let fill = self.thumb_render_t.get();
-        let gauge_rect = RectF::new(rect.x, rect.y, size, size);
+        let gauge_rect = RectF::new(track_x, rect.y, size, size);
         let empty_zones = [(0.0, 0.0, [0.0; 4]); 4];
         cx.scene.push_radial_gauge(
             gauge_rect,
@@ -884,10 +902,8 @@ impl Slider {
             None,
         );
 
-        // Radial gauge does not support side switching — track_x is rect.x,
-        // actual_track_w is the gauge size; value field/label still flow after.
-        self.cached_track_offset_x.set(0.0);
-        self.paint_label(cx, rect, rect.x, size);
+        self.cached_track_offset_x.set(track_offset_x);
+        self.paint_label(cx, rect, track_x, size, value_field_width);
     }
 
     /// Compute the widest formatted value text in the domain range.
@@ -971,7 +987,7 @@ impl Slider {
 
     /// Convert pointer position to domain value for radial style (angular mapping).
     fn angle_to_value(&self, local_x: f32, local_y: f32, size: f32) -> f32 {
-        let center_x = size * 0.5;
+        let center_x = self.cached_track_offset_x.get() + size * 0.5;
         let center_y = size * 0.5;
         let dx = local_x - center_x;
         let dy = local_y - center_y;
