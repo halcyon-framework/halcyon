@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **RadioGroup mouse and keyboard selection** — Primary mouse Down selects immediately; mouse Up and mouse capture cancellation clear armed state without another selection change. Keyboard navigation moves focus only, while `i` / `Enter` / `Space` activate the focused member. The contract distinguishes normalized input mapping from the device-agnostic semantic reducer.
+
 - **Slider label pointer targeting** — Actual label clicks focus the Slider without changing its value or starting drag. Hit testing uses layout-owned label geometry shared with paint, preserving track/body interaction and value-field editing instead of swallowing every point beyond the track end.
 
 - **Capture-specific control focus visuals** — Restored `capture_color` for captured control borders and chrome. Slider keeps its cue local to the indicator, separates the Track outline from the thumb fill, and paints the cue above the control.

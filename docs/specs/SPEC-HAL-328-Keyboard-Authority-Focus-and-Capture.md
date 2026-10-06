@@ -671,6 +671,12 @@ Outside scope: arrows → framework navigates. i → enter
 scope. Inside scope: arrows → navigate within widget.
 i/Enter → activate item. Escape → exit scope.
 
+For RadioGroup, arrows and other focus navigation MUST change only the
+internal focus/highlight, never selection. Explicit framework-mapped
+`i` / `Enter` / `Space` activation commits the currently highlighted radio
+through `on_keyboard_activate`. This also applies to the temporary behavior
+below; Space remains the framework's inline activation action.
+
 **Temporary behavior (until scope stack Phase 3):**
 
 Until `defines_focus_scope` is wired into the framework's

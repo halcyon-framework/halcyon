@@ -100,6 +100,11 @@ This stage defines **only** the group-owned state model.
 
 ## Stage 2: Semantic Event Surface (Group-Level)
 
+This stage governs the group state reducer, `reduce_radio_group`. The RadioGroup
+input adapter/widget shell may inspect normalized raw input solely to map it into
+the six semantic events below. Raw input, source, timing, and device data MUST NOT
+enter the semantic reducer.
+
 ### Semantic Event Set (Closed)
 
 | Event                       | Semantics                                      |
@@ -115,11 +120,13 @@ This stage defines **only** the group-owned state model.
 
 **`Select(member)`**
 Direct selection request. Sets `selected = Some(member)` if preconditions met.
-Used for programmatic selection or arrow-key navigation.
+Used for explicit selection requests, including immediate primary mouse-Down
+selection. Keyboard navigation maps to `FocusGain`, never `Select`.
 
 **`Activate(member)`**
 Arms the member and commits selection on completion.
-Maps from pointer release or keyboard activation.
+Maps from explicit keyboard `i` / `Enter` / `Space` activation of the focused
+member. Existing non-mouse pointer-release mapping remains unchanged.
 
 **`Cancel(member)`**
 Aborts transient `active` state without changing `selected`.
@@ -136,25 +143,38 @@ Clears `active` if the losing member was armed.
 **`Press(member)`**
 Arms the member for visual feedback on pointer down.
 Sets `active = Some(member)` without committing selection.
-Selection is committed later via `Activate` on pointer up.
 Maps from pointer down events.
+
+JC's owner policy change of 2026-10-06 replaces mouse release-to-select:
+primary mouse Down on an enabled, valid member maps to `FocusGain`, `Select`,
+then `Press`. `Select` commits immediately; `Press` only preserves pressed
+feedback. Primary mouse Up terminates the current active member through
+`Cancel`, even outside the group or over a different member. Primary mouse pointer-capture
+cancellation also dispatches `Cancel` to the current active member. Both
+terminal paths clear armed state without changing selection or emitting
+another selection delta; they never undo the Down selection. Non-mouse
+pointer mapping remains unchanged.
+
+Keyboard navigation changes only `focused`; explicit framework-mapped
+`i` / `Enter` / `Space` activation commits the focused member via `Activate`
+(SPEC-HAL-328 Category S).
 
 ### Binding Invariants
 
-**INV-E1 — Group Processes Only These Events**
+**INV-E1 — Semantic Reducer Processes Only These Events**
 
-The group processes **only** the six semantic events listed above.
-No other event type is legal input to the group state reducer.
+`reduce_radio_group` processes **only** the six semantic events listed above.
+No other event type is legal input to the semantic reducer.
 
 **INV-E2 — Members Never Mutate Group State Directly**
 
 Members dispatch events to the group.
 Members MUST NOT write to `selected`, `focused`, or `active` directly.
 
-**INV-E3 — Raw Input Invisible to Group**
+**INV-E3 — Raw Input Invisible to Semantic Reducer**
 
-Raw input (pointer coordinates, key codes, timing, device type) is invisible to the group.
-The group sees only semantic events.
+Raw input (pointer coordinates, key codes, timing, device type) is invisible to `reduce_radio_group`.
+The semantic reducer sees only semantic events.
 
 **INV-E4 — Deterministic Outcomes**
 
@@ -165,9 +185,9 @@ No randomness, no timing dependence, no external state consulted.
 
 * **Member-Defined Semantic Events** — Members MUST NOT introduce custom events
 * **Per-Member State Mutation Outside Group Reducer** — All state changes flow through group
-* **Inspecting Input Source** — Group MUST NOT see pointer vs keyboard origin
-* **Inspecting Timing** — Group MUST NOT see duration, repeat rate, or intervals
-* **Inspecting Device** — Group MUST NOT see mouse vs touch vs pen
+* **Inspecting Input Source** — The semantic reducer MUST NOT see pointer vs keyboard origin
+* **Inspecting Timing** — The semantic reducer MUST NOT see duration, repeat rate, or intervals
+* **Inspecting Device** — The semantic reducer MUST NOT see mouse vs touch vs pen
 * **Group-Level Hover Semantics** — Hover is not a group event
 * **Group-Level Gesture Semantics** — Drag, swipe, long-press are not group events
 
@@ -315,7 +335,8 @@ Note: If the losing member was armed, `active` is cleared.
 **When `member` invalid:** No effect. State unchanged.
 
 Note: `Press` arms the member for visual feedback without committing selection.
-Selection is committed via subsequent `Activate` event.
+For mouse input, the separate `Select` event has already committed selection
+on Down; mouse Up only clears armed state through `Cancel`.
 `active` is transient state, cleared by `Cancel`, `Activate`, or `FocusLoss`.
 
 ---
@@ -437,12 +458,12 @@ The following are **permanently and explicitly illegal** for RadioGroup. This li
 | Per-Member Persistent `checked` State              | Selection is group-owned (Stage 1)                  |
 | Multiple Selection                                 | Violates 1-of-N mutual exclusion                    |
 | Implicit "Must Always Have Selection"              | `selected = None` is legal unless app constrains    |
-| Keyboard-Only Alternate Selection Semantics        | Keyboard maps to same events as pointer             |
+| Selection from Keyboard Navigation                | Navigation changes focus only; explicit activation commits |
 | Hover-Based Selection                              | Hover is not a group event (Stage 2)                |
 | Gesture-Based Selection                            | Drag, swipe, long-press are not group events        |
 | Time-Based Selection                               | Duration has no effect on selection                 |
-| Raw Input Inspection (pointer, keys, timing)       | Group sees only semantic events (Stage 2)           |
-| Device Inspection (mouse, touch, pen)              | Group is device-agnostic                            |
+| Raw Input Inspection in Semantic Reducer (pointer, keys, timing) | Reducer sees only semantic events; input adapter maps normalized raw input (Stage 2) |
+| Device Inspection in Semantic Reducer (mouse, touch, pen) | Reducer is device-agnostic; input adapter may distinguish devices solely for semantic mapping |
 | Extra Semantic Events Beyond Stage 2               | Event surface is closed: Select, Activate, Cancel, FocusGain, FocusLoss, Press |
 | Output Other Than `SelectionChanged(Option<RadioId>)` | Emission surface is closed                       |
 

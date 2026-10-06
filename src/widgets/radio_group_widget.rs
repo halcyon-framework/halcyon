@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind, PointerType,
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -224,6 +224,19 @@ impl RadioGroup {
 
     /// Handle pointer events.
     fn handle_pointer(&mut self, event: &PointerEvent, rect: RectF) -> bool {
+        if event.pointer_type == PointerType::Mouse
+            && event.button != Some(PointerButton::Primary)
+        {
+            return false;
+        }
+
+        if event.pointer_type == PointerType::Mouse && event.kind == PointerEventKind::Up {
+            if let Some(active) = self.state.active {
+                self.on_semantic_event(RadioGroupEvent::Cancel(active));
+            }
+            return true;
+        }
+
         let id = match self.hit_test_member(event.local_pos.1, rect) {
             Some(id) => id,
             None => return false,
@@ -232,11 +245,13 @@ impl RadioGroup {
         match event.kind {
             PointerEventKind::Down => {
                 self.on_semantic_event(RadioGroupEvent::FocusGain(id));
+                if event.pointer_type == PointerType::Mouse {
+                    self.on_semantic_event(RadioGroupEvent::Select(id));
+                }
                 self.on_semantic_event(RadioGroupEvent::Press(id));
                 true
             }
             PointerEventKind::Up => {
-                // Only activate if this was the active member
                 if self.state.active == Some(id) {
                     self.on_semantic_event(RadioGroupEvent::Activate(id));
                 }
@@ -447,6 +462,16 @@ impl Widget for RadioGroup {
 
         match event {
             Event::Pointer(pe) => {
+                if pe.pointer_type == PointerType::Mouse
+                    && pe.kind == PointerEventKind::Up
+                    && pe.button == Some(PointerButton::Primary)
+                {
+                    if let Some(active) = self.state.active {
+                        self.on_semantic_event(RadioGroupEvent::Cancel(active));
+                    }
+                    return true;
+                }
+
                 // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row).
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
@@ -480,6 +505,9 @@ impl Widget for RadioGroup {
                             return false;
                         }
                         self.on_semantic_event(RadioGroupEvent::FocusGain(id));
+                        if pe.pointer_type == PointerType::Mouse {
+                            self.on_semantic_event(RadioGroupEvent::Select(id));
+                        }
                         self.on_semantic_event(RadioGroupEvent::Press(id));
                         cx.capture_pointer(PointerButton::Primary);
                         true
@@ -489,7 +517,6 @@ impl Widget for RadioGroup {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
-                        // Only activate if this was the active member
                         if self.state.active == Some(id) {
                             self.on_semantic_event(RadioGroupEvent::Activate(id));
                         }
@@ -525,6 +552,21 @@ impl Widget for RadioGroup {
                 _ => false,
             },
             _ => false,
+        }
+    }
+
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _cx: &mut EventContext,
+        pointer_id: crate::core::event::PointerId,
+        _reason: crate::core::event::CancellationReason,
+    ) {
+        if pointer_id != crate::core::event::PointerId::MOUSE {
+            return;
+        }
+
+        if let Some(active) = self.state.active {
+            self.on_semantic_event(RadioGroupEvent::Cancel(active));
         }
     }
 

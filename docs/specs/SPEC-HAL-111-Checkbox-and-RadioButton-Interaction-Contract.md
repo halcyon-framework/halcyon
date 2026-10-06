@@ -25,6 +25,9 @@ This SPEC defines a **strict, invariant-driven interaction contract** for Checkb
 
 ## Stage 1: Checkbox State Definition
 
+Stages 1–8 define the Checkbox contract. RadioButton selection is group-owned
+and follows the radio-specific clauses below, SPEC-HAL-130, and SPEC-HAL-328.
+
 ### State Vector (Complete, Minimal)
 
 | Field      | Type   | Semantics                                      |
@@ -681,15 +684,23 @@ A radio button **may only transition from unselected → selected**.
 
 ---
 
-### INV-A3 — Activation on Release
+### INV-A3 — Pointer Commit Timing
 
-Activation MUST occur on **pointer release**, not press.
+Checkbox activation MUST occur on **pointer release**, not press.
 
 * Press inside → release inside → activate
 * Press inside → release outside → cancel
 * Press outside → release inside → no activation
 
 This prevents accidental toggles during drag.
+
+JC's owner policy change of 2026-10-06 supersedes release-to-select for
+RadioButton mouse input only. A primary mouse `PointerDown` on an enabled
+radio member MUST focus and select that member immediately through its
+RadioGroup. The group may retain its pressed visual until release or
+cancellation, but mouse `PointerUp` MUST NOT change selection or emit another
+selection delta. Release or cancellation does not undo the Down selection.
+Non-mouse pointer semantics remain unchanged.
 
 ---
 
@@ -699,8 +710,9 @@ This prevents accidental toggles during drag.
 
 When focused:
 
-* `Space` activates checkbox / radio button
-* `Enter` MUST NOT activate (reserved for default buttons)
+* Checkbox: `Space` activates; `Enter` MUST NOT activate (reserved for default buttons)
+* RadioGroup: framework-mapped `i`, `Enter`, and `Space` activate the internally
+  focused/highlighted radio through the group reducer (SPEC-HAL-328 Category S).
 
 ---
 
@@ -708,8 +720,8 @@ When focused:
 
 Within a radio group:
 
-* Arrow keys move focus **and selection**
-* Movement wraps at ends
+* Arrow keys move internal focus/highlight only; selection MUST remain unchanged
+* Boundary navigation follows SPEC-HAL-328 Category S
 * Direction is layout-agnostic (no RTL assumptions)
 
 Checkboxes do **not** respond to arrow navigation.
@@ -863,7 +875,9 @@ Checkbox/RadioButton MUST NOT:
 * toggle state on hover
 * toggle state on focus gain/loss
 * allow multiple toggles per click
-* activate on key press (only key release)
+* Checkbox: activate on key press (only key release)
+* RadioGroup: change selection through keyboard navigation instead of explicit
+  `i` / `Enter` / `Space` activation
 * ignore disabled state
 * emit events on programmatic state change
 
@@ -874,7 +888,7 @@ Checkbox/RadioButton MUST NOT:
 Any implementation MUST include tests for:
 
 * single-click toggle
-* press-drag-release cancellation
+* press-drag-release cancellation (Checkbox); RadioButton mouse release/cancellation preserves the Down selection
 * keyboard activation
 * radio group exclusivity
 * arrow navigation

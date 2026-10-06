@@ -1,22 +1,27 @@
 // SPEC-HAL-130/131 Stage 3: RadioGroup Input Mapping Tests
 // Tests for pointer and keyboard event handling.
 
+use halcyon::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
 use halcyon::core::event::{
-    Event, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind, PointerId, PointerType,
+    CancellationReason, Event, EventPhase, KeyCode, KeyEvent,
+    KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    PointerType,
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
 use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::{OverlayHitRegion, WidgetTree};
+use halcyon::model::form_binder::FormBinder;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
 use halcyon::widgets::radio_group_widget::RadioGroup;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 // ============================================================================
 // Test Helpers
@@ -82,21 +87,135 @@ fn run_layout(group: &mut RadioGroup) -> (f32, RectF) {
 // ============================================================================
 
 #[test]
-fn pointer_click_selects_correct_member() {
+fn radio_group_input_inherent_release_over_other_member_clears_active() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (member_height, rect) = run_layout(&mut group);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&changes);
+    group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
 
     // Click on second member (y in range [member_height, 2*member_height))
     let click_y = member_height + member_height / 2.0;
 
     group.handle_event(&make_pointer_down(click_y), rect);
-    group.handle_event(&make_pointer_up(click_y), rect);
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert_eq!(group.state().focused, Some(RadioId(2)));
+    assert_eq!(group.state().active, Some(RadioId(2)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+
+    group.handle_event(&make_pointer_up(member_height / 2.0), rect);
+    assert_eq!(group.state().active, None);
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
 
     assert_eq!(
         group.selected(),
         Some(RadioId(2)),
         "Click should select second member"
     );
+}
+
+#[test]
+fn radio_group_input_widget_release_outside_and_capture_cancel_preserve_selection() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
+    group.set_selected(Some(RadioId(1)));
+    let (member_height, _) = run_layout(&mut group);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&changes);
+    group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
+    let mut binder = FormBinder::new();
+    group.set_binding("choice", binder.writer());
+
+    let mut app = AppContext::new(Theme::dark());
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    let screen_cx = ScreenContext {
+        app: &mut app,
+        screens: &mut screens,
+        modals: &mut modals,
+        tree: None,
+    };
+    let mut tree = WidgetTree::new();
+    let mut cx = EventContext::new(
+        TreeWidgetId(1),
+        &mut tree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    let click_y = member_height + member_height / 2.0;
+
+    assert!(Widget::handle_event(
+        &mut group,
+        &mut cx,
+        &make_pointer_down(click_y),
+        EventPhase::Target,
+    ));
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert_eq!(group.state().focused, Some(RadioId(2)));
+    assert_eq!(group.state().active, Some(RadioId(2)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+    binder.bind(&screen_cx, |binding| {
+        assert_eq!(binding.selection("choice").take(), Some(Some(2)));
+    });
+
+    assert!(Widget::handle_event(
+        &mut group,
+        &mut cx,
+        &make_pointer_up(-10.0),
+        EventPhase::Target,
+    ));
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert_eq!(group.state().active, None);
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+    binder.bind(&screen_cx, |binding| {
+        assert_eq!(binding.selection("choice").take(), None);
+    });
+
+    assert!(Widget::handle_event(
+        &mut group,
+        &mut cx,
+        &make_pointer_down(click_y),
+        EventPhase::Target,
+    ));
+    assert_eq!(group.state().active, Some(RadioId(2)));
+    Widget::on_pointer_capture_cancel(
+        &mut group,
+        &mut cx,
+        PointerId::MOUSE,
+        CancellationReason::SystemCancel,
+    );
+    assert_eq!(group.state().active, None);
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert_eq!(group.state().focused, Some(RadioId(2)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+    binder.bind(&screen_cx, |binding| {
+        assert_eq!(binding.selection("choice").take(), None);
+    });
+
+    assert!(Widget::handle_event(
+        &mut group,
+        &mut cx,
+        &make_key_down(KeyCode::Up),
+        EventPhase::Target,
+    ));
+    assert_eq!(group.state().focused, Some(RadioId(1)));
+    assert_eq!(group.selected(), Some(RadioId(2)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2))]);
+    binder.bind(&screen_cx, |binding| {
+        assert_eq!(binding.selection("choice").take(), None);
+    });
+
+    // Framework i/Enter/Space actions all reach this activation hook.
+    Widget::on_keyboard_activate(&mut group, &mut cx);
+    assert_eq!(group.selected(), Some(RadioId(1)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(2)), Some(RadioId(1))]);
+    binder.bind(&screen_cx, |binding| {
+        assert_eq!(binding.selection("choice").take(), Some(Some(1)));
+    });
 }
 
 #[test]
@@ -138,7 +257,7 @@ fn pointer_click_third_member() {
 // ============================================================================
 
 #[test]
-fn pointer_cancel_clears_active_not_selection() {
+fn radio_group_input_pointer_cancel_preserves_down_selection() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
     let (member_height, rect) = run_layout(&mut group);
 
@@ -148,7 +267,7 @@ fn pointer_cancel_clears_active_not_selection() {
     group.handle_event(&make_pointer_up(click_y), rect);
     assert_eq!(group.selected(), Some(RadioId(1)));
 
-    // Now press down on member 2 (sets active)
+    // Mouse Down selects and arms member 2.
     let click_y2 = member_height + member_height / 2.0;
     group.handle_event(&make_pointer_down(click_y2), rect);
 
@@ -159,11 +278,11 @@ fn pointer_cancel_clears_active_not_selection() {
         "Active should be set on pointer down"
     );
 
-    // Selection unchanged
+    // Selection is committed on Down.
     assert_eq!(
         group.selected(),
-        Some(RadioId(1)),
-        "Selection should not change on pointer down"
+        Some(RadioId(2)),
+        "Mouse Down should select immediately"
     );
 
     // Cancel via reducer
@@ -175,7 +294,7 @@ fn pointer_cancel_clears_active_not_selection() {
     // Selection preserved
     assert_eq!(
         group.selected(),
-        Some(RadioId(1)),
+        Some(RadioId(2)),
         "Cancel should not change selection"
     );
 }
@@ -185,7 +304,7 @@ fn pointer_cancel_clears_active_not_selection() {
 // ============================================================================
 
 #[test]
-fn arrow_navigation_changes_focus_only() {
+fn radio_group_input_arrow_navigation_changes_focus_only() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (_, rect) = run_layout(&mut group);
 
@@ -239,7 +358,7 @@ fn arrow_up_moves_focus() {
 // ============================================================================
 
 #[test]
-fn enter_activates_focused_member() {
+fn radio_group_input_enter_activates_focused_member() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (_, rect) = run_layout(&mut group);
 
@@ -257,7 +376,7 @@ fn enter_activates_focused_member() {
 }
 
 #[test]
-fn space_activates_focused_member() {
+fn radio_group_input_space_activates_focused_member() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
     let (_, rect) = run_layout(&mut group);
 
@@ -294,7 +413,7 @@ fn enter_without_focus_does_nothing() {
 // ============================================================================
 
 #[test]
-fn disabled_group_ignores_pointer() {
+fn radio_group_input_disabled_group_ignores_pointer() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
     let (member_height, rect) = run_layout(&mut group);
 
@@ -317,7 +436,7 @@ fn disabled_group_ignores_pointer() {
 }
 
 #[test]
-fn disabled_group_ignores_keyboard() {
+fn radio_group_input_disabled_group_ignores_keyboard() {
     let mut group = RadioGroup::new(&[RadioId(1), RadioId(2)]);
     let (_, rect) = run_layout(&mut group);
 
