@@ -34,7 +34,7 @@ use crate::core::scene::{
 };
 use crate::core::scene_diff::{
     BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
-    compute_diff_from_keys, dispatch_cache_operations, extract_scene_keys,
+    compute_scene_diff_for_cache, dispatch_cache_operations,
 };
 #[cfg(debug_assertions)]
 use crate::core::scene_diff::{assert_identity_stability, trace_identity_changes};
@@ -12997,9 +12997,8 @@ impl App {
                                 // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
                                 // Compute identity-based diff, then update the CPU-only scene cache.
                                 // ============================================================
-                                let current_keys = extract_scene_keys(&scene);
-                                let delta =
-                                    compute_diff_from_keys(prev_scene_keys.as_ref(), &current_keys);
+                                let (current_keys, delta) =
+                                    compute_scene_diff_for_cache(prev_scene_keys.as_ref(), &scene, &scene_cache);
 
                                 #[cfg(debug_assertions)]
                                 {

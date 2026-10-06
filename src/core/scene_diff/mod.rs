@@ -178,9 +178,9 @@ use crate::core::scene_identity::{SceneNodeKey, SceneNodeKind};
 /// Contains only key-based structural changes. No content comparison.
 #[derive(Debug, Clone, Default)]
 pub struct SceneDelta {
-    /// Keys present in `next` but not in `prev`.
+    /// New keys or fresh primitive kinds replacing retired cache generations.
     pub inserts: Vec<SceneNodeKey>,
-    /// Keys present in `prev` but not in `next`.
+    /// Removed keys or retired primitive kinds replaced under the same root key.
     pub removes: Vec<SceneNodeKey>,
     /// Keys present in both with changed content.
     /// **ALWAYS EMPTY in Phase-3** - no content comparison yet.
@@ -293,6 +293,54 @@ pub fn compute_diff_from_keys(
     }
 
     delta
+}
+
+/// Cache handoff under SPEC-HAL-083 §6.4: a changed primitive kind retires
+/// the old cache generation while preserving the widget-owned visual-root key.
+pub(crate) fn compute_scene_diff_for_cache(
+    prev_keys: Option<&Vec<SceneNodeKey>>,
+    next: &SceneGraph,
+    cache: &SceneCache,
+) -> (Vec<SceneNodeKey>, SceneDelta) {
+    fn collect(
+        nodes: &[SceneNode],
+        keys: &mut Vec<SceneNodeKey>,
+        replacements: &mut Vec<SceneNodeKey>,
+        cache: &SceneCache,
+    ) {
+        for node in nodes {
+            if let Some(key) = node.key() {
+                keys.push(key);
+                if cache
+                    .get(key)
+                    .is_some_and(|entry| entry.kind() != node.kind())
+                {
+                    replacements.push(key);
+                }
+            }
+            match node {
+                SceneNode::RetainedFragment(n) => collect(&n.children, keys, replacements, cache),
+                SceneNode::Clip(n) => collect(&n.children, keys, replacements, cache),
+                SceneNode::Layer(n) => collect(&n.children, keys, replacements, cache),
+                SceneNode::Scroll(n) => collect(&n.children, keys, replacements, cache),
+                _ => {}
+            }
+        }
+    }
+
+    let mut keys = Vec::new();
+    let mut replacements = Vec::new();
+    collect(&next.root, &mut keys, &mut replacements, cache);
+    let mut delta = compute_diff_from_keys(prev_keys, &keys);
+    for key in replacements {
+        if !delta.removes.contains(&key) {
+            delta.removes.push(key);
+        }
+        if !delta.inserts.contains(&key) {
+            delta.inserts.push(key);
+        }
+    }
+    (keys, delta)
 }
 
 /// Collect all SceneNodeKeys from a SceneGraph, in traversal order.
@@ -2258,7 +2306,7 @@ impl SceneCache {
     /// # Phase-18 Contract
     ///
     /// - For every `delta.inserts`: cache MUST contain that key
-    /// - For every `delta.removes`: cache MUST NOT contain that key
+    /// - Pure `delta.removes` are absent; a reinserted kind replacement is present
     ///
     /// # Panics (debug only)
     ///
@@ -2281,9 +2329,9 @@ impl SceneCache {
             }
         }
 
-        // Every remove must NOT be in cache
+        // Pure removals are absent; kind replacements have a fresh inserted entry.
         for key in &delta.removes {
-            if self.entries.contains_key(key) {
+            if !delta.inserts.contains(key) && self.entries.contains_key(key) {
                 panic!(
                     "SPEC-HAL-083 Phase-18: Remove key {:?} is still in cache after dispatch. \
                      Consumers failed to remove this key.",
@@ -2660,18 +2708,18 @@ impl CacheConsumer for BasicCacheConsumer {
     fn process(&mut self, delta: &SceneDelta, scene: &SceneGraph, cache: &mut SceneCache) {
         // Phase-16: Real cache operations
 
+        // Retire old generations before inserting a replacement under the same key.
+        for key in &delta.removes {
+            cache.remove(*key);
+            self.remove_count += 1;
+        }
+
         // Insert entries for new keys
         for key in &delta.inserts {
             if let Some(node) = scene.find_node_by_key(*key) {
                 cache.insert(*key, node.kind());
                 self.insert_count += 1;
             }
-        }
-
-        // Remove entries for removed keys
-        for key in &delta.removes {
-            cache.remove(*key);
-            self.remove_count += 1;
         }
 
         // Mark entries dirty for updated keys
@@ -2886,6 +2934,94 @@ mod tests {
         scene.root = nodes;
         scene.clear_color = Color::BLACK;
         scene
+    }
+
+    #[test]
+    fn nine_patch_kind_replacement_retires_cached_generation_without_rekeying() {
+        use crate::core::paint::{
+            NinePatchDestinationInsets, NinePatchSourceInsets, PaintSink, SurfaceFill,
+            SurfaceNinePatch,
+        };
+        use crate::core::scene::SceneBuilder;
+
+        let key = SceneNodeKey::new(1);
+        let sibling = SceneNodeKey::new(2);
+        let rect = RectF::new(0.0, 0.0, 160.0, 100.0);
+        let mut old = SceneBuilder::new();
+        old.push_rounded_rect(rect, Color::WHITE, 4.0, 0, Some(key));
+        old.push_rect(
+            RectF::new(200.0, 0.0, 10.0, 10.0),
+            Color::WHITE,
+            0,
+            Some(sibling),
+        );
+        let old = old.build();
+        let old_keys = extract_scene_keys(&old);
+        let mut cache = SceneCache::new();
+        let old_handle = cache.insert_with_handle(key, SceneNodeKind::RoundedRect);
+        let sibling_handle = cache.insert_with_handle(sibling, SceneNodeKind::Rect);
+        let mut consumers = CacheConsumers::new();
+        consumers.register(Box::new(BasicCacheConsumer::new()));
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &SceneDelta::default(),
+            &old,
+            &mut cache,
+        );
+
+        let material = SurfaceNinePatch::new(
+            1,
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            NinePatchSourceInsets::all(1.0 / 3.0),
+            NinePatchDestinationInsets::new(12.0, 18.0, 8.0, 24.0),
+            crate::core::paint::Color::WHITE,
+        )
+        .unwrap();
+        let make_scene = |rect| {
+            let mut scene = SceneBuilder::new();
+            scene.push_surface_fill(rect, &SurfaceFill::NinePatch(material), 0, Some(key));
+            scene.push_rect(
+                RectF::new(200.0, 0.0, 10.0, 10.0),
+                Color::WHITE,
+                0,
+                Some(sibling),
+            );
+            scene.build()
+        };
+        let next = make_scene(rect);
+        let (keys, delta) = compute_scene_diff_for_cache(Some(&old_keys), &next, &cache);
+        assert_eq!(keys, old_keys);
+        assert_eq!(delta.removes, [key]);
+        assert_eq!(delta.inserts, [key]);
+        assert!(delta.updates.is_empty());
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &delta,
+            &next,
+            &mut cache,
+        );
+        assert_eq!(cache.get(key).unwrap().kind(), SceneNodeKind::Image);
+        assert_eq!(cache.entry_count(), 2);
+        assert_eq!(cache.dirty_count(), 0);
+        assert!(cache.get_by_handle(sibling_handle).is_some());
+        #[cfg(debug_assertions)]
+        assert!(std::panic::catch_unwind(|| cache.get_by_handle(old_handle)).is_err());
+
+        let small = make_scene(RectF::new(0.0, 0.0, 20.0, 10.0));
+        let (small_keys, unchanged) = compute_scene_diff_for_cache(Some(&keys), &small, &cache);
+        assert_eq!(small_keys, keys);
+        assert!(unchanged.is_empty());
+        dispatch_cache_operations(
+            SceneCacheExecutionMode::Enabled,
+            &mut consumers,
+            &unchanged,
+            &small,
+            &mut cache,
+        );
+        assert_eq!(cache.get(key).unwrap().kind(), SceneNodeKind::Image);
+        assert!(cache.get_by_handle(sibling_handle).is_some());
     }
 
     /// Test: Identical scenes → empty delta
