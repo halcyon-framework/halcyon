@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **RangeSlider focus and capture visibility** — All RangeSlider display styles paint an outline around the current handle, bounded by the existing control paint rect so endpoint cues remain inside an unchanged parent clip. When configured focus/capture widths are equal, only RangeSlider adds one device pixel in Capture; distinct configured widths are preserved. Shared Theme defaults, handle ownership, value, input, layout and hit geometry remain unchanged.
+
 - **Slider focus and capture visibility** — All Slider display styles paint one authoritative focus stroke around the complete control. When Theme supplies equal focus/capture widths, only Slider adds one device pixel in Capture; distinct configured widths are preserved. Shared Theme defaults, value, input, layout and existing hover/press behavior remain unchanged.
 
 - **Captured pointer focus redirect context** — Widget-initiated pointer focus redirection retains the current routing text engine while releasing the old captured owner. New-owner capture entry and paired release use the same engine; existing focus, mode and redirect behavior remain intact.

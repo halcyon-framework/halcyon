@@ -454,6 +454,37 @@ impl RangeSlider {
         }
     }
 
+    fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF, radius: f32) {
+        let captured = cx.has_capture();
+        let chrome = cx.theme.control_chrome(
+            ControlChromeCategory::TrackRange,
+            if captured {
+                ControlChromeState::Captured
+            } else {
+                ControlChromeState::Focused
+            },
+            ControlValidationState::Neutral,
+        );
+        let width = if captured && chrome.focus_width == cx.theme.focus_ring.focused_width {
+            chrome.focus_width + cx.one_px()
+        } else {
+            chrome.focus_width
+        };
+        // Keep endpoint cues inside the control's existing paint domain.
+        let Some(cue_rect) = target.expand(width).intersection(&bounds) else {
+            return;
+        };
+        let cue_radius = (radius + width).min(cue_rect.width.min(cue_rect.height) * 0.5);
+        cx.scene.push_border_rounded_rect(
+            cue_rect,
+            chrome.focus_color,
+            width,
+            RoundedCorners::uniform(cue_radius),
+            crate::core::paint::LAYER_FOCUS,
+            None,
+        );
+    }
+
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
@@ -471,23 +502,12 @@ impl RangeSlider {
         let track_bg = theme.colors.surfaces.content;
         let track_border = theme.colors.borders.default;
 
-        // SPEC-HAL-328 §12 (amended): coordinated emphasis pass for RangeSlider
-        // Track. Two channels driven by focus/capture state:
-        //   (a) Shadow ring (next block): theme.focus_ring values, emitted
-        //       only when focused or captured; alpha modulates per state for
-        //       INV-FC-3 distinction (1.3x at Navigation, 2.0x at Capture).
-        //   (b) Accent fill saturation (later): jumps to full hover saturation
-        //       when focused or captured. Mirrors Slider's pattern.
+        // Coordinate track emphasis with the current handle focus stroke.
         let focus_emphasis = if cx.is_focused() || cx.has_capture() {
             1.0
         } else {
             0.0
         };
-
-        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke on the
-        // focused thumb (ControlFocusStyle::IndicatorStroke), painted in the
-        // thumb loop below — never a shadow ring. The accent fill saturation
-        // channel (focus_emphasis) is unchanged.
 
         // Track decoration
         let stack = DecorationStack::background(track_bg, track_radius).with_border(
@@ -525,9 +545,6 @@ impl RangeSlider {
         let fill_width = high_cx - low_cx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(low_cx, track_y, fill_width, track_thickness);
-            // SPEC-HAL-328 §12.4 (amended): accent fill saturation reads the
-            // hoisted focus_emphasis at the top of the method (one coordinated
-            // emphasis pass with the shadow ring above).
             let fill_color = if self.disabled {
                 theme.colors.borders.default
             } else {
@@ -591,30 +608,13 @@ impl RangeSlider {
                 None,
             );
 
-            // SPEC-HAL-332 Phase 2: focus stroke on the focused thumb only.
             if (cx.is_focused() || cx.has_capture())
                 && !self.disabled
                 && handle == active_or_focused
             {
-                let chrome = theme.control_chrome(
-                    ControlChromeCategory::TrackRange,
-                    if cx.has_capture() {
-                        ControlChromeState::Captured
-                    } else {
-                        ControlChromeState::Focused
-                    },
-                    ControlValidationState::Neutral,
-                );
                 let ring_radius =
                     theme.chrome_radius(ControlChromeCategory::TrackRange, thumb_radius, true);
-                cx.scene.push_border_rounded_rect(
-                    thumb_rect,
-                    chrome.focus_color,
-                    chrome.focus_width,
-                    RoundedCorners::uniform(ring_radius),
-                    crate::core::paint::LAYER_FOCUS,
-                    None,
-                );
+                self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
             }
         }
 
@@ -632,20 +632,12 @@ impl RangeSlider {
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
-        // SPEC-HAL-328 §12 (amended): coordinated emphasis pass for RangeSlider
-        // Bar style. Mirrors paint_track_style. Two channels:
-        //   (a) Shadow ring (next block).
-        //   (b) Accent fill saturation (later in this method).
+        // Coordinate bar emphasis with the current handle focus stroke.
         let focus_emphasis = if cx.is_focused() || cx.has_capture() {
             1.0
         } else {
             0.0
         };
-
-        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke on the
-        // focused edge handle (ControlFocusStyle::IndicatorStroke), painted
-        // after the handle loop below — never a shadow ring. The accent fill
-        // saturation channel (focus_emphasis) is unchanged.
 
         // Background + border
         cx.scene
@@ -719,7 +711,6 @@ impl RangeSlider {
             cx.scene.push_rect(handle_rect, handle_color, 4, None);
         }
 
-        // SPEC-HAL-332 Phase 2: focus stroke on the focused edge handle.
         if (cx.is_focused() || cx.has_capture()) && !self.disabled {
             let active_or_focused = match self.drag_mode {
                 Some(DragMode::Handle(h)) => h,
@@ -735,25 +726,9 @@ impl RangeSlider {
                 handle_w,
                 bar_height + handle_overhang * 2.0,
             );
-            let chrome = theme.control_chrome(
-                ControlChromeCategory::TrackRange,
-                if cx.has_capture() {
-                    ControlChromeState::Captured
-                } else {
-                    ControlChromeState::Focused
-                },
-                ControlValidationState::Neutral,
-            );
             let ring_radius =
                 theme.chrome_radius(ControlChromeCategory::TrackRange, geom.radius, false);
-            cx.scene.push_border_rounded_rect(
-                handle_rect,
-                chrome.focus_color,
-                chrome.focus_width,
-                RoundedCorners::uniform(ring_radius),
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
+            self.paint_focus_cue(cx, handle_rect, rect, ring_radius);
         }
 
         // Paint label text after track

@@ -105,6 +105,7 @@ mod plot_theme;
 mod pointer_motion_policy;
 mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
+mod range_slider_focus_appearance;
 mod readout_layout;
 mod relative_pointer;
 mod relative_pointer_authority;
