@@ -5,7 +5,7 @@ use crate::core::icon::IconRegistry;
 use crate::core::layout::Constraints;
 use crate::core::layout_transition::ActiveLayoutTransitions;
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_FOCUS, TrackDisplayStyle};
+use crate::core::paint::{LAYER_FOCUS, LAYER_SCROLLBAR, TrackDisplayStyle, ZIndex};
 use crate::core::scene::{Color, SceneNode};
 use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
@@ -22,6 +22,7 @@ struct FocusCue {
     width: f32,
     radius: f32,
     clips: Vec<RectF>,
+    z_index: ZIndex,
 }
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ struct Presentation {
     value_fields: Vec<RectF>,
     dial: Option<RectF>,
     indicator: Option<(RectF, f32)>,
+    indicator_z: Option<ZIndex>,
 }
 
 fn collect_presentation(
@@ -78,23 +80,27 @@ fn collect_presentation(
             SceneNode::RadialGauge(dial) => {
                 presentation.dial = Some(dial.rect);
                 presentation.indicator = Some((dial.rect, dial.rect.height * 0.5));
+                presentation.indicator_z = Some(dial.z_index);
             }
             SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
                 presentation.indicator = Some((thumb.rect, thumb.rect.height * 0.5));
+                presentation.indicator_z = Some(thumb.z_index);
             }
             SceneNode::Rect(handle) if handle.z_index == 4 => {
                 // The edge tab is the only four-unit-wide structural rect.
                 if handle.rect.width == 4.0 && handle.rect.height > 4.0 {
                     presentation.indicator = Some((handle.rect, 0.0));
+                    presentation.indicator_z = Some(handle.z_index);
                 }
             }
-            SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS => {
+            SceneNode::BorderRect(border) if border.z_index >= LAYER_FOCUS => {
                 presentation.cues.push(FocusCue {
                     rect: border.rect,
                     color: border.border_color,
                     width: border.border_width,
                     radius: border.radius,
                     clips: clips.clone(),
+                    z_index: border.z_index,
                 });
             }
             _ => {}
@@ -249,6 +255,13 @@ fn slider_focus_appearance_excludes_owned_text_and_value_field() {
                     assert_eq!(presentation.texts.len(), 2);
                     assert_eq!(presentation.value_fields.len(), 1);
                     let cue = &presentation.cues[0];
+                    let indicator_z = presentation.indicator_z.unwrap();
+                    assert!(
+                        cue.z_index > indicator_z,
+                        "SPEC-HAL-359 requires strict cue-over-indicator order: {style:?}, cue Z={}, indicator Z={indicator_z}",
+                        cue.z_index,
+                    );
+                    assert!(cue.z_index < LAYER_SCROLLBAR);
                     for region in presentation.texts.iter().chain(&presentation.value_fields) {
                         assert!(
                             cue.rect.intersection(region).is_none(),
@@ -256,7 +269,12 @@ fn slider_focus_appearance_excludes_owned_text_and_value_field() {
                             cue.rect,
                         );
                     }
-                    assert_eq!(cue.color, theme.colors.borders.focus.into());
+                    let expected_color = if style == TrackDisplayStyle::Track {
+                        theme.focus_ring.capture_color
+                    } else {
+                        theme.colors.borders.focus
+                    };
+                    assert_eq!(cue.color, expected_color.into());
                 }
             }
         }
@@ -351,6 +369,34 @@ fn inside_stroke(cue: &FocusCue, point: (f32, f32)) -> bool {
         )
 }
 
+#[test]
+fn slider_focus_appearance_track_outline_is_separate_from_the_thumb_fill() {
+    for theme in [Theme::light(), Theme::dark()] {
+        for mode in [
+            KeyboardAuthorityMode::Navigation,
+            KeyboardAuthorityMode::Capture,
+        ] {
+            let (presentation, _) = slider_scene_at(
+                &theme,
+                TrackDisplayStyle::Track,
+                Some(mode),
+                ValueFieldSide::Right,
+            );
+            let cue = &presentation.cues[0];
+            let (thumb, _) = presentation.indicator.unwrap();
+            let center_x = thumb.x + thumb.width * 0.5;
+            assert!(
+                !inside_stroke(cue, (center_x, thumb.top() - 0.5)),
+                "{mode:?}: same-color focus stroke joins the thumb fill without a visible gap"
+            );
+            assert!(inside_stroke(
+                cue,
+                (center_x, thumb.top() - 2.0 - cue.width * 0.5)
+            ));
+        }
+    }
+}
+
 fn visible_stroke_point(
     cue: &FocusCue,
     indicator: (RectF, f32),
@@ -421,7 +467,17 @@ fn slider_focus_appearance_indicator_local_visibility_and_capture_survive_parent
                                     "{style:?}/{side:?}/{value}: cue exceeds control paint domain"
                                 );
                                 assert!(
-                                    encloses(indicator.0.expand(cue.width), cue.rect),
+                                    encloses(
+                                        indicator.0.expand(
+                                            cue.width
+                                                + if style == TrackDisplayStyle::Track {
+                                                    2.0
+                                                } else {
+                                                    0.0
+                                                },
+                                        ),
+                                        cue.rect,
+                                    ),
                                     "{style:?}/{side:?}/{value}: cue {:?} is not local to indicator {:?}",
                                     cue.rect,
                                     indicator.0

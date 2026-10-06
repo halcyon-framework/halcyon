@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Capture-specific control focus visuals** — Restored `capture_color` for captured control borders and chrome. Slider keeps its cue local to the indicator, separates the Track outline from the thumb fill, and paints the cue above the control.
+
 - **Slider indicator-local focus and capture** — Navigation and keyboard Capture outline only the Track thumb, Bar/Pill edge handle or Radial dial. The paint-only outset stays within the existing control paint rect, remains visible at endpoints and excludes owned label/value regions. Equal configured widths still add one device pixel only in Capture; distinct widths are preserved. Shared Theme defaults, input, value, layout and hit geometry remain unchanged.
 
 - **Radial Slider value-field side** — A Left-side value field now uses the width already reserved by layout: the dial and label shift right, and radial pointer angles use the same existing cached offset. Right-side placement, value editing and Track/Bar/Pill behavior remain unchanged; no public API or new state is added.

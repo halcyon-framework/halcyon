@@ -566,7 +566,14 @@ impl Slider {
         } else {
             chrome.focus_width
         };
-        let Some(cue_rect) = target.expand(width).intersection(&bounds) else {
+        // Keep the Track cue separate from the thumb fill.
+        let gap = if self.display_style == TrackDisplayStyle::Track {
+            2.0 * cx.one_px()
+        } else {
+            0.0
+        };
+        let outset = width + gap;
+        let Some(cue_rect) = target.expand(outset).intersection(&bounds) else {
             return;
         };
         let radius = match self.display_style {
@@ -574,13 +581,17 @@ impl Slider {
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => 0.0,
             TrackDisplayStyle::Radial => chrome.radius,
         };
-        let cue_radius = (radius + width).min(cue_rect.width.min(cue_rect.height) * 0.5);
+        let cue_radius = (radius + outset).min(cue_rect.width.min(cue_rect.height) * 0.5);
         cx.scene.push_border_rounded_rect(
             cue_rect,
-            chrome.focus_color,
+            if self.display_style == TrackDisplayStyle::Track {
+                cx.theme.focus_ring.capture_color
+            } else {
+                chrome.focus_color
+            },
             width,
             RoundedCorners::uniform(cue_radius),
-            crate::core::paint::LAYER_FOCUS,
+            crate::core::paint::LAYER_FOCUS + 1,
             None,
         );
     }

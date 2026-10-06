@@ -2173,28 +2173,18 @@ impl Theme {
         self.list_geom = ListGeometrySpec::for_density(density);
     }
 
-    /// SPEC-HAL-328 §12.3 (canonical pattern for bordered controls).
-    ///
-    /// Returns (border_color, border_width) for the four states of a
-    /// capture-eligible control with an intrinsic border. The captured state
-    /// uses the same color as focused — distinguished only by width. There
-    /// is no per-state hue change; the previous orange `capture_color` is no
-    /// longer consulted here (FORBID-FC-CAPTURE-COLOR).
-    ///
-    /// | State        | Color                   | Width                            |
-    /// |--------------|-------------------------|----------------------------------|
-    /// | error        | `colors.semantic.error` | `1.0`                            |
-    /// | captured     | `colors.borders.focus`  | `focus_ring.captured_width`      |
-    /// | focused      | `colors.borders.focus`  | `focus_ring.focused_width`       |
-    /// | resting      | `colors.borders.default`| `1.0`                            |
-    ///
-    /// Per INV-FC-CONTROL-BORDER, widgets with an intrinsic border MUST
-    /// consult this helper rather than selecting color/width inline.
+    /// Default bordered-input adapter under SPEC-HAL-328 §12.4/§12.8.
+    /// Capture uses `capture_color`; Navigation uses `borders.focus`.
+    /// Configured widths and error-border precedence are preserved. The
+    /// consuming widget still owns its complete focus/capture projection.
     pub fn control_border(&self, focused: bool, captured: bool, error: bool) -> (Color, f32) {
         if error {
             (self.colors.semantic.error, 1.0)
         } else if captured {
-            (self.colors.borders.focus, self.focus_ring.captured_width)
+            (
+                self.focus_ring.capture_color,
+                self.focus_ring.captured_width,
+            )
         } else if focused {
             (self.colors.borders.focus, self.focus_ring.focused_width)
         } else {
@@ -2243,6 +2233,15 @@ impl Theme {
         let ty = self.colors.typography;
         let li = self.colors.list;
 
+        // Scope the input capture color to editable chrome; BinarySelector
+        // also uses Captured for an armed pointer press.
+        let focus_color = match (category, state) {
+            (ControlChromeCategory::RecessedEditable, ControlChromeState::Captured) => {
+                self.focus_ring.capture_color
+            }
+            _ => bo.focus,
+        };
+
         // Width follows focus state: captured/focused use the focus-ring
         // widths, every other state uses the standard 1px border token.
         let width = match state {
@@ -2273,7 +2272,7 @@ impl Theme {
                 let fs = ControlFocusStyle::BorderShift;
                 match state {
                     ControlChromeState::Focused | ControlChromeState::Captured => {
-                        (Some(su.content), bo.focus, ty.primary, fs)
+                        (Some(su.content), focus_color, ty.primary, fs)
                     }
                     ControlChromeState::Disabled => (Some(su.content), bo.subtle, ty.muted, fs),
                     // Idle, Hovered, Pressed, Selected rest at the recessed
@@ -2337,7 +2336,7 @@ impl Theme {
             radius: self.radii.r0,
             content_color,
             focus_style,
-            focus_color: bo.focus,
+            focus_color,
             focus_width: width,
         }
     }
