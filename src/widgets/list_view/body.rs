@@ -296,29 +296,12 @@ mod tests {
     }
 }
 
-impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl<S: DataSource + 'static> Widget for ListViewBody<S> {
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn needs_viewport_constraint(&self) -> bool {
-        true
-    }
-
-    fn layout(
+impl<S: DataSource + 'static> ListViewBody<S> {
+    fn layout_content(
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        _children: &[NodeId],
+        settle: Option<&mut dyn FnMut(Size) -> f32>,
     ) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
@@ -394,11 +377,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
-        let visible_rows = {
-            let mut core = self.core.borrow_mut();
+        let content_size = {
+            let core = self.core.borrow_mut();
             let sf = core.scale_factor;
             core.cms.hts_mut().set_viewport_height(available_height);
             core.cms.hts_mut().resolve_geometry(available_width, sf);
+            Size::new(core.content_width(), core.content_height())
+        };
+        if let Some(settle) = settle {
+            let presented_y = settle(content_size);
+            if self.sync_scroll(presented_y) {
+                cx.tree.mark_paint_dirty(body_node);
+            }
+        }
+
+        let visible_rows = {
+            let mut core = self.core.borrow_mut();
             let visible = core.visible_rows_for_viewport(available_height);
             core.realize_visible_cells(&visible);
 
@@ -488,7 +482,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .map(|row| row.row_index)
             .unwrap_or(0);
         self.viewport_height = available_height;
-        self.content_height = self.core.borrow().content_height();
+        self.content_height = content_size.height;
         self.realized_rows = self.core.borrow().project_visible_rows(&self.visible_rows);
 
         if self.host.mounted_count() > 0 {
@@ -555,10 +549,46 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
-        let total_width = self.core.borrow().content_width();
         let size = Size::new(available_width, available_height);
-        let content_size = Size::new(total_width, self.content_height);
         LayoutResult::new(size, content_size)
+    }
+}
+
+impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl<S: DataSource + 'static> Widget for ListViewBody<S> {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        self.layout_content(cx, constraints, None)
+    }
+
+    fn layout_scroll_content(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+        settle: &mut dyn FnMut(Size) -> f32,
+    ) -> Option<LayoutResult> {
+        Some(self.layout_content(cx, constraints, Some(settle)))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

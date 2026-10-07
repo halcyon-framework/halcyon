@@ -1967,6 +1967,8 @@ fn build_scene_reusing(
         hal_pass_probe::reset();
     }
     layout_tree(widget_tree, root, constraints, theme, text_engine, signals);
+    // SPEC-HAL-366: Publish first-tight retained X before input/paint projections.
+    widget_tree.sync_linked_horizontal_scroll_projections();
     resize_profiler::add_layout_time_us(layout_start.elapsed().as_micros() as u64);
     #[cfg(debug_assertions)]
     if hal_pass_probe_enabled {

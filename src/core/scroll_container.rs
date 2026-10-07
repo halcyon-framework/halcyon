@@ -187,6 +187,14 @@ impl ScrollContainer {
         self.scroll_offset_visual = clamped;
     }
 
+    /// SPEC-HAL-366: Settle X without interrupting independent Y convergence.
+    pub(crate) fn jump_to_offset_x(&mut self, x: f32) {
+        let max = self.max_scroll();
+        let x = x.clamp(0.0, max.0);
+        self.scroll_offset_target.0 = x;
+        self.scroll_offset_visual.0 = x;
+    }
+
     /// Jump only the vertical offset, preserving horizontal target and visual state.
     ///
     /// SPEC-HAL-352: Layout-change anchoring settles vertical compensation
@@ -480,7 +488,7 @@ impl ScrollContainer {
 //
 // INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
 // INV-HSCROLL-LINK-2: Readers (header/footer) must not write.
-// INV-HSCROLL-LINK-3: Link is updated during ScrollArea layout/event processing.
+// INV-HSCROLL-LINK-3: The engine publishes the ScrollArea's presented coordinate.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -489,6 +497,8 @@ use std::rc::Rc;
 ///
 /// ScrollArea writes the current visual horizontal offset.
 /// Header/footer widgets read it during paint to apply the same X translation.
+/// Ordinary horizontal attachments are live-only. SPEC-HAL-366's explicitly
+/// retained attachments also restore X once across sequential ScrollArea lifetimes.
 ///
 /// # Example
 ///
@@ -498,7 +508,7 @@ use std::rc::Rc;
 /// scroll_area.set_horizontal_scroll_link(link.clone());
 /// header.set_horizontal_scroll_link(link.clone());
 ///
-/// // ScrollArea writes during layout/event
+/// // The engine publishes the ScrollArea's presented coordinate
 /// link.set(visual_offset_x);
 ///
 /// // Header reads during paint
@@ -537,8 +547,8 @@ impl HorizontalScrollLink {
 
 /// Retained vertical scroll coordinate for sequential `ScrollArea` lifetimes.
 ///
-/// Unlike [`HorizontalScrollLink`], this link does not continuously align two
-/// live widgets. One `ScrollArea` writes the presented coordinate, and a
+/// Unlike the live-alignment use of [`HorizontalScrollLink`], this link does not
+/// continuously align two live widgets. One `ScrollArea` writes the presented coordinate, and a
 /// replacement `ScrollArea` consumes it once after its first tight layout has
 /// established the new scroll bounds.
 #[derive(Debug, Clone, Default)]

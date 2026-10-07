@@ -168,6 +168,8 @@ pub struct ScrollArea {
     /// When set, ScrollArea writes its visual horizontal offset to this link.
     /// Header/footer widgets read it to apply the same X translation.
     horizontal_scroll_link: Option<HorizontalScrollLink>,
+    /// SPEC-HAL-366: Suppress publication until first tight X restoration.
+    pending_horizontal_restore: bool,
     /// Retained vertical coordinate shared with a sequential replacement.
     vertical_scroll_link: Option<VerticalScrollLink>,
     /// True until the first tight layout consumes the retained coordinate.
@@ -270,6 +272,7 @@ impl ScrollArea {
             link_frame_token: 0,
             smooth: ScrollContainer::new(),
             horizontal_scroll_link: None,
+            pending_horizontal_restore: false,
             vertical_scroll_link: None,
             pending_vertical_restore: false,
             #[cfg(debug_assertions)]
@@ -370,6 +373,7 @@ impl ScrollArea {
         &mut self,
         transaction: LayoutScrollAnchorTransaction,
     ) {
+        self.cancel_pending_retained_restore();
         self.state.clear_anchor();
         self.active_layout_anchor = None;
         self.pending_layout_anchor = Some(transaction);
@@ -391,7 +395,22 @@ impl ScrollArea {
 
     fn retire_layout_anchor_for_scroll_intent(&mut self) {
         self.clear_layout_anchor();
+        self.cancel_pending_retained_restore();
+    }
+
+    fn cancel_pending_retained_restore(&mut self) {
+        self.pending_horizontal_restore = false;
         self.pending_vertical_restore = false;
+    }
+
+    fn pending_retained_horizontal_offset(&self) -> Option<f32> {
+        if self.pending_horizontal_restore {
+            self.horizontal_scroll_link
+                .as_ref()
+                .map(HorizontalScrollLink::get)
+        } else {
+            None
+        }
     }
 
     fn pending_retained_vertical_offset(&self) -> Option<f32> {
@@ -426,6 +445,9 @@ impl ScrollArea {
     }
 
     pub(crate) fn publish_horizontal_scroll_position(&self) -> bool {
+        if self.pending_horizontal_restore {
+            return false;
+        }
         let Some(link) = &self.horizontal_scroll_link else {
             return false;
         };
@@ -435,6 +457,88 @@ impl ScrollArea {
         }
         link.set(presented_x);
         true
+    }
+
+    fn finalize_scroll_geometry(
+        &mut self,
+        container_size: Size,
+        content_size: Size,
+        domain_viewport: &mut Size,
+        retained_horizontal_offset: Option<f32>,
+        retained_vertical_offset: Option<f32>,
+    ) -> f32 {
+        self.record_final_layout_anchor_container_size(container_size);
+        // Initial restoration uses current logical metrics, never newborn extents.
+        if retained_horizontal_offset.is_some() || retained_vertical_offset.is_some() {
+            let bar_thickness = self.scrollbar_v.config.thickness;
+            let hbar_occludes =
+                self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
+            let vbar_occludes =
+                self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
+            *domain_viewport = Size::new(
+                (container_size.width - if vbar_occludes { bar_thickness } else { 0.0 }).max(0.0),
+                (container_size.height - if hbar_occludes { bar_thickness } else { 0.0 }).max(0.0),
+            );
+        }
+
+        // =======================================================================
+        // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
+        // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (no offset).
+        // =======================================================================
+        //
+        // viewport_extent = domain_viewport: the container minus any strip
+        // occluded by a visible opposing overlay scrollbar (occlusion-aware
+        // INV-SCROLL-DOMAIN-CLOSED). max_scroll = content_extent - viewport_extent
+        // therefore lets content clear the bar.
+        // content_extent = child content + 2*root_inset (padding in scroll domain).
+        //
+        // The reveal calculation in resolve_reveal_rect() must account for root_inset
+        // separately, since the VISIBLE viewport is container - 2*root_inset.
+        // =======================================================================
+        self.state.set_viewport_extent(*domain_viewport);
+
+        // SPEC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
+        // child should always return finite content_size. Set content_extent directly.
+        debug_assert!(
+            content_size.width.is_finite() && content_size.height.is_finite(),
+            "Child returned INFINITY content_size; non-virtualizing children with finite \
+             sub-widgets should return finite content_size even with unbounded constraints"
+        );
+        self.state.set_content_extent(content_size);
+
+        self.state.clamp_offset_on_resize();
+        if let Some(retained_x) = retained_horizontal_offset {
+            self.state.set_offset_x(retained_x);
+        }
+        if let Some(retained_y) = retained_vertical_offset {
+            self.state.set_offset_y(retained_y);
+        }
+
+        // Sync geometry to smooth container for frame-driven visual smoothing.
+        // smooth mirrors state extents so update_visual() clamps correctly.
+        // INV-ROOT-INSET-SCROLLABLE: Use same expanded extents as state.
+        self.smooth.set_viewport_size(*domain_viewport);
+        self.smooth.set_content_size(content_size);
+
+        self.smooth.clamp_offsets_on_resize();
+        if retained_horizontal_offset.is_some() {
+            self.smooth.jump_to_offset_x(self.state.logical_offset.x);
+            self.pending_horizontal_restore = false;
+        }
+        if retained_vertical_offset.is_some() {
+            self.smooth.jump_to_offset_y(self.state.logical_offset.y);
+            self.pending_vertical_restore = false;
+        }
+
+        // SPEC-HAL-352: Preserve the effective offset while true bounds
+        // absorb or release active tail slack.
+        self.reconcile_active_layout_anchor();
+
+        // Sync target offset: state.logical_offset is authoritative (input target).
+        let offset = self.state.logical_offset;
+        self.smooth.set_target_offset((offset.x, offset.y));
+        self.publish_vertical_scroll_position();
+        self.smooth.visual_offset().1
     }
 
     fn sync_smooth_geometry_for_layout_anchor(&mut self) {
@@ -600,12 +704,13 @@ impl ScrollArea {
     /// Set a horizontal scroll link for external alignment.
     ///
     /// SPEC-HAL-086 Stage N: When set, ScrollArea writes its visual horizontal
-    /// offset to this link during layout and event processing. Header/footer
-    /// widgets can read the link to apply the same X translation.
+    /// offset through the engine's projection publisher. Header/footer widgets
+    /// read the link to apply the same X translation. This attachment is live-only
+    /// and replaces any pending retained-X attachment without affecting Y.
     ///
     /// INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
     pub fn with_horizontal_scroll_link(mut self, link: HorizontalScrollLink) -> Self {
-        self.horizontal_scroll_link = Some(link);
+        self.set_horizontal_scroll_link(link);
         self
     }
 
@@ -614,6 +719,26 @@ impl ScrollArea {
     /// SPEC-HAL-086 Stage N: For post-construction wiring.
     pub fn set_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
         self.horizontal_scroll_link = Some(link);
+        self.pending_horizontal_restore = false;
+    }
+
+    /// Retain presented X across sequential `ScrollArea` reconstruction.
+    ///
+    /// SPEC-HAL-366: The first tight layout clamps and settles X before input
+    /// projections/paint. Pending Y and independent Y convergence are preserved.
+    /// Destroy the previous writer before mounting its replacement. Newer
+    /// accepted scroll intent cancels continuity; this method does not run layout.
+    pub fn with_retained_horizontal_scroll_link(mut self, link: HorizontalScrollLink) -> Self {
+        self.set_retained_horizontal_scroll_link(link);
+        self
+    }
+
+    /// Attach retained X after construction; schedule layout through the usual owner.
+    pub fn set_retained_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
+        self.state.clear_anchor();
+        self.clear_layout_anchor();
+        self.horizontal_scroll_link = Some(link);
+        self.pending_horizontal_restore = true;
     }
 
     /// Retain the presented vertical position across `ScrollArea` reconstruction.
@@ -875,7 +1000,7 @@ impl ScrollArea {
     ///
     /// Use this to reveal focused items in virtualized lists.
     pub fn scroll_to_y(&mut self, y: f32) {
-        self.pending_vertical_restore = false;
+        self.cancel_pending_retained_restore();
         let clamped = y.clamp(0.0, self.state.max_scroll().y);
         if (clamped - self.state.logical_offset.y).abs() > 0.001 {
             self.retire_layout_anchor_for_scroll_intent();
@@ -890,7 +1015,7 @@ impl ScrollArea {
     /// Scroll to specific X and Y offsets. Both axes clamped to [0, max_scroll].
     /// Use when resetting both axes (e.g., return to Live mode).
     pub fn scroll_to(&mut self, x: f32, y: f32) {
-        self.pending_vertical_restore = false;
+        self.cancel_pending_retained_restore();
         let max = self.state.max_scroll();
         let clamped = Point::new(x.clamp(0.0, max.x), y.clamp(0.0, max.y));
         if (clamped.x - self.state.logical_offset.x).abs() > 0.001
@@ -909,7 +1034,7 @@ impl ScrollArea {
     /// No smooth animation. Use for auto-follow where entries should
     /// "pop" into view rather than slide.
     pub fn jump_to_y(&mut self, y: f32) {
-        self.pending_vertical_restore = false;
+        self.cancel_pending_retained_restore();
         let clamped = y.clamp(0.0, self.state.max_scroll().y);
         if (clamped - self.state.logical_offset.y).abs() > 0.001 {
             self.retire_layout_anchor_for_scroll_intent();
@@ -1680,7 +1805,7 @@ impl Widget for ScrollArea {
             self.enable_scrollbar_h && self.state.content_extent.width > container_size.width + 0.5;
         let vbar_occludes = self.enable_scrollbar_v
             && self.state.content_extent.height > container_size.height + 0.5;
-        let domain_viewport = Size::new(
+        let mut domain_viewport = Size::new(
             container_size.width - if vbar_occludes { bar_thickness } else { 0.0 },
             container_size.height - if hbar_occludes { bar_thickness } else { 0.0 },
         );
@@ -1730,7 +1855,31 @@ impl Widget for ScrollArea {
         // SPEC-HAL-131A: Get content size from child layout result
         // SPEC-HAL-134: Use engine helper to ensure pre_layout() is called.
         // INV-PHASE-TRANSITION-1: No widget calls another widget's pre_layout() directly.
-        let result = cx.layout_child_full(content, content_constraints);
+        let retained_horizontal_offset = if is_final_pass {
+            self.pending_retained_horizontal_offset()
+        } else {
+            None
+        };
+        let retained_vertical_offset = if is_final_pass {
+            self.pending_retained_vertical_offset()
+        } else {
+            None
+        };
+        let mut settled_before_realization = false;
+        let result = if retained_horizontal_offset.is_some() || retained_vertical_offset.is_some() {
+            cx.layout_child_full_with_scroll_settlement(content, content_constraints, |extent| {
+                settled_before_realization = true;
+                self.finalize_scroll_geometry(
+                    container_size,
+                    extent,
+                    &mut domain_viewport,
+                    retained_horizontal_offset,
+                    retained_vertical_offset,
+                )
+            })
+        } else {
+            cx.layout_child_full(content, content_constraints)
+        };
 
         // SPEC-HAL-131A: Use content_size for scroll extent (supports virtualization)
         // content_size = full logical size; size = rendered/visible size
@@ -1762,67 +1911,15 @@ impl Widget for ScrollArea {
         // In measurement passes (loose constraints), skip all state mutations to avoid
         // premature clamping based on incorrect max_scroll values.
         if is_final_pass {
-            self.record_final_layout_anchor_container_size(container_size);
-
-            // =======================================================================
-            // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
-            // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (no offset).
-            // =======================================================================
-            //
-            // viewport_extent = domain_viewport: the container minus any strip
-            // occluded by a visible opposing overlay scrollbar (occlusion-aware
-            // INV-SCROLL-DOMAIN-CLOSED). max_scroll = content_extent - viewport_extent
-            // therefore lets content clear the bar.
-            // content_extent = child content + 2*root_inset (padding in scroll domain).
-            //
-            // The reveal calculation in resolve_reveal_rect() must account for root_inset
-            // separately, since the VISIBLE viewport is container - 2*root_inset.
-            // =======================================================================
-            self.state.set_viewport_extent(domain_viewport);
-
-            // SPEC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
-            // child should always return finite content_size. Set content_extent directly.
-            debug_assert!(
-                content_size.width.is_finite() && content_size.height.is_finite(),
-                "Child returned INFINITY content_size; non-virtualizing children with finite \
-                 sub-widgets should return finite content_size even with unbounded constraints"
-            );
-            self.state.set_content_extent(content_size);
-
-            let retained_vertical_offset = self.pending_retained_vertical_offset();
-            if let Some(retained_y) = retained_vertical_offset {
-                self.state.set_offset_y(retained_y);
-                self.pending_vertical_restore = false;
-            } else {
-                // Stage 2.5: Clamp state.logical_offset to new valid range on resize.
-                // This ensures scrollbar paint uses a valid offset immediately, without
-                // waiting for the next scroll input. Fixes thumb snap-to-bottom on resize.
-                self.state.clamp_offset_on_resize();
+            if !settled_before_realization {
+                self.finalize_scroll_geometry(
+                    container_size,
+                    content_size,
+                    &mut domain_viewport,
+                    retained_horizontal_offset,
+                    retained_vertical_offset,
+                );
             }
-
-            // Sync geometry to smooth container for frame-driven visual smoothing.
-            // smooth mirrors state extents so update_visual() clamps correctly.
-            // INV-ROOT-INSET-SCROLLABLE: Use same expanded extents as state.
-            self.smooth.set_viewport_size(domain_viewport);
-            self.smooth.set_content_size(content_size);
-
-            if retained_vertical_offset.is_some() {
-                self.smooth.jump_to_offset_y(self.state.logical_offset.y);
-            } else {
-                // Stage 2.5: Clamp smooth offsets to new valid range on resize.
-                // This ensures scroll_offset() returns a valid visual position immediately,
-                // preventing content from rendering at an invalid scroll offset.
-                self.smooth.clamp_offsets_on_resize();
-            }
-
-            // SPEC-HAL-352: Preserve the effective offset while true bounds
-            // absorb or release active tail slack.
-            self.reconcile_active_layout_anchor();
-
-            // Sync target offset: state.logical_offset is authoritative (input target).
-            let offset = self.state.logical_offset;
-            self.smooth.set_target_offset((offset.x, offset.y));
-            self.publish_vertical_scroll_position();
 
             // SPEC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
             // During drag, we capture track geometry at mouse-down. If content changes

@@ -741,6 +741,10 @@ INV-SCROLL-SYNC-SCOPE-1 — Nested ScrollArea Isolation
 L.6 Retained Vertical Position Across Reconstruction
 ────────────────────────────────────────────────────────────────────────────────
 
+SPEC-HAL-366 defines explicitly opted-in sequential horizontal continuity using
+HorizontalScrollLink. It does not change the live-only meaning of the pre-existing
+horizontal attachment methods or the retained-Y invariants in L.6.
+
 `VerticalScrollLink` is the owner-supported continuity primitive for replacing one
 `ScrollArea` with another while retaining the presented vertical coordinate.
 It is not a second scroll owner and is not a live multi-widget synchronization

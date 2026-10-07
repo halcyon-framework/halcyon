@@ -335,6 +335,66 @@ impl<'a> LayoutContext<'a> {
         child_id: crate::core::widget_tree::NodeId,
         constraints: Constraints,
     ) -> LayoutResult {
+        self.layout_child_full_with(child_id, constraints, |widget, cx, children| {
+            widget.layout(cx, constraints, children)
+        })
+    }
+
+    pub(crate) fn layout_child_full_with_scroll_settlement(
+        &mut self,
+        child_id: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+        mut settle: impl FnMut(Size) -> f32,
+    ) -> LayoutResult {
+        self.layout_child_full_with(child_id, constraints, |widget, cx, children| {
+            let mut admitted_extent = None;
+            let result = {
+                let mut settle_once = |extent: Size| {
+                    assert!(
+                        admitted_extent.is_none(),
+                        "INIT-OWNER-SETTLES-ONCE: second settlement invocation"
+                    );
+                    assert!(
+                        extent.width.is_finite()
+                            && extent.width >= 0.0
+                            && extent.height.is_finite()
+                            && extent.height >= 0.0,
+                        "INIT-SNAPSHOT-COHERENCE: invalid logical content extent"
+                    );
+                    admitted_extent = Some(extent);
+                    settle(extent)
+                };
+                widget.layout_scroll_content(cx, constraints, children, &mut settle_once)
+            };
+            match (result, admitted_extent) {
+                (None, None) => widget.layout(cx, constraints, children),
+                (Some(result), Some(extent)) => {
+                    assert_eq!(
+                        result.content_size, extent,
+                        "INIT-SNAPSHOT-COHERENCE: layout returned a different extent"
+                    );
+                    result
+                }
+                (None, Some(_)) => {
+                    panic!("INIT-OPTIONAL-DEFAULT: declined layout after settlement")
+                }
+                (Some(_), None) => {
+                    panic!("INIT-OWNER-SETTLES-ONCE: completed layout without settlement")
+                }
+            }
+        })
+    }
+
+    fn layout_child_full_with(
+        &mut self,
+        child_id: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+        layout: impl FnOnce(
+            &mut dyn Widget,
+            &mut Self,
+            &[crate::core::widget_tree::NodeId],
+        ) -> LayoutResult,
+    ) -> LayoutResult {
         // HAL_PROFILE_RESIZE: Count layout_child_full calls
         crate::core::app::profiler_inc_layout_child_call();
 
@@ -375,7 +435,7 @@ impl<'a> LayoutContext<'a> {
         self.current_node = Some(child_id);
 
         // Call layout on child, returns full LayoutResult
-        let result = widget.layout(self, constraints, &children);
+        let result = layout(widget.as_mut(), self, &children);
 
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
@@ -2261,6 +2321,21 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         constraints: Constraints,
         children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult;
+
+    /// SPEC-HAL-367: optionally supply current logical metrics before realization.
+    /// A supporting layout invokes `settle` exactly once, consumes its presented Y,
+    /// and returns that same extent as content_size. Declining does no layout work
+    /// and never invokes `settle`; the engine then runs ordinary layout once.
+    fn layout_scroll_content(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[crate::core::widget_tree::NodeId],
+        settle: &mut dyn FnMut(Size) -> f32,
+    ) -> Option<LayoutResult> {
+        let _ = (cx, constraints, children, settle);
+        None
+    }
 
     /// Paint this widget into the scene graph
     /// Called after layout, with final rect position

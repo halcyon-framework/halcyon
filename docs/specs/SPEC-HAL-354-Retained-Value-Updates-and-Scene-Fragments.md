@@ -353,6 +353,12 @@ entire bounded set of retained fragments that consume that coordinate invalidate
 footer, clip, hit, or affordance fragment from the previous scroll coordinate is forbidden. This is paint-only when
 completed layout geometry is unchanged.
 
+SPEC-HAL-366 adds one scoped finalization boundary: ordinary live-coordinate publication remains before widget
+updates; an explicitly opted-in pending sequential-X restore is finalized against first tight layout and published
+through the same owner after that layout, before input projections and paint. Its consumers are the existing linked
+paint/hit projections. This does not rerun Widget update, resolve anchors in layout, or authorize late mutation of
+application/control semantic state. The existing bounded composite invalidation applies before retained reuse.
+
 `Widget::needs_animation()` opts that widget into per-frame local paint invalidation while true. It does not authorize
 unrelated subtree repaint or layout.
 
