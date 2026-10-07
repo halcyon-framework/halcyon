@@ -25,25 +25,24 @@ use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::any::Any;
 
 // ============================================================================
-// Sealed trait pattern for internal downcasting
+// Public downcasting support for tree-owned Widget implementations
 // ============================================================================
 
-/// Private module to seal the WidgetDowncast trait.
-/// This prevents external crates from implementing WidgetDowncast.
+/// Private container for the publicly re-exported WidgetDowncast trait.
+/// The containing module does not restrict external Widget implementations.
 mod sealed {
     use std::any::Any;
 
-    /// Sealed trait for widget downcasting.
-    /// Only accessible within the crate for testing and internal use.
+    /// Downcasting support required by Widget.
+    /// External implementations provide both methods by returning self.
     pub trait WidgetDowncast {
         fn as_any(&self) -> &dyn Any;
         fn as_any_mut(&mut self) -> &mut dyn Any;
     }
 }
 
-/// Sealed trait for internal downcasting.
-/// This is an implementation detail - external code should not rely on it.
-#[doc(hidden)]
+/// Public downcasting support required by Widget implementations.
+/// External widgets explicitly implement both methods by returning self.
 pub use sealed::WidgetDowncast;
 
 /// SPEC-HAL-035: Stable, cheap key for widget paint/content state.
@@ -1639,8 +1638,13 @@ impl<'a> EventContext<'a> {
 
     /// SPEC-HAL-128 Stage 3/8: Request to commit this widget's gesture.
     ///
-    /// Widgets call this during PointerMove handling when movement threshold is
-    /// exceeded and they want to commit their gesture.
+    /// An ordinary Absolute Drag handle records tentative facts on Down and
+    /// requests commitment on framework DragStart, after InputFusion recognizes
+    /// the threshold. DragStart uses the original Down position, re-hit-tested
+    /// when uncaptured; it does not retain a target ID across relayout.
+    /// This request is not commitment: visible preview begins only in
+    /// on_gesture_commit, after framework capture. Other accepted gesture
+    /// consumers retain their governing commitment contracts.
     ///
     /// INV-GA5: Commit only happens when explicitly requested.
     /// INV-GA6: On successful commit, pointer is captured for this widget.
@@ -2239,9 +2243,9 @@ impl FocusIndicatorGeometry {
 
 /// Core widget trait - all UI components implement this
 ///
-/// Note: Widgets must also implement `WidgetDowncast` (sealed trait) for
-/// internal downcasting support. This is handled automatically by implementing
-/// `as_any(&self) -> &dyn Any { self }` in each widget.
+/// Widgets also explicitly implement the publicly re-exported `WidgetDowncast`
+/// support trait. Both `as_any` and `as_any_mut` return `self`; there is no
+/// automatic blanket implementation of this prerequisite.
 pub trait Widget: Any + sealed::WidgetDowncast {
     /// Compute layout given constraints.
     ///
@@ -2788,8 +2792,13 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// The widget:
     /// - MUST accept (cannot refuse or retry)
     /// - MUST restore all state to pre-registration condition (INV-GS7)
-    /// - MUST NOT emit events
+    /// - MUST NOT emit application activation or commitment events
     /// - MUST release all tentative resources
+    ///
+    /// A capture owner may also receive on_pointer_capture_cancel for its
+    /// distinct role. Rollback must be idempotent across both notifications.
+    /// Changed paint-consumed state needs narrow invalidation unless the caller
+    /// already guarantees it before retained reuse (SPEC-HAL-354, SPEC-PM-018).
     ///
     /// # Arguments
     /// * `kind` - The gesture kind that was cancelled
@@ -2804,6 +2813,9 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// including owners with no gesture candidate. Capture is already revoked.
     /// Restore pointer interaction state without activation, recapture, or changes
     /// to independent keyboard/focus state. Timeline writes remain Update-owned.
+    /// Cleanup is idempotent with on_gesture_cancel when both roles are held.
+    /// SPEC-HAL-128 defines these distinct notifications; SPEC-HAL-354 and
+    /// SPEC-PM-018 govern invalidation of changed paint-consumed state.
     fn on_pointer_capture_cancel(
         &mut self,
         _cx: &mut EventContext,

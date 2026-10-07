@@ -5337,9 +5337,11 @@ impl EventRouter {
                         );
                     }
                 }
-                // Note: For cancelled drags, we skip the Up event but still release capture below
+                // Cancelled absolute drags skip Up and commit resolution; terminal cancellation runs in PostProcess.
 
-                self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
+                if !cancelled || relative_drag {
+                    self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
+                }
                 // SPEC-HAL-241: End drag-and-drop session
                 if domain_state.drag_drop.active() {
                     // Deliver drop payload via begin_fade_out (keeps session alive for ghost)
@@ -5381,7 +5383,14 @@ impl EventRouter {
                     self.current_phase.get() == Some(InputPipelinePhase::PostProcess),
                     "INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: DragEnd teardown outside PostProcess"
                 );
-                if !relative_drag {
+                if !relative_drag && cancelled {
+                    self.cancel_pointer_session_with_tree(
+                        tree,
+                        pointer_id,
+                        CancellationReason::SystemCancel,
+                        domain_state,
+                    );
+                } else if !relative_drag {
                     self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
                     domain_state
                         .pointer_capture_manager

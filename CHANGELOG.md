@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Absolute drag cancellation** — Cancelled absolute terminals discard pending gesture commitments and deliver the existing candidate/capture-owner cleanup in PostProcess. Clarified the public external Widget/DragStart contract and proved positioned handle routing, lossless preview cleanup and narrow paint invalidation.
+
 - **Native NinePatch Button acceptance** — Added a durable native Button example showing asymmetric Stretch NinePatch borders and proportional small-destination collapse through the admitted Image path. Fixed the native scene-cache handoff to retire an old primitive-kind generation before inserting its replacement under the same widget-owned visual-root key.
 
 - **Button Stretch NinePatch profile completed** — Ordinary Button surface and underlay admit square Stretch NinePatch materials with current ImageBinding evidence and expose their existing Image-cell lowering through appearance inspection. Exact binding lifetime, narrow retained invalidation and production Image shader GPU readback are proved; SPEC-R-019 is Implemented.

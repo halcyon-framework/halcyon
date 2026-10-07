@@ -203,8 +203,27 @@ If Escape is pressed during active gesture:
 On cancellation:
 
 * no partial state changes persist
-* no events are emitted
+* no application activation or commitment events are emitted
 * visual indicators are cleared
+
+A cancelled absolute `DragEnd` is terminal cancellation, not ordinary release.
+It MUST NOT resolve pending commitment, synthesize `PointerUp`, or deliver a drop.
+During PostProcess, the existing unified tree-aware cancellation owner MUST drain
+pending requests, notify each remaining live candidate through
+`on_gesture_cancel`, revoke capture and clear the gesture session, and notify the
+former live capture owner through `on_pointer_capture_cancel` after revocation.
+
+A widget holding both candidate and capture-owner roles may receive one
+notification for each role. These are distinct framework lifecycle notifications,
+not application events. Rollback and preview cleanup MUST be idempotent and MUST
+NOT emit application commitment or activation, recapture, or change independent
+focus/keyboard authority. An already-cleared session or repeated terminal produces
+no new role notification. Destroyed `TreeWidgetId`s MUST NOT be invoked.
+
+If a lifecycle callback changes state consumed by paint, its owner MUST emit the
+narrowest paint invalidation unless the caller already guarantees it before
+retained reuse (SPEC-HAL-354, SPEC-PM-018). Scheduling frames is not invalidation.
+No layout invalidation or broad repaint is authorized by pointer cancellation.
 
 ---
 
@@ -212,12 +231,16 @@ On cancellation:
 
 ### INV-PC6 — Guaranteed Pointer-Up Delivery
 
-If a widget captures a pointer:
+On ordinary release, if a widget captures a pointer:
 
 * it MUST receive the corresponding pointer-up
 * even if pointer leaves window bounds
 
 Lost pointer-up is FORBIDDEN.
+
+A cancelled interaction instead receives the terminal cancellation notifications
+defined in §6, without a synthetic Up. A later physical Up MUST NOT commit a
+cancelled handle's cleared local interaction.
 
 ---
 
@@ -368,6 +391,39 @@ Legend:
 ---
 
 ## 14. Stage 8 — Declarative Gesture Surfaces (Widget Contract Layer)
+
+### External Absolute Drag consumer contract
+
+An external ordinary widget may implement `Widget` together with the publicly
+exported `WidgetDowncast` support trait and be owned by `WidgetTree`. It declares
+`Drag` through a static `gesture_surface`; the default Absolute
+`pointer_motion_policy` applies. This admits no ListView internal extension or
+alternate input route.
+
+For this handle profile, primary Down records only tentative local input facts
+and the pre-gesture value. It MUST NOT capture, begin a visible drag preview,
+change application state, or decide a movement threshold. InputFusion owns
+threshold recognition. The handle requests its already-registered candidate's
+commitment on framework `PointerEventKind::DragStart`. The request is not
+commitment.
+
+The framework routes this DragStart using the original Down position and resolves
+requests after routing. When uncaptured, it re-hit-tests that original position;
+this is NOT a retained target-ID guarantee across intervening relayout. A consumer
+relying on the original handle hit keeps its geometry stable until threshold
+crossing. Only `on_gesture_commit` authorizes a visible preview; pointer capture is
+then already framework-owned. Subsequent captured Move events carry router-produced
+local logical coordinates, including outside the handle. The widget MUST NOT
+query candidates, inspect pointer-device legality, implement a threshold, or
+capture directly to obtain those updates.
+
+Positioned child geometry is assigned during layout through
+`LayoutContext::layout_child` and `LayoutContext::set_child_rect` under
+SPEC-HAL-141. Gesture callbacks change only owned tentative, preview, or semantic
+values; they MUST NOT write node rects. Product placement identity, authored
+revision and interpretation remain consumer-owned and enter later legal
+deferred/layout work. SPEC-HAL-024 governs event-local coordinates: no second
+origin subtraction, DPR conversion, or manual scroll compensation is allowed.
 
 ### INV-GS1 — Widget Declaration is Static
 
