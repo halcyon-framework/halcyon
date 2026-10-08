@@ -50,6 +50,13 @@ pub use sealed::WidgetDowncast;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WidgetContentKey(pub u64);
 
+/// Complete conservative allocation and viewport dependency of an Absolute drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbsoluteDragGeometryDependency {
+    pub viewport_owner: crate::core::widget_tree::NodeId,
+    pub reflow_root: crate::core::widget_tree::NodeId,
+}
+
 /// How a changed ScrollArea sync affects a descendant widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollSyncInvalidation {
@@ -2513,6 +2520,11 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
+    /// Observe pending scroll intent without consuming the request.
+    fn has_requested_scroll(&self) -> bool {
+        false
+    }
+
     /// Return separator X positions for column resize hit-testing.
     ///
     /// Used by ScrollArea to filter PointerDown forwarding to only occur when
@@ -2842,6 +2854,18 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         _kind: crate::core::event::GestureKind,
     ) -> crate::core::relative_pointer::PointerMotionPolicy {
         crate::core::relative_pointer::PointerMotionPolicy::Absolute
+    }
+
+    /// Static, complete geometry domain for a primary Absolute Drag surface.
+    fn absolute_drag_geometry_dependency(&self) -> Option<AbsoluteDragGeometryDependency> {
+        None
+    }
+
+    /// Settle only a revoked geometry-dependent capture's cached presentation.
+    fn settle_absolute_drag_geometry_appearance(
+        &mut self,
+        _facts: crate::core::appearance::FrameworkAppearanceFacts,
+    ) {
     }
 
     /// SPEC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.

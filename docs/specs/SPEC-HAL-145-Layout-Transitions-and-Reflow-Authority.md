@@ -200,6 +200,13 @@ geometry writer. The multiple-writer prohibition remains binding.
 
 ## SECTION J — Interaction with Existing SPECs
 
+HAL-128's delegated 2026-10-08 geometry-retirement addition uses actual affected
+active transitions or admitted causal reflow as pre-Layout invalidity evidence
+for an explicitly bound Absolute session. Pending anchor/reveal/transition work
+keeps its existing later numeric resolution. No interpolation/anchor algorithm,
+geometry domain, phase or Proposed 363/364 clause is adopted or changed by that
+reference.
+
 * SPEC-HAL-008 defines layout computation
 * SPEC-HAL-026 defines invalidation mechanics
 * SPEC-HAL-078 defines layout transitions

@@ -112,6 +112,12 @@ Used for:
 
 ## 4. Dirty Propagation Rules
 
+HAL-128's geometry-dependent Absolute profile (delegated Daedalus decision,
+2026-10-08) observes the actual invalidation origin before early return/upward
+propagation. Its bounded causal evidence is distinct from propagated dirtiness
+and later geometry production. It permits pre-Layout terminal retirement only;
+these propagation/layout rules and rect ownership are unchanged.
+
 Dirty flags propagate ** upward ** through ancestors:
 
 ```

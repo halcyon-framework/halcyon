@@ -24,6 +24,37 @@ use crate::widgets::scroll_area::{
 };
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+#[derive(Debug, Clone)]
+pub(crate) struct GeometryCausalCutoff {
+    lifetime: Rc<()>,
+    sequence: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct AbsoluteDragGeometryWatch {
+    pub(crate) owner: TreeWidgetId,
+    pub(crate) declaration: crate::core::widget::AbsoluteDragGeometryDependency,
+    pub(crate) path: Vec<(NodeId, TreeWidgetId)>,
+    reflow_mount: TreeWidgetId,
+    cutoff: GeometryCausalCutoff,
+    scroll_basis: Vec<(NodeId, Option<(f32, f32)>)>,
+    clip_basis: Vec<AbsoluteDragClipScope>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct AbsoluteDragClipScope {
+    node: NodeId,
+    mount: TreeWidgetId,
+    declaration: AbsoluteDragClipDeclaration,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum AbsoluteDragClipDeclaration {
+    Viewport(RectF),
+    Widget(RectF, Option<crate::core::paint::RoundedCorners>),
+}
 
 // ============================================================================
 // SPEC-HAL-088: Unified Viewport and Overflow Model - Stage 1
@@ -263,6 +294,13 @@ pub struct OverlayHitRegion {
 
 /// The widget tree - manages all widgets and their relationships
 pub struct WidgetTree {
+    geometry_lifetime: Rc<()>,
+    geometry_sequence: u64,
+    geometry_origins: HashMap<TreeWidgetId, u64>,
+    geometry_subtree_origins: HashMap<TreeWidgetId, u64>,
+    geometry_root_allocation: Option<(NodeId, Constraints, f32)>,
+    geometry_allocation_pending: Option<NodeId>,
+    pub(crate) geometry_protected_owners: HashSet<TreeWidgetId>,
     pub root: Option<NodeId>,
     nodes: Vec<Option<WidgetNode>>,
     id_to_node: HashMap<TreeWidgetId, NodeId>,
@@ -324,8 +362,206 @@ pub struct WidgetTree {
 }
 
 impl WidgetTree {
+    pub(crate) fn geometry_causal_cutoff(&self) -> GeometryCausalCutoff {
+        GeometryCausalCutoff {
+            lifetime: self.geometry_lifetime.clone(),
+            sequence: self.geometry_sequence,
+        }
+    }
+
+    pub(crate) fn owns_geometry_cutoff(&self, cutoff: &GeometryCausalCutoff) -> bool {
+        Rc::ptr_eq(&self.geometry_lifetime, &cutoff.lifetime)
+    }
+
+    pub(crate) fn record_geometry_origin(&mut self, origin: NodeId) {
+        // Completed geometry writes and layout's take/restore are not new causes.
+        if crate::core::rect_authority::is_layout_authority_active()
+            || crate::core::rect_authority::is_transition_authority_active()
+        {
+            return;
+        }
+        #[cfg(debug_assertions)]
+        if crate::core::rect_authority::is_paint_authority_active() {
+            return;
+        }
+        let Some(mount) = self.node(origin).map(|node| node.id) else {
+            return;
+        };
+        self.geometry_sequence = self
+            .geometry_sequence
+            .checked_add(1)
+            .expect("INV-ABSOLUTE-GEOMETRY-CAUSAL-NONREUSE");
+        let sequence = self.geometry_sequence;
+        self.geometry_origins.insert(mount, sequence);
+        let mut current = Some(origin);
+        while let Some(id) = current {
+            let Some(node) = self.node(id) else { break };
+            let (mount, parent) = (node.id, node.parent);
+            self.geometry_subtree_origins.insert(mount, sequence);
+            current = parent;
+        }
+    }
+
+    pub(crate) fn observe_geometry_allocation(
+        &mut self,
+        root: NodeId,
+        constraints: Constraints,
+        scale: f32,
+    ) {
+        let next = (root, constraints, scale);
+        if self.geometry_root_allocation.is_some_and(|old| old != next) {
+            self.record_geometry_origin(root);
+            self.geometry_allocation_pending = Some(root);
+        }
+        self.geometry_root_allocation = Some(next);
+    }
+
+    pub(crate) fn observe_geometry_scale(&mut self, root: NodeId, scale: f32) {
+        if let Some((_, constraints, _)) = self.geometry_root_allocation {
+            self.observe_geometry_allocation(root, constraints, scale);
+        }
+    }
+
+    pub(crate) fn complete_geometry_allocation(&mut self) {
+        self.geometry_allocation_pending = None;
+    }
+
+    pub(crate) fn freeze_absolute_drag_geometry(
+        &self,
+        owner: TreeWidgetId,
+        declaration: crate::core::widget::AbsoluteDragGeometryDependency,
+        cutoff: &GeometryCausalCutoff,
+    ) -> AbsoluteDragGeometryWatch {
+        let owner_node = self
+            .find_node_by_widget_id(owner)
+            .expect("INV-ABSOLUTE-GEOMETRY-ADMISSION: missing owner");
+        let mut path = Vec::new();
+        let mut current = Some(owner_node);
+        while let Some(id) = current {
+            let node = self
+                .node(id)
+                .expect("INV-ABSOLUTE-GEOMETRY-ADMISSION: broken ancestry");
+            path.push((id, node.id));
+            current = node.parent;
+        }
+        let viewport_index = path
+            .iter()
+            .position(|(id, _)| *id == declaration.viewport_owner)
+            .expect("INV-ABSOLUTE-GEOMETRY-ADMISSION: viewport is not an ancestor");
+        let reflow_index = path
+            .iter()
+            .position(|(id, _)| *id == declaration.reflow_root)
+            .expect("INV-ABSOLUTE-GEOMETRY-ADMISSION: reflow root is not an ancestor");
+        assert!(
+            reflow_index >= viewport_index,
+            "INV-ABSOLUTE-GEOMETRY-ADMISSION: incomplete reflow domain"
+        );
+        AbsoluteDragGeometryWatch {
+            owner,
+            declaration,
+            reflow_mount: path[reflow_index].1,
+            scroll_basis: path
+                .iter()
+                .map(|(id, _)| {
+                    (
+                        *id,
+                        self.node(*id).and_then(|node| node.widget.scroll_offset()),
+                    )
+                })
+                .collect(),
+            clip_basis: self.absolute_drag_clip_basis(&path),
+            path,
+            cutoff: cutoff.clone(),
+        }
+    }
+
+    fn absolute_drag_clip_basis(
+        &self,
+        path: &[(NodeId, TreeWidgetId)],
+    ) -> Vec<AbsoluteDragClipScope> {
+        let mut scopes = Vec::new();
+        // Child-only clips enclose descendants, not the declaring owner's own
+        // overlay. Preserve traversal's outer-to-inner viewport/widget order.
+        for &(id, mount) in path.iter().skip(1).rev() {
+            let Some(node) = self.node(id) else {
+                continue;
+            };
+            if node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some() {
+                scopes.push(AbsoluteDragClipScope {
+                    node: id,
+                    mount,
+                    declaration: AbsoluteDragClipDeclaration::Viewport(node.viewport),
+                });
+            }
+            if let Some(bounds) = node.widget.clip_bounds() {
+                scopes.push(AbsoluteDragClipScope {
+                    node: id,
+                    mount,
+                    declaration: AbsoluteDragClipDeclaration::Widget(
+                        bounds,
+                        node.widget.clip_bounds_rounded(),
+                    ),
+                });
+            }
+        }
+        scopes
+    }
+
+    pub(crate) fn absolute_drag_geometry_is_current(
+        &self,
+        watch: &AbsoluteDragGeometryWatch,
+    ) -> bool {
+        self.owns_geometry_cutoff(&watch.cutoff)
+            && !self
+                .geometry_allocation_pending
+                .is_some_and(|pending| watch.path.iter().any(|(id, _)| *id == pending))
+            && watch.scroll_basis.iter().all(|(id, offset)| {
+                self.node(*id).and_then(|node| node.widget.scroll_offset()) == *offset
+            })
+            && watch.path.iter().all(|(id, _)| {
+                self.node(*id).is_none_or(|node| {
+                    node.widget
+                        .as_any()
+                        .downcast_ref::<crate::widgets::scroll_area::ScrollArea>()
+                        .is_none_or(|scroll| {
+                            !scroll.has_geometry_scroll_effect()
+                                && !self
+                                    .node(scroll.content())
+                                    .is_some_and(|content| content.widget.has_requested_scroll())
+                        })
+                })
+            })
+            && watch.path.iter().all(|(id, mount)| {
+                self.node(*id).is_some_and(|node| {
+                    node.id == *mount
+                        && self.geometry_origins.get(mount).copied().unwrap_or(0)
+                            <= watch.cutoff.sequence
+                })
+            })
+            && self.absolute_drag_clip_basis(&watch.path) == watch.clip_basis
+            && self
+                .geometry_subtree_origins
+                .get(&watch.reflow_mount)
+                .copied()
+                .unwrap_or(0)
+                <= watch.cutoff.sequence
+            && self
+                .find_node_by_widget_id(watch.owner)
+                .and_then(|id| self.node(id))
+                .is_some_and(|node| {
+                    node.widget.absolute_drag_geometry_dependency() == Some(watch.declaration)
+                })
+    }
+
     pub fn new() -> Self {
         Self {
+            geometry_lifetime: Rc::new(()),
+            geometry_sequence: 0,
+            geometry_origins: HashMap::new(),
+            geometry_subtree_origins: HashMap::new(),
+            geometry_root_allocation: None,
+            geometry_allocation_pending: None,
+            geometry_protected_owners: HashSet::new(),
             root: None,
             nodes: Vec::new(),
             id_to_node: HashMap::new(),
@@ -503,6 +739,7 @@ impl WidgetTree {
         key: Option<WidgetKey>,
         z_order: i16,
     ) -> NodeId {
+        self.record_geometry_origin(parent_id);
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
@@ -565,6 +802,7 @@ impl WidgetTree {
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
+        self.record_geometry_origin(node_id);
         let affected_hosts: Vec<_> = self
             .control_subtree_orders
             .iter()
@@ -632,6 +870,9 @@ impl WidgetTree {
 
                 // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
                 self.pending_widget_removals.push(node.id);
+                self.geometry_origins.remove(&node.id);
+                self.geometry_subtree_origins.remove(&node.id);
+                self.geometry_protected_owners.remove(&node.id);
                 // SPEC-HAL-031: Track removed NodeId for signal subscription cleanup
                 self.pending_node_removals.push(current_id);
 
@@ -1581,6 +1822,12 @@ impl WidgetTree {
     /// SPEC-HAL-088 Stage 3: Set overflow mode for a node.
     /// Controls whether this node clips its children during hit-testing and painting.
     pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {
+        if self
+            .node(node_id)
+            .is_some_and(|node| node.overflow != overflow)
+        {
+            self.record_geometry_origin(node_id);
+        }
         if let Some(node) = self.node_mut(node_id) {
             node.overflow = overflow;
         }
@@ -1876,6 +2123,7 @@ impl WidgetTree {
     /// Mark a node as needing layout, propagating dirty flag up to ancestors
     /// SPEC-HAL-026 Rule 4: Upward propagation stops at already-dirty ancestor or root
     pub fn mark_layout_dirty(&mut self, node_id: NodeId) {
+        self.record_geometry_origin(node_id);
         // HAL_AUDIT_INVALIDATION: Track invalidation calls
         crate::core::app::profiler_inc_invalidation(
             crate::core::rect_authority::is_layout_authority_active(),
@@ -2350,6 +2598,7 @@ impl WidgetTree {
     /// Use this for placeholder replacement patterns where layout will set the
     /// rect later.
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
+        self.record_geometry_origin(node_id);
         let is_custom_render_participant = widget.custom_render_admission().is_some();
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             node.widget = widget;
@@ -3025,6 +3274,7 @@ impl WidgetTree {
         // fragment. Advancing it is paint-only, but replaying the old fragment
         // would replay the old transform indefinitely.
         for node_id in changed_scroll_nodes {
+            self.record_geometry_origin(node_id);
             self.mark_paint_dirty(node_id);
         }
     }

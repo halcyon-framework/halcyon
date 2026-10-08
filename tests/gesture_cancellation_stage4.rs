@@ -1264,3 +1264,677 @@ fn positioned_consumer_absolute_cancel_after_owner_removal_is_inert() {
     assert!(f.state.borrow().capture_cancels.is_empty());
     f.assert_session_cleared();
 }
+
+struct GeometryAbsoluteProbe {
+    inner: PositionedAbsoluteDragProbe,
+    dependency: halcyon::core::widget::AbsoluteDragGeometryDependency,
+    invalidate_on_commit_request: bool,
+}
+
+impl WidgetDowncast for GeometryAbsoluteProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for GeometryAbsoluteProbe {
+    fn id(&self) -> WidgetInternalId {
+        self.inner.id()
+    }
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        self.inner.layout(cx, constraints, children)
+    }
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+        self.inner.paint(cx, rect, children);
+    }
+    fn gesture_surface(&self) -> &'static [GestureKind] {
+        &[GestureKind::Drag]
+    }
+    fn absolute_drag_geometry_dependency(
+        &self,
+    ) -> Option<halcyon::core::widget::AbsoluteDragGeometryDependency> {
+        Some(self.dependency)
+    }
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase == EventPhase::Target {
+            if let Event::Pointer(pointer) = event {
+                if matches!(
+                    pointer.kind,
+                    PointerEventKind::DoubleClick | PointerEventKind::TripleClick
+                ) && pointer.button == Some(PointerButton::Primary)
+                {
+                    let mut state = self.inner.state.borrow_mut();
+                    state.down = Some(pointer.local_pos);
+                    state.events.push((
+                        if pointer.kind == PointerEventKind::DoubleClick {
+                            "double"
+                        } else {
+                            "triple"
+                        },
+                        pointer.local_pos,
+                    ));
+                    return true;
+                }
+            }
+        }
+        let handled = self.inner.handle_event(cx, event, phase);
+        if self.invalidate_on_commit_request
+            && phase == EventPhase::Target
+            && matches!(event, Event::Pointer(pointer) if pointer.kind == PointerEventKind::DragStart)
+        {
+            cx.invalidate_layout();
+        }
+        handled
+    }
+    fn on_gesture_commit(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        self.inner.on_gesture_commit(cx, kind);
+    }
+    fn on_gesture_cancel(&mut self, cx: &mut EventContext, kind: GestureKind) {
+        self.inner.on_gesture_cancel(cx, kind);
+    }
+    fn on_pointer_capture_cancel(
+        &mut self,
+        cx: &mut EventContext,
+        pointer: PointerId,
+        reason: CancellationReason,
+    ) {
+        self.inner.on_pointer_capture_cancel(cx, pointer, reason);
+    }
+    fn on_unmount(&mut self) {
+        self.inner.on_unmount();
+    }
+}
+
+impl PositionedDragFixture {
+    fn geometry(invalidate_on_commit_request: bool) -> Self {
+        let mut tree = WidgetTree::new();
+        let state = Rc::new(RefCell::new(PositionedDragState::default()));
+        let root = tree.create_root(
+            Box::new(PositionedDragParent {
+                internal_id: WidgetInternalId::new(),
+                size: Size::new(200.0, 160.0),
+            }),
+            None,
+            0,
+        );
+        let handle = tree.add_child(
+            root,
+            Box::new(GeometryAbsoluteProbe {
+                inner: PositionedAbsoluteDragProbe {
+                    internal_id: WidgetInternalId::new(),
+                    state: state.clone(),
+                    request_on_drag_start: true,
+                },
+                dependency: halcyon::core::widget::AbsoluteDragGeometryDependency {
+                    viewport_owner: root,
+                    reflow_root: root,
+                },
+                invalidate_on_commit_request,
+            }),
+            None,
+            1,
+        );
+        let sibling = tree.add_child(
+            root,
+            Box::new(PositionedDragParent {
+                internal_id: WidgetInternalId::new(),
+                size: Size::new(30.0, 30.0),
+            }),
+            None,
+            0,
+        );
+        let mut text_engine = FontManagerTextEngine::new();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            LayoutContext::new(&mut tree, &mut text_engine, &Theme::dark())
+                .layout_child(root, Constraints::tight(Size::new(200.0, 160.0)));
+            halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        let owner = tree.node(handle).unwrap().id;
+        Self {
+            tree,
+            root,
+            handle,
+            sibling,
+            owner,
+            state,
+            domain: InteractionDomainState::new(),
+            router: EventRouter::new(),
+            fusion: InputFusion::new(),
+            text_engine,
+            bindings: BindingRegistry::new(),
+        }
+    }
+
+    fn normalize_geometry(
+        &mut self,
+        raw: RawInputEvent,
+    ) -> Vec<halcyon::core::event::SessionQualifiedInput> {
+        let mut events = Vec::new();
+        self.fusion.process_raw_with_gesture_sessions(
+            raw,
+            halcyon::core::event::InteractionDomainId::PRIMARY,
+            &mut self.domain.gesture_registry,
+            &self.tree,
+            None,
+            &mut events,
+        );
+        self.fusion.flush_with_gesture_sessions(&mut events);
+        events
+    }
+
+    fn route_geometry(&mut self, events: &[halcyon::core::event::SessionQualifiedInput]) {
+        for event in events {
+            self.router.route_session_input_event(
+                &mut self.tree,
+                event.clone(),
+                Some(self.root),
+                &mut self.text_engine,
+                None,
+                &mut self.domain,
+                &mut self.bindings,
+            );
+        }
+    }
+
+    fn geometry_button(
+        &mut self,
+        state: RawButtonState,
+        time: Instant,
+    ) -> Vec<halcyon::core::event::SessionQualifiedInput> {
+        self.normalize_geometry(RawInputEvent::PointerButton {
+            window_id: WindowId::PRIMARY,
+            time,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            state,
+            position: Point::new(50.0, 40.0),
+        })
+    }
+
+    fn geometry_move(&mut self, time: Instant) -> Vec<halcyon::core::event::SessionQualifiedInput> {
+        self.normalize_geometry(RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY,
+            time,
+            device: PointerDevice::Mouse,
+            position: Point::new(90.0, 70.0),
+            delta: (40.0, 30.0),
+        })
+    }
+}
+
+#[test]
+fn geometry_dependent_absolute_reflow_before_threshold_does_not_retarget() {
+    let mut f = PositionedDragFixture::geometry(false);
+    let time = Instant::now();
+    let down = f.geometry_button(RawButtonState::Pressed, time);
+    f.route_geometry(&down);
+    assert_eq!(
+        f.domain.gesture_registry.candidates(PointerId::MOUSE)[0].widget_id,
+        f.owner
+    );
+    assert_eq!(
+        f.domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.tree.mark_layout_dirty(f.root);
+    let movement = f.geometry_move(time + std::time::Duration::from_millis(10));
+    f.route_geometry(&movement);
+    let up = f.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(20),
+    );
+    f.route_geometry(&up);
+    f.assert_session_cleared();
+    assert_eq!(f.state.borrow().gesture_commits, 0);
+    assert_eq!(f.state.borrow().application_commits, 0);
+    assert_eq!(f.state.borrow().candidate_cancels, 1);
+    assert_eq!(f.state.borrow().down, None);
+    assert!(
+        !f.state
+            .borrow()
+            .events
+            .iter()
+            .any(|(kind, _)| *kind == "dragstart" || *kind == "up")
+    );
+
+    // Normalization's cutoff, rather than the later drain, owns this queued Down.
+    let mut queued = PositionedDragFixture::geometry(false);
+    let down = queued.geometry_button(RawButtonState::Pressed, time);
+    queued.tree.mark_layout_dirty(queued.handle);
+    queued.route_geometry(&down);
+    let movement = queued.geometry_move(time + std::time::Duration::from_millis(10));
+    queued.route_geometry(&movement);
+    queued.assert_session_cleared();
+    assert!(queued.state.borrow().events.is_empty());
+}
+
+#[test]
+fn geometry_dependent_absolute_invalidity_beats_pending_commit() {
+    let mut f = PositionedDragFixture::geometry(true);
+    let time = Instant::now();
+    let down = f.geometry_button(RawButtonState::Pressed, time);
+    f.route_geometry(&down);
+    let movement = f.geometry_move(time + std::time::Duration::from_millis(10));
+    assert!(matches!(
+        movement[0].event(),
+        FusedInputEvent::DragStart { .. }
+    ));
+    f.route_geometry(&movement);
+    assert_eq!(f.state.borrow().events.last().unwrap().0, "dragstart");
+    assert_eq!(f.state.borrow().gesture_commits, 0);
+    assert_eq!(f.state.borrow().candidate_cancels, 1);
+    assert!(f.state.borrow().capture_cancels.is_empty());
+    f.assert_session_cleared();
+    let up = f.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(20),
+    );
+    f.route_geometry(&up);
+    assert_eq!(f.state.borrow().application_commits, 0);
+}
+
+#[test]
+fn geometry_dependent_absolute_retired_terminal_cannot_touch_replacement_session() {
+    let mut f = PositionedDragFixture::geometry(false);
+    let time = Instant::now();
+    let down = f.geometry_button(RawButtonState::Pressed, time);
+    f.route_geometry(&down);
+    let movement = f.geometry_move(time + std::time::Duration::from_millis(10));
+    f.route_geometry(&movement);
+    let old_session = f
+        .domain
+        .gesture_registry
+        .session_id(PointerId::MOUSE)
+        .unwrap();
+    let old_up = f.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(20),
+    );
+    f.tree.mark_layout_dirty(f.handle);
+    let later_down = f.geometry_button(
+        RawButtonState::Pressed,
+        time + std::time::Duration::from_millis(30),
+    );
+    assert_eq!(
+        f.domain.gesture_registry.session_id(PointerId::MOUSE),
+        Some(old_session)
+    );
+    assert_eq!(
+        f.domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(f.owner)
+    );
+    assert!(matches!(
+        later_down[0].event(),
+        FusedInputEvent::PointerDown { click_count: 2, .. }
+    ));
+    f.route_geometry(&old_up);
+    f.route_geometry(&later_down);
+    let movement2 = f.geometry_move(time + std::time::Duration::from_millis(40));
+    f.route_geometry(&movement2);
+    let new_session = f
+        .domain
+        .gesture_registry
+        .session_id(PointerId::MOUSE)
+        .unwrap();
+    assert_ne!(new_session, old_session);
+    let retained_state = f.state.borrow().clone();
+    f.route_geometry(&old_up);
+    f.route_geometry(&movement);
+    assert_eq!(*f.state.borrow(), retained_state);
+    assert_eq!(
+        f.domain.gesture_registry.session_id(PointerId::MOUSE),
+        Some(new_session)
+    );
+    assert_eq!(
+        f.domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(f.owner)
+    );
+    let up = f.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(50),
+    );
+    f.route_geometry(&up);
+    assert_eq!(f.state.borrow().application_commits, 1);
+    let triple = f.geometry_button(
+        RawButtonState::Pressed,
+        time + std::time::Duration::from_millis(60),
+    );
+    assert!(matches!(
+        triple[0].event(),
+        FusedInputEvent::PointerDown { click_count: 3, .. }
+    ));
+    f.route_geometry(&triple);
+    let movement3 = f.geometry_move(time + std::time::Duration::from_millis(70));
+    f.route_geometry(&movement3);
+    assert!(
+        f.state
+            .borrow()
+            .events
+            .iter()
+            .any(|(kind, _)| *kind == "double")
+    );
+    assert!(
+        f.state
+            .borrow()
+            .events
+            .iter()
+            .any(|(kind, _)| *kind == "triple")
+    );
+    assert_eq!(f.state.borrow().candidate_cancels, 1);
+    assert_eq!(f.state.borrow().capture_cancels.len(), 1);
+    assert_eq!(f.state.borrow().rollbacks, 1);
+
+    let mut registry_replacement = PositionedDragFixture::geometry(false);
+    let unrouted = registry_replacement.geometry_button(RawButtonState::Pressed, time);
+    let unrouted_up = registry_replacement.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(10),
+    );
+    registry_replacement.domain.gesture_registry = halcyon::core::event::GestureRegistry::new();
+    let fresh = registry_replacement.geometry_button(
+        RawButtonState::Pressed,
+        time + std::time::Duration::from_secs(1),
+    );
+    registry_replacement.route_geometry(&fresh);
+    let fresh_move =
+        registry_replacement.geometry_move(time + std::time::Duration::from_millis(1010));
+    registry_replacement.route_geometry(&fresh_move);
+    let before_registry_replay = registry_replacement.state.borrow().clone();
+    let registry_session = registry_replacement
+        .domain
+        .gesture_registry
+        .session_id(PointerId::MOUSE);
+    registry_replacement.route_geometry(&unrouted);
+    registry_replacement.route_geometry(&unrouted_up);
+    assert_eq!(*registry_replacement.state.borrow(), before_registry_replay);
+    assert_eq!(
+        registry_replacement
+            .domain
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        registry_session
+    );
+    assert_eq!(
+        registry_replacement
+            .domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(registry_replacement.owner)
+    );
+
+    // Numeric IDs can restart in a different tree and registry; the seal cannot.
+    let mut replacement = PositionedDragFixture::geometry(false);
+    assert_eq!(replacement.owner, f.owner);
+    let fresh = replacement.geometry_button(RawButtonState::Pressed, time);
+    replacement.route_geometry(&fresh);
+    let fresh_move = replacement.geometry_move(time + std::time::Duration::from_millis(10));
+    replacement.route_geometry(&fresh_move);
+    let before = replacement.state.borrow().clone();
+    let current = replacement
+        .domain
+        .gesture_registry
+        .session_id(PointerId::MOUSE);
+    replacement.route_geometry(&old_up);
+    replacement.route_geometry(&movement3);
+    assert_eq!(*replacement.state.borrow(), before);
+    assert_eq!(
+        replacement
+            .domain
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        current
+    );
+    assert_eq!(
+        replacement
+            .domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(replacement.owner)
+    );
+    replacement.tree.mark_layout_dirty(replacement.handle);
+    replacement.route_geometry(&old_up);
+    replacement.route_geometry(&movement3);
+    assert_eq!(*replacement.state.borrow(), before);
+    assert_eq!(
+        replacement
+            .domain
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        current,
+        "a foreign retired envelope cannot run a newer session's checkpoint"
+    );
+    assert_eq!(
+        replacement
+            .domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(replacement.owner)
+    );
+    replacement.tree.remove_node(replacement.handle);
+    let removed = replacement.tree.drain_pending_removals();
+    replacement
+        .router
+        .on_widgets_destroyed(&removed, &mut replacement.domain);
+    let retired = replacement.state.borrow().clone();
+    replacement.route_geometry(&fresh_move);
+    assert_eq!(*replacement.state.borrow(), retired);
+    replacement.assert_session_cleared();
+
+    let old_node = replacement.handle;
+    let old_owner = replacement.owner;
+    let retired_state = replacement.state.clone();
+    let new_state = Rc::new(RefCell::new(PositionedDragState::default()));
+    replacement.handle = replacement.tree.add_child(
+        replacement.root,
+        Box::new(GeometryAbsoluteProbe {
+            inner: PositionedAbsoluteDragProbe {
+                internal_id: WidgetInternalId::new(),
+                state: new_state.clone(),
+                request_on_drag_start: true,
+            },
+            dependency: halcyon::core::widget::AbsoluteDragGeometryDependency {
+                viewport_owner: replacement.root,
+                reflow_root: replacement.root,
+            },
+            invalidate_on_commit_request: false,
+        }),
+        None,
+        1,
+    );
+    assert_eq!(replacement.handle, old_node);
+    replacement.tree.remove_node(replacement.sibling);
+    let removed = replacement.tree.drain_pending_removals();
+    replacement
+        .router
+        .on_widgets_destroyed(&removed, &mut replacement.domain);
+    replacement.owner = replacement.tree.node(replacement.handle).unwrap().id;
+    replacement.state = new_state;
+    assert_ne!(replacement.owner, old_owner);
+    assert!(replacement.tree.find_node_by_widget_id(old_owner).is_none());
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        LayoutContext::new(
+            &mut replacement.tree,
+            &mut replacement.text_engine,
+            &Theme::dark(),
+        )
+        .layout_child(
+            replacement.root,
+            Constraints::tight(Size::new(200.0, 160.0)),
+        );
+        halcyon::core::app::compute_absolute_positions(
+            &mut replacement.tree,
+            replacement.root,
+            Point::zero(),
+        );
+        halcyon::core::app::compute_absolute_paint_rects(
+            &mut replacement.tree,
+            replacement.root,
+            Point::zero(),
+        );
+        replacement.tree.compute_viewports(replacement.root);
+    }
+    let release = replacement.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(20),
+    );
+    replacement.route_geometry(&release);
+    let replacement_down = replacement.geometry_button(
+        RawButtonState::Pressed,
+        time + std::time::Duration::from_secs(1),
+    );
+    replacement.route_geometry(&replacement_down);
+    let moved = replacement.geometry_move(time + std::time::Duration::from_millis(1010));
+    replacement.route_geometry(&moved);
+    let current = replacement
+        .domain
+        .gesture_registry
+        .session_id(PointerId::MOUSE);
+    let replacement_before_replay = replacement.state.borrow().clone();
+    replacement.route_geometry(&fresh_move);
+    replacement.route_geometry(&fresh);
+    assert_eq!(*replacement.state.borrow(), replacement_before_replay);
+    assert_eq!(
+        replacement
+            .domain
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        current
+    );
+    assert_eq!(*retired_state.borrow(), retired);
+    let release = replacement.geometry_button(
+        RawButtonState::Released,
+        time + std::time::Duration::from_millis(1020),
+    );
+    replacement.route_geometry(&release);
+    assert_eq!(replacement.state.borrow().application_commits, 1);
+}
+
+#[test]
+fn geometry_dependent_absolute_qualified_secondary_down_preserves_ordinary_capture() {
+    let actions = Rc::new(RefCell::new(0));
+    let observed_actions = actions.clone();
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(
+            halcyon::widgets::button::Button::with_text("CAPTURE")
+                .on_click(move || *observed_actions.borrow_mut() += 1),
+        ),
+        None,
+        0,
+    );
+    let mut text = FontManagerTextEngine::new();
+    let size = Size::new(200.0, 160.0);
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        assert_eq!(
+            LayoutContext::new(&mut tree, &mut text, &Theme::dark())
+                .layout_child(root, Constraints::tight(size)),
+            size
+        );
+        halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+    }
+    let owner = tree.widget_id_for_node(root).unwrap();
+    let mut domain = InteractionDomainState::new();
+    let mut router = EventRouter::new();
+    let mut fusion = InputFusion::new();
+    let mut bindings = BindingRegistry::new();
+    let time = Instant::now();
+    let observations = [
+        (PointerButton::Primary, RawButtonState::Pressed),
+        (PointerButton::Secondary, RawButtonState::Pressed),
+        (PointerButton::Primary, RawButtonState::Released),
+        (PointerButton::Secondary, RawButtonState::Released),
+    ];
+    let mut queued = Vec::new();
+    // Normalize the physical releases ahead of delivery too: observation is
+    // not permission to retire the earlier, still semantically captured press.
+    for (index, &(button, state)) in observations.iter().enumerate() {
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time: time + std::time::Duration::from_millis(index as u64 * 10),
+                device: PointerDevice::Mouse,
+                button,
+                state,
+                position: Point::new(50.0, 40.0),
+            },
+            halcyon::core::event::InteractionDomainId::PRIMARY,
+            &mut domain.gesture_registry,
+            &tree,
+            None,
+            &mut events,
+        );
+        fusion.flush_with_gesture_sessions(&mut events);
+        assert_eq!(events.len(), 1);
+        match (state, events[0].event()) {
+            (RawButtonState::Pressed, FusedInputEvent::PointerDown { button: actual, .. })
+            | (RawButtonState::Released, FusedInputEvent::PointerUp { button: actual, .. }) => {
+                assert_eq!(*actual, button);
+            }
+            _ => panic!("physical button observation must preserve its own payload"),
+        }
+        queued.push(events.pop().unwrap());
+    }
+    let mut initiating_session = None;
+    for (index, event) in queued.into_iter().enumerate() {
+        router.route_session_input_event(
+            &mut tree,
+            event,
+            Some(root),
+            &mut text,
+            None,
+            &mut domain,
+            &mut bindings,
+        );
+        if index == 0 {
+            initiating_session = domain.gesture_registry.session_id(PointerId::MOUSE);
+            assert!(initiating_session.is_some());
+        }
+        assert_eq!(*actions.borrow(), [0, 0, 1, 1][index]);
+        if index < 2 {
+            assert_eq!(
+                domain.gesture_registry.session_id(PointerId::MOUSE),
+                initiating_session
+            );
+            assert_eq!(
+                domain
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                Some(owner)
+            );
+            assert_eq!(domain.pointer_capture.captured_widget, Some(owner));
+            assert_eq!(domain.pointer_capture.button, Some(PointerButton::Primary));
+        } else {
+            assert!(!domain.gesture_registry.has_session(PointerId::MOUSE));
+            assert_eq!(
+                domain
+                    .pointer_capture_manager
+                    .current_capture(PointerId::MOUSE),
+                None
+            );
+            assert_eq!(domain.pointer_capture.captured_widget, None);
+            assert_eq!(domain.pointer_capture.button, None);
+        }
+    }
+}

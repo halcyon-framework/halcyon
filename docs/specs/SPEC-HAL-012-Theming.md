@@ -96,6 +96,19 @@ Resolved values MUST NOT retain references into transient AppState, text-layout 
 
 The appearance system MUST NOT impose a new batching identity. Renderer batching and cross-pipeline order remain renderer-owned. Equivalent style values do not authorize reordering overlapping draws.
 
+**Scoped §5 qualification — 2026-10-08:** Under Daedalus's delegated
+HAL-GEOMETRY-GESTURE-RETIREMENT-2026-10-08-P2 acceptance, HAL-128's opted-in
+geometry-terminal owner may synchronously settle only its cached gesture/capture
+presentation from final owner-qualified `FrameworkAppearanceFacts` after normal
+Update and complete capture revocation, before Layout. The existing scene owner
+then publishes final facts once. This is not another Update or appearance policy;
+it performs no timer/animation, layout, product action or other-widget mutation.
+Unchanged owners keep coherent normal Update caches. Layout/paint resolution
+restrictions, all other §5 rules and §10 focus/capture authority remain unchanged.
+Implemented in 0.208.0-beta; independently source-accepted on 2026-10-08.
+HAL-128's R4/RV1 subsection records the completed owner-target proof; native and
+product integration remain separate.
+
 ## 6. Finite composition around component-owned content
 
 Every visual part MAY resolve to a finite ordered composition, rather than exactly one fill and one border. The composition may include admitted underlays, surfaces, borders, decorative overlays, state projections and focus/capture projections around component-owned content.

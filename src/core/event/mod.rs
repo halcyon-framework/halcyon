@@ -10,7 +10,88 @@ use crate::core::relative_pointer::{
 };
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PhysicalPressState {
+    Reserved,
+    Routed,
+    Completed,
+}
+
+#[derive(Debug)]
+pub(crate) struct PhysicalGesturePress {
+    pub(crate) registry_lifetime: Rc<()>,
+    pub(crate) cutoff: crate::core::widget_tree::GeometryCausalCutoff,
+    pub(crate) domain: InteractionDomainId,
+    pub(crate) window: WindowId,
+    pub(crate) pointer: PointerId,
+    pub(crate) button: PointerButton,
+    pub(crate) position: Point,
+    pub(crate) session: GestureSessionId,
+    pub(crate) state: Cell<PhysicalPressState>,
+    pub(crate) eligible: Cell<bool>,
+    pub(crate) protected: Cell<bool>,
+    pub(crate) physical_release: Cell<bool>,
+    next_emission: Cell<u64>,
+    delivered: Cell<u64>,
+}
+
+/// Immutable normalized input with registry-minted physical press provenance.
+/// Cloning preserves the payload and seal; it never reserves another press.
+#[derive(Debug, Clone)]
+pub struct SessionQualifiedInput {
+    event: Rc<FusedInputEvent>,
+    pub(crate) press: Option<Rc<PhysicalGesturePress>>,
+    ordinal: u64,
+}
+
+impl SessionQualifiedInput {
+    pub fn event(&self) -> &FusedInputEvent {
+        &self.event
+    }
+
+    pub(crate) fn emitted(event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) -> Self {
+        let ordinal = press.as_ref().map_or(0, |press| {
+            let next = press
+                .next_emission
+                .get()
+                .checked_add(1)
+                .expect("INV-ABSOLUTE-PRESS-EMISSION-NONREUSE");
+            press.next_emission.set(next);
+            next
+        });
+        Self {
+            event: Rc::new(event),
+            press,
+            ordinal,
+        }
+    }
+
+    pub(crate) fn unqualified(event: FusedInputEvent) -> Self {
+        Self::emitted(event, None)
+    }
+
+    pub(crate) fn is_replayed(&self) -> bool {
+        self.press
+            .as_ref()
+            .is_some_and(|press| self.ordinal <= press.delivered.get())
+    }
+
+    pub(crate) fn finish_delivery(&self, consumed: bool) {
+        if let Some(press) = &self.press {
+            if self.ordinal <= press.delivered.get() {
+                return;
+            }
+            press.delivered.set(press.delivered.get().max(self.ordinal));
+            if consumed && matches!(self.event(), FusedInputEvent::PointerDown { .. }) {
+                press.eligible.set(false);
+            }
+        }
+    }
+}
 
 /// SPEC-HAL-326 §12.x INV-F9: Re-exported for widget-facing directional
 /// focus entry. Widgets read this via `EventContext::focus_entry_direction()`.
@@ -1403,6 +1484,8 @@ impl GestureCandidate {
 /// SPEC-HAL-128 Stage 3: Extended with committed field for arbitration.
 /// SPEC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
 struct GestureSession {
+    press: Option<Rc<PhysicalGesturePress>>,
+    geometry_watches: HashMap<TreeWidgetId, crate::core::widget_tree::AbsoluteDragGeometryWatch>,
     id: GestureSessionId,
     down_facts: Option<(PointerButton, Point)>,
     /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
@@ -1424,13 +1507,135 @@ struct GestureSession {
 ///
 /// INV-GA1: Registration on pointer-down, no capture occurs.
 pub struct GestureRegistry {
+    lifetime: Rc<()>,
+    latest_installed: u64,
     sessions: std::collections::HashMap<PointerId, GestureSession>,
     next_session_id: u64,
 }
 
 impl GestureRegistry {
+    fn allocate_session_id(&mut self) -> GestureSessionId {
+        let id = GestureSessionId(self.next_session_id);
+        self.next_session_id = self
+            .next_session_id
+            .checked_add(1)
+            .expect("INV-GESTURE-SESSION-NONREUSE");
+        id
+    }
+
+    pub(crate) fn reserve_physical_press(
+        &mut self,
+        domain: InteractionDomainId,
+        window: WindowId,
+        button: PointerButton,
+        position: Point,
+        cutoff: crate::core::widget_tree::GeometryCausalCutoff,
+    ) -> Rc<PhysicalGesturePress> {
+        Rc::new(PhysicalGesturePress {
+            registry_lifetime: self.lifetime.clone(),
+            cutoff,
+            domain,
+            window,
+            pointer: PointerId::MOUSE,
+            button,
+            position,
+            session: self.allocate_session_id(),
+            state: Cell::new(PhysicalPressState::Reserved),
+            eligible: Cell::new(true),
+            protected: Cell::new(false),
+            physical_release: Cell::new(false),
+            next_emission: Cell::new(0),
+            delivered: Cell::new(0),
+        })
+    }
+
+    pub(crate) fn owns_press(&self, press: &PhysicalGesturePress) -> bool {
+        Rc::ptr_eq(&self.lifetime, &press.registry_lifetime)
+    }
+
+    pub(crate) fn can_install_press(&self, press: &PhysicalGesturePress) -> bool {
+        self.owns_press(press)
+            && press.eligible.get()
+            && press.state.get() == PhysicalPressState::Reserved
+            && press.session.0 > self.latest_installed
+    }
+
+    pub(crate) fn install_physical_press(&mut self, press: Rc<PhysicalGesturePress>) -> bool {
+        if !self.can_install_press(&press) {
+            return false;
+        }
+        assert!(
+            !self.sessions.contains_key(&press.pointer),
+            "INV-ABSOLUTE-PRESS-INSTALL: cancel current session before install"
+        );
+        self.latest_installed = press.session.0;
+        press.state.set(PhysicalPressState::Routed);
+        self.sessions.insert(
+            press.pointer,
+            GestureSession {
+                id: press.session,
+                down_facts: Some((press.button, press.position)),
+                pointer_type: PointerType::Mouse,
+                next_local: 0,
+                candidates: Vec::new(),
+                committed: None,
+                pending_commits: Vec::new(),
+                press: Some(press),
+                geometry_watches: HashMap::new(),
+            },
+        );
+        true
+    }
+
+    pub(crate) fn physical_press(&self, pointer: PointerId) -> Option<Rc<PhysicalGesturePress>> {
+        self.sessions.get(&pointer)?.press.clone()
+    }
+
+    pub(crate) fn watch_absolute_geometry(
+        &mut self,
+        pointer: PointerId,
+        watch: crate::core::widget_tree::AbsoluteDragGeometryWatch,
+    ) {
+        let session = self
+            .sessions
+            .get_mut(&pointer)
+            .expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
+        let press = session
+            .press
+            .as_ref()
+            .expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
+        assert!(
+            press.eligible.get() && press.button == PointerButton::Primary,
+            "INV-ABSOLUTE-GEOMETRY-ADMISSION: primary physical press required"
+        );
+        press.protected.set(true);
+        session.geometry_watches.insert(watch.owner, watch);
+    }
+
+    pub(crate) fn geometry_watches(
+        &self,
+    ) -> Vec<(
+        PointerId,
+        Rc<PhysicalGesturePress>,
+        crate::core::widget_tree::AbsoluteDragGeometryWatch,
+    )> {
+        self.sessions
+            .iter()
+            .flat_map(|(pointer, session)| {
+                session.geometry_watches.values().filter_map(|watch| {
+                    session
+                        .press
+                        .as_ref()
+                        .map(|press| (*pointer, press.clone(), watch.clone()))
+                })
+            })
+            .collect()
+    }
+
     pub fn new() -> Self {
         Self {
+            lifetime: Rc::new(()),
+            latest_installed: 0,
             sessions: std::collections::HashMap::new(),
             next_session_id: 1,
         }
@@ -1460,12 +1665,14 @@ impl GestureRegistry {
             self.clear_candidates(pointer_id);
         }
 
-        let sid = GestureSessionId(self.next_session_id);
-        self.next_session_id += 1;
+        let sid = self.allocate_session_id();
+        self.latest_installed = sid.0;
 
         self.sessions.insert(
             pointer_id,
             GestureSession {
+                press: None,
+                geometry_watches: HashMap::new(),
                 id: sid,
                 down_facts,
                 pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
@@ -1494,6 +1701,13 @@ impl GestureRegistry {
     ///
     /// Called on pointer-up or cancel.
     pub fn clear_candidates(&mut self, pointer_id: PointerId) {
+        if let Some(press) = self
+            .sessions
+            .get(&pointer_id)
+            .and_then(|session| session.press.as_ref())
+        {
+            press.state.set(PhysicalPressState::Completed);
+        }
         if let Some(session) = self.sessions.remove(&pointer_id) {
             tracing::debug!(
                 "SPEC-HAL-128 Stage 2.1: Cleared session {:?} with {} candidates for pointer {:?}",
@@ -1651,6 +1865,8 @@ impl GestureRegistry {
                 "retain_only_winner: winner not found in candidates"
             );
             session.candidates.retain(|c| c.candidate_id == winner);
+            let owner = session.candidates[0].widget_id;
+            session.geometry_watches.retain(|id, _| *id == owner);
         }
     }
 }
@@ -1927,6 +2143,24 @@ impl GestureRegistry {
     // ========================================================================
     // SPEC-HAL-128 Stage 5: Widget Lifecycle Safety
     // ========================================================================
+
+    pub(crate) fn retire_dead_geometry_owner(&mut self, widget_id: TreeWidgetId) {
+        let retired: Vec<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(&pointer, session)| {
+                (session.geometry_watches.contains_key(&widget_id)
+                    && session
+                        .candidates
+                        .iter()
+                        .all(|candidate| candidate.widget_id == widget_id))
+                    .then_some(pointer)
+            })
+            .collect();
+        for pointer in retired {
+            self.clear_candidates(pointer);
+        }
+    }
 
     /// SPEC-HAL-128 Stage 5 INV-WL1: Remove all candidates for a specific widget.
     ///

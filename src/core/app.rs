@@ -1770,6 +1770,7 @@ pub fn build_scene(
         true,
         &mut recycled_scene,
         &mut retained_cache,
+        None,
     )
     .scene
     .expect("fresh build_scene must produce a scene")
@@ -1842,6 +1843,7 @@ pub fn build_scene_with_appearance(
         true,
         &mut recycled_scene,
         &mut retained_cache,
+        None,
     )
     .scene
     .expect("fresh build_scene_with_appearance must produce a scene")
@@ -1849,6 +1851,207 @@ pub fn build_scene_with_appearance(
 
 mod transient_presentation;
 use transient_presentation::PresentationRuntime;
+
+struct GestureSceneAccess<'a> {
+    domains: &'a mut InteractionDomains,
+    window: WindowId,
+    router: &'a mut EventRouter,
+    fusion: &'a mut InputFusion,
+}
+
+struct SessionInputDelivery<'a>(&'a crate::core::event::SessionQualifiedInput);
+
+fn observe_raw_geometry_allocation(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    raw: &RawInputEvent,
+    scale: f32,
+) {
+    if let RawInputEvent::Resize { width, height, .. } = raw {
+        tree.observe_geometry_allocation(
+            root,
+            Constraints::loose(Size::new(*width, *height)),
+            scale,
+        );
+    }
+    if let RawInputEvent::ScaleFactorChanged { scale_factor, .. } = raw {
+        tree.observe_geometry_scale(root, *scale_factor);
+    }
+}
+
+impl Drop for SessionInputDelivery<'_> {
+    fn drop(&mut self) {
+        self.0.finish_delivery(true);
+    }
+}
+
+fn prepare_session_input_for_app(
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    state: &mut crate::core::event::InteractionDomainState,
+    input: &crate::core::event::SessionQualifiedInput,
+) -> bool {
+    if !router.prepare_session_input(tree, input, state) {
+        return false;
+    }
+    let pending_focus = router.geometry_pending_focus_reveal();
+    geometry_effect_checkpoint(tree, router, state, None, pending_focus);
+    router.prepare_session_input(tree, input, state)
+}
+
+pub(crate) fn dispatch_session_input_to_app_root(
+    app: &mut AppRoot,
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    state: &mut crate::core::event::InteractionDomainState,
+    input: &crate::core::event::SessionQualifiedInput,
+) -> bool {
+    if !prepare_session_input_for_app(tree, router, state, input) {
+        return true;
+    }
+    let consumed = app.handle_fused_input_modal_first(input.event(), tree);
+    let current = prepare_session_input_for_app(tree, router, state, input);
+    if consumed || !current {
+        input.finish_delivery(true);
+    }
+    consumed || !current
+}
+
+fn geometry_effect_checkpoint(
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    state: &mut crate::core::event::InteractionDomainState,
+    transitions: Option<&ActiveLayoutTransitions>,
+    pending_focus: Option<TreeWidgetId>,
+) {
+    let watches = state.gesture_registry.geometry_watches();
+    if watches.is_empty() {
+        return;
+    }
+    let mut effects = std::collections::HashSet::new();
+    for (_, _, watch) in &watches {
+        for (id, _) in &watch.path {
+            if let Some(node) = tree.node(*id) {
+                if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                    if scroll.has_geometry_scroll_effect()
+                        || tree
+                            .node(scroll.content())
+                            .is_some_and(|content| content.widget.has_requested_scroll())
+                    {
+                        effects.insert(*id);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(transitions) = transitions {
+        for (owner, _) in transitions.iter() {
+            if let Some(id) = tree.find_node_by_widget_id(*owner) {
+                effects.insert(id);
+            }
+        }
+    }
+    if let Some(focus) = pending_focus.and_then(|owner| tree.find_node_by_widget_id(owner)) {
+        let mut current = tree.parent(focus);
+        while let Some(id) = current {
+            let Some(node) = tree.node(id) else { break };
+            if let Some(scroll) = node.widget.as_any().downcast_ref::<ScrollArea>() {
+                let in_drag = node.widget.scroll_container().is_some_and(|container| {
+                    container.input_mode() == crate::core::scroll_container::ScrollInputMode::Drag
+                });
+                if !in_drag && !scroll.is_anchor_dirty() {
+                    if let (Some(rect), Some(origin)) = (
+                        tree.get_absolute_paint_rect(focus),
+                        tree.get_absolute_paint_rect(id),
+                    ) {
+                        let relative = RectF::new(
+                            rect.x - origin.x,
+                            rect.y - origin.y,
+                            rect.width,
+                            rect.height,
+                        );
+                        if scroll.reveal_would_change_geometry(
+                            relative,
+                            crate::core::event::ScrollAlign::Nearest,
+                        ) {
+                            effects.insert(id);
+                        }
+                    }
+                }
+                break;
+            }
+            current = node.parent;
+        }
+    }
+    for id in effects {
+        tree.record_geometry_origin(id);
+    }
+    router.retire_invalid_absolute_geometry(tree, state);
+}
+
+/// Consume one frame already begun by EngineTicker, including opted-in gesture
+/// retirement after the normal Update and before Layout. This does not begin a frame.
+#[allow(clippy::too_many_arguments)]
+pub fn build_scene_with_gesture_sessions(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    frame_dt: f32,
+    transition_layer: &mut TransitionLayer,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    pending_focus_reveal: Option<TreeWidgetId>,
+    scale_factor: f32,
+    signals: Option<&mut SignalStore>,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: Option<&TooltipRenderState>,
+    domains: &mut InteractionDomains,
+    window: WindowId,
+    router: &mut EventRouter,
+    fusion: &mut InputFusion,
+) -> SceneGraph {
+    let mut retained_cache = RetainedSceneCache::default();
+    let mut recycled_scene = None;
+    let mut bindings = CustomRenderPresentationBindings::default();
+    build_scene_reusing(
+        widget_tree,
+        root,
+        constraints,
+        theme,
+        text_engine,
+        icon_registry,
+        frame_time_ms,
+        frame_dt,
+        transition_layer,
+        active_layout_transitions,
+        pending_focus_reveal,
+        scale_factor,
+        None,
+        &mut bindings,
+        signals,
+        None,
+        false,
+        tooltip_triggers,
+        tooltip_render,
+        None,
+        KeyboardAuthorityMode::Navigation,
+        None,
+        true,
+        &mut recycled_scene,
+        &mut retained_cache,
+        Some(GestureSceneAccess {
+            domains,
+            window,
+            router,
+            fusion,
+        }),
+    )
+    .scene
+    .expect("fresh build_scene_with_gesture_sessions must produce a scene")
+}
 
 #[allow(clippy::too_many_arguments)]
 fn build_scene_reusing(
@@ -1877,10 +2080,36 @@ fn build_scene_reusing(
     force_scene: bool,
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
+    mut gesture_source: Option<GestureSceneAccess<'_>>,
 ) -> SceneBuildOutcome {
-    let appearance = appearance_source.and_then(|(domains, window)| {
-        FrameworkAppearanceSnapshot::capture(domains, window, widget_tree)
-    });
+    widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
+    if let Some(access) = gesture_source.as_mut() {
+        if let Some(state) = access.domains.resolve_window_mut(access.window) {
+            geometry_effect_checkpoint(
+                widget_tree,
+                access.router,
+                state,
+                Some(active_layout_transitions),
+                pending_focus_reveal,
+            );
+        }
+    } else {
+        assert!(
+            widget_tree.geometry_protected_owners.is_empty(),
+            "INV-ABSOLUTE-GEOMETRY-QUALIFIED-SCENE-HOST"
+        );
+    }
+    let mut appearance = gesture_source
+        .as_ref()
+        .and_then(|access| {
+            FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree)
+        })
+        .or_else(|| {
+            appearance_source.and_then(|(domains, window)| {
+                FrameworkAppearanceSnapshot::capture(domains, window, widget_tree)
+            })
+        });
+    let mut any_pointer_captured = any_pointer_captured;
     publish_framework_appearance(widget_tree, retained_cache, appearance.as_ref());
     let (focused_widget, keyboard_mode) = match (appearance_source, appearance.as_ref()) {
         (_, Some(snapshot)) => (snapshot.active_focused_owner(), snapshot.keyboard_mode()),
@@ -1944,6 +2173,37 @@ fn build_scene_reusing(
             theme,
             appearance.as_ref(),
         );
+        if let Some(access) = gesture_source.as_mut() {
+            if let Some(state) = access.domains.resolve_window_mut(access.window) {
+                geometry_effect_checkpoint(
+                    widget_tree,
+                    access.router,
+                    state,
+                    Some(active_layout_transitions),
+                    pending_focus_reveal,
+                );
+                let gate = EventRouter::relative_ingress_gate(state);
+                access.fusion.reconcile_relative_ingress(gate.as_ref());
+                any_pointer_captured = state.pointer_capture_manager.is_any_captured();
+            }
+            appearance =
+                FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree);
+            for owner in access.router.take_geometry_capture_changes(widget_tree) {
+                if let (Some(snapshot), Some(node_id)) = (
+                    appearance.as_ref(),
+                    widget_tree.find_node_by_widget_id(owner),
+                ) {
+                    if let Some(node) = widget_tree.node_mut(node_id) {
+                        if node.widget.absolute_drag_geometry_dependency().is_some() {
+                            node.widget
+                                .settle_absolute_drag_geometry_appearance(snapshot.for_owner(owner));
+                        }
+                    }
+                    widget_tree.mark_paint_dirty(node_id);
+                }
+            }
+            publish_framework_appearance(widget_tree, retained_cache, appearance.as_ref());
+        }
         if let Some(runtime) = &mut presentation {
             let window_active = widget_tree
                 .presentation_inbox
@@ -1965,6 +2225,16 @@ fn build_scene_reusing(
             );
         }
     }
+    let active_drag = gesture_source
+        .as_ref()
+        .and_then(|access| {
+            access
+                .domains
+                .state(access.domains.domain_for_window(access.window)?)?
+                .drag_drop
+                .session()
+        })
+        .or(active_drag);
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
     #[cfg(debug_assertions)]
@@ -1983,6 +2253,7 @@ fn build_scene_reusing(
         hal_pass_probe::reset();
     }
     layout_tree(widget_tree, root, constraints, theme, text_engine, signals);
+    widget_tree.complete_geometry_allocation();
     // SPEC-HAL-366: Publish first-tight retained X before input/paint projections.
     widget_tree.sync_linked_horizontal_scroll_projections();
     resize_profiler::add_layout_time_us(layout_start.elapsed().as_micros() as u64);
@@ -2009,6 +2280,21 @@ fn build_scene_reusing(
 
     // 5. Post-layout scroll→List sync (SPEC-HAL-134)
     let post_layout_scroll_sync = post_layout_sync_scroll_to_lists(widget_tree);
+    if let Some(access) = gesture_source.as_ref() {
+        if let Some(state) = access.domains.state(
+            access
+                .domains
+                .domain_for_window(access.window)
+                .expect("registered geometry scene window"),
+        ) {
+            for (_, _, watch) in state.gesture_registry.geometry_watches() {
+                assert!(
+                    widget_tree.absolute_drag_geometry_is_current(&watch),
+                    "INV-ABSOLUTE-GEOMETRY-COMPLETE-DOMAIN: unadmitted basis change after retirement checkpoint"
+                );
+            }
+        }
+    }
     // SPEC-HAL-141: Exit layout authority scope before transition/paint.
     // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
@@ -2317,6 +2603,76 @@ impl RetainedSceneTestHarness {
         )
     }
 
+    pub(crate) fn frame_with_gesture_sessions(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        frame_time: &FrameTime,
+        pending_focus_reveal: Option<TreeWidgetId>,
+        domains: &mut InteractionDomains,
+        window: WindowId,
+        router: &mut EventRouter,
+        fusion: &mut InputFusion,
+    ) -> RetainedSceneTestFrame {
+        self.frame_time_ms += frame_time.dt.as_millis() as u64;
+        self.transition_layer
+            .advance(self.frame_time_ms as f64 / 1000.0);
+        let mut tooltip_triggers = Vec::new();
+        let outcome = build_scene_reusing(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            self.frame_time_ms,
+            frame_time.dt.as_secs_f32(),
+            &mut self.transition_layer,
+            &mut self.active_layout_transitions,
+            pending_focus_reveal,
+            1.0,
+            None,
+            &mut self.custom_render_presentation_bindings,
+            None,
+            None,
+            false,
+            &mut tooltip_triggers,
+            None,
+            None,
+            KeyboardAuthorityMode::Navigation,
+            None,
+            false,
+            &mut self.recycled_scene,
+            &mut self.cache,
+            Some(GestureSceneAccess {
+                domains,
+                window,
+                router,
+                fusion,
+            }),
+        );
+        let scene_built = outcome.scene.is_some();
+        let scene_root = outcome
+            .scene
+            .as_ref()
+            .map(|scene| scene.root.clone())
+            .unwrap_or_default();
+        if let Some(scene) = outcome.scene {
+            self.recycled_scene = Some(scene.into_recycled_storage());
+        }
+        RetainedSceneTestFrame {
+            scene_built,
+            visual_changed: outcome.visual_changed,
+            needs_next_frame: outcome.needs_next_frame,
+            cache_entries: self.cache.entries.len(),
+            scene_root,
+        }
+    }
+
     fn frame_with_optional_custom_render_target(
         &mut self,
         widget_tree: &mut WidgetTree,
@@ -2359,6 +2715,7 @@ impl RetainedSceneTestHarness {
             false,
             &mut self.recycled_scene,
             &mut self.cache,
+            None,
         );
         let scene_built = outcome.scene.is_some();
         let scene_root = outcome
@@ -4603,8 +4960,12 @@ pub fn run_ui_loop<F>(
                     }
                     let gate =
                         EventRouter::relative_ingress_gate(interaction_domains.primary_state());
-                    input_fusion.process_raw_with_relative_ingress(
+                    widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
+                    input_fusion.process_raw_with_gesture_sessions(
                         raw_event,
+                        crate::core::event::InteractionDomainId::PRIMARY,
+                        &mut interaction_domains.primary_state_mut().gesture_registry,
+                        &widget_tree,
                         gate.as_ref(),
                         &mut fused_events,
                     );
@@ -4654,6 +5015,13 @@ pub fn run_ui_loop<F>(
             let _update_authority = UpdateAuthorityGuard::enter();
             widget_tree.update_scroll_animations(dt_secs);
         }
+        geometry_effect_checkpoint(
+            &mut widget_tree,
+            &mut event_router,
+            interaction_domains.primary_state_mut(),
+            Some(&active_layout_transitions),
+            None,
+        );
 
         // 4.55 SPEC-HAL-021 Stage 3: Advance TransitionLayer BEFORE layout.
         //      INV-TL-3: Timeline does not request frames; caller decides when to call.
@@ -4711,7 +5079,7 @@ pub fn run_ui_loop<F>(
             .cleanup_if_faded();
 
         // 5. Process input fusion (flush coalesced events)
-        input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
+        input_fusion.process_frame_with_gesture_sessions(&frame_time, &mut ticker, &mut fused_events);
 
         // 6. Route fused events through AppRoot then widgets.
         //    Active overlays bypass base-screen input before widget-tree routing.
@@ -4721,7 +5089,9 @@ pub fn run_ui_loop<F>(
         // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
-        for event in fused_events.drain(..) {
+        for qualified in fused_events.drain(..) {
+            let _delivery = SessionInputDelivery(&qualified);
+            let event = qualified.event().clone();
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
                 FusedInputEvent::PointerMove { pos, .. }
@@ -4832,6 +5202,14 @@ pub fn run_ui_loop<F>(
                 }
             };
 
+            if !prepare_session_input_for_app(
+                &mut widget_tree,
+                &mut event_router,
+                domain_state,
+                &qualified,
+            ) {
+                continue;
+            }
             if matches!(
                 &event,
                 FusedInputEvent::KeyDown {
@@ -4856,9 +5234,9 @@ pub fn run_ui_loop<F>(
             );
             if EventRouter::claims_relative_event(&event, domain_state) {
                 let input_root = app_root.active_input_root_node();
-                event_router.route_input_event_with_relative_facts(
+                event_router.route_session_input_event_with_relative_facts(
                     &mut widget_tree,
-                    event,
+                    qualified.clone(),
                     Some(input_root),
                     text_engine.as_mut(),
                     Some(transition_layer.animation_context()),
@@ -4871,7 +5249,13 @@ pub fn run_ui_loop<F>(
                 continue;
             }
 
-            let app_handled = app_root.handle_fused_input_modal_first(&event, &mut widget_tree);
+            let app_handled = dispatch_session_input_to_app_root(
+                &mut app_root,
+                &mut widget_tree,
+                &mut event_router,
+                domain_state,
+                &qualified,
+            );
             cancel_relative_overlay_takeover(
                 &app_root,
                 &mut widget_tree,
@@ -4915,6 +5299,14 @@ pub fn run_ui_loop<F>(
                 text_engine.as_mut(),
                 animation,
             ) {
+                qualified.finish_delivery(true);
+                geometry_effect_checkpoint(
+                    &mut widget_tree,
+                    &mut event_router,
+                    domain_state,
+                    None,
+                    None,
+                );
                 continue;
             }
 
@@ -4927,9 +5319,9 @@ pub fn run_ui_loop<F>(
             // Phase-safe: event routing (Phase 1) is before timeline.advance (pre-layout).
             let animation = Some(transition_layer.animation_context());
             if domain_state.relative_pointer_authority.is_some() {
-                event_router.route_input_event_with_relative_facts(
+                event_router.route_session_input_event_with_relative_facts(
                     &mut widget_tree,
-                    event,
+                    qualified.clone(),
                     Some(input_root),
                     text_engine.as_mut(),
                     animation,
@@ -4938,9 +5330,9 @@ pub fn run_ui_loop<F>(
                     relative_facts.expect("relative authority has a registered domain"),
                 );
             } else {
-                event_router.route_input_event(
+                event_router.route_session_input_event(
                     &mut widget_tree,
-                    event,
+                    qualified.clone(),
                     Some(input_root),
                     text_engine.as_mut(),
                     animation,
@@ -4948,6 +5340,14 @@ pub fn run_ui_loop<F>(
                     &mut app_root.context.registry.binding_registry,
                 );
             }
+            let pending_focus = event_router.geometry_pending_focus_reveal();
+            geometry_effect_checkpoint(
+                &mut widget_tree,
+                &mut event_router,
+                domain_state,
+                Some(&active_layout_transitions),
+                pending_focus,
+            );
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
@@ -5119,8 +5519,19 @@ pub fn run_ui_loop<F>(
         let frame_dt = frame_time.dt.as_secs_f32();
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
-        let active_drag = interaction_domains.primary_state().drag_drop.session();
-        let active_drag_present = active_drag.is_some();
+        geometry_effect_checkpoint(
+            &mut widget_tree,
+            &mut event_router,
+            interaction_domains.primary_state_mut(),
+            Some(&active_layout_transitions),
+            pending_focus_reveal,
+        );
+        let active_drag = None;
+        let active_drag_present = interaction_domains
+            .primary_state()
+            .drag_drop
+            .session()
+            .is_some();
         let focused_widget = interaction_domains.primary_state().focus_manager.focused();
         let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
         let any_pointer_captured = interaction_domains
@@ -5193,10 +5604,16 @@ pub fn run_ui_loop<F>(
             tooltip_render.as_ref(),
             focused_widget,
             keyboard_mode,
-            Some((&interaction_domains, WindowId::PRIMARY)),
+            None,
             true,
             &mut frame_recycled_scene,
             &mut frame_retained_cache,
+            Some(GestureSceneAccess {
+                domains: &mut interaction_domains,
+                window: WindowId::PRIMARY,
+                router: &mut event_router,
+                fusion: &mut input_fusion,
+            }),
         );
         if scene_outcome.needs_next_frame {
             ticker.notify_reason(FrameReason::Animation);
@@ -11433,6 +11850,10 @@ impl App {
                                 input_fusion.discard_pending_relative_pointer();
                             }
                             scale_factor = *new_scale_factor as f32;
+                            widget_tree.observe_geometry_scale(
+                                app_root.active_root_node(),
+                                scale_factor,
+                            );
                             renderer.set_scale_factor(base_surface_id, *new_scale_factor);
                             if let Some(mut gpu) = app_root.context.gpu_resources().cloned() {
                                 gpu.scale_factor = scale_factor;
@@ -11507,8 +11928,17 @@ impl App {
                                     let gate = EventRouter::relative_ingress_gate(
                                         interaction_domains.primary_state(),
                                     );
-                                    input_fusion.process_raw_with_relative_ingress(
+                                    observe_raw_geometry_allocation(
+                                        &mut widget_tree,
+                                        app_root.active_root_node(),
+                                        &raw,
+                                        scale_factor,
+                                    );
+                                    input_fusion.process_raw_with_gesture_sessions(
                                         raw,
+                                        crate::core::event::InteractionDomainId::PRIMARY,
+                                        &mut interaction_domains.primary_state_mut().gesture_registry,
+                                        &widget_tree,
                                         gate.as_ref(),
                                         &mut fused_events,
                                     );
@@ -11536,8 +11966,17 @@ impl App {
                                     let gate = EventRouter::relative_ingress_gate(
                                         interaction_domains.primary_state(),
                                     );
-                                    input_fusion.process_raw_with_relative_ingress(
+                                    observe_raw_geometry_allocation(
+                                        &mut widget_tree,
+                                        app_root.active_root_node(),
+                                        &raw,
+                                        scale_factor,
+                                    );
+                                    input_fusion.process_raw_with_gesture_sessions(
                                         raw,
+                                        crate::core::event::InteractionDomainId::PRIMARY,
+                                        &mut interaction_domains.primary_state_mut().gesture_registry,
+                                        &widget_tree,
                                         gate.as_ref(),
                                         &mut fused_events,
                                     );
@@ -11689,6 +12128,11 @@ impl App {
                                 let logical_h = physical_size.height as f32 / scale;
                                 let constraints =
                                     Constraints::loose(Size::new(logical_w, logical_h));
+                                widget_tree.observe_geometry_allocation(
+                                    app_root.active_root_node(),
+                                    constraints,
+                                    scale_factor,
+                                );
 
                                 // SPEC-HAL-041/042: Canonical frame timing
                                 let frame_time = ticker.begin_frame();
@@ -11700,6 +12144,13 @@ impl App {
                                     let _update_authority = UpdateAuthorityGuard::enter();
                                     widget_tree.update_scroll_animations(dt_secs);
                                 }
+                                geometry_effect_checkpoint(
+                                    &mut widget_tree,
+                                    &mut event_router,
+                                    interaction_domains.primary_state_mut(),
+                                    Some(&active_layout_transitions),
+                                    None,
+                                );
 
                                 // Get active root for this frame (used by geometry update, event routing, and scene building)
                                 let active_root = app_root.active_root_node();
@@ -11745,7 +12196,7 @@ impl App {
                                 interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
 
                                 // Process input fusion
-                                input_fusion.process_frame(
+                                input_fusion.process_frame_with_gesture_sessions(
                                     &frame_time,
                                     &mut ticker,
                                     &mut fused_events,
@@ -11787,11 +12238,11 @@ impl App {
                                             }
                                         }
 
-                                        fused_events.extend(convert_agent_action(
-                                            &action,
-                                            &widget_tree,
-                                            &event_router,
-                                        ));
+                                        fused_events.extend(
+                                            convert_agent_action(&action, &widget_tree, &event_router)
+                                                .into_iter()
+                                                .map(crate::core::event::SessionQualifiedInput::unqualified),
+                                        );
 
                                         // SPEC-HAL-317 Layer 3: Process agent queries
                                         if let crate::core::agent::AgentAction::Query(ref query) = action {
@@ -12010,12 +12461,14 @@ impl App {
                                     let chars: String =
                                         agent_typing_queue.drain(..count).collect();
                                     fused_events.push(
-                                        crate::core::event::FusedInputEvent::TextInput {
-                                            window_id: crate::core::event::WindowId(0),
-                                            time: Instant::now(),
-                                            text: chars,
-                                            modifiers: Modifiers::default(),
-                                        },
+                                        crate::core::event::SessionQualifiedInput::unqualified(
+                                            crate::core::event::FusedInputEvent::TextInput {
+                                                window_id: crate::core::event::WindowId(0),
+                                                time: Instant::now(),
+                                                text: chars,
+                                                modifiers: Modifiers::default(),
+                                            },
+                                        ),
                                     );
                                     // Keep requesting frames while queue has characters
                                     // (ensure the event loop doesn't go idle)
@@ -12037,7 +12490,9 @@ impl App {
 
                                 // Route events through AppRoot first
                                 let mut default_cursor_event = false;
-                                for event in fused_events.drain(..) {
+                                for qualified in fused_events.drain(..) {
+                                    let _delivery = SessionInputDelivery(&qualified);
+                                    let event = qualified.event().clone();
                                     // SPEC-HAL-226A: Track pointer position for tooltip hover detection
                                     match &event {
                                         FusedInputEvent::PointerMove { pos, .. }
@@ -12167,6 +12622,14 @@ impl App {
                                             }
                                         };
 
+                                    if !prepare_session_input_for_app(
+                                        &mut widget_tree,
+                                        &mut event_router,
+                                        domain_state,
+                                        &qualified,
+                                    ) {
+                                        continue;
+                                    }
                                     if matches!(
                                         &event,
                                         FusedInputEvent::KeyDown {
@@ -12191,9 +12654,9 @@ impl App {
                                     );
                                     if EventRouter::claims_relative_event(&event, domain_state) {
                                         let input_root = app_root.active_input_root_node();
-                                        event_router.route_input_event_with_relative_facts(
+                                        event_router.route_session_input_event_with_relative_facts(
                                             &mut widget_tree,
-                                            event,
+                                            qualified.clone(),
                                             Some(input_root),
                                             renderer.text_engine_mut(),
                                             Some(transition_layer.animation_context()),
@@ -12272,8 +12735,13 @@ impl App {
                                         }
                                     }
 
-                                    let app_handled = app_root
-                                        .handle_fused_input_modal_first(&event, &mut widget_tree);
+                                    let app_handled = dispatch_session_input_to_app_root(
+                                        &mut app_root,
+                                        &mut widget_tree,
+                                        &mut event_router,
+                                        domain_state,
+                                        &qualified,
+                                    );
                                     cancel_relative_overlay_takeover(
                                         &app_root,
                                         &mut widget_tree,
@@ -12308,15 +12776,23 @@ impl App {
                                         renderer.text_engine_mut(),
                                         animation,
                                     ) {
+                                        qualified.finish_delivery(true);
+                                        geometry_effect_checkpoint(
+                                            &mut widget_tree,
+                                            &mut event_router,
+                                            domain_state,
+                                            None,
+                                            None,
+                                        );
                                         continue;
                                     }
                                     // SPEC-HAL-021 Stage 5: Animation capability for all event types.
                                     // INV-TL-2: Router accepts but does not own animation.
                                     let animation = Some(transition_layer.animation_context());
                                     if domain_state.relative_pointer_authority.is_some() {
-                                        event_router.route_input_event_with_relative_facts(
+                                        event_router.route_session_input_event_with_relative_facts(
                                             &mut widget_tree,
-                                            event,
+                                            qualified.clone(),
                                             Some(input_root),
                                             renderer.text_engine_mut(),
                                             animation,
@@ -12325,9 +12801,9 @@ impl App {
                                             relative_facts.expect("relative authority has a registered domain"),
                                         );
                                     } else {
-                                        event_router.route_input_event(
+                                        event_router.route_session_input_event(
                                             &mut widget_tree,
-                                            event,
+                                            qualified.clone(),
                                             Some(input_root),
                                             renderer.text_engine_mut(),
                                             animation,
@@ -12335,6 +12811,14 @@ impl App {
                                             &mut app_root.context.registry.binding_registry,
                                         );
                                     }
+                                    let pending_focus = event_router.geometry_pending_focus_reveal();
+                                    geometry_effect_checkpoint(
+                                        &mut widget_tree,
+                                        &mut event_router,
+                                        domain_state,
+                                        Some(&active_layout_transitions),
+                                        pending_focus,
+                                    );
                                     let gate = EventRouter::relative_ingress_gate(domain_state);
                                     input_fusion.reconcile_relative_ingress(gate.as_ref());
                                     #[cfg(all(target_os = "macos", debug_assertions))]
@@ -13026,6 +13510,13 @@ impl App {
                                 let frame_dt = frame_time.dt.as_secs_f32();
                                 // Take pending focus reveal for post-layout scroll adjustment
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
+                                geometry_effect_checkpoint(
+                                    &mut widget_tree,
+                                    &mut event_router,
+                                    interaction_domains.primary_state_mut(),
+                                    Some(&active_layout_transitions),
+                                    pending_focus_reveal,
+                                );
                                 // SPEC-HAL-078 Stage 0: Swap layout transition geometry buffers.
                                 // begin_layout_transition_frame() clears the current-frame geometry
                                 // map and moves it to previous. Without this, the map grows unboundedly
@@ -13034,8 +13525,12 @@ impl App {
                                 widget_tree.begin_layout_transition_frame();
 
                                 let build_scene_start = Instant::now();
-                                let active_drag = interaction_domains.primary_state().drag_drop.session();
-                                let active_drag_present = active_drag.is_some();
+                                let active_drag = None;
+                                let active_drag_present = interaction_domains
+                                    .primary_state()
+                                    .drag_drop
+                                    .session()
+                                    .is_some();
                                 let focused_widget = interaction_domains.primary_state().focus_manager.focused();
                                 let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
                                 let any_pointer_captured = interaction_domains
@@ -13134,10 +13629,16 @@ impl App {
                                     tooltip_render.as_ref(),
                                     focused_widget,
                                     keyboard_mode,
-                                    Some((&interaction_domains, WindowId::PRIMARY)),
+                                    None,
                                     !runtime_child_windows.is_empty(),
                                     &mut recycled_primary_scene,
                                     &mut retained_scene_cache,
+                                    Some(GestureSceneAccess {
+                                        domains: &mut interaction_domains,
+                                        window: WindowId::PRIMARY,
+                                        router: &mut event_router,
+                                        fusion: &mut input_fusion,
+                                    }),
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                                 if scene_outcome.needs_next_frame {
@@ -13501,8 +14002,11 @@ impl App {
                                 Instant::now(),
                             )
                         {
-                            input_fusion.process_raw_with_relative_ingress(
+                            input_fusion.process_raw_with_gesture_sessions(
                                 raw,
+                                crate::core::event::InteractionDomainId::PRIMARY,
+                                &mut interaction_domains.primary_state_mut().gesture_registry,
+                                &widget_tree,
                                 gate.as_ref(),
                                 &mut fused_events,
                             );

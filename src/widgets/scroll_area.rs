@@ -1097,6 +1097,38 @@ impl ScrollArea {
         rect: crate::core::math::RectF,
         align: crate::core::event::ScrollAlign,
     ) {
+        let Some(clamped_scroll) = self.reveal_scroll_target(rect, align) else {
+            return;
+        };
+        self.retire_layout_anchor_for_scroll_intent();
+        self.state.set_offset_y(clamped_scroll);
+        let offset = self.state.logical_offset;
+        self.smooth.set_target_offset((offset.x, offset.y));
+        self.publish_vertical_scroll_position();
+    }
+
+    pub(crate) fn has_geometry_scroll_effect(&self) -> bool {
+        self.pending_horizontal_restore
+            || self.pending_vertical_restore
+            || self.pending_layout_anchor.is_some()
+            || self.is_anchor_dirty()
+            || self.smooth.visual_offset() != self.smooth.target_offset()
+    }
+
+    pub(crate) fn reveal_would_change_geometry(
+        &self,
+        rect: crate::core::math::RectF,
+        align: crate::core::event::ScrollAlign,
+    ) -> bool {
+        self.reveal_scroll_target(rect, align)
+            .is_some_and(|target| target != self.effective_visual_scroll_y())
+    }
+
+    fn reveal_scroll_target(
+        &self,
+        rect: crate::core::math::RectF,
+        align: crate::core::event::ScrollAlign,
+    ) -> Option<f32> {
         use crate::core::event::ScrollAlign;
 
         // FIX A1: viewport_extent is container_size, but the VISIBLE viewport is
@@ -1110,7 +1142,7 @@ impl ScrollArea {
 
         // Edge case: viewport can't show content
         if visible_viewport_height <= 0.0 || content_height <= 0.0 {
-            return;
+            return None;
         }
 
         // INV-REVEAL-FIT: a target at least as tall as the visible viewport cannot
@@ -1120,7 +1152,7 @@ impl ScrollArea {
         // scroll); revealing it would yank the user's scroll position to content
         // top. Preserve the current scroll. (−0.5 absorbs sub-pixel viewport rounding.)
         if rect.height >= visible_viewport_height - 0.5 {
-            return;
+            return None;
         }
 
         // Compute target scroll based on alignment
@@ -1141,7 +1173,7 @@ impl ScrollArea {
                     rect.y + rect.height - visible_viewport_height + reveal_margin
                 } else {
                     // Already visible: no change
-                    return;
+                    return None;
                 }
             }
             ScrollAlign::Start => {
@@ -1165,12 +1197,7 @@ impl ScrollArea {
         // what's actually VISIBLE for reveal purposes.
         let max_scroll = self.state.max_scroll().y;
         let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
-        self.retire_layout_anchor_for_scroll_intent();
-        self.state.set_offset_y(clamped_scroll);
-        // Sync target for frame-driven convergence
-        let offset = self.state.logical_offset;
-        self.smooth.set_target_offset((offset.x, offset.y));
-        self.publish_vertical_scroll_position();
+        Some(clamped_scroll)
     }
 
     // =========================================================================

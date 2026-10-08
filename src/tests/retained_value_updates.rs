@@ -33,6 +33,15 @@ struct ControlOrderLayout {
     overlay: bool,
     layouts: Rc<Cell<u32>>,
     paints: Rc<Cell<u32>>,
+    requested_scroll: Option<f32>,
+    geometry_clip: Option<GeometryClipState>,
+}
+
+struct GeometryClipState {
+    bounds: RectF,
+    rounded: Option<crate::core::paint::RoundedCorners>,
+    pending: Option<(RectF, Option<crate::core::paint::RoundedCorners>)>,
+    updates: u32,
 }
 
 impl ControlOrderLayout {
@@ -46,6 +55,8 @@ impl ControlOrderLayout {
             overlay: false,
             layouts,
             paints,
+            requested_scroll: None,
+            geometry_clip: None,
         }
     }
 }
@@ -66,9 +77,31 @@ impl Widget for ControlOrderLayout {
     fn hit_testable(&self) -> bool {
         false
     }
+    fn has_requested_scroll(&self) -> bool {
+        self.requested_scroll.is_some()
+    }
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.requested_scroll.take()
+    }
     fn clip_bounds(&self) -> Option<RectF> {
+        if let Some(clip) = &self.geometry_clip {
+            return Some(clip.bounds);
+        }
         self.clip
             .then_some(RectF::new(0.0, 0.0, self.size.width, self.size.height))
+    }
+    fn clip_bounds_rounded(&self) -> Option<crate::core::paint::RoundedCorners> {
+        self.geometry_clip.as_ref().and_then(|clip| clip.rounded)
+    }
+    fn update(&mut self, _: f32, cx: &mut UpdateContext) {
+        if let Some(clip) = &mut self.geometry_clip {
+            clip.updates += 1;
+            if let Some((bounds, rounded)) = clip.pending.take() {
+                clip.bounds = bounds;
+                clip.rounded = rounded;
+                cx.invalidate_paint();
+            }
+        }
     }
     fn layout(
         &mut self,
@@ -972,6 +1005,814 @@ impl Widget for WorkspacePreviewHandle {
     fn on_unmount(&mut self) {
         self.down = None;
         self.preview = None;
+    }
+}
+
+struct GeometryPreviewHandle {
+    inner: WorkspacePreviewHandle,
+    dependency: crate::core::widget::AbsoluteDragGeometryDependency,
+    captured_appearance: bool,
+    updates: u32,
+    settlements: u32,
+    invalidate_on_update: bool,
+}
+
+struct GeometryConsumedPressScreen {
+    widget: ControlOrderLayout,
+    downs: Rc<Cell<u32>>,
+    ups: Rc<Cell<u32>>,
+}
+
+impl crate::core::app::Screen for GeometryConsumedPressScreen {
+    fn build<'a>(
+        &'a mut self,
+        _: &'a mut crate::core::app::ScreenFrameContext<'a>,
+    ) -> &'a mut dyn Widget {
+        &mut self.widget
+    }
+    fn handle_input(
+        &mut self,
+        event: &crate::core::event::FusedInputEvent,
+        _: &mut crate::core::app::ScreenContext<'_>,
+    ) -> bool {
+        match event {
+            crate::core::event::FusedInputEvent::PointerDown { .. } => {
+                self.downs.set(self.downs.get() + 1);
+                true
+            }
+            crate::core::event::FusedInputEvent::PointerUp { .. } => {
+                self.ups.set(self.ups.get() + 1);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+fn geometry_consuming_screen(
+    f: &ControlOrderFixture,
+) -> (crate::core::app::AppRoot, Rc<Cell<u32>>, Rc<Cell<u32>>) {
+    let downs = Rc::new(Cell::new(0));
+    let ups = Rc::new(Cell::new(0));
+    let mut app =
+        crate::core::app::AppRoot::new(crate::core::app::AppContext::new(Theme::default()), f.root);
+    app.screens.push(Box::new(GeometryConsumedPressScreen {
+        widget: ControlOrderLayout::new(
+            Size::new(1.0, 1.0),
+            vec![],
+            f.layouts.clone(),
+            f.paints.clone(),
+        ),
+        downs: downs.clone(),
+        ups: ups.clone(),
+    }));
+    (app, downs, ups)
+}
+
+impl WidgetDowncast for GeometryPreviewHandle {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for GeometryPreviewHandle {
+    fn id(&self) -> WidgetInternalId {
+        self.inner.id()
+    }
+    fn clip_bounds(&self) -> Option<RectF> {
+        self.inner.clip_bounds()
+    }
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        self.inner.layout(cx, constraints, children)
+    }
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+        self.inner.paint(cx, rect, children);
+    }
+    fn paint_overlay(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        owner: crate::utils::id::TreeWidgetId,
+    ) {
+        self.inner.paint_overlay(cx, rect, owner);
+    }
+    fn gesture_surface(&self) -> &'static [crate::core::event::GestureKind] {
+        self.inner.gesture_surface()
+    }
+    fn absolute_drag_geometry_dependency(
+        &self,
+    ) -> Option<crate::core::widget::AbsoluteDragGeometryDependency> {
+        Some(self.dependency)
+    }
+    fn update(&mut self, _: f32, cx: &mut UpdateContext) {
+        self.updates += 1;
+        self.captured_appearance = cx.appearance_facts().unwrap().pointer_captured();
+        if self.invalidate_on_update {
+            self.invalidate_on_update = false;
+            cx.invalidate_layout();
+        }
+    }
+    fn settle_absolute_drag_geometry_appearance(
+        &mut self,
+        facts: crate::core::appearance::FrameworkAppearanceFacts,
+    ) {
+        self.settlements += 1;
+        self.captured_appearance = facts.pointer_captured();
+    }
+    fn handle_event(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        event: &crate::core::event::Event,
+        phase: crate::core::event::EventPhase,
+    ) -> bool {
+        self.inner.handle_event(cx, event, phase)
+    }
+    fn on_gesture_commit(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        kind: crate::core::event::GestureKind,
+    ) {
+        self.inner.on_gesture_commit(cx, kind);
+    }
+    fn on_gesture_cancel(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        kind: crate::core::event::GestureKind,
+    ) {
+        self.inner.on_gesture_cancel(cx, kind);
+    }
+    fn on_pointer_capture_cancel(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        pointer: crate::core::event::PointerId,
+        reason: crate::core::event::CancellationReason,
+    ) {
+        self.inner.on_pointer_capture_cancel(cx, pointer, reason);
+    }
+    fn on_unmount(&mut self) {
+        self.inner.on_unmount();
+    }
+}
+
+impl ControlOrderFixture {
+    fn geometry_preview(scrolled: bool) -> (Self, NodeId) {
+        let (mut f, handle) = Self::workspace_preview(None, scrolled);
+        let owner = f.tree.widget_id_for_node(handle).unwrap();
+        let mut inner = WorkspacePreviewHandle::new(None);
+        inner.owner = Some(owner);
+        f.tree.replace_widget_only(
+            handle,
+            Box::new(GeometryPreviewHandle {
+                inner,
+                dependency: crate::core::widget::AbsoluteDragGeometryDependency {
+                    viewport_owner: f.scroller.unwrap_or(f.host),
+                    reflow_root: f.scroller.unwrap_or(f.host),
+                },
+                captured_appearance: false,
+                updates: 0,
+                settlements: 0,
+                invalidate_on_update: false,
+            }),
+        );
+        f.tree.mark_layout_dirty(handle);
+        (f, handle)
+    }
+
+    fn geometry_handle(&self, handle: NodeId) -> &GeometryPreviewHandle {
+        self.tree
+            .node(handle)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+
+    fn geometry_raw(
+        &mut self,
+        raw: crate::core::event::RawInputEvent,
+    ) -> Vec<crate::core::event::SessionQualifiedInput> {
+        let window = crate::core::event::WindowId::PRIMARY;
+        let domain = self.domains.domain_for_window(window).unwrap();
+        let mut events = Vec::new();
+        self.fusion.process_raw_with_gesture_sessions(
+            raw,
+            domain,
+            &mut self.domains.primary_state_mut().gesture_registry,
+            &self.tree,
+            None,
+            &mut events,
+        );
+        self.fusion.flush_with_gesture_sessions(&mut events);
+        events
+    }
+
+    fn geometry_route(&mut self, events: Vec<crate::core::event::SessionQualifiedInput>) {
+        for event in events {
+            assert!(self.domains.should_route_event(event.event()));
+            self.router.route_session_input_event(
+                &mut self.tree,
+                event,
+                Some(self.root),
+                &mut self.text,
+                None,
+                self.domains.primary_state_mut(),
+                &mut self.bindings,
+            );
+        }
+    }
+
+    fn geometry_button(&mut self, down: bool, x: f32, y: f32) {
+        use crate::core::event::{
+            PointerButton, PointerDevice, RawButtonState, RawInputEvent, WindowId,
+        };
+        self.input_time += Duration::from_secs(1);
+        let events = self.geometry_raw(RawInputEvent::PointerButton {
+            window_id: WindowId::PRIMARY,
+            time: self.input_time,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            state: if down {
+                RawButtonState::Pressed
+            } else {
+                RawButtonState::Released
+            },
+            position: crate::core::math::Point::new(x, y),
+        });
+        self.geometry_route(events);
+    }
+
+    fn geometry_move(&mut self, x: f32, y: f32) {
+        use crate::core::event::{PointerDevice, RawInputEvent, WindowId};
+        self.input_time += Duration::from_millis(16);
+        let events = self.geometry_raw(RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY,
+            time: self.input_time,
+            device: PointerDevice::Mouse,
+            position: crate::core::math::Point::new(x, y),
+            delta: (0.0, 0.0),
+        });
+        self.geometry_route(events);
+    }
+
+    fn geometry_frame(
+        &mut self,
+        ticker: &mut crate::core::app::EngineTicker,
+        size: Size,
+        pending_focus: Option<crate::utils::id::TreeWidgetId>,
+    ) -> crate::core::app::RetainedSceneTestFrame {
+        self.input_time += Duration::from_millis(16);
+        let frame_time = ticker.begin_frame_at(self.input_time);
+        let mut events = Vec::new();
+        self.fusion
+            .process_frame_with_gesture_sessions(&frame_time, ticker, &mut events);
+        self.geometry_route(events);
+        self.harness.frame_with_gesture_sessions(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(size),
+            &Theme::default(),
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &frame_time,
+            pending_focus,
+            &mut self.domains,
+            crate::core::event::WindowId::PRIMARY,
+            &mut self.router,
+            &mut self.fusion,
+        )
+    }
+
+    fn start_geometry_preview(
+        &mut self,
+        handle: NodeId,
+        ticker: &mut crate::core::app::EngineTicker,
+    ) -> crate::core::app::RetainedSceneTestFrame {
+        use crate::core::event::PointerId;
+        assert!(
+            self.geometry_frame(ticker, Size::new(320.0, 220.0), None)
+                .scene_built
+        );
+        let rect = self.tree.get_absolute_paint_rect(handle).unwrap();
+        let scroll = self.tree.cumulative_scroll_offset(handle);
+        let point = (rect.x - scroll.0 + 4.0, rect.y - scroll.1 + 8.0);
+        assert_eq!(
+            self.tree.hit_test(point.0, point.1).unwrap().widget_id,
+            self.tree.widget_id_for_node(handle).unwrap()
+        );
+        self.geometry_button(true, point.0, point.1);
+        assert!(self.geometry_handle(handle).inner.preview.is_none());
+        self.geometry_move(point.0 + 16.0, point.1 - 16.0);
+        self.geometry_move(point.0 + 48.0, point.1 - 48.0);
+        assert_eq!(
+            self.domains
+                .primary_state()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            self.tree.widget_id_for_node(handle)
+        );
+        let frame = self.geometry_frame(ticker, Size::new(320.0, 220.0), None);
+        assert!(frame.scene_built);
+        assert!(!self.tree.node(handle).unwrap().dirty_paint);
+        assert_eq!(workspace_preview_outline_count(&frame.scene_root), 4);
+        assert!(self.geometry_handle(handle).captured_appearance);
+        frame
+    }
+
+    fn assert_geometry_cancelled(
+        &mut self,
+        handle: NodeId,
+        frame: &crate::core::app::RetainedSceneTestFrame,
+    ) {
+        use crate::core::event::PointerId;
+        assert!(
+            frame.scene_built,
+            "first affected frame must contain the cancelled result"
+        );
+        assert_eq!(workspace_preview_outline_count(&frame.scene_root), 0);
+        let state = self.domains.primary_state_mut();
+        assert!(!state.gesture_registry.has_session(PointerId::MOUSE));
+        assert!(
+            state
+                .gesture_registry
+                .candidates(PointerId::MOUSE)
+                .is_empty()
+        );
+        assert!(
+            state
+                .gesture_registry
+                .take_commit_requests(PointerId::MOUSE)
+                .is_empty()
+        );
+        assert_eq!(
+            state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+        assert_eq!(state.pointer_capture.captured_widget, None);
+        let probe = self.geometry_handle(handle);
+        assert_eq!(
+            (
+                probe.inner.candidate_cancels,
+                probe.inner.capture_cancels,
+                probe.inner.rollbacks
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(probe.inner.product_commits, 0);
+        assert!(probe.inner.preview.is_none() && probe.inner.down.is_none());
+        assert!(!probe.captured_appearance);
+        assert_eq!(probe.settlements, 1);
+        assert!(self.tree.geometry_protected_owners.is_empty());
+    }
+}
+
+#[test]
+fn geometry_dependent_absolute_viewport_change_clears_first_retained_preview() {
+    let (mut f, handle) = ControlOrderFixture::geometry_preview(true);
+    let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+    let live = f.start_geometry_preview(handle, &mut ticker);
+    let owner = f.tree.widget_id_for_node(handle).unwrap();
+    let key = f.geometry_handle(handle).inner.key();
+    let old_arc = f.preview_arc(handle);
+    assert_eq!(workspace_preview_key_count(&live.scene_root, &[key]), 1);
+    let handle_bounds = f.tree.get_absolute_paint_rect(handle).unwrap();
+    let focus = f.domains.primary_state().focus_manager.focused();
+    let updates = f.geometry_handle(handle).updates;
+    let epoch = current_layout_epoch();
+    f.input_time += Duration::from_millis(16);
+    let old_release = f.geometry_raw(crate::core::event::RawInputEvent::PointerButton {
+        window_id: crate::core::event::WindowId::PRIMARY,
+        time: f.input_time,
+        device: crate::core::event::PointerDevice::Mouse,
+        button: crate::core::event::PointerButton::Primary,
+        state: crate::core::event::RawButtonState::Released,
+        position: crate::core::math::Point::new(64.0, 64.0),
+    });
+    // Real workspace viewport allocation changes; the positioned handle's own box does not.
+    f.tree
+        .node_mut(f.root)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ControlOrderLayout>()
+        .unwrap()
+        .slots[0]
+        .width = 224.0;
+    f.tree.mark_layout_dirty(f.root);
+    let cancelled = f.geometry_frame(&mut ticker, Size::new(304.0, 220.0), None);
+    f.assert_geometry_cancelled(handle, &cancelled);
+    assert_eq!(f.tree.widget_id_for_node(handle), Some(owner));
+    assert_eq!(
+        f.tree.get_absolute_paint_rect(handle).unwrap(),
+        handle_bounds
+    );
+    assert_eq!(f.geometry_handle(handle).updates, updates + 1);
+    assert_eq!(current_layout_epoch(), epoch + 1);
+    assert_eq!(f.domains.primary_state().focus_manager.focused(), focus);
+    assert_eq!(
+        workspace_preview_arc_count(&cancelled.scene_root, &old_arc),
+        0
+    );
+    assert!(!Arc::ptr_eq(&old_arc, &f.preview_arc(handle)));
+    // A late physical release carries the retired press; it cannot commit or recapture.
+    let (mut app, downs, ups) = geometry_consuming_screen(&f);
+    for event in old_release {
+        assert!(crate::core::app::dispatch_session_input_to_app_root(
+            &mut app,
+            &mut f.tree,
+            &mut f.router,
+            f.domains.primary_state_mut(),
+            &event
+        ));
+    }
+    assert_eq!(
+        (downs.get(), ups.get()),
+        (0, 0),
+        "retired protected terminals never reach Screen"
+    );
+    assert_eq!(f.geometry_handle(handle).inner.product_commits, 0);
+    assert_eq!(f.click_counts(), [0, 0]);
+}
+
+#[test]
+fn geometry_dependent_absolute_update_invalidity_settles_before_first_scene() {
+    let (mut f, handle) = ControlOrderFixture::geometry_preview(false);
+    let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+    f.start_geometry_preview(handle, &mut ticker);
+    let updates = f.geometry_handle(handle).updates;
+    f.tree
+        .node_mut(handle)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<GeometryPreviewHandle>()
+        .unwrap()
+        .invalidate_on_update = true;
+    let epoch = current_layout_epoch();
+    let cancelled = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None);
+    f.assert_geometry_cancelled(handle, &cancelled);
+    assert_eq!(
+        f.geometry_handle(handle).updates,
+        updates + 1,
+        "terminal settlement cannot run another Update"
+    );
+    assert_eq!(current_layout_epoch(), epoch + 1);
+    f.geometry_button(false, 80.0, 60.0);
+
+    // These are the actual existing post-layout producers, queried without consuming them early.
+    for effect in 0..3 {
+        let (mut f, handle) = ControlOrderFixture::geometry_preview(true);
+        let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+        if effect == 2 {
+            f.tree
+                .node_mut(f.host)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ControlOrderLayout>()
+                .unwrap()
+                .slots[2]
+                .y = 144.0;
+            f.tree.mark_layout_dirty(f.host);
+        }
+        f.start_geometry_preview(handle, &mut ticker);
+        let scroller = f.scroller.unwrap();
+        let pending_focus = match effect {
+            0 => {
+                f.tree
+                    .node_mut(f.host)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<ControlOrderLayout>()
+                    .unwrap()
+                    .requested_scroll = Some(40.0);
+                None
+            }
+            1 => {
+                assert!(f.tree.begin_layout_scroll_anchor(
+                    handle,
+                    f.members[0],
+                    crate::widgets::scroll_area::LayoutScrollAnchorIntent::ExpandRevealRegion
+                ));
+                assert!(
+                    f.tree
+                        .node(scroller)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ScrollArea>()
+                        .unwrap()
+                        .pending_layout_anchor()
+                        .is_some()
+                );
+                None
+            }
+            _ => Some(f.tree.widget_id_for_node(f.members[2]).unwrap()),
+        };
+        let updates = f.geometry_handle(handle).updates;
+        let cancelled = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), pending_focus);
+        f.assert_geometry_cancelled(handle, &cancelled);
+        assert_eq!(f.geometry_handle(handle).updates, updates + 1);
+    }
+}
+
+#[test]
+fn geometry_dependent_absolute_paint_only_work_preserves_live_preview() {
+    use crate::core::event::PointerId;
+    let (mut f, handle) = ControlOrderFixture::geometry_preview(false);
+    let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+    f.start_geometry_preview(handle, &mut ticker);
+    let session = f
+        .domains
+        .primary_state()
+        .gesture_registry
+        .session_id(PointerId::MOUSE);
+    let owner = f.tree.widget_id_for_node(handle).unwrap();
+    let arc = f.preview_arc(handle);
+    let paints = f.geometry_handle(handle).inner.overlay_paints.get();
+    let epoch = current_layout_epoch();
+    f.tree.mark_paint_dirty(f.external);
+    let unchanged = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None);
+    assert_eq!(current_layout_epoch(), epoch);
+    assert!(Arc::ptr_eq(&arc, &f.preview_arc(handle)));
+    assert_eq!(f.geometry_handle(handle).inner.overlay_paints.get(), paints);
+    if unchanged.scene_built {
+        assert_eq!(workspace_preview_outline_count(&unchanged.scene_root), 4);
+    }
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        session
+    );
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(owner)
+    );
+    assert_eq!(f.geometry_handle(handle).settlements, 0);
+    // An unrelated origin may propagate layout dirtiness through root without invalidating the declared domain.
+    f.tree.mark_layout_dirty(f.external);
+    let unrelated = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None);
+    assert!(unrelated.scene_built);
+    assert_eq!(workspace_preview_outline_count(&unrelated.scene_root), 4);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        session
+    );
+    f.geometry_move(84.0, 68.0);
+    let moved = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None);
+    assert!(moved.scene_built);
+    assert_eq!(workspace_preview_outline_count(&moved.scene_root), 4);
+    assert_eq!(f.geometry_handle(handle).inner.candidate_cancels, 0);
+    f.geometry_button(false, 84.0, 68.0);
+    assert_eq!(f.geometry_handle(handle).inner.product_commits, 1);
+
+    let (mut f, handle) = ControlOrderFixture::geometry_preview(true);
+    let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+    f.start_geometry_preview(handle, &mut ticker);
+    let visible_focus = f.tree.widget_id_for_node(f.buttons[1]).unwrap();
+    let session = f
+        .domains
+        .primary_state()
+        .gesture_registry
+        .session_id(PointerId::MOUSE);
+    let visible = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), Some(visible_focus));
+    assert!(visible.scene_built);
+    assert_eq!(workspace_preview_outline_count(&visible.scene_root), 4);
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .gesture_registry
+            .session_id(PointerId::MOUSE),
+        session,
+        "an already visible automatic reveal is not an effect"
+    );
+
+    // AppRoot-consumed, unenrolled Down retains its ordinary Screen Up delivery.
+    let (mut f, _) = ControlOrderFixture::geometry_preview(false);
+    let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+    assert!(
+        f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None)
+            .scene_built
+    );
+    let (mut app, downs, ups) = geometry_consuming_screen(&f);
+    for down in [true, false] {
+        f.input_time += Duration::from_secs(1);
+        let events = f.geometry_raw(crate::core::event::RawInputEvent::PointerButton {
+            window_id: crate::core::event::WindowId::PRIMARY,
+            time: f.input_time,
+            device: crate::core::event::PointerDevice::Mouse,
+            button: crate::core::event::PointerButton::Primary,
+            state: if down {
+                crate::core::event::RawButtonState::Pressed
+            } else {
+                crate::core::event::RawButtonState::Released
+            },
+            position: crate::core::math::Point::new(28.0, 136.0),
+        });
+        for event in events {
+            assert!(crate::core::app::dispatch_session_input_to_app_root(
+                &mut app,
+                &mut f.tree,
+                &mut f.router,
+                f.domains.primary_state_mut(),
+                &event
+            ));
+        }
+        assert!(
+            !f.domains
+                .primary_state()
+                .gesture_registry
+                .has_session(PointerId::MOUSE)
+        );
+        assert!(
+            !f.domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_any_captured()
+        );
+        assert!(f.tree.geometry_protected_owners.is_empty());
+    }
+    assert_eq!((downs.get(), ups.get()), (1, 1));
+    assert_eq!(f.click_counts(), [0, 0]);
+}
+
+#[test]
+fn geometry_dependent_absolute_changed_clip_retires_before_first_scene() {
+    use crate::core::event::PointerId;
+    use crate::core::paint::RoundedCorners;
+
+    for rounded_only in [false, true] {
+        let (mut f, handle) = ControlOrderFixture::geometry_preview(false);
+        let initial_clip = RectF::new(0.0, 0.0, 240.0, 168.0);
+        let initial_rounded = Some(RoundedCorners::uniform(4.0));
+        f.tree
+            .node_mut(f.host)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ControlOrderLayout>()
+            .unwrap()
+            .geometry_clip = Some(GeometryClipState {
+            bounds: initial_clip,
+            rounded: initial_rounded,
+            pending: None,
+            updates: 0,
+        });
+        let mut ticker = crate::core::app::EngineTicker::new(Instant::now());
+        let live = f.start_geometry_preview(handle, &mut ticker);
+        let owner = f.tree.widget_id_for_node(handle).unwrap();
+        let host_mount = f.tree.widget_id_for_node(f.host).unwrap();
+        let host_bounds = f.tree.get_absolute_paint_rect(f.host).unwrap();
+        let handle_bounds = f.tree.get_absolute_paint_rect(handle).unwrap();
+        let session = f
+            .domains
+            .primary_state()
+            .gesture_registry
+            .session_id(PointerId::MOUSE);
+        assert!(session.is_some());
+        let focus = f.domains.primary_state().focus_manager.focused();
+        let keyboard = f.domains.primary_state().keyboard_mode;
+        let key = f.geometry_handle(handle).inner.key();
+        let arc = f.preview_arc(handle);
+        let paints = f.geometry_handle(handle).inner.overlay_paints.get();
+        let epoch = current_layout_epoch();
+        assert_eq!(workspace_preview_key_count(&live.scene_root, &[key]), 1);
+
+        // The same declaration can request paint without invalidating the basis.
+        f.tree
+            .node_mut(f.host)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ControlOrderLayout>()
+            .unwrap()
+            .geometry_clip
+            .as_mut()
+            .unwrap()
+            .pending = Some((initial_clip, initial_rounded));
+        let updates = f.geometry_handle(handle).updates;
+        let unchanged = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None);
+        assert_eq!(current_layout_epoch(), epoch);
+        assert_eq!(f.geometry_handle(handle).updates, updates + 1);
+        assert_eq!(
+            f.domains
+                .primary_state()
+                .gesture_registry
+                .session_id(PointerId::MOUSE),
+            session
+        );
+        assert_eq!(
+            f.domains
+                .primary_state()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(owner)
+        );
+        assert_eq!(
+            f.domains.primary_state().pointer_capture.captured_widget,
+            Some(owner)
+        );
+        assert_eq!(workspace_preview_outline_count(&unchanged.scene_root), 4);
+        assert_eq!(
+            workspace_preview_key_count(&unchanged.scene_root, &[key]),
+            1
+        );
+        assert!(Arc::ptr_eq(&arc, &f.preview_arc(handle)));
+        let probe = f.geometry_handle(handle);
+        assert_eq!(probe.inner.overlay_paints.get(), paints);
+        assert!(probe.captured_appearance && probe.inner.preview.is_some());
+        assert_eq!(
+            (
+                probe.inner.candidate_cancels,
+                probe.inner.capture_cancels,
+                probe.settlements
+            ),
+            (0, 0, 0)
+        );
+        assert!(!f.tree.node(handle).unwrap().dirty_paint);
+
+        let changed_clip = if rounded_only {
+            initial_clip
+        } else {
+            RectF::new(0.0, 0.0, 240.0, 164.0)
+        };
+        let changed_rounded = if rounded_only {
+            Some(RoundedCorners::uniform(12.0))
+        } else {
+            initial_rounded
+        };
+        let clip = f
+            .tree
+            .node_mut(f.host)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ControlOrderLayout>()
+            .unwrap()
+            .geometry_clip
+            .as_mut()
+            .unwrap();
+        let clip_updates = clip.updates;
+        clip.pending = Some((changed_clip, changed_rounded));
+        let updates = f.geometry_handle(handle).updates;
+        let cancelled = f.geometry_frame(&mut ticker, Size::new(320.0, 220.0), None);
+        f.assert_geometry_cancelled(handle, &cancelled);
+        assert_eq!(
+            current_layout_epoch(),
+            epoch,
+            "clip retirement adds no layout"
+        );
+        assert_eq!(f.geometry_handle(handle).updates, updates + 1);
+        assert_eq!(f.tree.widget_id_for_node(f.host), Some(host_mount));
+        assert_eq!(f.tree.widget_id_for_node(handle), Some(owner));
+        assert_eq!(f.tree.get_absolute_paint_rect(f.host), Some(host_bounds));
+        assert_eq!(f.tree.get_absolute_paint_rect(handle), Some(handle_bounds));
+        let host = f.tree.node(f.host).unwrap();
+        assert_eq!(host.widget.clip_bounds(), Some(changed_clip));
+        assert_eq!(host.widget.clip_bounds_rounded(), changed_rounded);
+        assert_eq!(
+            host.widget
+                .as_any()
+                .downcast_ref::<ControlOrderLayout>()
+                .unwrap()
+                .geometry_clip
+                .as_ref()
+                .unwrap()
+                .updates,
+            clip_updates + 1
+        );
+        assert_eq!(f.domains.primary_state().focus_manager.focused(), focus);
+        assert_eq!(f.domains.primary_state().keyboard_mode, keyboard);
+        assert_eq!(f.click_counts(), [0, 0]);
+        assert_eq!(workspace_preview_arc_count(&cancelled.scene_root, &arc), 0);
+        assert!(!Arc::ptr_eq(&arc, &f.preview_arc(handle)));
+        assert_eq!(
+            f.geometry_handle(handle).inner.overlay_paints.get(),
+            paints + 1
+        );
+        assert_eq!(
+            workspace_preview_key_count(&cancelled.scene_root, &[key]),
+            0
+        );
     }
 }
 

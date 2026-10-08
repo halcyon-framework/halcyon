@@ -831,6 +831,10 @@ impl WidgetDowncast for List {
 }
 
 impl Widget for List {
+    fn has_requested_scroll(&self) -> bool {
+        self.requested_scroll_y.is_some()
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,

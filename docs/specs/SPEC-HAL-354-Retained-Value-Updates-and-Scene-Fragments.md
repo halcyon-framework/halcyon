@@ -320,6 +320,19 @@ values from it; they SHALL NOT sample/mutate Timeline or revise semantic/control
 state. A post-layout outcome is an immutable observation reconciled by the next
 legal Update, not a late write to the group controller.
 
+**HAL-128 geometry retirement qualification (Daedalus, 2026-10-08, delegated
+HAL-GEOMETRY-GESTURE-RETIREMENT-2026-10-08-P2):** The qualified production scene
+entry runs one bounded terminal checkpoint after the single normal Widget Update,
+with widget borrows released and before Layout. Existing tree-aware cancellation
+retires exact opted-in press lineages; actually changed live opted-in capture
+owners receive final owner-qualified appearance facts through HAL-128's narrow
+synchronous cache-settlement hook. Recapture/publish final facts and prepare
+remaining capture-dependent presentation once. This extends §4.1's consuming
+coherence, not the global frame order: no second Update, Timeline/timer advance,
+late semantic callback or repair frame. Implemented in 0.208.0-beta and
+independently source-accepted on 2026-10-08; HAL-128's R4/RV1 subsection records the
+completed owner-target proof. Native and product integration remain separate.
+
 ### 4.2 Layout phase
 
 If the root is layout-clean and root constraints are unchanged, layout is a no-op that reuses the last completed geometry
@@ -379,6 +392,13 @@ legal only when exact dependencies remain valid.
 ---
 
 ## 5. Required Dependency Invalidation
+
+HAL-128's accepted opt-in geometry-terminal path clears its actual preview and
+invalidates changed owner paint/ancestor composition before the first affected
+reuse. Final snapshot publication alone does not settle a widget's preexisting
+capture cache; the narrow terminal hook must consume the final real facts.
+Unchanged owners need no new resolution. Geometry invalidity is established at
+legal pre-Layout checkpoints; Layout/Scene/Paint remain free of semantic teardown.
 
 The following changes invalidate paint even when application values are unchanged:
 

@@ -171,6 +171,12 @@ Current rect authority must be inspectable at runtime.
 
 ## SECTION K — Interaction with Existing SPECs
 
+HAL-128's accepted 2026-10-08 geometry-dependent Absolute contract retires an
+invalid declared dependency at existing input/Update checkpoints before Layout.
+It records causal invalidity, not a replacement rectangle or geometry authority.
+No cancellation callback enters Layout/Transition/Scene/Paint; all rect ownership
+and the ordinary geometry production sequence remain unchanged.
+
 * Layout defined by SPEC-HAL-008
 * Coordinate space defined by SPEC-HAL-024
 * Invalidation governed by SPEC-HAL-026

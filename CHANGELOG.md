@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Geometry-dependent Absolute drag retirement** — Added explicit geometry dependencies and sealed physical-press routing. Affecting allocation, reflow and admitted scroll effects retire the exact gesture before stale input or the first affected scene, with complete cancellation and final capture appearance settlement. Ordinary unqualified controls and existing frame/layout ownership remain unchanged.
+
 - **Workspace preview composition** — Added an explicit decorative main channel for current handle overlay output above closed control subtrees, preserving source ownership, clipping, retained reuse and ordinary input/capture.
 
 - **Public frame-begin accounting** — EngineTicker now initializes layout-call accounting for each genuinely separate frame, including deterministic public CPU scene consumers. Scene helpers preserve the same-frame single-layout guard; native App uses the same frame-begin owner.

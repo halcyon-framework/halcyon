@@ -143,6 +143,7 @@ pub struct EventRouter {
     /// focus dispatch so non-directional callers always see None.
     pending_focus_entry_direction: Option<Direction>,
     relative_window_facts: Cell<Option<RelativePointerWindowFacts>>,
+    geometry_capture_changes: Vec<(crate::core::widget_tree::GeometryCausalCutoff, TreeWidgetId)>,
 }
 
 impl EventRouter {
@@ -172,6 +173,7 @@ impl EventRouter {
             // SPEC-HAL-326 §12.x INV-F9: No pending directional entry tag
             pending_focus_entry_direction: None,
             relative_window_facts: Cell::new(None),
+            geometry_capture_changes: Vec::new(),
         }
     }
 
@@ -382,6 +384,7 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
         for (loser_widget, loser_kind) in losers {
+            tree.geometry_protected_owners.remove(loser_widget);
             if let Some(node_id) = tree.find_node_by_widget_id(*loser_widget) {
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = crate::core::widget::EventContext::new(
@@ -888,6 +891,7 @@ impl EventRouter {
                                 &event_path,
                                 PointerId::MOUSE,
                                 domain_state,
+                                false,
                             );
                         }
 
@@ -1900,6 +1904,7 @@ impl EventRouter {
         pointer_id: PointerId,
         domain_state: &mut InteractionDomainState,
     ) {
+        self.retire_invalid_absolute_geometry(tree, domain_state);
         // If no active session, nothing to resolve
         if domain_state
             .gesture_registry
@@ -2146,32 +2151,62 @@ impl EventRouter {
     /// INV-GS4: No PointerType branching in widgets
     fn register_candidates_from_declarations(
         &mut self,
-        tree: &WidgetTree,
+        tree: &mut WidgetTree,
         event_path: &[TreeWidgetId],
         pointer_id: PointerId,
         domain_state: &mut InteractionDomainState,
+        geometry_only: bool,
     ) {
         for &widget_id in event_path {
-            if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
-                if let Some(node) = tree.node(node_id) {
-                    // INV-GS1: Query static declaration
-                    let surface = node.widget.gesture_surface();
-
-                    // Register each declared gesture kind
-                    // INV-PT2/PT3: Legality filtering happens in register_candidate_request
-                    for &kind in surface {
-                        let motion_policy = node.widget.pointer_motion_policy(kind);
-                        domain_state
-                            .gesture_registry
-                            .register_candidate_request_with_motion_policy(
-                                pointer_id,
-                                widget_id,
-                                kind,
-                                None, // No axis constraint in basic declaration
-                                motion_policy,
-                            );
-                    }
+            let Some(node) = tree
+                .find_node_by_widget_id(widget_id)
+                .and_then(|id| tree.node(id))
+            else {
+                continue;
+            };
+            let dependency = node.widget.absolute_drag_geometry_dependency();
+            if geometry_only && dependency.is_none() {
+                continue;
+            }
+            let declarations: Vec<_> = node
+                .widget
+                .gesture_surface()
+                .iter()
+                .map(|kind| (*kind, node.widget.pointer_motion_policy(*kind)))
+                .collect();
+            if let Some(dependency) = dependency {
+                assert!(
+                    declarations
+                        == [(
+                            crate::core::event::GestureKind::Drag,
+                            PointerMotionPolicy::Absolute
+                        )],
+                    "INV-ABSOLUTE-GEOMETRY-ADMISSION: static Absolute Drag required"
+                );
+                let press = domain_state
+                    .gesture_registry
+                    .physical_press(pointer_id)
+                    .expect("INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST");
+                if press.button != PointerButton::Primary {
+                    continue;
                 }
+                let watch =
+                    tree.freeze_absolute_drag_geometry(widget_id, dependency, &press.cutoff);
+                domain_state
+                    .gesture_registry
+                    .watch_absolute_geometry(pointer_id, watch);
+                tree.geometry_protected_owners.insert(widget_id);
+            }
+            for (kind, motion_policy) in declarations {
+                domain_state
+                    .gesture_registry
+                    .register_candidate_request_with_motion_policy(
+                        pointer_id,
+                        widget_id,
+                        kind,
+                        None,
+                        motion_policy,
+                    );
             }
         }
     }
@@ -2237,9 +2272,30 @@ impl EventRouter {
             reason
         );
 
+        let callbacks_live = domain_state
+            .gesture_registry
+            .physical_press(pointer_id)
+            .is_none_or(|press| tree.owns_geometry_cutoff(&press.cutoff));
         let capture_owner = domain_state
             .pointer_capture_manager
             .current_capture(pointer_id);
+        if callbacks_live
+            && domain_state
+                .gesture_registry
+                .physical_press(pointer_id)
+                .is_some_and(|press| press.protected.get())
+        {
+            if let Some(owner) = capture_owner {
+                self.geometry_capture_changes
+                    .push((tree.geometry_causal_cutoff(), owner));
+            }
+        }
+
+        for (pointer, _, watch) in domain_state.gesture_registry.geometry_watches() {
+            if pointer == pointer_id {
+                tree.geometry_protected_owners.remove(&watch.owner);
+            }
+        }
 
         // INV-GA-CANCEL: Drain any pending commits first (cancellation beats priority)
         // This prevents any commit from happening after cancel is initiated.
@@ -2260,6 +2316,9 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
         for (widget_id, kind) in &candidates_to_cancel {
+            if !callbacks_live {
+                continue;
+            }
             if let Some(node_id) = tree.find_node_by_widget_id(*widget_id) {
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = crate::core::widget::EventContext::new(
@@ -2296,7 +2355,7 @@ impl EventRouter {
 
         // INV-PC5: Capture-only owners also need terminal rollback, without a
         // fabricated gesture candidate or a keyboard-focus lifecycle change.
-        if let Some(owner) = capture_owner {
+        if let Some(owner) = capture_owner.filter(|_| callbacks_live) {
             if let Some(node_id) = tree.find_node_by_widget_id(owner) {
                 if let Some(node) = tree.node_mut(node_id) {
                     let mut cx = crate::core::widget::EventContext::new(
@@ -2497,6 +2556,10 @@ impl EventRouter {
             );
 
             self.restore_hidden_cursor_for_widget(widget_id);
+
+            domain_state
+                .gesture_registry
+                .retire_dead_geometry_owner(widget_id);
 
             // INV-WL1: Release any pointer captures held by this widget (iterates ALL pointers internally)
             domain_state
@@ -4426,10 +4489,266 @@ impl EventRouter {
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
-        mut animation: Option<crate::core::animation::AnimationContext<'_>>,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
         domain_state: &mut InteractionDomainState,
         _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
+        self.route_input_event_impl(
+            tree,
+            event,
+            root,
+            text_engine,
+            animation,
+            domain_state,
+            _binding_registry,
+            None,
+        );
+    }
+
+    pub fn route_session_input_event(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: crate::core::event::SessionQualifiedInput,
+        root: Option<crate::core::widget_tree::NodeId>,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
+        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+    ) {
+        if !self.prepare_session_input(tree, &event, domain_state) {
+            return;
+        }
+        if let (
+            Some(press),
+            FusedInputEvent::PointerDown {
+                click_count, pos, ..
+            },
+        ) = (&event.press, event.event())
+        {
+            let captured = self.validate_capture_target(tree, press.pointer, domain_state);
+            let protected_hit = tree.hit_test(pos.x, pos.y).is_some_and(|hit| {
+                self.build_event_path(tree, hit.widget_id)
+                    .iter()
+                    .any(|owner| {
+                        tree.find_node_by_widget_id(*owner)
+                            .and_then(|id| tree.node(id))
+                            .is_some_and(|node| {
+                                node.widget.absolute_drag_geometry_dependency().is_some()
+                            })
+                    })
+            });
+            // A reservation cannot replace a live captured press. Deliver the
+            // additional button event through the existing captured-target route.
+            if captured.is_none() && (*click_count == 1 || protected_hit) {
+                if domain_state
+                    .gesture_registry
+                    .session_id(press.pointer)
+                    .is_some()
+                {
+                    self.cancel_pointer_session_with_tree(
+                        tree,
+                        press.pointer,
+                        CancellationReason::SystemCancel,
+                        domain_state,
+                    );
+                }
+                if !domain_state
+                    .gesture_registry
+                    .install_physical_press(press.clone())
+                {
+                    return;
+                }
+            }
+        }
+        let previous_owners: Vec<_> = domain_state
+            .gesture_registry
+            .geometry_watches()
+            .into_iter()
+            .map(|(_, _, watch)| watch.owner)
+            .collect();
+        self.route_input_event_impl(
+            tree,
+            event.event().clone(),
+            root,
+            text_engine,
+            animation,
+            domain_state,
+            binding_registry,
+            event.press.clone(),
+        );
+        let current_owners: Vec<_> = domain_state
+            .gesture_registry
+            .geometry_watches()
+            .into_iter()
+            .map(|(_, _, watch)| watch.owner)
+            .collect();
+        for owner in previous_owners {
+            if !current_owners.contains(&owner) {
+                tree.geometry_protected_owners.remove(&owner);
+            }
+        }
+        event.finish_delivery(false);
+        if let Some(press) = &event.press {
+            if matches!(event.event(), FusedInputEvent::PointerDown { .. })
+                && !press.protected.get()
+            {
+                press.eligible.set(false);
+            }
+        }
+    }
+
+    pub(crate) fn route_session_input_event_with_relative_facts(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: crate::core::event::SessionQualifiedInput,
+        root: Option<crate::core::widget_tree::NodeId>,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
+        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+        facts: RelativePointerWindowFacts,
+    ) {
+        self.relative_window_facts.set(Some(facts));
+        self.route_session_input_event(
+            tree,
+            event,
+            root,
+            text_engine,
+            animation,
+            domain_state,
+            binding_registry,
+        );
+        self.relative_window_facts.set(None);
+    }
+
+    pub(crate) fn prepare_session_input(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: &crate::core::event::SessionQualifiedInput,
+        domain_state: &mut InteractionDomainState,
+    ) -> bool {
+        if event.is_replayed() {
+            return false;
+        }
+        let Some(press) = &event.press else {
+            Self::assert_absolute_input_lineage(event.event(), false, domain_state);
+            self.retire_invalid_absolute_geometry(tree, domain_state);
+            return true;
+        };
+        if !domain_state.gesture_registry.owns_press(press)
+            || !tree.owns_geometry_cutoff(&press.cutoff)
+            || press.domain != domain_state.focus_manager.interaction_domain_id
+            || press.window != event.event().window_id()
+        {
+            return false;
+        }
+        if press.protected.get() {
+            if press.state.get() == crate::core::event::PhysicalPressState::Completed
+                || domain_state.gesture_registry.session_id(press.pointer) != Some(press.session)
+            {
+                return false;
+            }
+            self.retire_invalid_absolute_geometry(tree, domain_state);
+            return press.state.get() != crate::core::event::PhysicalPressState::Completed;
+        }
+        if matches!(event.event(), FusedInputEvent::PointerDown { .. })
+            && !domain_state.gesture_registry.can_install_press(press)
+        {
+            return false;
+        }
+        self.retire_invalid_absolute_geometry(tree, domain_state);
+        true
+    }
+
+    pub(crate) fn retire_invalid_absolute_geometry(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) -> Vec<TreeWidgetId> {
+        let mut changed = Vec::new();
+        for (pointer, press, watch) in domain_state.gesture_registry.geometry_watches() {
+            if domain_state.gesture_registry.session_id(pointer) != Some(press.session)
+                || !domain_state.gesture_registry.owns_press(&press)
+            {
+                continue;
+            }
+            if !tree.absolute_drag_geometry_is_current(&watch) {
+                press
+                    .state
+                    .set(crate::core::event::PhysicalPressState::Completed);
+                if let Some(owner) = domain_state
+                    .pointer_capture_manager
+                    .current_capture(pointer)
+                {
+                    if tree.owns_geometry_cutoff(&press.cutoff) && tree.find_by_id(owner).is_some()
+                    {
+                        changed.push(owner);
+                    }
+                }
+                self.cancel_pointer_session_with_tree(
+                    tree,
+                    pointer,
+                    CancellationReason::SystemCancel,
+                    domain_state,
+                );
+                tree.geometry_protected_owners.remove(&watch.owner);
+            }
+        }
+        changed.sort_unstable_by_key(|owner| owner.0);
+        changed.dedup();
+        changed
+    }
+
+    pub(crate) fn take_geometry_capture_changes(&mut self, tree: &WidgetTree) -> Vec<TreeWidgetId> {
+        let mut changed: Vec<_> = std::mem::take(&mut self.geometry_capture_changes)
+            .into_iter()
+            .filter_map(|(cutoff, owner)| {
+                (tree.owns_geometry_cutoff(&cutoff) && tree.find_by_id(owner).is_some())
+                    .then_some(owner)
+            })
+            .collect();
+        changed.sort_unstable_by_key(|owner| owner.0);
+        changed.dedup();
+        changed
+    }
+
+    pub(crate) fn geometry_pending_focus_reveal(&self) -> Option<TreeWidgetId> {
+        self.pending_focus_reveal
+    }
+
+    fn assert_absolute_input_lineage(
+        event: &FusedInputEvent,
+        qualified: bool,
+        state: &InteractionDomainState,
+    ) {
+        assert!(
+            qualified
+                || !matches!(
+                    event,
+                    FusedInputEvent::PointerDown { .. }
+                        | FusedInputEvent::PointerMove { .. }
+                        | FusedInputEvent::PointerUp { .. }
+                        | FusedInputEvent::DragStart { .. }
+                        | FusedInputEvent::DragUpdate { .. }
+                        | FusedInputEvent::DragEnd { .. }
+                )
+                || state.gesture_registry.geometry_watches().is_empty(),
+            "INV-ABSOLUTE-GEOMETRY-QUALIFIED-HOST: protected pointer input requires its original seal"
+        );
+    }
+
+    fn route_input_event_impl(
+        &mut self,
+        tree: &mut WidgetTree,
+        event: FusedInputEvent,
+        root: Option<crate::core::widget_tree::NodeId>,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        mut animation: Option<crate::core::animation::AnimationContext<'_>>,
+        domain_state: &mut InteractionDomainState,
+        _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
+        qualified_press: Option<std::rc::Rc<crate::core::event::PhysicalGesturePress>>,
+    ) {
+        Self::assert_absolute_input_lineage(&event, qualified_press.is_some(), domain_state);
         let claimed_relative_event = Self::claims_relative_event(&event, domain_state);
         if let Some(binding) = domain_state
             .relative_pointer_authority
@@ -4872,7 +5191,8 @@ impl EventRouter {
                 };
 
                 // SPEC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
-                if matches!(pointer_event.kind, PointerEventKind::Down) {
+                if qualified_press.is_none() && matches!(pointer_event.kind, PointerEventKind::Down)
+                {
                     domain_state.gesture_registry.begin_session_with_down_facts(
                         PointerId::MOUSE,
                         pointer_event.pointer_type,
@@ -4919,13 +5239,33 @@ impl EventRouter {
                     let event_path = self.build_event_path(tree, target_id);
 
                     // SPEC-HAL-128 Stage 8: Register gesture candidates
-                    if matches!(pointer_event.kind, PointerEventKind::Down) {
+                    if matches!(pointer_event.kind, PointerEventKind::Down)
+                        || qualified_press.as_ref().is_some_and(|press| {
+                            domain_state.gesture_registry.session_id(pointer_id)
+                                == Some(press.session)
+                        })
+                    {
                         self.register_candidates_from_declarations(
                             tree,
                             &event_path,
                             PointerId::MOUSE,
                             domain_state,
+                            !matches!(pointer_event.kind, PointerEventKind::Down),
                         );
+                    }
+
+                    self.retire_invalid_absolute_geometry(tree, domain_state);
+                    if qualified_press.as_ref().is_some_and(|press| {
+                        press.protected.get()
+                            && press.state.get()
+                                == crate::core::event::PhysicalPressState::Completed
+                    }) {
+                        self.complete_remaining_phases(
+                            InputPipelinePhase::Routing,
+                            pointer_id,
+                            event_kind,
+                        );
+                        return;
                     }
 
                     // SPEC-HAL-157 (INV-157-3): Run target+bubble only

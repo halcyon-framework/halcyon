@@ -1536,6 +1536,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         self.core.borrow_mut().take_requested_scroll_y()
     }
 
+    fn has_requested_scroll(&self) -> bool {
+        self.core.borrow().requested_scroll_y.is_some()
+    }
+
     /// Return separator X positions in content-space coordinates.
     ///
     /// Used by ScrollArea for INV-RESIZE-ARM-FORWARDING: scoped PointerDown bubbling.
