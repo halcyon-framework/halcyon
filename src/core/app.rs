@@ -2244,6 +2244,13 @@ impl RetainedSceneTestHarness {
             .map(|dependencies| (dependencies.by_owner.len(), dependencies.by_identity.len()))
     }
 
+    pub(crate) fn overlay_fragment(&self, owner: TreeWidgetId) -> Option<Arc<[SceneNode]>> {
+        self.cache
+            .entries
+            .get(&owner)
+            .map(|entry| entry.overlay.clone())
+    }
+
     pub(crate) fn frame(
         &mut self,
         widget_tree: &mut WidgetTree,
@@ -2933,6 +2940,38 @@ fn paint_tree_fresh(
     // Collect overlay hit regions during paint (scrollbars, etc.)
     let mut overlay_hit_regions = Vec::new();
 
+    let has_main_affordances = tree.has_control_subtree_main_affordances();
+    if has_main_affordances {
+        tree.assert_control_subtree_orders_current();
+        let mut cache = RetainedSceneCache::default();
+        let mut environment = RetainedPaintEnvironment {
+            tree,
+            theme,
+            text_engine,
+            icon_registry,
+            frame_time_ms,
+            timeline,
+            interpolated_rects,
+            scale_factor,
+            focused_widget,
+            keyboard_mode,
+            appearance: None,
+            cache: &mut cache,
+            cleaned_nodes: Vec::new(),
+            recomposed_fragments: 0,
+        };
+        let fragment = environment.build_fragment(root, 0).unwrap_or_default();
+        assert!(
+            fragment.main_affordances.is_empty(),
+            "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
+        );
+        scene_builder.push_retained_fragment(fragment.composed);
+        overlay_hit_regions.extend(fragment.overlay_hit_regions);
+        tooltip_triggers.extend(fragment.tooltip_triggers);
+        #[cfg(debug_assertions)]
+        scene_builder.extend_retained_key_widget_map(&fragment.key_widget_map);
+    }
+
     {
         let mut cx = PaintContext::new(
             tree,
@@ -2955,12 +2994,14 @@ fn paint_tree_fresh(
         // SPEC-HAL-093 v3: Force full paint when debug outlines are on so the
         // dirty-tree optimization doesn't skip the outline drawing.
         let debug_force = debug_outlines_enabled();
-        paint_node(
-            root,
-            &mut cx,
-            tree.any_widget_needs_animation() || debug_force,
-            0,
-        );
+        if !has_main_affordances {
+            paint_node(
+                root,
+                &mut cx,
+                tree.any_widget_needs_animation() || debug_force,
+                0,
+            );
+        }
 
         // SPEC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
@@ -2997,9 +3038,11 @@ fn paint_tree_fresh(
 struct RetainedWidgetScene {
     local: Arc<[SceneNode]>,
     overlay: Arc<[SceneNode]>,
+    overlay_eligibility: MainAffordanceEligibility,
     own_overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
     own_tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     composed: Arc<[SceneNode]>,
+    main_affordances: Vec<MainAffordanceExport>,
     overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
     tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
@@ -3011,10 +3054,95 @@ struct RetainedWidgetScene {
 struct PaintedLocalFragments {
     local: Arc<[SceneNode]>,
     overlay: Arc<[SceneNode]>,
+    overlay_eligibility: MainAffordanceEligibility,
     overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
     tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
     #[cfg(debug_assertions)]
     key_widget_map: HashMap<SceneNodeKey, u64>,
+}
+
+#[derive(Clone)]
+struct MainAffordanceExport {
+    member: crate::core::paint::ControlSubtreeMember,
+    nodes: Arc<[SceneNode]>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct MainAffordanceEligibility {
+    violation: Option<&'static str>,
+}
+
+impl MainAffordanceEligibility {
+    fn capture(nodes: &[SceneNode], has_hits: bool, has_tooltips: bool) -> Self {
+        Self {
+            violation: if has_hits {
+                Some("overlay-origin hit regions")
+            } else if has_tooltips {
+                Some("overlay-origin tooltip triggers")
+            } else {
+                Self::scene_violation(nodes)
+            },
+        }
+    }
+
+    fn scene_violation(nodes: &[SceneNode]) -> Option<&'static str> {
+        use crate::core::paint::LAYER_OVERLAY;
+        for node in nodes {
+            let z = match node {
+                SceneNode::RetainedFragment(n) => {
+                    if n.control_subtree_member.is_some() {
+                        return Some("source composition scope");
+                    }
+                    if let Some(reason) = Self::scene_violation(&n.children) {
+                        return Some(reason);
+                    }
+                    continue;
+                }
+                SceneNode::Clip(n) => {
+                    if let Some(reason) = Self::scene_violation(&n.children) {
+                        return Some(reason);
+                    }
+                    continue;
+                }
+                SceneNode::Scroll(n) => {
+                    if let Some(reason) = Self::scene_violation(&n.children) {
+                        return Some(reason);
+                    }
+                    continue;
+                }
+                SceneNode::Layer(_) | SceneNode::ScrollbarV(_) | SceneNode::ScrollbarH(_) => {
+                    return Some("surface or input output");
+                }
+                SceneNode::Rect(n) => n.z_index,
+                SceneNode::BorderRect(n) => n.z_index,
+                SceneNode::RoundedRect(n) => n.z_index,
+                SceneNode::Text(n) => n.z_index,
+                SceneNode::Image(n) => n.z_index,
+                SceneNode::Circle(n) => n.z_index,
+                SceneNode::Ellipse(n) => n.z_index,
+                SceneNode::Line(n) => n.z_index,
+                SceneNode::Polyline(n) => n.z_index,
+                SceneNode::LuminousContour(n) => n.z_index(),
+                SceneNode::Path(n) => n.z_index,
+                SceneNode::Shadow(n) => n.z_index,
+                SceneNode::GradientRect(n) => n.z_index,
+                SceneNode::ColorPickerSv(n) => n.z_index,
+                SceneNode::RadialGauge(n) => n.z_index,
+            };
+            if z >= LAYER_OVERLAY {
+                return Some("global overlay pass");
+            }
+        }
+        None
+    }
+
+    fn assert_exportable(self) {
+        assert!(
+            self.violation.is_none(),
+            "INV-359-MAIN-AFFORDANCE-OUTPUT: complete current overlay must be decorative main output ({:?})",
+            self.violation
+        );
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3212,6 +3340,7 @@ impl RetainedPaintEnvironment<'_> {
             PaintedLocalFragments {
                 local: cached.local.clone(),
                 overlay: cached.overlay.clone(),
+                overlay_eligibility: cached.overlay_eligibility,
                 overlay_hit_regions: cached.own_overlay_hit_regions.clone(),
                 tooltip_triggers: cached.own_tooltip_triggers.clone(),
                 #[cfg(debug_assertions)]
@@ -3220,6 +3349,7 @@ impl RetainedPaintEnvironment<'_> {
         };
         let local = painted.local;
         let overlay = painted.overlay;
+        let overlay_eligibility = painted.overlay_eligibility;
         let own_overlay_hit_regions = painted.overlay_hit_regions;
         let own_tooltip_triggers = painted.tooltip_triggers;
         #[cfg(debug_assertions)]
@@ -3250,6 +3380,7 @@ impl RetainedPaintEnvironment<'_> {
 
         let mut builder = SceneBuilder::with_scale_factor(self.scale_factor);
         builder.push_retained_fragment(local.clone());
+        let mut main_affordances = Vec::new();
         let mut overlay_hit_regions = own_overlay_hit_regions.clone();
         let mut tooltip_triggers = own_tooltip_triggers.clone();
         #[cfg(debug_assertions)]
@@ -3258,13 +3389,15 @@ impl RetainedPaintEnvironment<'_> {
         if spec088_clip {
             builder.begin_clip(spec088_viewport, None);
         }
-        if let Some(clip_rect) = clip_bounds {
-            let abs_clip = RectF::new(
+        let absolute_clip = clip_bounds.map(|clip_rect| {
+            RectF::new(
                 abs_rect.x + clip_rect.x,
                 abs_rect.y + clip_rect.y,
                 clip_rect.width,
                 clip_rect.height,
-            );
+            )
+        });
+        if let Some(abs_clip) = absolute_clip {
             #[cfg(debug_assertions)]
             if std::env::var("HALCYON_DEBUG_CLIPS").is_ok() {
                 paint_clip_debug_outline(&mut builder, abs_clip);
@@ -3283,6 +3416,36 @@ impl RetainedPaintEnvironment<'_> {
             }
             if let Some(child) = self.build_fragment(child_id, depth + 1) {
                 builder.push_control_subtree_fragment(child.composed.clone(), member);
+                for export in child.main_affordances {
+                    if export.member.scope == widget_id {
+                        builder.push_control_subtree_fragment(export.nodes, Some(export.member));
+                    } else {
+                        let mut scoped = SceneBuilder::with_scale_factor(self.scale_factor);
+                        if spec088_clip {
+                            scoped.begin_clip(spec088_viewport, None);
+                        }
+                        if let Some(clip) = absolute_clip {
+                            scoped.begin_clip(clip, clip_rounded.map(Into::into));
+                        }
+                        if let Some(offset) = scroll_offset {
+                            scoped.begin_scroll(offset);
+                        }
+                        scoped.push_retained_fragment(export.nodes);
+                        if scroll_offset.is_some() {
+                            scoped.end_scroll();
+                        }
+                        if absolute_clip.is_some() {
+                            scoped.end_clip();
+                        }
+                        if spec088_clip {
+                            scoped.end_clip();
+                        }
+                        main_affordances.push(MainAffordanceExport {
+                            member: export.member,
+                            nodes: Arc::from(scoped.build().root),
+                        });
+                    }
+                }
                 overlay_hit_regions.extend(child.overlay_hit_regions.iter().copied());
                 tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
                 #[cfg(debug_assertions)]
@@ -3299,15 +3462,25 @@ impl RetainedPaintEnvironment<'_> {
         if spec088_clip {
             builder.end_clip();
         }
-        builder.push_retained_fragment(overlay.clone());
+        if let Some(member) = self.tree.control_subtree_main_affordance(node_id) {
+            overlay_eligibility.assert_exportable();
+            main_affordances.push(MainAffordanceExport {
+                member,
+                nodes: overlay.clone(),
+            });
+        } else {
+            builder.push_retained_fragment(overlay.clone());
+        }
 
         let composed = Arc::<[SceneNode]>::from(builder.build().root);
         let retained = RetainedWidgetScene {
             local,
             overlay,
+            overlay_eligibility,
             own_overlay_hit_regions,
             own_tooltip_triggers,
             composed,
+            main_affordances,
             overlay_hit_regions,
             tooltip_triggers,
             #[cfg(debug_assertions)]
@@ -3407,12 +3580,18 @@ impl RetainedPaintEnvironment<'_> {
         #[cfg(debug_assertions)]
         merge_retained_key_widget_map(&mut own_key_widget_map, overlay_scene.key_widget_map());
         let overlay = Arc::<[SceneNode]>::from(overlay_scene.root);
+        let overlay_eligibility = MainAffordanceEligibility::capture(
+            &overlay,
+            !overlay_hit_regions.is_empty(),
+            !overlay_tooltip_triggers.is_empty(),
+        );
 
         local_overlay_hit_regions.extend(overlay_hit_regions);
         local_tooltip_triggers.extend(overlay_tooltip_triggers);
         Some(PaintedLocalFragments {
             local,
             overlay,
+            overlay_eligibility,
             overlay_hit_regions: local_overlay_hit_regions,
             tooltip_triggers: local_tooltip_triggers,
             #[cfg(debug_assertions)]
@@ -3627,6 +3806,10 @@ fn paint_tree_reusing(
             recomposed_fragments: 0,
         };
         let root_scene = environment.build_fragment(root, 0).unwrap_or_default();
+        assert!(
+            root_scene.main_affordances.is_empty(),
+            "INV-359-MAIN-AFFORDANCE-ONCE: unconsumed export at scene root"
+        );
         (
             root_scene,
             environment.cleaned_nodes,

@@ -343,6 +343,9 @@ pub const LAYER_CONTENT: ZIndex = 2;
 /// Layer for focus rings (above content).
 pub const LAYER_FOCUS: ZIndex = 5;
 
+/// Engine-owned closed decorative channel above content, below enclosing chrome.
+pub const LAYER_MAIN_AFFORDANCE: ZIndex = 6;
+
 /// Layer for scrollbars (above focus rings).
 pub const LAYER_SCROLLBAR: ZIndex = 7;
 

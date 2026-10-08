@@ -9,7 +9,9 @@ use crate::core::layout_transition::{
     ConflictFlags, LayoutTransitionCandidate, LayoutTransitionStore,
 };
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{ControlSubtreeMember, LAYER_OVERLAY, ZIndex};
+use crate::core::paint::{
+    ControlSubtreeMember, LAYER_CONTENT, LAYER_MAIN_AFFORDANCE, LAYER_OVERLAY, ZIndex,
+};
 use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::renderer::custom_render_prepare::{
@@ -100,11 +102,34 @@ impl std::fmt::Display for ControlSubtreeOrderError {
 
 impl std::error::Error for ControlSubtreeOrderError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlSubtreeAffordanceError {
+    MissingHost,
+    DuplicateSource,
+    NotDescendant,
+    SourceAlreadyAssigned,
+    InvalidContentPlacement,
+}
+
+impl std::fmt::Display for ControlSubtreeAffordanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "control subtree main affordance: {self:?}")
+    }
+}
+
+impl std::error::Error for ControlSubtreeAffordanceError {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ControlSubtreeOrder {
     host: TreeWidgetId,
     members: Vec<(NodeId, TreeWidgetId)>,
     placement: ControlSubtreePlacement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ControlSubtreeAffordances {
+    host: TreeWidgetId,
+    sources: Vec<(NodeId, TreeWidgetId)>,
 }
 
 /// Semantic key for dynamic children (lists, tables)
@@ -249,6 +274,7 @@ pub struct WidgetTree {
     /// SPEC-HAL-032: Flattened list of hit-testable nodes for the current frame
     hit_test_nodes: Vec<(NodeId, RectF)>,
     control_subtree_orders: HashMap<NodeId, ControlSubtreeOrder>,
+    control_subtree_affordances: HashMap<NodeId, ControlSubtreeAffordances>,
     /// SPEC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
     /// Populated from SceneGraph after paint, checked first in hit_test()
     overlay_hit_regions: Vec<OverlayHitRegion>,
@@ -309,6 +335,7 @@ impl WidgetTree {
             hit_test_grid: None,
             hit_test_nodes: Vec::new(),
             control_subtree_orders: HashMap::new(),
+            control_subtree_affordances: HashMap::new(),
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
@@ -588,6 +615,7 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
+            self.retire_control_subtree_affordances(current_id);
             self.control_subtree_orders.remove(&current_id);
             // SPEC-HAL-131A Stage 14: Unregister from typed index
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
@@ -818,6 +846,9 @@ impl WidgetTree {
         if self.children(host).len() != members.len() {
             return Err(ControlSubtreeOrderError::IncompleteMemberSet);
         }
+        if self.control_subtree_affordances.contains_key(&host) && z_index != LAYER_CONTENT {
+            return Err(ControlSubtreeOrderError::InvalidMainPlacement);
+        }
         let declaration = ControlSubtreeOrder {
             host: host_id,
             members,
@@ -838,10 +869,150 @@ impl WidgetTree {
         Self::assert_control_subtree_mutation_phase();
         self.node(host)
             .ok_or(ControlSubtreeOrderError::MissingHost)?;
+        if self.control_subtree_affordances.contains_key(&host) {
+            return Err(ControlSubtreeOrderError::InvalidMainPlacement);
+        }
         if self.control_subtree_orders.remove(&host).is_some() {
             self.invalidate_control_subtree_composition(host);
         }
         Ok(())
+    }
+
+    /// Divert these descendants' current decorative `paint_overlay` outputs into
+    /// this content host's closed main-affordance interval (SPEC-HAL-359 §2.5.1).
+    /// Call during construction/deferred mutation; output eligibility is checked
+    /// by scene composition, including cached output, without another paint call.
+    pub fn set_control_subtree_main_affordances(
+        &mut self,
+        host: NodeId,
+        back_to_front: &[NodeId],
+    ) -> Result<(), ControlSubtreeAffordanceError> {
+        Self::assert_control_subtree_mutation_phase();
+        let host_id = self
+            .node(host)
+            .ok_or(ControlSubtreeAffordanceError::MissingHost)?
+            .id;
+        if back_to_front.is_empty() {
+            return self.clear_control_subtree_main_affordances(host);
+        }
+        if !self.control_subtree_orders.get(&host).is_some_and(|order| {
+            order.placement
+                == ControlSubtreePlacement::Main {
+                    z_index: LAYER_CONTENT,
+                }
+                && self.control_subtree_order_is_current(host, order)
+        }) {
+            return Err(ControlSubtreeAffordanceError::InvalidContentPlacement);
+        }
+        let mut unique = HashSet::with_capacity(back_to_front.len());
+        let mut sources = Vec::with_capacity(back_to_front.len());
+        for &source in back_to_front {
+            if !unique.insert(source) {
+                return Err(ControlSubtreeAffordanceError::DuplicateSource);
+            }
+            let node = self
+                .node(source)
+                .filter(|_| source != host && self.is_descendant_or_same(source, host))
+                .ok_or(ControlSubtreeAffordanceError::NotDescendant)?;
+            if self
+                .control_subtree_affordances
+                .iter()
+                .any(|(&destination, declaration)| {
+                    destination != host && declaration.sources.contains(&(source, node.id))
+                })
+            {
+                return Err(ControlSubtreeAffordanceError::SourceAlreadyAssigned);
+            }
+            sources.push((source, node.id));
+        }
+        let declaration = ControlSubtreeAffordances {
+            host: host_id,
+            sources,
+        };
+        if self.control_subtree_affordances.get(&host) == Some(&declaration) {
+            return Ok(());
+        }
+        let previous = self.control_subtree_affordances.insert(host, declaration);
+        let current_sources = back_to_front.iter().copied();
+        let previous_sources = previous
+            .iter()
+            .flat_map(|d| d.sources.iter().map(|&(id, _)| id));
+        for source in previous_sources.chain(current_sources) {
+            self.invalidate_composition_path(source);
+        }
+        self.invalidate_composition_path(host);
+        Ok(())
+    }
+
+    /// Restore the sources' ordinary post-child overlay placement without repaint.
+    pub fn clear_control_subtree_main_affordances(
+        &mut self,
+        host: NodeId,
+    ) -> Result<(), ControlSubtreeAffordanceError> {
+        Self::assert_control_subtree_mutation_phase();
+        self.node(host)
+            .ok_or(ControlSubtreeAffordanceError::MissingHost)?;
+        if let Some(previous) = self.control_subtree_affordances.remove(&host) {
+            for (source, _) in previous.sources {
+                self.invalidate_composition_path(source);
+            }
+            self.invalidate_composition_path(host);
+        }
+        Ok(())
+    }
+
+    fn retire_control_subtree_affordances(&mut self, removed: NodeId) {
+        self.control_subtree_affordances.remove(&removed);
+        let hosts: Vec<_> = self
+            .control_subtree_affordances
+            .iter()
+            .filter_map(|(&host, declaration)| {
+                declaration
+                    .sources
+                    .iter()
+                    .any(|&(source, _)| source == removed)
+                    .then_some(host)
+            })
+            .collect();
+        for host in hosts {
+            let mut remaining = Vec::new();
+            if let Some(declaration) = self.control_subtree_affordances.get_mut(&host) {
+                declaration.sources.retain(|&(source, _)| source != removed);
+                remaining.extend(declaration.sources.iter().map(|&(source, _)| source));
+                if declaration.sources.is_empty() {
+                    self.control_subtree_affordances.remove(&host);
+                }
+            }
+            for source in remaining {
+                self.invalidate_composition_path(source);
+            }
+            self.invalidate_composition_path(removed);
+            self.invalidate_composition_path(host);
+        }
+    }
+
+    pub(crate) fn has_control_subtree_main_affordances(&self) -> bool {
+        !self.control_subtree_affordances.is_empty()
+    }
+
+    pub(crate) fn control_subtree_main_affordance(
+        &self,
+        source: NodeId,
+    ) -> Option<ControlSubtreeMember> {
+        let mount = self.node(source)?.id;
+        self.control_subtree_affordances
+            .values()
+            .find_map(|declaration| {
+                declaration
+                    .sources
+                    .iter()
+                    .position(|&(id, owner)| id == source && owner == mount)
+                    .map(|member_index| ControlSubtreeMember {
+                        scope: declaration.host,
+                        z_index: LAYER_MAIN_AFFORDANCE,
+                        member_index,
+                    })
+            })
     }
 
     fn assert_control_subtree_mutation_phase() {
@@ -854,9 +1025,16 @@ impl WidgetTree {
 
     fn invalidate_control_subtree_composition(&mut self, host: NodeId) {
         self.hit_test_grid = None;
-        let mut current = Some(host);
+        self.invalidate_composition_path(host);
+    }
+
+    fn invalidate_composition_path(&mut self, source: NodeId) {
+        // node_mut would also retire the geometry-dependent hit index.
+        let mut current = Some(source);
         while let Some(id) = current {
-            let Some(node) = self.node_mut(id) else { break };
+            let Some(node) = self.nodes.get_mut(id.0).and_then(Option::as_mut) else {
+                break;
+            };
             node.dirty_composition = true;
             current = node.parent;
         }
@@ -864,19 +1042,40 @@ impl WidgetTree {
 
     pub(crate) fn assert_control_subtree_orders_current(&self) {
         for (&host, order) in &self.control_subtree_orders {
-            let current = self.children(host);
             assert!(
-                self.node(host).is_some_and(|n| n.id == order.host)
-                    && current.len() == order.members.len()
-                    && order.members.iter().all(|&(id, mount)| {
-                        current.contains(&id)
-                            && self
-                                .node(id)
-                                .is_some_and(|n| n.id == mount && n.parent == Some(host))
-                    }),
+                self.control_subtree_order_is_current(host, order),
                 "INV-359-CONTROL-MEMBERSHIP: redeclare the complete current mounted child set"
             );
         }
+        for (&host, declaration) in &self.control_subtree_affordances {
+            assert!(
+                self.node(host).is_some_and(|n| n.id == declaration.host)
+                    && self.control_subtree_orders.get(&host).is_some_and(|order| {
+                        order.placement
+                            == ControlSubtreePlacement::Main {
+                                z_index: LAYER_CONTENT,
+                            }
+                    })
+                    && declaration.sources.iter().all(|&(source, mount)| {
+                        source != host
+                            && self.node(source).is_some_and(|n| n.id == mount)
+                            && self.is_descendant_or_same(source, host)
+                    }),
+                "INV-359-MAIN-AFFORDANCE-MEMBERSHIP: current mounted source and content host required"
+            );
+        }
+    }
+
+    fn control_subtree_order_is_current(&self, host: NodeId, order: &ControlSubtreeOrder) -> bool {
+        let current = self.children(host);
+        self.node(host).is_some_and(|n| n.id == order.host)
+            && current.len() == order.members.len()
+            && order.members.iter().all(|&(id, mount)| {
+                current.contains(&id)
+                    && self
+                        .node(id)
+                        .is_some_and(|n| n.id == mount && n.parent == Some(host))
+            })
     }
 
     pub(crate) fn control_subtree_children(

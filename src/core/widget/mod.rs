@@ -2350,6 +2350,13 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Paint overlay elements after children have been painted
     /// Used for elements that must render on top of children (e.g., scrollbars)
     ///
+    /// SPEC-HAL-359 §2.5.1 permits an explicit ancestor declaration to divert this
+    /// complete current output into a closed decorative main-affordance channel.
+    /// It is captured once at this widget, with unchanged keys/resources and
+    /// inherited ancestor clip/scroll scopes. Exported output must have no input/
+    /// tooltip sidecars or global-overlay/surface output. Ordinary unexported
+    /// overlays retain their existing placement and semantics.
+    ///
     /// # Parameters
     /// - `tree_widget_id`: The tree-managed TreeWidgetId (from alloc_widget_id), NOT self.id().
     ///   Use this for scene nodes that need to be hit-tested back to the widget tree.

@@ -358,6 +358,306 @@ fn control_subtree_order_gpu_preserves_workspace_clip_and_overlay() {
     );
 }
 
+fn render_workspace_preview_scene(
+    renderer: &mut WgpuRenderer,
+    compositor: &Compositor,
+    surface: SurfaceId,
+    scene: SceneGraph,
+    host: crate::utils::id::TreeWidgetId,
+    binding: &crate::renderer::image_binding::ImageBinding,
+    live: bool,
+) -> Vec<u8> {
+    use crate::core::paint::LAYER_MAIN_AFFORDANCE;
+    let scenes = HashMap::from([(surface, scene)]);
+    let plan = DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    let source = &plan.surface_data[&surface];
+    let images: Vec<_> = source
+        .primitives
+        .iter()
+        .filter(|primitive| {
+            matches!(
+                primitive.data,
+                crate::renderer::batcher::PrimitiveData::Image { .. }
+            )
+        })
+        .collect();
+    assert_eq!(images.len(), if live { 4 } else { 3 });
+    assert!(images.iter().all(|primitive| primitive.key.texture_id
+        == Some(binding.identity().texture_id())
+        && primitive.key.image_generation == Some(binding.identity().generation())));
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect("workspace preview compiled target");
+    let data = compiled.surface_compiled_data(surface).unwrap();
+    assert!(!matches!(
+        data.text_realization().outcome(),
+        crate::renderer::TextRealizationOutcome::Unavailable(_)
+    ));
+    assert!(
+        data.draw_commands
+            .windows(2)
+            .all(|pair| pair[0].order() <= pair[1].order())
+    );
+    assert!(
+        data.draw_commands
+            .iter()
+            .any(|command| matches!(command, SurfaceDrawCommand::Path { .. }))
+    );
+    let mut intervals = Vec::new();
+    let mut affordance_command = None;
+    let mut chrome_command = None;
+    let mut text_background_run = false;
+    for (index, command) in data.draw_commands.iter().enumerate() {
+        if let Some(member) = command
+            .order()
+            .members()
+            .iter()
+            .find(|member| member.scope == host)
+        {
+            let interval = (member.z_index, member.member_index);
+            if intervals.last() != Some(&interval) {
+                intervals.push(interval);
+            }
+            if member.z_index == LAYER_MAIN_AFFORDANCE {
+                affordance_command = Some(index);
+            }
+        }
+        if command.z_index() == LAYER_SCROLLBAR {
+            chrome_command = Some(index);
+        }
+        if command.z_index() >= LAYER_OVERLAY {
+            assert!(command.order().members().is_empty());
+        }
+        if let SurfaceDrawCommand::Text {
+            quad_start,
+            quad_count,
+            ..
+        } = command
+        {
+            let quads =
+                &data.text_quads[*quad_start as usize..(*quad_start + *quad_count) as usize];
+            let backgrounds = quads
+                .iter()
+                .take_while(|quad| quad.downsample_u < 0.0)
+                .count();
+            if backgrounds > 0 {
+                text_background_run = true;
+                assert!(backgrounds < quads.len());
+                assert!(
+                    quads[backgrounds..]
+                        .iter()
+                        .all(|quad| quad.downsample_u >= 0.0)
+                );
+            }
+        }
+    }
+    let mut expected = vec![(LAYER_CONTENT, 0), (LAYER_CONTENT, 1), (LAYER_CONTENT, 2)];
+    if live {
+        expected.push((LAYER_MAIN_AFFORDANCE, 0));
+    }
+    assert_eq!(
+        intervals, expected,
+        "complete ordinary intervals precede the one decorative interval"
+    );
+    assert!(
+        text_background_run,
+        "original Label selection/glyph run remains intact"
+    );
+    if live {
+        assert!(affordance_command.unwrap() < chrome_command.expect("enclosing ScrollArea chrome"));
+    }
+    read_compiled_surface(renderer, &compiled, surface)
+        .expect("workspace preview actual encode/readback")
+}
+
+#[test]
+fn workspace_preview_composition_gpu_keeps_outline_above_bars_below_chrome() {
+    use super::retained_value_updates::{
+        ControlOrderFixture, workspace_preview_key_count, workspace_preview_outline_count,
+    };
+    let (mut renderer, compositor, surface) =
+        setup_with_size(320, 220).expect("workspace preview GPU proof requires a real adapter");
+    renderer.register_image_rgba8_srgb(359_207, 1, 1, &[255, 255, 255, 255]);
+    let binding = renderer.admit_image(359_207).unwrap();
+    let (mut f, handle) = ControlOrderFixture::workspace_preview(Some(&binding), true);
+    let keys = f.preview_keys(handle);
+    let host = f.tree.widget_id_for_node(f.host).unwrap();
+    let top = f.tree.widget_id_for_node(f.buttons[1]).unwrap();
+    f.fused_button(true, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 0]);
+    f.fused_button(false, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 1]);
+    f.select_label();
+    let ordinary = f.frame();
+    assert!(ordinary.scene_built);
+    let before = render_workspace_preview_scene(
+        &mut renderer,
+        &compositor,
+        surface,
+        control_order_scene(&ordinary),
+        host,
+        &binding,
+        false,
+    );
+    f.fused_button(true, 16.0, 112.0);
+    f.fused_move(32.0, 96.0);
+    f.fused_move(64.0, 64.0);
+    f.assert_preview_capture(handle);
+    let live = f.frame();
+    assert!(live.scene_built);
+    assert_eq!(workspace_preview_key_count(&live.scene_root, &keys), 1);
+    assert_eq!(workspace_preview_outline_count(&live.scene_root), 4);
+    assert!(!f.tree.node(handle).unwrap().dirty_paint);
+    assert_eq!(f.image_dependency_counts(), Some((4, 1)));
+    f.tree
+        .rebuild_hit_test_grid(RectF::new(0.0, 0.0, 320.0, 220.0));
+    assert!(f.tree.has_current_hit_test_grid());
+    let canonical = f.tree.hit_test_canonical(64.0, 64.0).unwrap();
+    let accelerated = f.tree.hit_test(64.0, 64.0).unwrap();
+    assert_eq!(
+        (canonical.widget_id, canonical.local_pos),
+        (accelerated.widget_id, accelerated.local_pos)
+    );
+    assert_eq!(canonical.widget_id, top);
+    assert_eq!(f.click_counts(), [0, 1]);
+    let pixels = render_workspace_preview_scene(
+        &mut renderer,
+        &compositor,
+        surface,
+        control_order_scene(&live),
+        host,
+        &binding,
+        true,
+    );
+    for y in 57..63 {
+        for x in 57..188 {
+            assert_eq!(
+                pixel_at(&pixels, 320, x, y),
+                [255, 255, 0, 255],
+                "lower handle outline covers later Button fill/text at ({x},{y})"
+            );
+        }
+    }
+    for y in 101..104 {
+        assert_eq!(
+            pixel_at(&pixels, 320, 60, y),
+            [255, 255, 0, 255],
+            "outline covers the later Button's own focus border"
+        );
+    }
+    assert_ne!(
+        pixel_at(&pixels, 320, 196, 60),
+        [255, 255, 0, 255],
+        "intermediate bar clip is preserved"
+    );
+    assert_ne!(
+        pixel_at(&pixels, 320, 60, 128),
+        [255, 255, 0, 255],
+        "outline cannot escape the original clip/scroll domain"
+    );
+    for &(x, y) in &[(242, 80), (100, 170), (250, 150), (188, 116), (250, 60)] {
+        assert_eq!(
+            pixel_at(&pixels, 320, x, y),
+            pixel_at(&before, 320, x, y),
+            "enclosing chrome, outer member, menu and outside pixels retain precedence at ({x},{y})"
+        );
+    }
+    assert_eq!(pixel_at(&pixels, 320, 188, 116), [0, 255, 255, 255]);
+    assert_eq!(
+        f.tree.hit_test(188.0, 116.0).unwrap().widget_id,
+        f.tree.widget_id_for_node(f.overlay).unwrap()
+    );
+    let source_arc = f.preview_arc(handle);
+    let dependencies = f.image_dependency_counts();
+    f.tree
+        .clear_control_subtree_main_affordances(f.host)
+        .unwrap();
+    assert!(f.tree.has_current_hit_test_grid());
+    let unexported = f.frame();
+    assert!(unexported.scene_built);
+    assert!(Arc::ptr_eq(&source_arc, &f.preview_arc(handle)));
+    // The same source remains below the later bar when ordinary placement is restored.
+    let restored = render_scene(
+        &mut renderer,
+        &compositor,
+        surface,
+        control_order_scene(&unexported),
+    );
+    assert_ne!(pixel_at(&restored, 320, 60, 60), [255, 255, 0, 255]);
+    f.tree
+        .rebuild_hit_test_grid(RectF::new(0.0, 0.0, 320.0, 220.0));
+    assert!(f.tree.has_current_hit_test_grid());
+    f.tree
+        .set_control_subtree_main_affordances(f.host, &[handle])
+        .unwrap();
+    assert!(f.tree.has_current_hit_test_grid());
+    let redeclared = f.frame();
+    assert!(redeclared.scene_built);
+    assert!(Arc::ptr_eq(&source_arc, &f.preview_arc(handle)));
+    assert_eq!(dependencies, f.image_dependency_counts());
+    let redeclared = render_workspace_preview_scene(
+        &mut renderer,
+        &compositor,
+        surface,
+        control_order_scene(&redeclared),
+        host,
+        &binding,
+        true,
+    );
+    assert_eq!(
+        pixels, redeclared,
+        "pure composition restores exactly the same visible scene"
+    );
+    let fresh_scene = f.fresh_preview_scene();
+    assert_eq!(workspace_preview_key_count(&fresh_scene.root, &keys), 1);
+    assert_eq!(workspace_preview_outline_count(&fresh_scene.root), 4);
+    let fresh = render_workspace_preview_scene(
+        &mut renderer,
+        &compositor,
+        surface,
+        fresh_scene,
+        host,
+        &binding,
+        true,
+    );
+    assert_eq!(
+        pixels, fresh,
+        "fresh capture and retained composition share ordering and canonical scopes"
+    );
+    f.cancel_preview();
+    f.assert_preview_cancelled(handle);
+    let cancelled = f.frame();
+    assert!(
+        cancelled.scene_built,
+        "first canonical cancelled scene is used directly"
+    );
+    assert_eq!(workspace_preview_key_count(&cancelled.scene_root, &keys), 0);
+    assert_eq!(workspace_preview_outline_count(&cancelled.scene_root), 0);
+    let cancelled_pixels = render_workspace_preview_scene(
+        &mut renderer,
+        &compositor,
+        surface,
+        control_order_scene(&cancelled),
+        host,
+        &binding,
+        false,
+    );
+    assert_ne!(pixel_at(&cancelled_pixels, 320, 60, 60), [255, 255, 0, 255]);
+    assert_eq!(f.click_counts(), [0, 1]);
+    f.fused_button(false, 64.0, 64.0);
+    f.fused_button(true, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 1]);
+    f.fused_button(false, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 2]);
+}
+
 fn base_scene() -> SceneBuilder {
     let mut builder = SceneBuilder::new();
     builder.push_rect(

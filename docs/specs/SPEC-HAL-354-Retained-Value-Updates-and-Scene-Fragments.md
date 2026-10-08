@@ -187,6 +187,20 @@ child-local paint/layout, Image dependencies, focus/capture and primitive keys
 remain unchanged. Engine-created optional metadata wraps the same immutable
 child Arcs. An identical declaration creates no invalidation or render demand.
 
+The independently accepted 2026-10-08 SPEC-HAL-359 §2.5.1 main-affordance addition
+also treats source/destination/order declarations as composition-only dependencies.
+Set/clear/reassignment invalidates the actual source-to-old/new-host paths and
+host ancestors, without local repaint/layout, Image re-observation or hit-grid
+invalidation. Private current exports remain bounded by live mount membership.
+The source's immutable overlay Arc carries its own private current eligibility
+evidence, captured from overlay scene and OVERLAY-ORIGIN sidecars before merging
+with ordinary local sidecars. Cached exports validate that paired evidence at
+composition; tree setters have no access to the App cache. A declaration does
+not certify future output, and an empty repaint replaces both Arc and evidence.
+Ordinary unexported overlays retain their existing behavior. This addition is
+implemented in 0.207.0-beta and independently source-accepted on 2026-10-08;
+its executor proof does not imply native or product acceptance.
+
 ### 3.2 Clips, scrolling, and order
 
 Retained composition preserves the exact fresh-paint order:
@@ -209,6 +223,22 @@ effective hierarchy and closed member intervals. Main-only composition metadata
 does not rewrite primitive Z, clips, scroll, overlay class, SceneNodeKey or Image
 generation. Canonical and conservative accelerated hit selection project that
 same explicit member list; stale spatial indexes cannot decide absence.
+
+SPEC-HAL-359 §2.5.1 explicitly diverts a declared source's complete current
+post-child overlay exactly once into its ancestor host's closed main-affordance
+interval, after ordinary content2 and before enclosing chrome7. Source paint,
+focus and children remain in place. The engine transports the same immutable
+output with exactly the viewport/widget/rounded Clip and Scroll scopes enclosing
+its original append, in order, plus overlay-local scopes; target/outer scopes
+apply once. Source child-only scopes do not enclose that post-child append and
+must not be introduced. Enclosing member prefixes survive; intervening member
+prefixes below the host are replaced only for the export. Primitive Z, coordinates,
+keys, Image generations and global-overlay classification are unchanged. Fresh
+and retained composition use the same capture, eligibility and export path;
+ineligible current output fails a programming invariant without filtering,
+fallback, source repaint or semantic callbacks. No export may escape the root.
+Source repaint/terminal cleanup replaces the exported interval in the same
+admitted scene through the existing narrow dirty chain.
 
 **363/364 scoped amendment:** Ordinary fresh/retained equivalence is unchanged. Historical capture
 SHALL preserve the exact local → viewport clip → widget clip → scroll →

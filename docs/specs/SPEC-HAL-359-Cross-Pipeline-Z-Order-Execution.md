@@ -253,6 +253,87 @@ text/focus while preserving later local content, path/text-run integrity,
 workspace clips, overlays and exact Image generation dependencies. Adapter
 absence is unsatisfied visibility proof, not a passing execution witness.
 
+#### 2.5.1 Current workspace main affordances — Accepted / Binding design
+
+**Decision:** Daedalus activated the independently reviewed P1+R1 contract on
+2026-10-08 under JC's standing delegation
+(HAL-WORKSPACE-PREVIEW-COMPOSITION-2026-10-08-P2).
+**Implementation:** Implemented in 0.207.0-beta; independent source review accepted
+on 2026-10-08. Executor package check, two preview tests and four control-order
+tests passed, including required-adapter GPU readback. Native and product
+integration remain separate. This addition does not adopt 236/363/364 or the
+separately proposed geometry-retirement contract.
+
+`WidgetTree::set_control_subtree_main_affordances(&mut self, host: NodeId,
+back_to_front: &[NodeId]) -> Result<(), ControlSubtreeAffordanceError>` and
+`clear_control_subtree_main_affordances(&mut self, host: NodeId)
+-> Result<(), ControlSubtreeAffordanceError>` admit the current post-child
+`paint_overlay` output of explicitly ordered proper descendants. The host must
+have the complete current ordinary member declaration at
+`ControlSubtreePlacement::Main { z_index: LAYER_CONTENT }`. Construction and
+deferred mutation are the only admission phases. Sources may be inactive and
+retain sole ownership of all gesture and preview state.
+
+The five structural rejection meanings are `MissingHost`, `DuplicateSource`,
+`NotDescendant` (including a missing source or the host itself),
+`SourceAlreadyAssigned`, and `InvalidContentPlacement`. Admission is atomic,
+mount-qualified and stores only owned IDs. One source has one destination
+ancestor. Identical valid sets and empty clears are no-ops; an empty set clears.
+A nonempty declaration prevents incompatible ordinary placement or ordinary
+clear through `ControlSubtreeOrderError::InvalidMainPlacement`. Removal retires
+exact source/host mounts; current membership is checked before composition/cache
+reuse. Recycled NodeIds cannot inherit a declaration.
+
+**INV-359-MAIN-AFFORDANCE-OUTPUT:** The composition owner, not the public tree
+setter, validates the complete CURRENT overlay output. Its immutable overlay Arc
+is paired with private overlay-origin eligibility evidence captured before
+overlay hit/tooltip sidecars merge with ordinary local sidecars. An exported
+overlay must contain only decorative main output: no overlay-origin input or
+tooltip sidecars, global-overlay/surface escape, or fabricated scene key. Newly
+painted and cached outputs follow the same named programming invariant. An
+ineligible export cannot be split, filtered, repainted to discover eligibility,
+or silently restored in place. Clear restores ordinary output without imposing
+export eligibility on an unexported menu/tooltip. Source Image registration and
+generation observations remain unchanged.
+
+**INV-359-MAIN-AFFORDANCE-ONCE:** Capture `paint_overlay` once at the source and
+emit its complete current output once. Divert it from its ordinary append into
+the declared host's closed engine-owned `LAYER_MAIN_AFFORDANCE` interval (6):
+ordinary member content (2) precedes the interval; enclosing scrollbar chrome
+(7) follows. Original primitive Z still controls main/overlay classification and
+is never rewritten. Existing `ControlSubtreeMember` wrappers express host mount
+and source ordinal without new renderer/scene fields or caller rank arithmetic.
+Enclosing member prefixes above the host remain; only intervening prefixes below
+the host are replaced for this decorative channel.
+
+The export preserves, in order, every viewport/widget/rounded Clip and Scroll
+that enclosed the original append, and all overlay-local scopes. Target and
+outer scopes apply exactly once. The source's post-child overlay is outside its
+own child-only scopes; export must not introduce them. Primitive coordinates,
+keys and resource generations stay unchanged. Intermediate clipping still
+clips. No unconsumed export may leave the root. Fresh and retained paths share
+these rules; no semantic callback or second source paint occurs at the host.
+
+**INV-359-MAIN-AFFORDANCE-DEPENDENCY:** Private composed entries retain only
+bounded current unconsumed exports. Source repaint replaces output and evidence
+and propagates normal ancestor composition dirtiness. Declaration set/clear/
+reassignment dirties only the actual source-to-old/new-host composition paths
+and host ancestors, with render demand. It does not dirty local paint/layout,
+reobserve Images, invalidate the hit grid, change real member order or affect
+focus/capture. A cleared/cancelled outline is absent from the first affected
+admitted scene without another Move, repair frame or cache reset.
+
+Proof uses real mounted controls and a conforming sole-owner Absolute handle.
+Actual Button Down/Up activation is checked before and after legal gesture
+termination. During handle capture, underlying canonical/accelerated hit queries
+retain their ordinary winner while captured delivery remains with the handle.
+Retained proof covers cached declaration changes, no-op/clear/reassignment,
+same-Arc exactly-once output, provenance, Image/key identity, mount retirement,
+nested closure and clip/scroll scopes. Required-adapter Compile/encode/readback
+must show the lower handle's live outline above later opaque Button fill/text/
+focus, below enclosing chrome/menu, workspace-clipped, and absent in the first
+cancelled scene. No native/product acceptance is implied.
+
 ## 4. Text Run Integrity
 
 One admitted text primitive lowers to one contiguous text run. Its zero or more

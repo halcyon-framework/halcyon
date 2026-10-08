@@ -149,10 +149,20 @@ pub(super) struct ControlOrderFixture {
     text: FontManagerTextEngine,
     layouts: Rc<Cell<u32>>,
     paints: Rc<Cell<u32>>,
+    scroller: Option<NodeId>,
+    fusion: crate::core::input_fusion::InputFusion,
+    input_time: Instant,
 }
 
 impl ControlOrderFixture {
     pub(super) fn new(binding: Option<&crate::renderer::image_binding::ImageBinding>) -> Self {
+        Self::with_workspace_scroll(binding, false)
+    }
+
+    fn with_workspace_scroll(
+        binding: Option<&crate::renderer::image_binding::ImageBinding>,
+        scrolled: bool,
+    ) -> Self {
         use crate::core::widget_tree::ControlSubtreePlacement as Placement;
         let mut tree = WidgetTree::new();
         let layouts = Rc::new(Cell::new(0));
@@ -175,7 +185,11 @@ impl ControlOrderFixture {
             0,
         );
         let mut workspace = layout(
-            Size::new(240.0, 168.0),
+            if scrolled {
+                Size::new(304.0, 224.0)
+            } else {
+                Size::new(240.0, 168.0)
+            },
             vec![
                 RectF::new(0.0, 24.0, 200.0, 112.0),
                 RectF::new(0.0, 24.0, 200.0, 112.0),
@@ -183,7 +197,24 @@ impl ControlOrderFixture {
             ],
         );
         workspace.clip = true;
-        let host = tree.add_child(root, Box::new(workspace), None, 0);
+        let scroller = scrolled.then(|| {
+            tree.add_child(
+                root,
+                Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(true)),
+                None,
+                0,
+            )
+        });
+        let host = tree.add_child(scroller.unwrap_or(root), Box::new(workspace), None, 0);
+        if let Some(scroller) = scroller {
+            tree.node_mut(scroller)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .wire_content(host);
+        }
         let a = tree.add_child(
             host,
             Box::new(layout(
@@ -321,7 +352,7 @@ impl ControlOrderFixture {
         }
         tree.set_control_subtree_order(
             root,
-            &[host, external, overlay],
+            &[scroller.unwrap_or(host), external, overlay],
             Placement::Main { z_index: 50 },
         )
         .unwrap();
@@ -361,6 +392,9 @@ impl ControlOrderFixture {
             text: FontManagerTextEngine::new(),
             layouts,
             paints,
+            scroller,
+            fusion: crate::core::input_fusion::InputFusion::new(),
+            input_time: Instant::now(),
         }
     }
 
@@ -391,7 +425,7 @@ impl ControlOrderFixture {
         self.harness.image_dependency_counts()
     }
 
-    fn click_counts(&self) -> [u32; 2] {
+    pub(super) fn click_counts(&self) -> [u32; 2] {
         [self.clicks[0].get(), self.clicks[1].get()]
     }
 
@@ -467,6 +501,478 @@ impl ControlOrderFixture {
         );
         self.tree.mark_paint_dirty(self.labels[0]);
     }
+
+    pub(super) fn workspace_preview(
+        binding: Option<&crate::renderer::image_binding::ImageBinding>,
+        scrolled: bool,
+    ) -> (Self, NodeId) {
+        use crate::core::widget_tree::ControlSubtreePlacement;
+        let mut f = Self::with_workspace_scroll(binding, scrolled);
+        let a = f.members[0];
+        let handle = f
+            .tree
+            .add_child(a, Box::new(WorkspacePreviewHandle::new(binding)), None, 0);
+        let owner = f.tree.widget_id_for_node(handle).unwrap();
+        f.tree
+            .node_mut(handle)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<WorkspacePreviewHandle>()
+            .unwrap()
+            .owner = Some(owner);
+        let a_layout = f
+            .tree
+            .node_mut(a)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ControlOrderLayout>()
+            .unwrap();
+        a_layout.slots.push(RectF::new(16.0, 96.0, 168.0, 16.0));
+        a_layout.clip = true;
+        let children = f.tree.children(a);
+        f.tree
+            .set_control_subtree_order(
+                a,
+                &children,
+                ControlSubtreePlacement::Main {
+                    z_index: crate::core::paint::LAYER_CONTENT,
+                },
+            )
+            .unwrap();
+        f.tree
+            .set_control_subtree_order(
+                f.host,
+                &f.members,
+                ControlSubtreePlacement::Main {
+                    z_index: crate::core::paint::LAYER_CONTENT,
+                },
+            )
+            .unwrap();
+        // Exercise an actual current accelerated index, including noninteractive decoration.
+        let dummy_parent = f.members[2];
+        for _ in 0..130 {
+            f.tree.add_child(
+                dummy_parent,
+                Box::new(ControlOrderLayout::new(
+                    Size::new(1.0, 1.0),
+                    vec![],
+                    f.layouts.clone(),
+                    f.paints.clone(),
+                )),
+                None,
+                0,
+            );
+        }
+        f.tree
+            .node_mut(dummy_parent)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ControlOrderLayout>()
+            .unwrap()
+            .slots = vec![RectF::new(0.0, 0.0, 1.0, 1.0); 130];
+        f.tree
+            .set_control_subtree_main_affordances(f.host, &[handle])
+            .unwrap();
+        assert!(f.frame().scene_built);
+        if let Some(scroller) = f.scroller {
+            f.tree
+                .node_mut(scroller)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .scroll_to(16.0, 24.0);
+            f.tree.mark_paint_dirty(scroller);
+            assert!(f.frame().scene_built);
+        }
+        (f, handle)
+    }
+
+    pub(super) fn fused_button(&mut self, down: bool, x: f32, y: f32) {
+        use crate::core::event::{
+            PointerButton, PointerDevice, RawButtonState, RawInputEvent, WindowId,
+        };
+        // Distinct physical presses retain normal click-history semantics.
+        self.input_time += Duration::from_secs(1);
+        self.fused_raw(RawInputEvent::PointerButton {
+            window_id: WindowId::PRIMARY,
+            time: self.input_time,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            state: if down {
+                RawButtonState::Pressed
+            } else {
+                RawButtonState::Released
+            },
+            position: crate::core::math::Point::new(x, y),
+        });
+    }
+
+    pub(super) fn fused_move(&mut self, x: f32, y: f32) {
+        use crate::core::event::{PointerDevice, RawInputEvent, WindowId};
+        self.input_time += Duration::from_millis(16);
+        self.fused_raw(RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY,
+            time: self.input_time,
+            device: PointerDevice::Mouse,
+            position: crate::core::math::Point::new(x, y),
+            delta: (0.0, 0.0),
+        });
+    }
+
+    fn fused_raw(&mut self, raw: crate::core::event::RawInputEvent) {
+        let mut events = Vec::new();
+        self.fusion.process_raw(raw, &mut events);
+        self.fusion.flush(&mut events);
+        self.route_fused(events);
+    }
+
+    fn route_fused(&mut self, events: Vec<crate::core::event::FusedInputEvent>) {
+        for event in events {
+            let window = crate::core::event::WindowId::PRIMARY;
+            assert!(self.domains.should_route_event(&event));
+            self.router.route_input_event(
+                &mut self.tree,
+                event,
+                Some(self.root),
+                &mut self.text,
+                None,
+                self.domains.resolve_window_mut(window).unwrap(),
+                &mut self.bindings,
+            );
+        }
+    }
+
+    pub(super) fn cancel_preview(&mut self) {
+        let mut events = Vec::new();
+        self.fusion.cancel_drag(&mut events);
+        self.fusion.flush(&mut events);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            crate::core::event::FusedInputEvent::DragEnd {
+                cancelled: true,
+                ..
+            }
+        )));
+        self.route_fused(events);
+    }
+
+    pub(super) fn preview_keys(
+        &self,
+        handle: NodeId,
+    ) -> Vec<crate::core::scene_identity::SceneNodeKey> {
+        vec![self.preview_handle(handle).key()]
+    }
+
+    fn preview_handle(&self, handle: NodeId) -> &WorkspacePreviewHandle {
+        self.tree
+            .node(handle)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+
+    pub(super) fn preview_arc(&self, handle: NodeId) -> Arc<[crate::core::scene::SceneNode]> {
+        self.harness
+            .overlay_fragment(self.tree.widget_id_for_node(handle).unwrap())
+            .unwrap()
+    }
+
+    pub(super) fn assert_preview_capture(&self, handle: NodeId) {
+        use crate::core::event::PointerId;
+        let domain = self.domains.primary_state();
+        let owner = self.tree.widget_id_for_node(handle).unwrap();
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(owner)
+        );
+        assert!(domain.gesture_registry.has_session(PointerId::MOUSE));
+        assert_eq!(self.preview_handle(handle).gesture_commits, 1);
+        assert!(self.preview_handle(handle).preview.is_some());
+        assert_eq!(self.preview_handle(handle).product_commits, 0);
+    }
+
+    pub(super) fn assert_preview_cancelled(&mut self, handle: NodeId) {
+        use crate::core::event::PointerId;
+        let domain = self.domains.primary_state_mut();
+        assert_eq!(
+            domain
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+        assert_eq!(domain.pointer_capture.captured_widget, None);
+        assert!(!domain.gesture_registry.has_session(PointerId::MOUSE));
+        assert!(
+            domain
+                .gesture_registry
+                .candidates(PointerId::MOUSE)
+                .is_empty()
+        );
+        assert!(
+            domain
+                .gesture_registry
+                .take_commit_requests(PointerId::MOUSE)
+                .is_empty()
+        );
+        let handle = self.preview_handle(handle);
+        assert!(handle.preview.is_none());
+        assert!(handle.down.is_none());
+        assert_eq!(handle.product_commits, 0);
+        assert_eq!(
+            (
+                handle.candidate_cancels,
+                handle.capture_cancels,
+                handle.rollbacks
+            ),
+            (1, 1, 1)
+        );
+    }
+
+    pub(super) fn fresh_preview_scene(&mut self) -> crate::core::scene::SceneGraph {
+        let frame = RetainedSceneTestHarness::new().frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints::tight(Size::new(320.0, 220.0)),
+            &Theme::default(),
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        );
+        assert!(frame.scene_built);
+        let mut builder = SceneBuilder::new();
+        builder.push_retained_fragment(frame.scene_root.into());
+        builder.build()
+    }
+}
+
+struct WorkspacePreviewHandle {
+    id: WidgetInternalId,
+    owner: Option<crate::utils::id::TreeWidgetId>,
+    down: Option<crate::core::math::Point>,
+    preview: Option<crate::core::math::Point>,
+    binding: Option<crate::renderer::image_binding::ImageBinding>,
+    local_paints: Cell<u32>,
+    overlay_paints: Cell<u32>,
+    gesture_commits: u32,
+    candidate_cancels: u32,
+    capture_cancels: u32,
+    rollbacks: u32,
+    product_commits: u32,
+    forbidden_overlay_sidecar: bool,
+}
+
+impl WorkspacePreviewHandle {
+    fn new(binding: Option<&crate::renderer::image_binding::ImageBinding>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            owner: None,
+            down: None,
+            preview: None,
+            binding: binding.cloned(),
+            local_paints: Cell::new(0),
+            overlay_paints: Cell::new(0),
+            gesture_commits: 0,
+            candidate_cancels: 0,
+            capture_cancels: 0,
+            rollbacks: 0,
+            product_commits: 0,
+            forbidden_overlay_sidecar: false,
+        }
+    }
+    fn key(&self) -> crate::core::scene_identity::SceneNodeKey {
+        crate::core::scene_identity::SceneNodeKey::new(self.id.0)
+    }
+    fn rollback(&mut self, cx: &mut crate::core::widget::EventContext) {
+        self.down = None;
+        if self.preview.take().is_some() {
+            self.rollbacks += 1;
+            cx.invalidate_paint();
+        }
+    }
+}
+
+impl WidgetDowncast for WorkspacePreviewHandle {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for WorkspacePreviewHandle {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn clip_bounds(&self) -> Option<RectF> {
+        // Its child-only clip does not enclose its post-child overlay.
+        Some(RectF::new(0.0, 0.0, 1.0, 1.0))
+    }
+    fn layout(
+        &mut self,
+        _: &mut LayoutContext,
+        constraints: Constraints,
+        _: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(constraints.constrain(Size::new(168.0, 16.0)))
+    }
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        self.local_paints.set(self.local_paints.get() + 1);
+        cx.register_overlay_hit_region(crate::core::widget_tree::OverlayHitRegion {
+            abs_rect: RectF::zero(),
+            owner_abs_rect: rect,
+            widget_id: self.owner.unwrap(),
+        });
+    }
+    fn paint_overlay(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        owner: crate::utils::id::TreeWidgetId,
+    ) {
+        self.overlay_paints.set(self.overlay_paints.get() + 1);
+        if self.forbidden_overlay_sidecar {
+            cx.register_overlay_hit_region(crate::core::widget_tree::OverlayHitRegion {
+                abs_rect: rect,
+                owner_abs_rect: rect,
+                widget_id: owner,
+            });
+        }
+        let Some(delta) = self.preview else {
+            return;
+        };
+        let outline = RectF::new(rect.x + delta.x, rect.y + delta.y, 200.0, 96.0);
+        cx.scene.begin_clip(outline, None);
+        let edges = [
+            RectF::new(outline.x, outline.y, outline.width, 8.0),
+            RectF::new(
+                outline.x,
+                outline.y + outline.height - 8.0,
+                outline.width,
+                8.0,
+            ),
+            RectF::new(outline.x, outline.y, 8.0, outline.height),
+            RectF::new(
+                outline.x + outline.width - 8.0,
+                outline.y,
+                8.0,
+                outline.height,
+            ),
+        ];
+        for (part, edge) in edges.into_iter().enumerate() {
+            cx.scene.push_rect(
+                edge,
+                Color::from_hex(0xFFFF00),
+                crate::core::paint::LAYER_CONTENT,
+                (part == 0).then_some(self.key()),
+            );
+        }
+        if let Some(binding) = &self.binding {
+            cx.scene.push_admitted_image(
+                RectF::new(outline.x + 16.0, outline.y + 16.0, 8.0, 8.0),
+                binding,
+                RectF::new(0.0, 0.0, 1.0, 1.0),
+                Color::WHITE,
+                crate::core::paint::LAYER_CONTENT + 1,
+                None,
+            );
+        }
+        cx.scene.end_clip();
+    }
+    fn gesture_surface(&self) -> &'static [crate::core::event::GestureKind] {
+        &[crate::core::event::GestureKind::Drag]
+    }
+    fn handle_event(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        event: &crate::core::event::Event,
+        phase: crate::core::event::EventPhase,
+    ) -> bool {
+        use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+        if phase != EventPhase::Target {
+            return false;
+        }
+        let Event::Pointer(pointer) = event else {
+            return false;
+        };
+        match pointer.kind {
+            PointerEventKind::Down if pointer.button == Some(PointerButton::Primary) => {
+                self.down = Some(crate::core::math::Point::new(
+                    pointer.local_pos.0,
+                    pointer.local_pos.1,
+                ));
+                true
+            }
+            PointerEventKind::DragStart if self.down.is_some() => {
+                cx.request_gesture_commit();
+                true
+            }
+            PointerEventKind::Move if self.preview.is_some() => {
+                let down = self.down.unwrap();
+                self.preview = Some(crate::core::math::Point::new(
+                    pointer.local_pos.0 - down.x,
+                    pointer.local_pos.1 - down.y,
+                ));
+                cx.invalidate_paint();
+                true
+            }
+            PointerEventKind::Up if pointer.button == Some(PointerButton::Primary) => {
+                self.down = None;
+                if self.preview.take().is_some() {
+                    self.product_commits += 1;
+                    cx.invalidate_paint();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+    fn on_gesture_commit(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        kind: crate::core::event::GestureKind,
+    ) {
+        assert_eq!(kind, crate::core::event::GestureKind::Drag);
+        assert!(self.down.is_some());
+        self.gesture_commits += 1;
+        self.preview = Some(crate::core::math::Point::new(0.0, 0.0));
+        cx.invalidate_paint();
+    }
+    fn on_gesture_cancel(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        kind: crate::core::event::GestureKind,
+    ) {
+        assert_eq!(kind, crate::core::event::GestureKind::Drag);
+        self.candidate_cancels += 1;
+        self.rollback(cx);
+    }
+    fn on_pointer_capture_cancel(
+        &mut self,
+        cx: &mut crate::core::widget::EventContext,
+        _: crate::core::event::PointerId,
+        _: crate::core::event::CancellationReason,
+    ) {
+        assert!(!cx.has_pointer_capture());
+        self.capture_cancels += 1;
+        self.rollback(cx);
+    }
+    fn on_unmount(&mut self) {
+        self.down = None;
+        self.preview = None;
+    }
 }
 
 pub(super) fn control_order_member_fragments(
@@ -499,6 +1005,440 @@ pub(super) fn control_order_member_fragments(
         }
     }
     out
+}
+
+pub(super) fn workspace_preview_key_count(
+    nodes: &[crate::core::scene::SceneNode],
+    keys: &[crate::core::scene_identity::SceneNodeKey],
+) -> usize {
+    use crate::core::scene::SceneNode;
+    nodes
+        .iter()
+        .map(|node| {
+            usize::from(node.key().is_some_and(|key| keys.contains(&key)))
+                + match node {
+                    SceneNode::RetainedFragment(value) => {
+                        workspace_preview_key_count(&value.children, keys)
+                    }
+                    SceneNode::Clip(value) => workspace_preview_key_count(&value.children, keys),
+                    SceneNode::Scroll(value) => workspace_preview_key_count(&value.children, keys),
+                    SceneNode::Layer(value) => workspace_preview_key_count(&value.children, keys),
+                    _ => 0,
+                }
+        })
+        .sum()
+}
+
+pub(super) fn workspace_preview_outline_count(nodes: &[crate::core::scene::SceneNode]) -> usize {
+    use crate::core::scene::SceneNode;
+    nodes
+        .iter()
+        .map(|node| match node {
+            SceneNode::Rect(value) => usize::from(value.color == Color::from_hex(0xFFFF00).into()),
+            SceneNode::RetainedFragment(value) => workspace_preview_outline_count(&value.children),
+            SceneNode::Clip(value) => workspace_preview_outline_count(&value.children),
+            SceneNode::Scroll(value) => workspace_preview_outline_count(&value.children),
+            SceneNode::Layer(value) => workspace_preview_outline_count(&value.children),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn workspace_preview_arc_count(
+    nodes: &[crate::core::scene::SceneNode],
+    arc: &Arc<[crate::core::scene::SceneNode]>,
+) -> usize {
+    use crate::core::scene::SceneNode;
+    nodes
+        .iter()
+        .map(|node| match node {
+            SceneNode::RetainedFragment(value) => {
+                usize::from(Arc::ptr_eq(&value.children, arc))
+                    + workspace_preview_arc_count(&value.children, arc)
+            }
+            SceneNode::Clip(value) => workspace_preview_arc_count(&value.children, arc),
+            SceneNode::Scroll(value) => workspace_preview_arc_count(&value.children, arc),
+            SceneNode::Layer(value) => workspace_preview_arc_count(&value.children, arc),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn workspace_preview_scope_path(
+    nodes: &[crate::core::scene::SceneNode],
+    key: crate::core::scene_identity::SceneNodeKey,
+    members: &mut Vec<crate::core::paint::ControlSubtreeMember>,
+    clips: &mut Vec<RectF>,
+    scroll: (f32, f32),
+) -> Option<(
+    Vec<crate::core::paint::ControlSubtreeMember>,
+    Vec<RectF>,
+    (f32, f32),
+)> {
+    use crate::core::scene::SceneNode;
+    for node in nodes {
+        if node.key() == Some(key) {
+            return Some((members.clone(), clips.clone(), scroll));
+        }
+        let found = match node {
+            SceneNode::RetainedFragment(value) => {
+                if let Some(member) = value.control_subtree_member {
+                    members.push(member);
+                }
+                let found =
+                    workspace_preview_scope_path(&value.children, key, members, clips, scroll);
+                if value.control_subtree_member.is_some() {
+                    members.pop();
+                }
+                found
+            }
+            SceneNode::Clip(value) => {
+                clips.push(value.rect);
+                let found =
+                    workspace_preview_scope_path(&value.children, key, members, clips, scroll);
+                clips.pop();
+                found
+            }
+            SceneNode::Scroll(value) => workspace_preview_scope_path(
+                &value.children,
+                key,
+                members,
+                clips,
+                (scroll.0 + value.offset.0, scroll.1 + value.offset.1),
+            ),
+            SceneNode::Layer(value) => {
+                workspace_preview_scope_path(&value.children, key, members, clips, scroll)
+            }
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+#[test]
+fn workspace_preview_composition_retains_handle_output_and_real_control_order() {
+    use crate::core::event::PointerId;
+    use crate::core::paint::{LAYER_CONTENT, LAYER_MAIN_AFFORDANCE};
+    use crate::core::widget_tree::{
+        ControlSubtreeAffordanceError, ControlSubtreeOrderError, ControlSubtreePlacement,
+    };
+    let (mut f, handle) = ControlOrderFixture::workspace_preview(None, true);
+    let top = f.tree.widget_id_for_node(f.buttons[1]).unwrap();
+    let source = f.tree.widget_id_for_node(handle).unwrap();
+    let host = f.tree.widget_id_for_node(f.host).unwrap();
+    let root = f.tree.widget_id_for_node(f.root).unwrap();
+    let keys = f.preview_keys(handle);
+    let viewport = RectF::new(0.0, 0.0, 320.0, 220.0);
+    f.tree.rebuild_hit_test_grid(viewport);
+    assert!(f.tree.has_current_hit_test_grid());
+    assert_eq!(f.tree.hit_test(64.0, 64.0).unwrap().widget_id, top);
+    f.fused_button(true, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 0]);
+    f.fused_button(false, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 1]);
+    assert!(f.frame().scene_built);
+    f.fused_button(true, 16.0, 112.0);
+    assert!(f.preview_handle(handle).preview.is_none());
+    assert_eq!(
+        f.domains
+            .primary_state()
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        None
+    );
+    f.fused_move(32.0, 96.0);
+    f.fused_move(64.0, 64.0);
+    f.assert_preview_capture(handle);
+    let live = f.frame();
+    assert!(live.scene_built);
+    assert!(!f.tree.node(handle).unwrap().dirty_paint);
+    assert_eq!(workspace_preview_key_count(&live.scene_root, &keys), 1);
+    assert_eq!(workspace_preview_outline_count(&live.scene_root), 4);
+    let arc = f.preview_arc(handle);
+    assert_eq!(workspace_preview_arc_count(&live.scene_root, &arc), 1);
+    let (members, clips, scroll) = workspace_preview_scope_path(
+        &live.scene_root,
+        keys[0],
+        &mut Vec::new(),
+        &mut Vec::new(),
+        (0.0, 0.0),
+    )
+    .unwrap();
+    assert_eq!(
+        members.len(),
+        2,
+        "intervening member prefixes are replaced, outer prefix survives"
+    );
+    assert_eq!((members[0].scope, members[0].member_index), (root, 0));
+    assert_eq!(
+        (
+            members[1].scope,
+            members[1].z_index,
+            members[1].member_index
+        ),
+        (host, LAYER_MAIN_AFFORDANCE, 0)
+    );
+    assert_eq!(scroll, (16.0, 24.0));
+    assert!(
+        clips.contains(&RectF::new(8.0, 32.0, 200.0, 112.0)),
+        "intermediate bar clip retained"
+    );
+    assert!(
+        !clips.iter().any(|clip| clip.size() == Size::new(1.0, 1.0)),
+        "source child-only clip is outside its overlay"
+    );
+    f.tree.rebuild_hit_test_grid(viewport);
+    let canonical = f.tree.hit_test_canonical(64.0, 64.0).unwrap();
+    let accelerated = f.tree.hit_test(64.0, 64.0).unwrap();
+    assert_eq!(canonical.widget_id, top);
+    assert_eq!(accelerated.widget_id, top);
+    assert_eq!(canonical.local_pos, accelerated.local_pos);
+    assert_eq!(
+        f.click_counts(),
+        [0, 1],
+        "captured movement did not activate the hit-query winner"
+    );
+
+    let paints = (
+        f.preview_handle(handle).local_paints.get(),
+        f.preview_handle(handle).overlay_paints.get(),
+    );
+    let layouts = f.layouts.get();
+    let epoch = current_layout_epoch();
+    let dependencies = f.image_dependency_counts();
+    f.tree
+        .set_control_subtree_main_affordances(f.host, &[handle])
+        .unwrap();
+    assert!(f.tree.has_current_hit_test_grid());
+    assert!(!f.tree.node(handle).unwrap().dirty_composition);
+    assert_eq!(
+        f.tree.clear_control_subtree_order(f.host),
+        Err(ControlSubtreeOrderError::InvalidMainPlacement)
+    );
+    assert_eq!(
+        f.tree.set_control_subtree_order(
+            f.host,
+            &f.members,
+            ControlSubtreePlacement::Main { z_index: 200 }
+        ),
+        Err(ControlSubtreeOrderError::InvalidMainPlacement)
+    );
+    assert_eq!(
+        f.tree
+            .set_control_subtree_main_affordances(f.members[0], &[handle]),
+        Err(ControlSubtreeAffordanceError::SourceAlreadyAssigned)
+    );
+    for destination in [None, Some(f.members[0]), Some(f.host)] {
+        // Normal frame cleanup uses node_mut; measure declaration invalidation separately.
+        f.tree.rebuild_hit_test_grid(viewport);
+        assert!(f.tree.has_current_hit_test_grid());
+        f.tree
+            .clear_control_subtree_main_affordances(f.host)
+            .unwrap();
+        f.tree
+            .clear_control_subtree_main_affordances(f.members[0])
+            .unwrap();
+        if let Some(destination) = destination {
+            f.tree
+                .set_control_subtree_main_affordances(destination, &[handle])
+                .unwrap();
+        }
+        assert!(
+            f.tree.has_current_hit_test_grid(),
+            "decorative composition keeps the current input index"
+        );
+        assert!(!f.tree.node(handle).unwrap().dirty_layout);
+        assert!(!f.tree.node(handle).unwrap().dirty_paint);
+        let changed = f.frame();
+        assert!(changed.scene_built);
+        assert!(Arc::ptr_eq(&arc, &f.preview_arc(handle)));
+        assert_eq!(workspace_preview_arc_count(&changed.scene_root, &arc), 1);
+        assert_eq!(workspace_preview_key_count(&changed.scene_root, &keys), 1);
+        assert_eq!(workspace_preview_outline_count(&changed.scene_root), 4);
+        assert_eq!(
+            (
+                f.preview_handle(handle).local_paints.get(),
+                f.preview_handle(handle).overlay_paints.get()
+            ),
+            paints
+        );
+        assert_eq!(f.layouts.get(), layouts);
+        assert_eq!(current_layout_epoch(), epoch);
+        assert_eq!(f.image_dependency_counts(), dependencies);
+        f.assert_preview_capture(handle);
+    }
+    f.tree
+        .set_control_subtree_order(
+            f.root,
+            &[f.external, f.scroller.unwrap(), f.overlay],
+            ControlSubtreePlacement::Main { z_index: 50 },
+        )
+        .unwrap();
+    let outer = f.frame();
+    assert!(outer.scene_built);
+    assert!(Arc::ptr_eq(&arc, &f.preview_arc(handle)));
+    assert_eq!(
+        (
+            f.preview_handle(handle).local_paints.get(),
+            f.preview_handle(handle).overlay_paints.get()
+        ),
+        paints
+    );
+    let (members, _, _) = workspace_preview_scope_path(
+        &outer.scene_root,
+        keys[0],
+        &mut Vec::new(),
+        &mut Vec::new(),
+        (0.0, 0.0),
+    )
+    .unwrap();
+    assert_eq!((members[0].scope, members[0].member_index), (root, 1));
+    f.cancel_preview();
+    f.assert_preview_cancelled(handle);
+    let cancelled = f.frame();
+    assert!(
+        cancelled.scene_built,
+        "first canonical frame after fused cancellation"
+    );
+    assert_eq!(workspace_preview_key_count(&cancelled.scene_root, &keys), 0);
+    assert_eq!(workspace_preview_outline_count(&cancelled.scene_root), 0);
+    f.fused_button(false, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 1]);
+    f.fused_button(true, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 1]);
+    f.fused_button(false, 64.0, 64.0);
+    assert_eq!(f.click_counts(), [0, 2]);
+    f.tree
+        .set_control_subtree_order(
+            f.host,
+            &[f.members[1], f.members[0], f.members[2]],
+            ControlSubtreePlacement::Main {
+                z_index: LAYER_CONTENT,
+            },
+        )
+        .unwrap();
+    assert!(f.frame().scene_built);
+    f.fused_button(true, 64.0, 32.0);
+    assert_eq!(f.click_counts(), [0, 2]);
+    f.fused_button(false, 64.0, 32.0);
+    assert_eq!(f.click_counts(), [1, 2]);
+    f.domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(top));
+    f.select_label();
+    assert!(f.frame().scene_built);
+    assert_eq!(
+        f.tree.hit_test_canonical(64.0, 32.0).unwrap().widget_id,
+        f.tree.widget_id_for_node(f.buttons[0]).unwrap()
+    );
+    assert_eq!(f.click_counts(), [1, 2]);
+
+    f.tree.remove_node(handle);
+    let removed = f.tree.drain_pending_removals();
+    assert!(removed.contains(&source));
+    f.router
+        .on_widgets_destroyed(&removed, f.domains.primary_state_mut());
+    let a = f.members[0];
+    f.tree
+        .node_mut(a)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ControlOrderLayout>()
+        .unwrap()
+        .slots
+        .pop();
+    let replacement = f
+        .tree
+        .add_child(a, Box::new(WorkspacePreviewHandle::new(None)), None, 0);
+    let replacement_owner = f.tree.widget_id_for_node(replacement).unwrap();
+    assert_ne!(source, replacement_owner);
+    f.tree
+        .node_mut(replacement)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<WorkspacePreviewHandle>()
+        .unwrap()
+        .owner = Some(replacement_owner);
+    f.tree
+        .node_mut(a)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ControlOrderLayout>()
+        .unwrap()
+        .slots
+        .push(RectF::new(16.0, 96.0, 168.0, 16.0));
+    let children = f.tree.children(a);
+    f.tree
+        .set_control_subtree_order(
+            a,
+            &children,
+            ControlSubtreePlacement::Main {
+                z_index: LAYER_CONTENT,
+            },
+        )
+        .unwrap();
+    assert!(f.tree.find_by_id(source).is_none());
+    assert!(
+        f.tree
+            .control_subtree_main_affordance(replacement)
+            .is_none()
+    );
+    let replaced = f.frame();
+    assert!(replaced.scene_built);
+    assert_eq!(workspace_preview_key_count(&replaced.scene_root, &keys), 0);
+
+    // A cached overlay-origin sidecar is ineligible; ordinary local sidecars above were accepted.
+    let (mut invalid, handle) = ControlOrderFixture::workspace_preview(None, false);
+    invalid
+        .tree
+        .clear_control_subtree_main_affordances(invalid.host)
+        .unwrap();
+    invalid
+        .tree
+        .node_mut(handle)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<WorkspacePreviewHandle>()
+        .unwrap()
+        .forbidden_overlay_sidecar = true;
+    invalid.tree.mark_paint_dirty(handle);
+    assert!(invalid.frame().scene_built);
+    let paints = invalid.preview_handle(handle).overlay_paints.get();
+    invalid
+        .tree
+        .set_control_subtree_main_affordances(invalid.host, &[handle])
+        .unwrap();
+    let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| invalid.frame()));
+    let rejection = rejected
+        .err()
+        .expect("cached ineligible overlay must be rejected");
+    let message = rejection
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| rejection.downcast_ref::<&str>().copied())
+        .unwrap();
+    assert!(message.contains("INV-359-MAIN-AFFORDANCE-OUTPUT"));
+    assert_eq!(
+        invalid.preview_handle(handle).overlay_paints.get(),
+        paints,
+        "cached evidence rejects without repainting the source"
+    );
+    invalid
+        .tree
+        .clear_control_subtree_main_affordances(invalid.host)
+        .unwrap();
+    assert!(
+        invalid.frame().scene_built,
+        "ordinary unexported output is restored without eligibility rejection"
+    );
 }
 
 #[test]
