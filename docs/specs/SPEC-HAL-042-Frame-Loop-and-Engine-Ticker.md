@@ -339,6 +339,20 @@ let frame_time = engine_ticker.begin_frame();
 
 This `frame_time` object is passed (or made visible) to any subsystem that needs `now` / `dt`.
 
+**2026-10-08 scoped accounting clarification (HAL-FRAME-BEGIN-ACCOUNTING-2026-10-08-A1):**
+Daedalus accepted this correction under JC's standing delegation. The existing
+once-per-frame `EngineTicker::begin_frame`, through `begin_frame_at`, also
+initializes that actual frame's existing layout-call accounting. Debug builds
+reject a frame begin from an executing frame critical section, Update, Layout,
+Transition or Paint before resetting accounting or changing ticker state.
+Callers begin each genuinely separate frame once and pass its captured timing
+to the consuming scene path. Scene and layout helpers, including
+`build_scene_with_appearance`, do not begin a frame or reset its accounting;
+the existing SINGLE-LAYOUT-PER-FRAME / INV-SCENE-003 guard still rejects a second
+layout in one begun frame. Native App and other public ticker consumers share
+this owner. This changes no frame order, cadence, time calculation or surface
+scope, and does not adopt the Draft or Proposed clauses referenced elsewhere.
+
 ### 6.3 Pre-Routing Visual State and Input Fusion
 
 Immediately after the frame tick, engine-owned scroll visual state advances once

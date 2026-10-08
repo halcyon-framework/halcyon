@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Public frame-begin accounting** — EngineTicker now initializes layout-call accounting for each genuinely separate frame, including deterministic public CPU scene consumers. Scene helpers preserve the same-frame single-layout guard; native App uses the same frame-begin owner.
+
 - **Explicit control-subtree order** — Added closed ordinary-control composition with matched paint/hit member order and retained child-local reuse on reorder. Existing primitive Z, overlay placement, keys and Image generations remain unchanged. Hit-test acceleration covers every intersected viewport cell and validates current ancestor clips/scroll coordinates. This zero-major minor adds optional composition fields to publicly constructible retained-fragment, batch-key and path-draw records; their existing struct literals require the ordinary `None` field. `PathSortKey` now carries the complete effective order and is Clone rather than Copy; construct it through `from_path_draw`. Ordinary Button layout, rendering and activation now use the same constrained final size.
 
 - **Retained horizontal scroll continuity** — Added explicit sequential-X attachment at ScrollArea while keeping ordinary horizontal links live-only. Reconstructed areas restore presented X/Y once against final bounds before paint, and newer scroll intent wins. Supporting ListView bodies supply current logical metrics so the scroll owner settles retained coordinates before the first visible-window realization.

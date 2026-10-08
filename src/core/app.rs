@@ -899,7 +899,9 @@ impl EngineTicker {
     }
 
     /// Begin a new frame. Returns timing info for all subsystems.
-    /// Call this once at the start of each frame.
+    /// Call this once at the start of each genuinely separate frame, before any
+    /// executing frame phase. This also initializes the frame's layout accounting.
+    /// Pass the returned timing to scene consumers; they do not begin a frame.
     ///
     /// SPEC-HAL-041: This is the ONLY place that calls Instant::now() for frame timing.
     /// All subsystems must use the returned FrameTime, never call Instant::now() directly.
@@ -916,7 +918,18 @@ impl EngineTicker {
     ///
     /// Production code should use `begin_frame()` which calls `Instant::now()` internally.
     /// This method is provided for deterministic testing only.
+    /// It has the same once-per-frame accounting and phase contract as `begin_frame()`.
     pub fn begin_frame_at(&mut self, now: Instant) -> FrameTime {
+        #[cfg(debug_assertions)]
+        debug_assert!(
+            !in_frame_critical_section()
+                && !crate::core::rect_authority::is_update_authority_active()
+                && !crate::core::rect_authority::is_layout_authority_active()
+                && !crate::core::rect_authority::is_transition_authority_active()
+                && !crate::core::rect_authority::is_paint_authority_active(),
+            "INV-FRAME-BEGIN-PHASE: cannot restart a frame from an executing phase"
+        );
+        frame_begin_layout_tracking();
         let dt = now.saturating_duration_since(self.last_frame_time);
         self.last_frame_time = now;
         let prev_index = self.frame_index;
@@ -1771,6 +1784,9 @@ struct SceneBuildOutcome {
 /// Build a scene with the same authoritative appearance publication as App.
 /// Consumers such as Button require this source; the legacy snapshot-free
 /// helper cannot establish window/domain/capture truth.
+/// Begin each genuinely separate frame once through `EngineTicker` and pass that
+/// frame's returned timing here. This helper consumes the begun frame; it does
+/// not begin a frame or reset layout accounting.
 #[allow(clippy::too_many_arguments)]
 pub fn build_scene_with_appearance(
     widget_tree: &mut WidgetTree,
@@ -11444,9 +11460,6 @@ impl App {
                                 // INV-CURSOR-EPHEMERAL: Reset cursor request at start of each frame.
                                 // Widgets must re-request cursor each frame if still hovering.
                                 event_router.reset_cursor_request();
-
-                                // SINGLE-LAYOUT-PER-FRAME: Reset layout_tree call counter
-                                frame_begin_layout_tracking();
 
                                 // Process coalesced resize events (once per frame)
                                 // This reduces 100-200+ resize events/second to 1 per frame

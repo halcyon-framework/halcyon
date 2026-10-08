@@ -4907,6 +4907,282 @@ fn button_appearance_scene_entry_requires_the_real_framework_publication() {
     assert_eq!(f.layouts.get(), 1);
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn button_appearance_public_frame_begin_supports_successive_layouts() {
+    use crate::core::app::{EngineTicker, build_scene_with_appearance};
+    use crate::core::appearance::{AppearancePrimitive, AppearanceRole, AppearanceSurface};
+    use crate::core::event::{InteractionDomains, WindowId};
+    use crate::core::layout_transition::ActiveLayoutTransitions;
+    use crate::core::scene::SceneNode;
+    use crate::core::transition::TransitionLayer;
+    use crate::widgets::button::Button;
+
+    fn collect<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
+        for node in nodes {
+            out.push(node);
+            match node {
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, out),
+                SceneNode::Clip(clip) => collect(&clip.children, out),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, out),
+                SceneNode::Layer(layer) => collect(&layer.children, out),
+                _ => {}
+            }
+        }
+    }
+
+    let mut tree = WidgetTree::new();
+    let root_layouts = Rc::new(Cell::new(0));
+    let root = tree.create_root(Box::new(LayoutProbe::new(root_layouts.clone())), None, 0);
+    let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let layouts = Rc::new(Cell::new(0));
+    let button_slot = RectF::new(24.0, 48.0, 160.0, 48.0);
+    let content = tree.add_child(
+        scroll,
+        Box::new(ControlOrderLayout::new(
+            Size::new(400.0, 400.0),
+            vec![button_slot],
+            layouts.clone(),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let button = tree.add_child(content, Box::new(Button::with_text("Run")), None, 0);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+    let owners = [root, scroll, content, button].map(|id| tree.node(id).unwrap().id);
+    let button_key = tree.node(button).unwrap().widget.id().0;
+    let mut domains = InteractionDomains::new();
+    domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owners[3]));
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let start = Instant::now();
+    let mut ticker = EngineTicker::new(start);
+    let mut transitions = TransitionLayer::default();
+    let mut active_layout = ActiveLayoutTransitions::default();
+    let mut tooltips = Vec::new();
+    let mut previous_epoch = 0;
+
+    for (index, (viewport, scroll_y, label)) in [
+        (Size::new(320.0, 180.0), 0.0, "Run"),
+        (Size::new(360.0, 220.0), 16.0, "Run"),
+        (Size::new(360.0, 220.0), 16.0, "Updated"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index == 1 {
+            tree.node_mut(scroll)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<ScrollArea>()
+                .unwrap()
+                .scroll_to(0.0, scroll_y);
+        } else if index == 2 {
+            tree.node_mut(button)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Button>()
+                .unwrap()
+                .text = Some(label.to_string());
+            tree.mark_layout_dirty(button);
+        }
+
+        let now = start + Duration::from_millis(index as u64 * 16);
+        let timing = ticker.begin_frame_at(now);
+        assert_eq!(timing.now, now);
+        assert_eq!(timing.frame_index, index as u64);
+        assert_eq!(
+            timing.dt,
+            Duration::from_millis(if index == 0 { 0 } else { 16 })
+        );
+        tree.begin_layout_transition_frame();
+        transitions.advance(timing.now.duration_since(start).as_secs_f64());
+        let scene = build_scene_with_appearance(
+            &mut tree,
+            root,
+            Constraints::tight(viewport),
+            &theme,
+            &mut text,
+            &icons,
+            ticker.frame_time_ms(timing.now),
+            timing.dt.as_secs_f32(),
+            &mut transitions,
+            &mut active_layout,
+            None,
+            1.0,
+            None,
+            None,
+            domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_any_captured(),
+            &mut tooltips,
+            None,
+            &domains,
+            WindowId::PRIMARY,
+        );
+
+        assert_eq!(root_layouts.get(), index as u32 + 1);
+        assert_eq!(layouts.get(), index as u32 + 1);
+        let epoch = tree.node(root).unwrap().layout_epoch;
+        assert!(epoch > previous_epoch);
+        previous_epoch = epoch;
+        assert_eq!(tree.get_cached_size(root), Some(viewport));
+        assert_eq!(tree.get_cached_size(scroll), Some(viewport));
+        assert_eq!(
+            tree.get_rect(root),
+            Some(RectF::new(0.0, 0.0, viewport.width, viewport.height))
+        );
+        assert_eq!(tree.get_rect(button), Some(button_slot));
+        assert_eq!(tree.get_cached_size(button), Some(button_slot.size()));
+        for (id, owner) in [root, scroll, content, button].into_iter().zip(owners) {
+            assert_eq!(tree.node(id).unwrap().id, owner);
+            assert!(!tree.node(id).unwrap().dirty_layout);
+        }
+        let mounted = tree
+            .node(button)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Button>()
+            .unwrap();
+        assert_eq!(mounted.layout_bounds, button_slot.size());
+        assert_eq!(mounted.id().0, button_key);
+        let appearance = mounted.resolved_appearance().unwrap();
+        assert!(appearance.request().input.framework().focused());
+        assert_eq!(
+            appearance.request().input.framework().window(),
+            WindowId::PRIMARY
+        );
+        let surface = appearance
+            .composition()
+            .iter()
+            .find(|layer| layer.role == AppearanceRole::Surface)
+            .unwrap();
+        let AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) = &surface.primitive
+        else {
+            panic!("default Button must publish its Solid surface");
+        };
+
+        let mut nodes = Vec::new();
+        collect(&scene.root, &mut nodes);
+        let fill = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::RoundedRect(value) if value.key == Some(button_key.into()) => {
+                    Some(value)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(fill.rect, button_slot);
+        assert_eq!(fill.color, (*color).into());
+        let text = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text(value) if value.text == label => Some(value),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(text.color, appearance.content_color().into());
+        let scroll = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Scroll(value) => Some(value),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(scroll.offset, (0.0, scroll_y));
+        let viewport_rect = RectF::new(0.0, 0.0, viewport.width, viewport.height);
+        assert_eq!(tree.get_viewport(root), Some(viewport_rect));
+        assert!(
+            nodes
+                .iter()
+                .any(|node| matches!(node, SceneNode::Clip(value) if value.rect == viewport_rect))
+        );
+        let presented = RectF::new(
+            fill.rect.x,
+            fill.rect.y - scroll.offset.1,
+            fill.rect.width,
+            fill.rect.height,
+        );
+        assert_eq!(presented, RectF::new(24.0, 48.0 - scroll_y, 160.0, 48.0));
+        assert!(presented.x >= viewport_rect.x && presented.right() <= viewport_rect.right());
+        assert!(presented.y >= viewport_rect.y && presented.bottom() <= viewport_rect.bottom());
+        assert!(text.position.x >= presented.x && text.position.x < presented.right());
+        assert!(text.position.y - scroll.offset.1 >= presented.y);
+        assert!(text.position.y - scroll.offset.1 < presented.bottom());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "SINGLE-LAYOUT-PER-FRAME")]
+fn button_appearance_public_frame_begin_preserves_single_layout_guard() {
+    use crate::core::app::{EngineTicker, build_scene_with_appearance};
+    use crate::core::event::{InteractionDomains, WindowId};
+    use crate::core::layout_transition::ActiveLayoutTransitions;
+    use crate::core::transition::TransitionLayer;
+    use crate::widgets::button::Button;
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Button::with_text("Guard")), None, 0);
+    let domains = InteractionDomains::new();
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let start = Instant::now();
+    let mut ticker = EngineTicker::new(start);
+    let timing = ticker.begin_frame_at(start);
+    let mut transitions = TransitionLayer::default();
+    transitions.advance(timing.now.duration_since(start).as_secs_f64());
+    let mut active_layout = ActiveLayoutTransitions::default();
+    let mut tooltips = Vec::new();
+    tree.begin_layout_transition_frame();
+    let mut build = |tree: &mut WidgetTree| {
+        build_scene_with_appearance(
+            tree,
+            root,
+            Constraints::tight(Size::new(320.0, 180.0)),
+            &theme,
+            &mut text,
+            &icons,
+            ticker.frame_time_ms(timing.now),
+            timing.dt.as_secs_f32(),
+            &mut transitions,
+            &mut active_layout,
+            None,
+            1.0,
+            None,
+            None,
+            domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_any_captured(),
+            &mut tooltips,
+            None,
+            &domains,
+            WindowId::PRIMARY,
+        )
+    };
+    assert!(!build(&mut tree).root.is_empty());
+    tree.mark_layout_dirty(root);
+    let _ = build(&mut tree);
+}
+
 fn assert_label_layout_transition_clip(new_text: &str, clipped: bool) {
     use crate::core::layout::{Alignment, Justification};
     use crate::core::scene::{SceneNode, TextNode};
