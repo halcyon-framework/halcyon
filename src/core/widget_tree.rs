@@ -9,6 +9,7 @@ use crate::core::layout_transition::{
     ConflictFlags, LayoutTransitionCandidate, LayoutTransitionStore,
 };
 use crate::core::math::{Point, RectF, Size};
+use crate::core::paint::{ControlSubtreeMember, LAYER_OVERLAY, ZIndex};
 use crate::core::rect_authority::assert_rect_mutation_authorized;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetContentKey, WidgetDowncast};
 use crate::renderer::custom_render_prepare::{
@@ -75,6 +76,36 @@ pub struct NodeSnapshot {
 /// Node ID for internal tree indexing
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(pub usize);
+
+/// Explicit external placement of a closed ordinary-control subtree scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlSubtreePlacement {
+    Main { z_index: ZIndex },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlSubtreeOrderError {
+    MissingHost,
+    DuplicateMember,
+    NotDirectChild,
+    IncompleteMemberSet,
+    InvalidMainPlacement,
+}
+
+impl std::fmt::Display for ControlSubtreeOrderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "control subtree order: {self:?}")
+    }
+}
+
+impl std::error::Error for ControlSubtreeOrderError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ControlSubtreeOrder {
+    host: TreeWidgetId,
+    members: Vec<(NodeId, TreeWidgetId)>,
+    placement: ControlSubtreePlacement,
+}
 
 /// Semantic key for dynamic children (lists, tables)
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -217,6 +248,7 @@ pub struct WidgetTree {
     hit_test_grid: Option<HitTestGrid>,
     /// SPEC-HAL-032: Flattened list of hit-testable nodes for the current frame
     hit_test_nodes: Vec<(NodeId, RectF)>,
+    control_subtree_orders: HashMap<NodeId, ControlSubtreeOrder>,
     /// SPEC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
     /// Populated from SceneGraph after paint, checked first in hit_test()
     overlay_hit_regions: Vec<OverlayHitRegion>,
@@ -276,6 +308,7 @@ impl WidgetTree {
             free_list: Vec::new(),
             hit_test_grid: None,
             hit_test_nodes: Vec::new(),
+            control_subtree_orders: HashMap::new(),
             overlay_hit_regions: Vec::new(),
             root_creation_count: 0,
             pending_widget_removals: Vec::new(),
@@ -475,6 +508,7 @@ impl WidgetTree {
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
         self.structure_generation = self.structure_generation.wrapping_add(1);
+        self.hit_test_grid = None;
 
         // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
@@ -504,6 +538,24 @@ impl WidgetTree {
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
+        let affected_hosts: Vec<_> = self
+            .control_subtree_orders
+            .iter()
+            .filter_map(|(&host, order)| {
+                order
+                    .members
+                    .iter()
+                    .any(|&(id, _)| id == node_id)
+                    .then_some(host)
+            })
+            .collect();
+        for host in affected_hosts {
+            if let Some(order) = self.control_subtree_orders.get_mut(&host) {
+                order.members.retain(|&(id, _)| id != node_id);
+            }
+            self.invalidate_control_subtree_composition(host);
+        }
+        self.hit_test_grid = None;
         let mut removed_any = false;
         // First, unlink the top-level node from its parent's child list
         if let Some(node) = &self.nodes[node_id.0] {
@@ -536,6 +588,7 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
+            self.control_subtree_orders.remove(&current_id);
             // SPEC-HAL-131A Stage 14: Unregister from typed index
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
             self.custom_render_participant_nodes
@@ -637,6 +690,7 @@ impl WidgetTree {
 
     /// Get mutable node by NodeId
     pub fn node_mut(&mut self, node_id: NodeId) -> Option<&mut WidgetNode> {
+        self.hit_test_grid = None;
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
     }
 
@@ -676,6 +730,7 @@ impl WidgetTree {
         read: NodeId,
         write: NodeId,
     ) -> Option<(&WidgetNode, &mut WidgetNode)> {
+        self.hit_test_grid = None;
         debug_assert!(
             read != write,
             "node_and_node_mut: read and write must be distinct"
@@ -729,6 +784,138 @@ impl WidgetTree {
         }
 
         result
+    }
+
+    /// Declare the complete back-to-front order of this host's main-content subtrees.
+    /// Call only during construction or deferred UI mutation, never traversal.
+    pub fn set_control_subtree_order(
+        &mut self,
+        host: NodeId,
+        back_to_front: &[NodeId],
+        placement: ControlSubtreePlacement,
+    ) -> Result<(), ControlSubtreeOrderError> {
+        Self::assert_control_subtree_mutation_phase();
+        let host_id = self
+            .node(host)
+            .ok_or(ControlSubtreeOrderError::MissingHost)?
+            .id;
+        let ControlSubtreePlacement::Main { z_index } = placement;
+        if z_index >= LAYER_OVERLAY {
+            return Err(ControlSubtreeOrderError::InvalidMainPlacement);
+        }
+        let mut unique = HashSet::with_capacity(back_to_front.len());
+        let mut members = Vec::with_capacity(back_to_front.len());
+        for &member in back_to_front {
+            if !unique.insert(member) {
+                return Err(ControlSubtreeOrderError::DuplicateMember);
+            }
+            let node = self
+                .node(member)
+                .filter(|n| n.parent == Some(host))
+                .ok_or(ControlSubtreeOrderError::NotDirectChild)?;
+            members.push((member, node.id));
+        }
+        if self.children(host).len() != members.len() {
+            return Err(ControlSubtreeOrderError::IncompleteMemberSet);
+        }
+        let declaration = ControlSubtreeOrder {
+            host: host_id,
+            members,
+            placement,
+        };
+        if self.control_subtree_orders.get(&host) == Some(&declaration) {
+            return Ok(());
+        }
+        self.control_subtree_orders.insert(host, declaration);
+        self.invalidate_control_subtree_composition(host);
+        Ok(())
+    }
+
+    pub fn clear_control_subtree_order(
+        &mut self,
+        host: NodeId,
+    ) -> Result<(), ControlSubtreeOrderError> {
+        Self::assert_control_subtree_mutation_phase();
+        self.node(host)
+            .ok_or(ControlSubtreeOrderError::MissingHost)?;
+        if self.control_subtree_orders.remove(&host).is_some() {
+            self.invalidate_control_subtree_composition(host);
+        }
+        Ok(())
+    }
+
+    fn assert_control_subtree_mutation_phase() {
+        assert!(
+            !crate::core::rect_authority::is_layout_authority_active()
+                && !crate::core::rect_authority::is_paint_authority_active(),
+            "INV-359-CONTROL-MUTATION-PHASE: construction/deferred mutation only"
+        );
+    }
+
+    fn invalidate_control_subtree_composition(&mut self, host: NodeId) {
+        self.hit_test_grid = None;
+        let mut current = Some(host);
+        while let Some(id) = current {
+            let Some(node) = self.node_mut(id) else { break };
+            node.dirty_composition = true;
+            current = node.parent;
+        }
+    }
+
+    pub(crate) fn assert_control_subtree_orders_current(&self) {
+        for (&host, order) in &self.control_subtree_orders {
+            let current = self.children(host);
+            assert!(
+                self.node(host).is_some_and(|n| n.id == order.host)
+                    && current.len() == order.members.len()
+                    && order.members.iter().all(|&(id, mount)| {
+                        current.contains(&id)
+                            && self
+                                .node(id)
+                                .is_some_and(|n| n.id == mount && n.parent == Some(host))
+                    }),
+                "INV-359-CONTROL-MEMBERSHIP: redeclare the complete current mounted child set"
+            );
+        }
+    }
+
+    pub(crate) fn control_subtree_children(
+        &self,
+        host: NodeId,
+    ) -> Vec<(NodeId, Option<ControlSubtreeMember>)> {
+        if let Some(order) = self.control_subtree_orders.get(&host) {
+            let ControlSubtreePlacement::Main { z_index } = order.placement;
+            order
+                .members
+                .iter()
+                .enumerate()
+                .map(|(member_index, &(id, _))| {
+                    (
+                        id,
+                        Some(ControlSubtreeMember {
+                            scope: order.host,
+                            z_index,
+                            member_index,
+                        }),
+                    )
+                })
+                .collect()
+        } else {
+            self.children(host)
+                .into_iter()
+                .map(|id| (id, None))
+                .collect()
+        }
+    }
+
+    fn hit_children_front_to_back(&self, host: NodeId) -> Vec<NodeId> {
+        if let Some(order) = self.control_subtree_orders.get(&host) {
+            order.members.iter().rev().map(|&(id, _)| id).collect()
+        } else {
+            let mut children = self.children(host);
+            children.sort_by_key(|id| std::cmp::Reverse(self.node(*id).map_or(0, |n| n.z_order)));
+            children
+        }
     }
 
     /// SPEC-HAL-018 Stage 10: Remove all children of a node, keeping the node itself.
@@ -1735,6 +1922,7 @@ impl WidgetTree {
     /// If node_count < HIT_TEST_ACCEL_THRESHOLD, the grid is not built and
     /// hit-testing falls back to the naive DFS path.
     pub fn rebuild_hit_test_grid(&mut self, viewport: RectF) {
+        self.assert_control_subtree_orders_current();
         let count = self.node_count();
 
         // Below threshold, disable grid and use DFS
@@ -1749,11 +1937,10 @@ impl WidgetTree {
         if let Some(root_id) = self.root {
             // Use a temporary vec since we can't pass &mut self.hit_test_nodes while borrowing self
             let mut temp_nodes: Vec<(NodeId, RectF)> = Vec::with_capacity(count);
-            Self::collect_hit_test_nodes_recursive_static(
-                &self.nodes,
+            self.collect_hit_test_nodes_recursive_static(
                 root_id,
-                0.0,
-                0.0,
+                (0.0, 0.0),
+                Some(viewport),
                 &mut temp_nodes,
             );
             self.hit_test_nodes = temp_nodes;
@@ -1806,49 +1993,88 @@ impl WidgetTree {
     /// The grid stores viewport rects (clipped visible regions) so that
     /// the grid-accelerated path respects ancestor clipping.
     fn collect_hit_test_nodes_recursive_static(
-        nodes: &[Option<WidgetNode>],
+        &self,
         node_id: NodeId,
-        _parent_abs_x: f32,
-        _parent_abs_y: f32,
+        scroll: (f32, f32),
+        inherited_clip: Option<RectF>,
         out: &mut Vec<(NodeId, RectF)>,
     ) {
-        let node = match nodes.get(node_id.0).and_then(|n| n.as_ref()) {
-            Some(n) => n,
-            None => return,
+        let Some(node) = self.node(node_id) else {
+            return;
         };
-
-        // Use absolute_paint_rect for hit-testing (layout/content coords)
-        // Note: viewport-based clipping doesn't work for scrolled content because viewport
-        // is computed as intersection with window bounds without accounting for scroll.
-        let abs_rect = node.absolute_paint_rect;
-        if node.widget.hit_testable() && abs_rect.width > 0.0 && abs_rect.height > 0.0 {
-            out.push((node_id, abs_rect));
+        let Some((region, child_clip)) = self.hit_test_regions(node_id, scroll, inherited_clip)
+        else {
+            return;
+        };
+        if node.widget.hit_testable() {
+            out.push((node_id, region));
         }
-
-        // Use absolute_paint_rect for child coordinate space (unchanged from before)
-        let abs_rect = node.absolute_paint_rect;
-        let (child_parent_abs_x, child_parent_abs_y) =
-            if let Some((scroll_x, scroll_y)) = node.widget.scroll_offset() {
-                (abs_rect.x - scroll_x, abs_rect.y - scroll_y)
-            } else {
-                (abs_rect.x, abs_rect.y)
-            };
-
-        // Recurse into children (in insertion order, which is paint order)
-        let mut child_id = node.first_child;
-        while let Some(cid) = child_id {
-            Self::collect_hit_test_nodes_recursive_static(
-                nodes,
-                cid,
-                child_parent_abs_x,
-                child_parent_abs_y,
+        let (sx, sy) = node.widget.scroll_offset().unwrap_or((0.0, 0.0));
+        let child_scroll = (scroll.0 + sx, scroll.1 + sy);
+        for child in self.hit_children_front_to_back(node_id).into_iter().rev() {
+            self.collect_hit_test_nodes_recursive_static(
+                child,
+                child_scroll,
+                Some(child_clip),
                 out,
             );
-            child_id = nodes
-                .get(cid.0)
-                .and_then(|n| n.as_ref())
-                .and_then(|n| n.next_sibling);
         }
+    }
+
+    /// Canonical presented containment shared by DFS and conservative grid collection.
+    fn hit_test_regions(
+        &self,
+        node_id: NodeId,
+        scroll: (f32, f32),
+        inherited_clip: Option<RectF>,
+    ) -> Option<(RectF, RectF)> {
+        let node = self.node(node_id)?;
+        let abs = node.absolute_paint_rect;
+        let mut region = RectF::new(abs.x - scroll.0, abs.y - scroll.1, abs.width, abs.height);
+        let parent_scrolls = node
+            .parent
+            .and_then(|id| self.node(id))
+            .is_some_and(|parent| parent.widget.scroll_offset().is_some());
+        if parent_scrolls && scroll != (0.0, 0.0) {
+            if let Some(clip) = inherited_clip {
+                if node.first_child.is_some()
+                    || node.content_size.width > node.cached_size.width + 0.5
+                {
+                    region.x = clip.x;
+                    region.width = clip.width;
+                }
+                if node.first_child.is_some()
+                    || node.content_size.height > node.cached_size.height + 0.5
+                {
+                    region.y = clip.y;
+                    region.height = clip.height;
+                }
+            }
+        }
+        if let Some(clip) = inherited_clip {
+            region = region.intersection(&clip)?;
+        }
+        if region.width <= 0.0 || region.height <= 0.0 {
+            return None;
+        }
+        let mut child_clip = region;
+        if let Some(clip) = node.widget.clip_bounds() {
+            let clip = RectF::new(
+                abs.x + clip.x - scroll.0,
+                abs.y + clip.y - scroll.1,
+                clip.width,
+                clip.height,
+            );
+            child_clip = child_clip.intersection(&clip).unwrap_or(RectF::zero());
+        }
+        Some((region, child_clip))
+    }
+
+    fn hit_test_region_contains(region: RectF, point: Point) -> bool {
+        point.x >= region.x
+            && point.x < region.x + region.width
+            && point.y >= region.y
+            && point.y < region.y + region.height
     }
 
     // ========================================================================
@@ -1862,6 +2088,7 @@ impl WidgetTree {
         &mut self,
         node_id: NodeId,
     ) -> Option<(Box<dyn Widget>, Vec<NodeId>, RectF)> {
+        self.hit_test_grid = None;
         // Collect children BEFORE taking mutable borrow of node
         let children = self.children(node_id);
 
@@ -2105,6 +2332,7 @@ impl WidgetTree {
         x: f32,
         y: f32,
     ) -> Option<(HitTestResult, PointerRouteOrigin)> {
+        self.assert_control_subtree_orders_current();
         if let Some(hit) = self.hit_test_overlay(x, y) {
             return Some((hit, PointerRouteOrigin::Overlay));
         }
@@ -2139,6 +2367,7 @@ impl WidgetTree {
     }
 
     fn hit_test_regular(&self, x: f32, y: f32) -> Option<HitTestResult> {
+        self.assert_control_subtree_orders_current();
         let root_id = self.root?;
 
         // SPEC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
@@ -2151,48 +2380,12 @@ impl WidgetTree {
                 return None;
             }
 
-            // Scan bucket in reverse: last inserted == topmost in paint order
             for candidate in bucket.iter().rev() {
-                let abs_rect = candidate.abs_rect;
-
-                // Simple rect contain check in ABSOLUTE logical coords
-                if x < abs_rect.x
-                    || y < abs_rect.y
-                    || x >= abs_rect.x + abs_rect.width
-                    || y >= abs_rect.y + abs_rect.height
-                {
-                    continue;
+                if let Some(hit) = self.hit_test_candidate(candidate.node_id, point) {
+                    return Some(hit);
                 }
-
-                // Check widget hit_testable flag; if not, skip
-                let node = match self.node(candidate.node_id) {
-                    Some(n) => n,
-                    None => continue,
-                };
-                if !node.widget.hit_testable() {
-                    continue;
-                }
-
-                // Found a hit! Build path for debugging
-                let mut path: Vec<(NodeId, RectF)> = Vec::new();
-                self.build_path_to_root(candidate.node_id, abs_rect, &mut path);
-
-                // local_pos is relative to the leaf rect
-                let local_x = x - abs_rect.x;
-                let local_y = y - abs_rect.y;
-
-                // SPEC-HAL-087 Stage 2: Verify ID before returning
-                #[cfg(debug_assertions)]
-                debug_assert!(self.verify_tree_widget_id(node.id));
-
-                return Some(HitTestResult {
-                    widget_id: node.id,
-                    local_pos: (local_x, local_y),
-                    absolute_bounds: (abs_rect.x, abs_rect.y, abs_rect.width, abs_rect.height),
-                });
             }
-
-            // All grid candidates were filtered out, fall back to DFS for safety
+            return None;
         }
 
         // Fallback: original DFS path (for small trees or edge cases)
@@ -2208,6 +2401,52 @@ impl WidgetTree {
         }
 
         result
+    }
+
+    fn hit_test_candidate(&self, target: NodeId, point: Point) -> Option<HitTestResult> {
+        let mut path = Vec::new();
+        let mut current = Some(target);
+        while let Some(id) = current {
+            let node = self.node(id)?;
+            path.push(id);
+            current = node.parent;
+        }
+        path.reverse();
+        let mut scroll = (0.0, 0.0);
+        let mut clip = None;
+        for id in path {
+            let node = self.node(id)?;
+            let (region, child_clip) = self.hit_test_regions(id, scroll, clip)?;
+            if !Self::hit_test_region_contains(region, point) {
+                return None;
+            }
+            if id == target {
+                if !node.widget.hit_testable() {
+                    return None;
+                }
+                let rect = node.absolute_paint_rect;
+                return Some(HitTestResult {
+                    widget_id: node.id,
+                    local_pos: (point.x + scroll.0 - rect.x, point.y + scroll.1 - rect.y),
+                    absolute_bounds: (rect.x, rect.y, rect.width, rect.height),
+                });
+            }
+            clip = Some(child_clip);
+            if let Some((x, y)) = node.widget.scroll_offset() {
+                scroll = (scroll.0 + x, scroll.1 + y);
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_current_hit_test_grid(&self) -> bool {
+        self.hit_test_grid.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hit_test_canonical(&self, x: f32, y: f32) -> Option<HitTestResult> {
+        self.hit_test_node_with_path(self.root?, x, y, (0.0, 0.0), &mut Vec::new())
     }
 
     /// SPEC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
@@ -2304,7 +2543,31 @@ impl WidgetTree {
         scroll_offset: (f32, f32),
         path: &mut Vec<(NodeId, RectF)>,
     ) -> Option<HitTestResult> {
+        self.assert_control_subtree_orders_current();
+        self.hit_test_node_with_path_clipped(
+            node_id,
+            pointer_x,
+            pointer_y,
+            scroll_offset,
+            path,
+            None,
+        )
+    }
+
+    fn hit_test_node_with_path_clipped(
+        &self,
+        node_id: NodeId,
+        pointer_x: f32,
+        pointer_y: f32,
+        scroll_offset: (f32, f32),
+        path: &mut Vec<(NodeId, RectF)>,
+        inherited_clip: Option<RectF>,
+    ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
+        let (region, child_clip) = self.hit_test_regions(node_id, scroll_offset, inherited_clip)?;
+        if !Self::hit_test_region_contains(region, Point::new(pointer_x, pointer_y)) {
+            return None;
+        }
 
         // Keep absolute_paint_rect for containment check and local_pos calculations
         let abs_rect = node.absolute_paint_rect;
@@ -2393,27 +2656,15 @@ impl WidgetTree {
             scroll_offset
         };
 
-        // Collect children and sort by z-order
-        let mut children_with_z: Vec<(NodeId, i16)> = Vec::new();
-        let mut current_child = node.first_child;
-        while let Some(child_id) = current_child {
-            if let Some(child_node) = self.node(child_id) {
-                children_with_z.push((child_id, child_node.z_order));
-                current_child = child_node.next_sibling;
-            } else {
-                break;
-            }
-        }
-        children_with_z.sort_by(|a, b| b.1.cmp(&a.1));
-
         // Try children with accumulated scroll offset
-        for (child_id, _) in children_with_z {
-            if let Some(result) = self.hit_test_node_with_path(
+        for child_id in self.hit_children_front_to_back(node_id) {
+            if let Some(result) = self.hit_test_node_with_path_clipped(
                 child_id,
                 pointer_x,
                 pointer_y,
                 child_scroll_offset,
                 path,
+                Some(child_clip),
             ) {
                 return Some(result);
             }

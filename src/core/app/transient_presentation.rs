@@ -288,6 +288,7 @@ impl PresentationRuntime {
                     cuts.entry(occurrence.source.address).or_default().push(
                         SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
                             children: occurrence.materialize()?,
+                            control_subtree_member: None,
                         }),
                     );
                 }
@@ -373,6 +374,7 @@ fn substitute_fragment(
                 SceneNode::RetainedFragment(value) => {
                     SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
                         children: substitute_fragment(&value.children, cuts, affected),
+                        control_subtree_member: None,
                     })
                 }
                 SceneNode::Clip(value) => {

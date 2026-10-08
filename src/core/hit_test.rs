@@ -75,29 +75,25 @@ impl HitTestGrid {
             bucket.clear();
         }
 
-        // Insert nodes into buckets (single-cell assignment based on rect origin)
+        // Intersections are half-open, including visible portions with outside origins.
         for &(node_id, abs_rect) in nodes {
-            // Skip if the rect doesn't intersect viewport at all
-            if !abs_rect.intersects(&self.viewport) {
+            let left = abs_rect.x.max(viewport.x);
+            let top = abs_rect.y.max(viewport.y);
+            let right = (abs_rect.x + abs_rect.width).min(viewport.x + viewport.width);
+            let bottom = (abs_rect.y + abs_rect.height).min(viewport.y + viewport.height);
+            if !(left < right && top < bottom) {
                 continue;
             }
-
-            // Compute which single cell the node's rect origin goes into
-            let cx = ((abs_rect.x - self.viewport.x) / self.cell_width).floor();
-            let cy = ((abs_rect.y - self.viewport.y) / self.cell_height).floor();
-
-            if cx < 0.0 || cy < 0.0 {
-                continue;
+            let first_col = ((left - viewport.x) / self.cell_width).floor() as u32;
+            let first_row = ((top - viewport.y) / self.cell_height).floor() as u32;
+            let end_col = (((right - viewport.x) / self.cell_width).ceil() as u32).min(self.cols);
+            let end_row = (((bottom - viewport.y) / self.cell_height).ceil() as u32).min(self.rows);
+            for row in first_row..end_row {
+                for col in first_col..end_col {
+                    self.buckets[(row * self.cols + col) as usize]
+                        .push(HitTestCandidate { node_id, abs_rect });
+                }
             }
-            let col = cx as u32;
-            let row = cy as u32;
-            if col >= self.cols || row >= self.rows {
-                continue;
-            }
-
-            let bucket_idx = (row * self.cols + col) as usize;
-            self.buckets[bucket_idx].push(HitTestCandidate { node_id, abs_rect });
-            // IMPORTANT: we DO NOT reorder; insertion order == paint order.
         }
     }
 

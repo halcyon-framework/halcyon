@@ -639,9 +639,9 @@ impl Widget for Button {
 
         // SPEC-HAL-010: Final size from box model
         let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), padding);
-        self.layout_bounds = box_model.size;
+        self.layout_bounds = constraints.constrain(box_model.size);
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        LayoutResult::fit(box_model.size)
+        LayoutResult::fit(self.layout_bounds)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

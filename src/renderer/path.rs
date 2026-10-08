@@ -613,6 +613,7 @@ pub struct PathMesh {
 /// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {
+    pub control_subtree_order: Option<std::sync::Arc<[crate::core::paint::ControlSubtreeMember]>>,
     /// Tessellated mesh (vertices and indices).
     pub mesh: PathMesh,
     /// RGBA color [r, g, b, a] in 0..1 range.
@@ -647,6 +648,13 @@ pub struct PathDraw {
 }
 
 impl PathDraw {
+    pub(crate) fn effective_order(&self) -> crate::core::paint::EffectivePaintOrder {
+        crate::core::paint::EffectivePaintOrder::new(
+            self.z_index,
+            self.control_subtree_order.clone(),
+        )
+    }
+
     /// Create a new PathDraw with identity transform and no clip.
     ///
     /// # Field Assignment
@@ -663,6 +671,7 @@ impl PathDraw {
         let bounds = mesh.bounds;
         Self {
             mesh,
+            control_subtree_order: None,
             color,
             transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0], // identity
             clip_id: 0,

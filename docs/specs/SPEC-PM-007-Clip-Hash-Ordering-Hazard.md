@@ -70,8 +70,12 @@ completely. This is a draw order bug, not a subpixel bug.
 
 **INV-PAINT-Z-ACROSS-CLIPS:** Any primitive that MUST
 render on top of another primitive MUST use a strictly
-higher `z_layer` value, regardless of whether they share
-the same clip state.
+higher effective order, regardless of whether they share the same clip state.
+Ordinary callers and primitives within one member require a strictly higher
+`z_layer`. The independently accepted SPEC-HAL-359 §2.5 closed ordinary-control
+scope additionally admits explicit member precedence over unchanged local Z.
+This 2026-10-08 delegated Daedalus qualification does not adopt 363/364, grant
+equal-effective-key semantics, or change the failure history below.
 
 Relying on clip_hash ordering for visual layering is
 **forbidden**. Clip hash determines batch grouping for
@@ -145,9 +149,10 @@ layering authority.
 # 4. Invariants
 
 **INV-PM-007-1:** Primitives that must visually layer on
-top of other primitives MUST use a strictly higher z_index.
-Same z_index across different clip states is a draw order
-hazard.
+top of other primitives MUST use a strictly higher effective order under
+SPEC-HAL-359, independently of clip hash, pipeline and batching identity.
+Outside its explicit §2.5 member precedence, strictly higher z_index is required.
+Equal effective keys across different clip states remain a draw order hazard.
 
 **INV-PM-007-2:** clip_hash in DrawBatchKey is for GPU
 batch grouping only. It MUST NOT be relied upon for visual

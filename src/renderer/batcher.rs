@@ -46,7 +46,8 @@
 use crate::compositor::{SceneKey, SurfaceId};
 use crate::core::math::{Point, RectF};
 use crate::core::paint::{
-    LuminousContourAppearance, LuminousContourFronts, visit_luminous_contour_regions,
+    ControlSubtreeMember, EffectivePaintOrder, LuminousContourAppearance, LuminousContourFronts,
+    visit_luminous_contour_regions,
 };
 use crate::core::scene::{
     Color, ImageTextureSource, LuminousContourNode, SceneNode, TextBackgroundSpan, ZIndex,
@@ -85,8 +86,9 @@ use std::sync::Arc;
 /// - Two PathDraw with identical (z, clip, stroke, debug) are ordered by insertion
 /// - Debug overlays use z = u32::MAX - 1, ensuring they render after normal paths
 /// - No ordering is influenced by pointer addresses, hash-maps, or floating-point
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PathSortKey {
+    pub effective_order: EffectivePaintOrder,
     /// Z-index: primary draw order
     pub z_index: u32,
     /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
@@ -107,6 +109,7 @@ impl PathSortKey {
     /// Create a sort key from a PathDraw.
     pub fn from_path_draw(path: &PathDraw) -> Self {
         Self {
+            effective_order: path.effective_order(),
             z_index: path.z_index,
             sort_bias: path.sort_bias,
             clip_id: path.clip_id,
@@ -284,6 +287,7 @@ pub enum PipelineId {
 /// This ensures batches are strictly grouped by Z-layer first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawBatchKey {
+    pub control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Z-layer for ordering (batches cannot cross Z boundaries)
     /// SPEC-R-002: Primary sort key - z_layer is always compared first
     pub z_layer: ZIndex,
@@ -306,6 +310,7 @@ pub struct DrawBatchKey {
 impl std::hash::Hash for DrawBatchKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.z_layer.hash(state);
+        self.control_subtree_order.hash(state);
         self.clip_hash.hash(state);
         self.pipeline.hash(state);
         self.texture_id.hash(state);
@@ -316,13 +321,18 @@ impl std::hash::Hash for DrawBatchKey {
     }
 }
 
-/// SPEC-R-002 Stage 2: Explicit ordering with z_layer as primary key.
+/// SPEC-HAL-359: Complete effective order precedes mechanical batch grouping.
 ///
-/// Comparison order: (z_layer, clip_hash, pipeline, texture_id, image_generation, shape_type_id)
+/// Unscoped primitives retain scalar Z ordering; closed members carry their hierarchy.
 impl Ord for DrawBatchKey {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.z_layer
-            .cmp(&other.z_layer)
+        self.effective_order()
+            .cmp(&other.effective_order())
+            .then_with(|| {
+                self.control_subtree_order
+                    .is_some()
+                    .cmp(&other.control_subtree_order.is_some())
+            })
             .then_with(|| self.clip_hash.cmp(&other.clip_hash))
             .then_with(|| self.pipeline.cmp(&other.pipeline))
             .then_with(|| self.texture_id.cmp(&other.texture_id))
@@ -338,6 +348,10 @@ impl PartialOrd for DrawBatchKey {
 }
 
 impl DrawBatchKey {
+    pub(crate) fn effective_order(&self) -> EffectivePaintOrder {
+        EffectivePaintOrder::new(self.z_layer, self.control_subtree_order.clone())
+    }
+
     pub fn new(
         pipeline: PipelineId,
         clip_hash: u64,
@@ -346,6 +360,7 @@ impl DrawBatchKey {
     ) -> Self {
         Self {
             z_layer,
+            control_subtree_order: None,
             clip_hash,
             pipeline,
             texture_id,
@@ -420,6 +435,7 @@ impl DrawBatchKey {
     pub fn shape(clip_hash: u64, shape_type_id: u8, z_layer: ZIndex) -> Self {
         Self {
             z_layer,
+            control_subtree_order: None,
             clip_hash,
             pipeline: PipelineId::Shape,
             texture_id: None,
@@ -801,6 +817,7 @@ impl FrameBatches {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
     /// SPEC-R-001: Stack of effective clip rectangles.
@@ -852,6 +869,7 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
+            control_subtree_order: None,
             primitives: Vec::new(),
             clip_stack: Vec::new(),
             current_clip_state: ClipState::none(),
@@ -901,6 +919,7 @@ impl Batcher {
     /// (within the renderer module) can drive the batcher lifecycle.
     /// External code must go through the compositor → DrawPlanBuilder path.
     pub(super) fn begin_frame(&mut self, scene_key: SceneKey) {
+        self.control_subtree_order = None;
         self.primitives.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
@@ -1958,11 +1977,27 @@ impl Batcher {
         current_frame: u64,
         target: Option<(SurfaceId, &CustomRenderPresentationBindings)>,
     ) {
+        let first_primitive = self.primitives.len();
+        let first_path = self.path_draws.len();
+        let is_container = matches!(
+            node,
+            SceneNode::RetainedFragment(_)
+                | SceneNode::Clip(_)
+                | SceneNode::Scroll(_)
+                | SceneNode::Layer(_)
+        );
         match node {
             SceneNode::RetainedFragment(fragment) => {
+                let enclosing = self.control_subtree_order.clone();
+                if let Some(member) = fragment.control_subtree_member {
+                    let mut members = enclosing.as_deref().unwrap_or(&[]).to_vec();
+                    members.push(member);
+                    self.control_subtree_order = Some(Arc::from(members));
+                }
                 for child in fragment.children.iter() {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
+                self.control_subtree_order = enclosing;
             }
             SceneNode::Rect(rect_node) => {
                 self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
@@ -2215,6 +2250,19 @@ impl Batcher {
                 );
             }
         }
+        if !is_container {
+            for primitive in &mut self.primitives[first_primitive..] {
+                primitive.key.control_subtree_order = (primitive.key.z_layer
+                    < crate::core::paint::LAYER_OVERLAY)
+                    .then(|| self.control_subtree_order.clone())
+                    .flatten();
+            }
+            for path in &mut self.path_draws[first_path..] {
+                path.control_subtree_order = (path.z_index < crate::core::paint::LAYER_OVERLAY)
+                    .then(|| self.control_subtree_order.clone())
+                    .flatten();
+            }
+        }
     }
 
     /// SPEC-R-004 Stage 17: Emit debug overlay primitives for path visualization.
@@ -2425,7 +2473,7 @@ impl Batcher {
         frame.total_image_indices = image_index_offset;
 
         // SPEC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
-        // Sort key: (z_index ASC, sort_bias ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
+        // Complete effective order, then the existing same-member path tie fields.
         // This ensures identical output regardless of scene graph traversal or hash-map iteration order.
         //
         // INV-PATH-ORDER-STABILITY: sort_bias ensures presence/absence of optional primitives
@@ -2444,7 +2492,7 @@ impl Batcher {
                 let a = &window[0];
                 let b = &window[1];
                 // If same z_index, sort_bias must be <= (non-decreasing)
-                if a.z_index == b.z_index {
+                if a.effective_order() == b.effective_order() {
                     debug_assert!(
                         a.sort_bias <= b.sort_bias
                             || (a.sort_bias == b.sort_bias && a.clip_id <= b.clip_id),
@@ -2459,7 +2507,7 @@ impl Batcher {
         }
 
         // Compute overlay_start_batch_idx: first batch with z_layer >= LAYER_OVERLAY (1000).
-        // Batches are already sorted by z_layer, so we can use binary search or linear scan.
+        // Effective order keeps the original overlay class after all main intervals.
         frame.overlay_start_batch_idx = frame
             .batches
             .iter()
@@ -4933,6 +4981,7 @@ mod tests {
     fn test_stage18_path_sort_key_ordering() {
         // Test that PathSortKey provides correct ordering
         let key1 = PathSortKey {
+            effective_order: EffectivePaintOrder::scalar(0),
             z_index: 0,
             sort_bias: 0,
             clip_id: 0,
@@ -4941,6 +4990,7 @@ mod tests {
             insertion_order: 0,
         };
         let key2 = PathSortKey {
+            effective_order: EffectivePaintOrder::scalar(1),
             z_index: 1,
             sort_bias: 0,
             clip_id: 0,
@@ -4949,6 +4999,7 @@ mod tests {
             insertion_order: 0,
         };
         let key3 = PathSortKey {
+            effective_order: EffectivePaintOrder::scalar(0),
             z_index: 0,
             sort_bias: 0,
             clip_id: 1,
@@ -4957,6 +5008,7 @@ mod tests {
             insertion_order: 0,
         };
         let key4 = PathSortKey {
+            effective_order: EffectivePaintOrder::scalar(0),
             z_index: 0,
             sort_bias: 0,
             clip_id: 0,

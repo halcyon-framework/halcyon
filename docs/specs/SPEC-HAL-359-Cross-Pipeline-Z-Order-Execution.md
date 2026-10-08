@@ -174,6 +174,85 @@ under §4 and Compile/Execute ownership under §5 remain unchanged.
 
 ---
 
+### 2.5 Closed ordinary-control-subtree order — Accepted / Binding
+
+**Decision:** Daedalus accepted this bounded contract on 2026-10-08 under
+JC's standing delegation (HAL-CONTROL-SUBTREE-ORDER-2026-10-08-P2).
+**Implementation:** Implemented in 0.206.0-beta; independent source review accepted on 2026-10-08. Routed activation and headless GPU proof are complete; native and WTL integration remain separate.
+This subsection is independent of the Proposed 363/364 occurrence amendments.
+
+`core::widget_tree` exposes `ControlSubtreePlacement::Main { z_index: ZIndex }`,
+`WidgetTree::set_control_subtree_order(&mut self, host: NodeId,
+back_to_front: &[NodeId], placement: ControlSubtreePlacement)
+-> Result<(), ControlSubtreeOrderError>` and
+`clear_control_subtree_order(&mut self, host: NodeId)
+-> Result<(), ControlSubtreeOrderError>`. Construction and ordinary deferred UI
+mutation are legal; routing, layout and scene traversal are not admission phases.
+
+Admission validates the live host, unique complete current direct-child set and
+main-range placement before mutation. The five rejection meanings are
+`MissingHost`, `DuplicateMember`, `NotDirectChild` (including a missing member),
+`IncompleteMemberSet`, and `InvalidMainPlacement`. Empty membership requires a
+childless host. Rejection preserves the previous declaration. An identical valid
+declaration and clearing a live undeclared host are no-ops. Owned member IDs are
+qualified by current mount lifetime; removal retires that membership. Addition
+or reparenting requires a new complete declaration before scene publication or
+routing; stale membership is a named programming-invariant failure.
+
+The scope orders the MAIN paint of the listed direct-child subtrees, not the
+host's paint. The host paint owner explicitly chooses its external main anchor
+and closes the interval against surrounding contributions. Strictly lower
+external placement precedes the whole interval; strictly higher follows it.
+Equal external placement grants no interleaving or front/back guarantee.
+
+Inside the scope, explicit back-to-front member order precedes every member's
+unchanged local Z. Inside a member, existing strict local-Z and non-semantic
+family ties remain. Nested scopes retain their enclosing member prefix and
+evaluate their anchor at that local level; they cannot escape above a later
+outer member. Scope identity distinguishes closed batching intervals but grants
+no semantic precedence at equal placement. Full hierarchy and interval identity
+participate in batch/key comparison, equality, hashing and partitioning. No
+scalar rank packing, local-Z rewrite, insertion/hash/pipeline/texture/identity
+ranking, or per-member render target is permitted.
+
+Main/overlay classification uses each primitive's ORIGINAL admitted Z. Overlay
+primitives and sidecars retain their ordinary global owner and order without a
+main-scope prefix. Canonical inherited clip/scroll structure and surface remain
+unchanged. An explicitly ordered noninteractive decorative member may remain
+workspace-clipped below unrelated menus; this grants no live-gesture ownership
+or automatic elevation of an earlier member's `paint_overlay`.
+
+The engine wraps immutable retained child Arcs with optional composition
+metadata. Reorder/placement invalidates only host/ancestor composition with
+render demand, not child-local paint, layout, keys, Image generations or
+focus/capture. Fresh and retained traversal must produce equivalent effective
+order with unchanged child Arcs. Public record-shape additions must be disclosed;
+old struct-literal source compatibility is not implied.
+
+Canonical front-to-back hit traversal and accelerated selection use the SAME
+explicit members. Ordinary node Z retains its existing role outside declarations.
+Reorder immediately invalidates the old grid without layout; canonical traversal
+remains valid until an ordinary rebuild. Grid coverage includes EVERY intersected
+half-open cell of the candidate's current presented/clipped viewport intersection,
+including visible rectangles with off-viewport origins. Final acceptance and
+local coordinates reuse canonical ancestor clip/scroll containment under
+SPEC-HAL-024. Empty buckets prove absence only in a fresh conservative index.
+
+Compile receives batch, path and contiguous text-run streams nondecreasing under
+the SAME effective comparator and merges them into the immutable schedule.
+Execute neither sorts nor reads tree state. All ordinary scalar-Z callers and
+same-member strict-Z laws remain unchanged; PM-007 requires STRICT effective
+order for every required overlap, never an equal-key exemption.
+
+Required proof uses mounted real Button/Label/focus output, unchanged retained
+child Arcs, public atomic/no-op/clear/reorder admission, nested scopes and strict
+external placement; an actual >128-node grid with large/scrolled/clipped controls
+and canonical winner/local-coordinate agreement before/after rebuild; and real
+Compositor -> DrawPlan -> Compile -> encode/readback execution covering earlier
+text/focus while preserving later local content, path/text-run integrity,
+workspace clips, overlays and exact Image generation dependencies. Adapter
+absence is unsatisfied visibility proof, not a passing execution witness.
+
 ## 4. Text Run Integrity
 
 One admitted text primitive lowers to one contiguous text run. Its zero or more

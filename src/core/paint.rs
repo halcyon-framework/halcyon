@@ -350,6 +350,81 @@ pub const LAYER_SCROLLBAR: ZIndex = 7;
 /// Value 1000 ensures overlay rects are drawn after all other content including text.
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
+/// Engine-owned membership of one closed ordinary-control composition interval.
+/// This is presentation metadata, never a primitive or widget identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ControlSubtreeMember {
+    pub(crate) scope: crate::utils::id::TreeWidgetId,
+    pub(crate) z_index: ZIndex,
+    pub(crate) member_index: usize,
+}
+
+/// Complete per-surface order. The original primitive Z still selects its pass.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EffectivePaintOrder {
+    members: Option<Arc<[ControlSubtreeMember]>>,
+    z_index: ZIndex,
+}
+
+impl EffectivePaintOrder {
+    pub(crate) fn new(z_index: ZIndex, members: Option<Arc<[ControlSubtreeMember]>>) -> Self {
+        Self {
+            members: members.filter(|members| !members.is_empty()),
+            z_index,
+        }
+    }
+
+    pub(crate) fn scalar(z_index: ZIndex) -> Self {
+        Self::new(z_index, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn members(&self) -> &[ControlSubtreeMember] {
+        self.members.as_deref().unwrap_or(&[])
+    }
+}
+
+impl Ord for EffectivePaintOrder {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let a = self.members.as_deref().unwrap_or(&[]);
+        let b = other.members.as_deref().unwrap_or(&[]);
+        for depth in 0..=a.len().max(b.len()) {
+            let left = a.get(depth);
+            let right = b.get(depth);
+            let order = left
+                .map_or(self.z_index, |m| m.z_index)
+                .cmp(&right.map_or(other.z_index, |m| m.z_index));
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+            match (left, right) {
+                (Some(left), Some(right)) => {
+                    // Equal-anchor unrelated scopes remain closed intervals. This
+                    // identity tie is deterministic bookkeeping, not paint authority.
+                    let order = left
+                        .scope
+                        .0
+                        .cmp(&right.scope.0)
+                        .then_with(|| left.member_index.cmp(&right.member_index));
+                    if order != std::cmp::Ordering::Equal {
+                        return order;
+                    }
+                }
+                (None, None) => return std::cmp::Ordering::Equal,
+                (None, Some(_)) => return std::cmp::Ordering::Less,
+                (Some(_), None) => return std::cmp::Ordering::Greater,
+            }
+        }
+        unreachable!("effective paint order terminates at a primitive")
+    }
+}
+
+impl PartialOrd for EffectivePaintOrder {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 // ============================================================================
 // LUMINOUS CONTOUR (SPEC-HAL-358)
 // ============================================================================
@@ -1175,6 +1250,17 @@ pub enum SurfaceFill<Source = u64> {
 /// - SceneBuilder implements PaintSink → it can receive widget paint calls
 /// - Widgets never import SceneBuilder directly
 pub trait PaintSink {
+    /// Engine traversal only: wrap a member without changing its local primitives.
+    #[doc(hidden)]
+    fn begin_control_subtree_member(&mut self, _member: ControlSubtreeMember) {
+        panic!("SPEC-HAL-359: paint sink does not support closed control composition")
+    }
+
+    #[doc(hidden)]
+    fn end_control_subtree_member(&mut self) {
+        panic!("SPEC-HAL-359: paint sink does not support closed control composition")
+    }
+
     // ========================================================================
     // Device Pixel Ratio (SPEC-HAL-266)
     // ========================================================================

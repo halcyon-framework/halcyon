@@ -82,6 +82,10 @@ Activation via pointer occurs **only** when:
 
 Press alone MUST NOT activate.
 
+For the ordinary rectangular Button, layout computes its natural content-plus-padding box, constrains that box to the admitted parent constraints, and uses the same final size for LayoutResult and the layout-owned activation bounds. Tight constraints define the final control box; loose constraints preserve natural size when it fits. Position remains WidgetTree/layout-owned. Paint and input consume that completed geometry; neither recomputes or repairs it. This does not enlarge intentionally smaller indicator/label hit regions and changes no activation, capture or cancellation rule.
+
+Delegated R5 clarification accepted by Daedalus on 2026-10-08 under JC's standing development delegation.
+
 ---
 
 ### INV-P2 — Capture Stability

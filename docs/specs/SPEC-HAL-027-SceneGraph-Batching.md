@@ -112,6 +112,7 @@ Two nodes can be batched **iff**:
 * Same blend mode
 * Same clip state
 * Same texture / atlas region (for text or images)
+* Same complete effective order and closed member interval under SPEC-HAL-359 §2.5
 
 ### Rule 2 — Clip state breaks batches
 
@@ -134,6 +135,14 @@ for layer in sorted_layers:
 
 Equal-Z order across different batch keys, clips, or pipelines remains
 non-semantic under SPEC-PM-007.
+
+SPEC-HAL-359 §2.5's explicitly admitted ordinary-control-subtree scope qualifies
+only the scalar ordering above: member order precedes unchanged local Z inside
+that closed main interval. Nested prefixes and scope identity survive flattening,
+batch partitioning and the common batch/path/text Compile comparator. Equal
+external placement remains non-semantic; no cross-member batch merge, local-Z
+packing, overlay reclassification or Execute sorting is permitted. Ordinary
+unannotated paths and this SPEC's Partially Implemented status are unchanged.
 
 ### Rule 4 — Text always goes through glyph atlas
 

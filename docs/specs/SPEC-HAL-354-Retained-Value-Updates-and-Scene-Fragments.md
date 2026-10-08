@@ -180,6 +180,13 @@ parent's local primitives. A parent composition rebuild reuses clean local and c
 
 A parent local paint change does not repaint clean children.
 
+Under the independently accepted SPEC-HAL-359 §2.5 scope, explicit member order
+and main placement are composed-scene dependencies. Their change invalidates
+only the host composed entry and ancestor composition and requests rendering;
+child-local paint/layout, Image dependencies, focus/capture and primitive keys
+remain unchanged. Engine-created optional metadata wraps the same immutable
+child Arcs. An identical declaration creates no invalidation or render demand.
+
 ### 3.2 Clips, scrolling, and order
 
 Retained composition preserves the exact fresh-paint order:
@@ -196,6 +203,12 @@ widget local primitives
 
 Clip, scroll, layer, z-order, focus-indicator, tooltip, and overlay-hit-region behavior must be byte-for-byte or
 structurally equivalent to a fresh scene for the same snapshots.
+
+Fresh and retained traversal also preserve the complete SPEC-HAL-359 §2.5
+effective hierarchy and closed member intervals. Main-only composition metadata
+does not rewrite primitive Z, clips, scroll, overlay class, SceneNodeKey or Image
+generation. Canonical and conservative accelerated hit selection project that
+same explicit member list; stale spatial indexes cannot decide absence.
 
 **363/364 scoped amendment:** Ordinary fresh/retained equivalence is unchanged. Historical capture
 SHALL preserve the exact local → viewport clip → widget clip → scroll →

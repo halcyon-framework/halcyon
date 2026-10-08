@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Explicit control-subtree order** — Added closed ordinary-control composition with matched paint/hit member order and retained child-local reuse on reorder. Existing primitive Z, overlay placement, keys and Image generations remain unchanged. Hit-test acceleration covers every intersected viewport cell and validates current ancestor clips/scroll coordinates. This zero-major minor adds optional composition fields to publicly constructible retained-fragment, batch-key and path-draw records; their existing struct literals require the ordinary `None` field. `PathSortKey` now carries the complete effective order and is Clone rather than Copy; construct it through `from_path_draw`. Ordinary Button layout, rendering and activation now use the same constrained final size.
+
 - **Retained horizontal scroll continuity** — Added explicit sequential-X attachment at ScrollArea while keeping ordinary horizontal links live-only. Reconstructed areas restore presented X/Y once against final bounds before paint, and newer scroll intent wins. Supporting ListView bodies supply current logical metrics so the scroll owner settles retained coordinates before the first visible-window realization.
 
 - **Absolute drag cancellation** — Cancelled absolute terminals discard pending gesture commitments and deliver the existing candidate/capture-owner cleanup in PostProcess. Clarified the public external Widget/DragStart contract and proved positioned handle routing, lossless preview cleanup and narrow paint invalidation.

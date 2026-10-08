@@ -55,6 +55,7 @@ pub(crate) fn build_surface_draw_commands(
         .iter()
         .enumerate()
         .map(|(batch_index, batch)| SurfaceDrawCommand::Batch {
+            order: batch.key.effective_order(),
             z_index: batch.key.z_layer,
             batch_index,
         });
@@ -64,6 +65,7 @@ pub(crate) fn build_surface_draw_commands(
         .filter(|path| !path.mesh.vertices.is_empty() && !path.mesh.indices.is_empty())
         .enumerate()
         .map(|(path_index, path)| SurfaceDrawCommand::Path {
+            order: path.effective_order(),
             z_index: path.z_index,
             path_index,
         });
@@ -71,7 +73,7 @@ pub(crate) fn build_surface_draw_commands(
     merge_ordered_surface_draw_commands(batch_commands, path_commands, text_commands.into_iter())
 }
 
-/// Merge three nondecreasing-Z command streams in O(k) total work.
+/// Merge three nondecreasing effective-order command streams in O(k) total work.
 ///
 /// The fixed tie rank keeps equal-Z commands deterministic while advancing
 /// each input only from the front, preserving source order within each family.
@@ -102,20 +104,17 @@ where
         let next_stream = [
             batch_commands
                 .peek()
-                .copied()
-                .map(|command| (command.z_index(), command.tie_rank(), 0u8)),
+                .map(|command| (command.order(), command.tie_rank(), 0u8)),
             path_commands
                 .peek()
-                .copied()
-                .map(|command| (command.z_index(), command.tie_rank(), 1u8)),
+                .map(|command| (command.order(), command.tie_rank(), 1u8)),
             text_commands
                 .peek()
-                .copied()
-                .map(|command| (command.z_index(), command.tie_rank(), 2u8)),
+                .map(|command| (command.order(), command.tie_rank(), 2u8)),
         ]
         .into_iter()
         .flatten()
-        .min_by_key(|&(z_index, tie_rank, _)| (z_index, tie_rank))
+        .min_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)))
         .map(|(_, _, stream)| stream);
 
         let command = match next_stream {
@@ -125,7 +124,14 @@ where
             Some(_) => unreachable!("surface draw command stream index is fixed"),
             None => break,
         };
-        merged.push(command.expect("selected surface draw command stream must be non-empty"));
+        let command = command.expect("selected surface draw command stream must be non-empty");
+        debug_assert!(
+            merged
+                .last()
+                .is_none_or(|previous: &SurfaceDrawCommand| previous.order() <= command.order()),
+            "SPEC-HAL-359: compiled pipeline streams must share nondecreasing effective order"
+        );
+        merged.push(command);
     }
 
     merged
@@ -6925,6 +6931,7 @@ impl WgpuRenderer {
             let quad_count = text_quads.len() as u32 - quad_start;
             if quad_count > 0 {
                 draw_commands.push(SurfaceDrawCommand::Text {
+                    order: prim.key.effective_order(),
                     z_index: prim.key.z_layer,
                     quad_start,
                     quad_count,

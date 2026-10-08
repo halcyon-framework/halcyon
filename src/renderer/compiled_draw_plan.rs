@@ -30,6 +30,7 @@
 use crate::compositor::{
     BaseContract, Contract, Contracted, MultiSurfaceContract, SurfaceId, SurfaceStackSnapshot,
 };
+use crate::core::paint::EffectivePaintOrder;
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
 use crate::renderer::render_graph::{AttachmentHandle, RenderGraphTopology};
@@ -40,17 +41,20 @@ use std::collections::HashMap;
 ///
 /// Commands retain the admitted cross-pipeline Z order after Compile has
 /// lowered each primitive family into its pipeline-specific GPU buffers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfaceDrawCommand {
     Batch {
+        order: EffectivePaintOrder,
         z_index: u32,
         batch_index: usize,
     },
     Path {
+        order: EffectivePaintOrder,
         z_index: u32,
         path_index: usize,
     },
     Text {
+        order: EffectivePaintOrder,
         z_index: u32,
         quad_start: u32,
         quad_count: u32,
@@ -58,19 +62,27 @@ pub(crate) enum SurfaceDrawCommand {
 }
 
 impl SurfaceDrawCommand {
-    pub(crate) const fn z_index(self) -> u32 {
+    pub(crate) const fn z_index(&self) -> u32 {
         match self {
             Self::Batch { z_index, .. }
             | Self::Path { z_index, .. }
-            | Self::Text { z_index, .. } => z_index,
+            | Self::Text { z_index, .. } => *z_index,
         }
     }
 
-    pub(crate) const fn tie_rank(self) -> u8 {
+    pub(crate) const fn tie_rank(&self) -> u8 {
         match self {
             Self::Batch { .. } => 0,
             Self::Path { .. } => 1,
             Self::Text { .. } => 2,
+        }
+    }
+
+    pub(crate) fn order(&self) -> &EffectivePaintOrder {
+        match self {
+            Self::Batch { order, .. } | Self::Path { order, .. } | Self::Text { order, .. } => {
+                order
+            }
         }
     }
 }

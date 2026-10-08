@@ -81,6 +81,283 @@ fn setup_with_size_and_scale(
     Some((renderer, compositor, surface_id))
 }
 
+fn control_order_scene(frame: &crate::core::app::RetainedSceneTestFrame) -> SceneGraph {
+    let mut builder = SceneBuilder::new();
+    builder.push_retained_fragment(frame.scene_root.clone().into());
+    builder.build()
+}
+
+fn render_control_order_frame(
+    renderer: &mut WgpuRenderer,
+    compositor: &Compositor,
+    surface: SurfaceId,
+    frame: &crate::core::app::RetainedSceneTestFrame,
+    host: crate::utils::id::TreeWidgetId,
+    binding: Option<&crate::renderer::image_binding::ImageBinding>,
+) -> Vec<u8> {
+    let scenes = HashMap::from([(surface, control_order_scene(frame))]);
+    let plan = DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    let source = &plan.surface_data[&surface];
+    assert!(source.primitives.iter().any(|primitive| matches!(&primitive.data,
+        crate::renderer::batcher::PrimitiveData::Text { backgrounds, .. } if !backgrounds.is_empty())));
+    if let Some(binding) = binding {
+        let images: Vec<_> = source
+            .primitives
+            .iter()
+            .filter(|primitive| {
+                matches!(
+                    primitive.data,
+                    crate::renderer::batcher::PrimitiveData::Image { .. }
+                )
+            })
+            .collect();
+        assert_eq!(images.len(), 3);
+        assert!(images.iter().all(|primitive| primitive.key.texture_id
+            == Some(binding.identity().texture_id())
+            && primitive.key.image_generation == Some(binding.identity().generation())));
+    }
+    let compiled = renderer
+        .compile_multi(&plan)
+        .unwrap()
+        .expect("control order compiled target");
+    let data = compiled.surface_compiled_data(surface).unwrap();
+    assert!(!matches!(
+        data.text_realization().outcome(),
+        crate::renderer::TextRealizationOutcome::Unavailable(_)
+    ));
+    assert!(
+        data.draw_commands
+            .windows(2)
+            .all(|commands| commands[0].order() <= commands[1].order())
+    );
+    let mut intervals = Vec::new();
+    for command in &data.draw_commands {
+        if let Some(member) = command
+            .order()
+            .members()
+            .iter()
+            .find(|member| member.scope == host)
+        {
+            if intervals.last() != Some(&member.member_index) {
+                intervals.push(member.member_index);
+            }
+        } else if command.z_index() >= LAYER_OVERLAY {
+            assert!(
+                command.order().members().is_empty(),
+                "original overlay class ignores main prefixes"
+            );
+        }
+    }
+    assert_eq!(
+        intervals,
+        vec![0, 1, 2],
+        "closed member intervals survive mixed-family compilation"
+    );
+    assert!(
+        data.draw_commands
+            .iter()
+            .any(|command| matches!(command, SurfaceDrawCommand::Path { .. }))
+    );
+    let mut saw_background_run = false;
+    for command in &data.draw_commands {
+        if let SurfaceDrawCommand::Text {
+            quad_start,
+            quad_count,
+            ..
+        } = command
+        {
+            let quads =
+                &data.text_quads[*quad_start as usize..(*quad_start + *quad_count) as usize];
+            let backgrounds = quads
+                .iter()
+                .take_while(|quad| quad.downsample_u < 0.0)
+                .count();
+            if backgrounds > 0 {
+                saw_background_run = true;
+                assert!(backgrounds < quads.len());
+                assert!(
+                    quads[backgrounds..]
+                        .iter()
+                        .all(|quad| quad.downsample_u >= 0.0)
+                );
+            }
+        }
+    }
+    assert!(
+        saw_background_run,
+        "real Label selection background and glyphs stay one contiguous run"
+    );
+    let mut fill_members = Vec::new();
+    for batch in &data.frame_batches.batches {
+        if batch.key.pipeline == crate::renderer::batcher::PipelineId::Rect {
+            if let Some(member) = batch
+                .key
+                .control_subtree_order
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .find(|member| member.scope == host)
+            {
+                if !fill_members.contains(&member.member_index) {
+                    fill_members.push(member.member_index);
+                }
+            }
+        }
+    }
+    assert!(
+        fill_members.contains(&0) && fill_members.contains(&1),
+        "same-pipeline/material fills cannot merge across member/text/path intervals"
+    );
+    read_compiled_surface(renderer, &compiled, surface).expect("actual control-order GPU readback")
+}
+
+#[test]
+fn control_subtree_order_gpu_covers_earlier_text_and_focus() {
+    use super::retained_value_updates::{ControlOrderFixture, control_order_member_fragments};
+    let (mut renderer, compositor, surface) =
+        setup_with_size(320, 220).expect("control-subtree GPU proof requires adapter");
+    renderer.register_image_rgba8_srgb(359_206, 1, 1, &[255, 255, 255, 255]);
+    let binding = renderer.admit_image(359_206).unwrap();
+    let mut f = ControlOrderFixture::new(Some(&binding));
+    assert!(f.frame().scene_built);
+    f.select_label();
+    let before = f.frame();
+    assert!(before.scene_built);
+    assert_eq!(f.image_dependency_counts(), Some((3, 1)));
+    let host = f.tree.widget_id_for_node(f.host).unwrap();
+    let members = control_order_member_fragments(&before.scene_root, host);
+    let pixels = render_control_order_frame(
+        &mut renderer,
+        &compositor,
+        surface,
+        &before,
+        host,
+        Some(&binding),
+    );
+    let mut reference = SceneBuilder::new();
+    reference.begin_clip(RectF::new(8.0, 8.0, 240.0, 168.0), None);
+    reference.push_retained_fragment(members[1].clone());
+    reference.end_clip();
+    let root = f.tree.widget_id_for_node(f.root).unwrap();
+    let root_members = control_order_member_fragments(&before.scene_root, root);
+    reference.push_retained_fragment(root_members[2].clone());
+    let reference = render_scene(&mut renderer, &compositor, surface, reference.build());
+    for y in 44..116 {
+        for x in 20..188 {
+            assert_eq!(
+                pixel_at(&pixels, 320, x, y),
+                pixel_at(&reference, 320, x, y),
+                "later real Button covers earlier text/focus at ({x},{y})"
+            );
+        }
+    }
+    let white_before = (32..128)
+        .flat_map(|y| (8..208).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel_at(&pixels, 320, x, y) == [255, 255, 255, 255])
+        .count();
+    assert!(
+        white_before > 16,
+        "later Button/Label content is visibly above its own fill"
+    );
+    f.reverse();
+    let after = f.frame();
+    assert!(after.scene_built);
+    let after_members = control_order_member_fragments(&after.scene_root, host);
+    assert!(Arc::ptr_eq(&members[0], &after_members[1]));
+    assert!(Arc::ptr_eq(&members[1], &after_members[0]));
+    let reversed = render_control_order_frame(
+        &mut renderer,
+        &compositor,
+        surface,
+        &after,
+        host,
+        Some(&binding),
+    );
+    let changed = (44..116)
+        .flat_map(|y| (20..188).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel_at(&pixels, 320, x, y) != pixel_at(&reversed, 320, x, y))
+        .count();
+    assert!(
+        changed > 100,
+        "reorder changes actual GPU execution despite unchanged child Arcs"
+    );
+    let red = (44..116)
+        .flat_map(|y| (20..188).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel_at(&reversed, 320, x, y) == [255, 0, 0, 255])
+        .count();
+    assert!(
+        red > 16,
+        "earlier Button's own focus projection becomes visible after explicit reorder"
+    );
+    assert_eq!(f.image_dependency_counts(), Some((3, 1)));
+    assert_eq!(binding.availability(), Ok(()));
+}
+
+#[test]
+fn control_subtree_order_gpu_preserves_workspace_clip_and_overlay() {
+    use super::retained_value_updates::ControlOrderFixture;
+    let (mut renderer, compositor, surface) =
+        setup_with_size(320, 220).expect("control-subtree GPU proof requires adapter");
+    let mut f = ControlOrderFixture::new(None);
+    assert!(f.frame().scene_built);
+    f.select_label();
+    let before = f.frame();
+    let host = f.tree.widget_id_for_node(f.host).unwrap();
+    let pixels =
+        render_control_order_frame(&mut renderer, &compositor, surface, &before, host, None);
+    assert_eq!(
+        pixel_at(&pixels, 320, 220, 108),
+        [255, 0, 255, 255],
+        "declarative preview inside workspace"
+    );
+    assert_eq!(
+        pixel_at(&pixels, 320, 260, 108),
+        [0, 0, 0, 255],
+        "preview cannot escape workspace clip"
+    );
+    assert_eq!(
+        pixel_at(&pixels, 320, 224, 128),
+        [0, 255, 255, 255],
+        "unrelated original overlay stays above preview"
+    );
+    assert_eq!(
+        pixel_at(&pixels, 320, 244, 160),
+        [192, 0, 0, 255],
+        "strict external member stays above nested local Z"
+    );
+    let overlay_owner = f.tree.widget_id_for_node(f.overlay).unwrap();
+    assert_eq!(
+        f.tree.hit_test(224.0, 128.0).unwrap().widget_id,
+        overlay_owner
+    );
+    assert!(
+        f.tree.hit_test(220.0, 108.0).is_none(),
+        "preview is noninteractive"
+    );
+    let external_hit = f.tree.hit_test(244.0, 160.0).unwrap();
+    assert!(f.tree.is_descendant_or_same(
+        f.tree.find_by_id(external_hit.widget_id).unwrap(),
+        f.external
+    ));
+    f.reverse();
+    let after = f.frame();
+    let reversed =
+        render_control_order_frame(&mut renderer, &compositor, surface, &after, host, None);
+    for (x, y) in [(220, 108), (260, 108), (224, 128), (244, 160)] {
+        assert_eq!(pixel_at(&pixels, 320, x, y), pixel_at(&reversed, 320, x, y));
+    }
+    assert_eq!(
+        f.tree.hit_test(224.0, 128.0).unwrap().widget_id,
+        overlay_owner
+    );
+}
+
 fn base_scene() -> SceneBuilder {
     let mut builder = SceneBuilder::new();
     builder.push_rect(
@@ -1791,6 +2068,7 @@ fn combo_box_overlay_pointer_route_isolated_from_list_view() {
 
 fn batch(z_index: u32, batch_index: usize) -> SurfaceDrawCommand {
     SurfaceDrawCommand::Batch {
+        order: crate::core::paint::EffectivePaintOrder::scalar(z_index),
         z_index,
         batch_index,
     }
@@ -1798,6 +2076,7 @@ fn batch(z_index: u32, batch_index: usize) -> SurfaceDrawCommand {
 
 fn path(z_index: u32, path_index: usize) -> SurfaceDrawCommand {
     SurfaceDrawCommand::Path {
+        order: crate::core::paint::EffectivePaintOrder::scalar(z_index),
         z_index,
         path_index,
     }
@@ -1805,6 +2084,7 @@ fn path(z_index: u32, path_index: usize) -> SurfaceDrawCommand {
 
 fn text(z_index: u32, quad_start: u32) -> SurfaceDrawCommand {
     SurfaceDrawCommand::Text {
+        order: crate::core::paint::EffectivePaintOrder::scalar(z_index),
         z_index,
         quad_start,
         quad_count: 1,

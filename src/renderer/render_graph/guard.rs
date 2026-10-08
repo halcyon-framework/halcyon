@@ -83,6 +83,7 @@ mod tests {
 
     fn make_path(scene_key: SceneKey) -> PathDraw {
         PathDraw {
+            control_subtree_order: None,
             mesh: PathMesh {
                 vertices: Vec::new(),
                 indices: Vec::new(),

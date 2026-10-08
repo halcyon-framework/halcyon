@@ -582,6 +582,8 @@ impl SceneNode {
 #[derive(Debug, Clone)]
 pub struct RetainedFragmentNode {
     pub children: Arc<[SceneNode]>,
+    /// Optional engine composition wrapper; child primitives and keys are unchanged.
+    pub control_subtree_member: Option<paint::ControlSubtreeMember>,
 }
 
 /// Solid filled rectangle.
@@ -1289,6 +1291,7 @@ pub struct SceneBuilder {
     clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
     /// SPEC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
     scroll_stack: Vec<((f32, f32), usize)>,
+    control_subtree_stack: Vec<(paint::ControlSubtreeMember, usize)>,
     /// Background clear color for the frame
     clear_color: Color,
     /// DEBUG: Counter for push_rect calls this frame
@@ -1336,6 +1339,7 @@ impl SceneBuilder {
             scale_factor,
             clip_stack: Vec::new(),
             scroll_stack: Vec::new(),
+            control_subtree_stack: Vec::new(),
             clear_color: Color::BLACK,
             #[cfg(debug_assertions)]
             debug_rect_count: 0,
@@ -1406,10 +1410,19 @@ impl SceneBuilder {
 
     /// SPEC-HAL-354: Append an immutable retained fragment without cloning its nodes.
     pub(crate) fn push_retained_fragment(&mut self, children: Arc<[SceneNode]>) {
+        self.push_control_subtree_fragment(children, None);
+    }
+
+    pub(crate) fn push_control_subtree_fragment(
+        &mut self,
+        children: Arc<[SceneNode]>,
+        control_subtree_member: Option<paint::ControlSubtreeMember>,
+    ) {
         if !children.is_empty() {
             self.nodes
                 .push(SceneNode::RetainedFragment(RetainedFragmentNode {
                     children,
+                    control_subtree_member,
                 }));
         }
     }
@@ -2663,6 +2676,10 @@ impl SceneBuilder {
                 "SPEC-HAL-086: SceneBuilder has {} unclosed begin_scroll() calls",
                 self.scroll_stack.len()
             );
+            debug_assert!(
+                self.control_subtree_stack.is_empty(),
+                "SPEC-HAL-359: SceneBuilder has an unclosed control subtree member"
+            );
         }
 
         SceneGraph {
@@ -2685,6 +2702,19 @@ impl Default for SceneBuilder {
 // ============================================================================
 
 impl PaintSink for SceneBuilder {
+    fn begin_control_subtree_member(&mut self, member: paint::ControlSubtreeMember) {
+        self.control_subtree_stack.push((member, self.nodes.len()));
+    }
+
+    fn end_control_subtree_member(&mut self) {
+        let (member, start) = self
+            .control_subtree_stack
+            .pop()
+            .expect("SPEC-HAL-359: unbalanced control subtree wrapper");
+        let children = Arc::from(self.nodes.split_off(start));
+        self.push_control_subtree_fragment(children, Some(member));
+    }
+
     fn scale_factor(&self) -> f32 {
         self.scale_factor
     }

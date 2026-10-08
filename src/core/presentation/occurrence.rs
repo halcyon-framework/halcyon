@@ -357,6 +357,7 @@ fn project_nodes(
                         translation,
                         ordinal,
                     )?,
+                    control_subtree_member: None,
                 })
             }
             SceneNode::Clip(clip) => {
@@ -436,6 +437,7 @@ pub(crate) fn apply_presentation_mask(source: Arc<[SceneNode]>, mask: RectF) -> 
         rounded: None,
         children: vec![SceneNode::RetainedFragment(RetainedFragmentNode {
             children: source,
+            control_subtree_member: None,
         })],
         z_index: 0,
         key: None,

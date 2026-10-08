@@ -313,7 +313,7 @@ pub(super) fn encode_draw_commands_for_scope<'a>(
     let mut state = PipelineDispatchState::default();
     let mut command_index = 0usize;
     while command_index < draw_data.draw_commands.len() {
-        let command = draw_data.draw_commands[command_index];
+        let command = &draw_data.draw_commands[command_index];
         if !scope.contains_z(command.z_index()) {
             command_index += 1;
             continue;
@@ -323,13 +323,14 @@ pub(super) fn encode_draw_commands_for_scope<'a>(
             SurfaceDrawCommand::Batch {
                 z_index,
                 batch_index,
+                ..
             } => {
-                let Some(batch) = draw_data.frame_batches.batches.get(batch_index) else {
+                let Some(batch) = draw_data.frame_batches.batches.get(*batch_index) else {
                     debug_assert!(false, "SPEC-HAL-359: scheduled batch index is out of range");
                     command_index += 1;
                     continue;
                 };
-                debug_assert_eq!(batch.key.z_layer, z_index);
+                debug_assert_eq!(batch.key.z_layer, *z_index);
                 debug_assert_ne!(batch.key.pipeline, PipelineId::Text);
                 if batch.scene_key.get() == draw_data.target.scene_key {
                     encode_batch(
@@ -345,15 +346,16 @@ pub(super) fn encode_draw_commands_for_scope<'a>(
                 command_index += 1;
             }
             SurfaceDrawCommand::Path { path_index, .. } => {
-                let range_start = path_index;
+                let range_start = *path_index;
                 let mut range_end = path_index + 1;
                 command_index += 1;
                 while let Some(SurfaceDrawCommand::Path {
                     z_index,
                     path_index,
-                }) = draw_data.draw_commands.get(command_index).copied()
+                    ..
+                }) = draw_data.draw_commands.get(command_index)
                 {
-                    if !scope.contains_z(z_index) || path_index != range_end {
+                    if !scope.contains_z(*z_index) || *path_index != range_end {
                         break;
                     }
                     range_end += 1;
@@ -378,16 +380,17 @@ pub(super) fn encode_draw_commands_for_scope<'a>(
                 quad_count,
                 ..
             } => {
-                let range_start = quad_start;
+                let range_start = *quad_start;
                 let mut range_end = quad_start + quad_count;
                 command_index += 1;
                 while let Some(SurfaceDrawCommand::Text {
                     z_index,
                     quad_start,
                     quad_count,
-                }) = draw_data.draw_commands.get(command_index).copied()
+                    ..
+                }) = draw_data.draw_commands.get(command_index)
                 {
-                    if !scope.contains_z(z_index) || quad_start != range_end {
+                    if !scope.contains_z(*z_index) || *quad_start != range_end {
                         break;
                     }
                     range_end += quad_count;

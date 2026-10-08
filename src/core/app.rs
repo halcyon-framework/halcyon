@@ -3223,7 +3223,7 @@ impl RetainedPaintEnvironment<'_> {
                 self.tree
                     .get_absolute_paint_rect(node_id)
                     .unwrap_or(RectF::zero()),
-                self.tree.children(node_id),
+                self.tree.control_subtree_children(node_id),
                 node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some(),
                 self.tree.get_viewport(node_id).unwrap_or(RectF::zero()),
                 node.widget.clip_bounds(),
@@ -3259,14 +3259,14 @@ impl RetainedPaintEnvironment<'_> {
             builder.begin_scroll(offset);
         }
 
-        for child_id in children {
+        for (child_id, member) in children {
             if let Some(child_rect) = self.tree.get_absolute_paint_rect(child_id) {
                 if child_rect.width <= 0.0 && child_rect.height <= 0.0 {
                     continue;
                 }
             }
             if let Some(child) = self.build_fragment(child_id, depth + 1) {
-                builder.push_retained_fragment(child.composed.clone());
+                builder.push_control_subtree_fragment(child.composed.clone(), member);
                 overlay_hit_regions.extend(child.overlay_hit_regions.iter().copied());
                 tooltip_triggers.extend(child.tooltip_triggers.iter().cloned());
                 #[cfg(debug_assertions)]
@@ -3518,6 +3518,7 @@ fn paint_tree_reusing(
     mut presentation: Option<&mut PresentationRuntime>,
     presentation_target: Option<CustomRenderTargetSnapshot>,
 ) -> RetainedPaintOutcome {
+    tree.assert_control_subtree_orders_current();
     let structure_generation = tree.structure_generation();
     if retained_cache.structure_generation != structure_generation {
         retained_cache.entries.clear();
@@ -3707,6 +3708,9 @@ fn paint_tree_reusing(
 /// SPEC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
 fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, depth: usize) {
+    if depth == 0 {
+        cx.tree.assert_control_subtree_orders_current();
+    }
     // Get node
     let node = match cx.tree.node(node_id) {
         Some(n) => n,
@@ -3946,7 +3950,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
     // SPEC-HAL-086 Stage 7: Children's absolute_paint_rect no longer has scroll baked in.
     // Scroll transform is applied by ScrollNode during batcher flattening.
     // SPEC-HAL-035: Propagate subtree_dirty to children
-    for child_id in children {
+    for (child_id, member) in cx.tree.control_subtree_children(node_id) {
         // SPEC-HAL-321: Skip children whose rect has been collapsed to zero
         // by a content multiplexer (e.g. TabSwitcher hides inactive tabs by
         // setting rect to zero). Layout was still run on these nodes (so
@@ -3956,7 +3960,13 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
                 continue;
             }
         }
+        if let Some(member) = member {
+            cx.scene.begin_control_subtree_member(member);
+        }
         paint_node(child_id, cx, subtree_dirty, depth + 1);
+        if member.is_some() {
+            cx.scene.end_control_subtree_member();
+        }
     }
 
     // SPEC-HAL-086 Stage 7: End scroll transform if we started one
