@@ -1822,22 +1822,28 @@ impl WidgetTree {
     /// SPEC-HAL-088 Stage 3: Set overflow mode for a node.
     /// Controls whether this node clips its children during hit-testing and painting.
     pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {
-        if self
+        let changed = self
             .node(node_id)
-            .is_some_and(|node| node.overflow != overflow)
-        {
-            self.record_geometry_origin(node_id);
-        }
+            .is_some_and(|node| node.overflow != overflow);
         if let Some(node) = self.node_mut(node_id) {
             node.overflow = overflow;
+        }
+        if changed {
+            self.mark_layout_dirty(node_id);
         }
     }
 
     /// SPEC-HAL-088 Stage 4: Set layout scroll offset for a node.
     /// Makes this node a scroll container for viewport computation purposes.
     pub fn set_layout_scroll_offset(&mut self, node_id: NodeId, offset: Option<(f32, f32)>) {
+        let changed = self
+            .node(node_id)
+            .is_some_and(|node| node.layout_scroll_offset != offset);
         if let Some(node) = self.node_mut(node_id) {
             node.layout_scroll_offset = offset;
+        }
+        if changed {
+            self.invalidate_composition_path(node_id);
         }
     }
 
@@ -1874,8 +1880,14 @@ impl WidgetTree {
     /// Panics in ALL BUILDS if called outside the layout phase.
     pub fn set_absolute_paint_rect(&mut self, node_id: NodeId, rect: RectF) {
         assert_rect_mutation_authorized("WidgetTree::set_absolute_paint_rect");
+        let changed = self
+            .node(node_id)
+            .is_some_and(|node| node.absolute_paint_rect != rect);
         if let Some(node) = self.node_mut(node_id) {
             node.absolute_paint_rect = rect;
+        }
+        if changed {
+            self.mark_paint_dirty(node_id);
         }
     }
 
@@ -1890,8 +1902,12 @@ impl WidgetTree {
     /// Panics in ALL BUILDS if called outside the layout phase.
     pub fn set_viewport(&mut self, node_id: NodeId, rect: RectF) {
         assert_rect_mutation_authorized("WidgetTree::set_viewport");
+        let changed = self.node(node_id).is_some_and(|node| node.viewport != rect);
         if let Some(node) = self.node_mut(node_id) {
             node.viewport = rect;
+        }
+        if changed {
+            self.mark_paint_dirty(node_id);
         }
     }
 
@@ -2453,8 +2469,11 @@ impl WidgetTree {
         else {
             return;
         };
-        if node.widget.hit_testable() {
+        if node.widget.hit_testable() && region.width > 0.0 && region.height > 0.0 {
             out.push((node_id, region));
+        }
+        if child_clip.width <= 0.0 || child_clip.height <= 0.0 {
+            return;
         }
         let (sx, sy) = node.widget.scroll_offset().unwrap_or((0.0, 0.0));
         let child_scroll = (scroll.0 + sx, scroll.1 + sy);
@@ -2477,7 +2496,8 @@ impl WidgetTree {
     ) -> Option<(RectF, RectF)> {
         let node = self.node(node_id)?;
         let abs = node.absolute_paint_rect;
-        let mut region = RectF::new(abs.x - scroll.0, abs.y - scroll.1, abs.width, abs.height);
+        let bounds = RectF::new(abs.x - scroll.0, abs.y - scroll.1, abs.width, abs.height);
+        let mut region = bounds;
         let parent_scrolls = node
             .parent
             .and_then(|id| self.node(id))
@@ -2499,12 +2519,15 @@ impl WidgetTree {
             }
         }
         if let Some(clip) = inherited_clip {
-            region = region.intersection(&clip)?;
+            region = region.intersection(&clip).unwrap_or(RectF::zero());
         }
-        if region.width <= 0.0 || region.height <= 0.0 {
-            return None;
+        // A Visible node's own target region is not a descendant clip.
+        let mut child_clip = inherited_clip.unwrap_or(bounds);
+        if node.parent.is_none() || node.layout_scroll_offset.is_some() {
+            child_clip = child_clip.intersection(&bounds).unwrap_or(RectF::zero());
+        } else if node.overflow == OverflowMode::Clip {
+            child_clip = child_clip.intersection(&region).unwrap_or(RectF::zero());
         }
-        let mut child_clip = region;
         if let Some(clip) = node.widget.clip_bounds() {
             let clip = RectF::new(
                 abs.x + clip.x - scroll.0,
@@ -2865,11 +2888,8 @@ impl WidgetTree {
         for id in path {
             let node = self.node(id)?;
             let (region, child_clip) = self.hit_test_regions(id, scroll, clip)?;
-            if !Self::hit_test_region_contains(region, point) {
-                return None;
-            }
             if id == target {
-                if !node.widget.hit_testable() {
+                if !node.widget.hit_testable() || !Self::hit_test_region_contains(region, point) {
                     return None;
                 }
                 let rect = node.absolute_paint_rect;
@@ -2878,6 +2898,9 @@ impl WidgetTree {
                     local_pos: (point.x + scroll.0 - rect.x, point.y + scroll.1 - rect.y),
                     absolute_bounds: (rect.x, rect.y, rect.width, rect.height),
                 });
+            }
+            if !Self::hit_test_region_contains(child_clip, point) {
+                return None;
             }
             clip = Some(child_clip);
             if let Some((x, y)) = node.widget.scroll_offset() {
@@ -3013,7 +3036,10 @@ impl WidgetTree {
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
         let (region, child_clip) = self.hit_test_regions(node_id, scroll_offset, inherited_clip)?;
-        if !Self::hit_test_region_contains(region, Point::new(pointer_x, pointer_y)) {
+        let point = Point::new(pointer_x, pointer_y);
+        let hits_self = Self::hit_test_region_contains(region, point);
+        let visits_children = Self::hit_test_region_contains(child_clip, point);
+        if !hits_self && !visits_children {
             return None;
         }
 
@@ -3025,50 +3051,6 @@ impl WidgetTree {
         // content_coords = pointer + scroll_offset transforms screen → content coords.
         let content_x = pointer_x + scroll_offset.0;
         let content_y = pointer_y + scroll_offset.1;
-        let inside_scroll = scroll_offset.0 != 0.0 || scroll_offset.1 != 0.0;
-        let has_children = node.first_child.is_some();
-
-        // Check if THIS node's parent is a scroll container.
-        // If so, this node's abs_rect.height may be viewport-clamped (not actual content height).
-        // We should relax Y containment only for this specific node.
-        let parent_is_scroll_provider = node.parent.map_or(false, |pid| {
-            self.node(pid)
-                .map_or(false, |p| p.widget.scroll_offset().is_some())
-        });
-
-        // Compute containment results
-        let x_in_bounds = content_x >= abs_rect.x && content_x < abs_rect.x + abs_rect.width;
-        let y_in_bounds = content_y >= abs_rect.y && content_y < abs_rect.y + abs_rect.height;
-
-        // FIX-REFINED: Relax Y containment ONLY for immediate children of scroll containers.
-        // - Original bug: `inside_scroll && has_children` applied to ALL descendants,
-        //   causing Button 1 (at Y=0-50) to match when pointer was at content Y=480.
-        // - New fix: Only the immediate scroll content child has viewport-clamped height.
-        //   For this specific node, skip Y check since abs_rect.height is artificially limited.
-        //   All other nodes use strict containment - their abs_rect reflects actual bounds.
-        //
-        // INV-HITTEST-VIRTUALIZING-LEAF: Virtualizing widgets (List, etc.) have no tree
-        // children but DO have viewport-clamped height/width. Detect via content_size overflow:
-        // if content_size.height > cached_size.height, the widget has vertical scrollable content.
-        // if content_size.width > cached_size.width, the widget has horizontal scrollable content.
-        let has_v_overflow = node.content_size.height > node.cached_size.height + 0.5;
-        let has_h_overflow = node.content_size.width > node.cached_size.width + 0.5;
-        let relax_y =
-            parent_is_scroll_provider && inside_scroll && (has_children || has_v_overflow);
-        let relax_x =
-            parent_is_scroll_provider && inside_scroll && (has_children || has_h_overflow);
-
-        // Containment check: relaxed for scroll content, strict for all others
-        let passes_containment = match (relax_x, relax_y) {
-            (true, true) => true,         // Both relaxed: always pass (pointer in content)
-            (true, false) => y_in_bounds, // Relax X only: check Y
-            (false, true) => x_in_bounds, // Relax Y only: check X
-            (false, false) => x_in_bounds && y_in_bounds, // Strict: check both
-        };
-
-        if !passes_containment {
-            return None;
-        }
 
         // HAL_DEBUG_HIT: Log nodes that pass containment check (cached env var check)
         static DEBUG_HIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -3105,21 +3087,23 @@ impl WidgetTree {
         };
 
         // Try children with accumulated scroll offset
-        for child_id in self.hit_children_front_to_back(node_id) {
-            if let Some(result) = self.hit_test_node_with_path_clipped(
-                child_id,
-                pointer_x,
-                pointer_y,
-                child_scroll_offset,
-                path,
-                Some(child_clip),
-            ) {
-                return Some(result);
+        if visits_children {
+            for child_id in self.hit_children_front_to_back(node_id) {
+                if let Some(result) = self.hit_test_node_with_path_clipped(
+                    child_id,
+                    pointer_x,
+                    pointer_y,
+                    child_scroll_offset,
+                    path,
+                    Some(child_clip),
+                ) {
+                    return Some(result);
+                }
             }
         }
 
         // No child hit - check if this node is hit-testable
-        if !node.widget.hit_testable() {
+        if !hits_self || !node.widget.hit_testable() {
             path.pop(); // Remove from path since we're not the target
             return None;
         }
@@ -3391,8 +3375,8 @@ impl WidgetTree {
         inside_scrollport: bool,
     ) {
         // First, compute this node's viewport and determine clip for children
-        let (child_clip, child_inside_scrollport) = {
-            let node = match self.node_mut(node_id) {
+        let (viewport, child_clip, child_inside_scrollport) = {
+            let node = match self.node(node_id) {
                 Some(n) => n,
                 None => return,
             };
@@ -3412,11 +3396,10 @@ impl WidgetTree {
 
                 // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized("compute_viewports_dfs: scroll container viewport");
-                node.viewport = node_viewport;
 
                 // Children inherit scrollport as their clip AND are marked inside_scrollport
                 // so they don't get clipped by their own content rect
-                (node_viewport, true)
+                (node_viewport, node_viewport, true)
             } else if inside_scrollport {
                 // Inside a scroll container: viewport = scrollport (incoming_clip)
                 // Do NOT intersect with own absolute_paint_rect - content may be outside
@@ -3425,10 +3408,9 @@ impl WidgetTree {
                 assert_rect_mutation_authorized(
                     "compute_viewports_dfs: inside scrollport viewport",
                 );
-                node.viewport = incoming_clip;
 
                 // Continue passing the scrollport to descendants
-                (incoming_clip, true)
+                (incoming_clip, incoming_clip, true)
             } else {
                 // Non-scroll node outside any scroll container: original Stage 2 logic
                 let node_viewport = incoming_clip
@@ -3437,7 +3419,6 @@ impl WidgetTree {
 
                 // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized("compute_viewports_dfs: normal viewport");
-                node.viewport = node_viewport;
 
                 // Determine clip to pass to children based on overflow mode
                 let child_clip = if node.overflow == OverflowMode::Clip {
@@ -3448,9 +3429,10 @@ impl WidgetTree {
                     incoming_clip
                 };
 
-                (child_clip, false)
+                (node_viewport, child_clip, false)
             }
         };
+        self.set_viewport(node_id, viewport);
 
         // Collect children (outside the mutable borrow)
         let children = self.children(node_id);
@@ -3764,13 +3746,35 @@ mod tests {
     /// SPEC-HAL-087 Stage 3: Uses WidgetInternalId for widget-internal ID
     struct TestWidget {
         internal_id: WidgetInternalId,
+        layout: Option<TestWidgetLayout>,
+    }
+
+    struct TestWidgetLayout {
+        size: Size,
+        child_slots: Vec<RectF>,
+        scroll_offset: Option<(f32, f32)>,
     }
 
     impl TestWidget {
         fn new(_tree_id: u64) -> Self {
             Self {
                 internal_id: WidgetInternalId::new(),
+                layout: None,
             }
+        }
+
+        fn with_layout(
+            mut self,
+            size: Size,
+            child_slots: &[RectF],
+            scroll_offset: Option<(f32, f32)>,
+        ) -> Self {
+            self.layout = Some(TestWidgetLayout {
+                size,
+                child_slots: child_slots.to_vec(),
+                scroll_offset,
+            });
+            self
         }
     }
 
@@ -3786,12 +3790,36 @@ mod tests {
     impl Widget for TestWidget {
         fn layout(
             &mut self,
-            _cx: &mut LayoutContext,
-            _constraints: Constraints,
-            _children: &[NodeId],
+            cx: &mut LayoutContext,
+            constraints: Constraints,
+            children: &[NodeId],
         ) -> LayoutResult {
-            // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-            LayoutResult::fit(Size::new(100.0, 50.0))
+            if let Some(layout) = &self.layout {
+                let size = constraints.constrain(layout.size);
+                assert_eq!(size, layout.size);
+                assert_eq!(children.len(), layout.child_slots.len());
+                let mut content_size = size;
+                for (&child, slot) in children.iter().zip(&layout.child_slots) {
+                    let child_size = Size::new(slot.width, slot.height);
+                    let laid_out = cx.layout_child(child, Constraints::tight(child_size));
+                    assert_eq!(laid_out, child_size);
+                    cx.set_child_rect(
+                        child,
+                        RectF::new(slot.x, slot.y, laid_out.width, laid_out.height),
+                    );
+                    content_size.width = content_size.width.max(slot.x + laid_out.width);
+                    content_size.height = content_size.height.max(slot.y + laid_out.height);
+                }
+                LayoutResult {
+                    size,
+                    content_size,
+                    viewport_size: layout.scroll_offset.map(|_| size),
+                    scroll_offset: layout.scroll_offset,
+                }
+            } else {
+                // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+                LayoutResult::fit(Size::new(100.0, 50.0))
+            }
         }
 
         fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
@@ -4303,6 +4331,8 @@ mod tests {
 
         fn shape(&mut self, _text: &str, _font_size: f32) -> GlyphRun {
             GlyphRun {
+                binding: None,
+                clusters: Vec::new(),
                 glyphs: Vec::new(),
                 width: 0.0,
                 height: 0.0,
@@ -4393,26 +4423,71 @@ mod tests {
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
-        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let root = tree.create_root(
+            Box::new(TestWidget::new(1).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(0.0, 0.0, 800.0, 600.0)],
+                None,
+            )),
+            None,
+            0,
+        );
         tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Scroll container at (0, 0, 800, 600)
-        let scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        let scroll = tree.add_child(
+            root,
+            Box::new(TestWidget::new(2).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(0.0, 0.0, 800.0, 2000.0)],
+                Some((0.0, 0.0)),
+            )),
+            None,
+            0,
+        );
         tree.set_rect(scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
         tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
 
         // Content inside scroll
-        let content = tree.add_child(scroll, Box::new(TestWidget::new(3)), None, 0);
+        let content = tree.add_child(
+            scroll,
+            Box::new(TestWidget::new(3).with_layout(Size::new(800.0, 2000.0), &[], None)),
+            None,
+            0,
+        );
         tree.set_rect(content, RectF::new(0.0, 0.0, 800.0, 2000.0));
 
-        // Run layout passes
-        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
-        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-        tree.compute_viewports(root);
-
-        // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
+        crate::core::app::test_begin_frame_layout_tracking();
+        assert_eq!(
+            crate::core::app::layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(800.0, 600.0)),
+                &theme,
+                &mut text_engine,
+                None,
+            ),
+            Size::new(800.0, 600.0)
+        );
+        for owner in [root, scroll, content] {
+            let node = tree.node(owner).unwrap();
+            #[cfg(debug_assertions)]
+            assert!(node.layout_epoch > 0);
+            assert!(!node.dirty_layout);
+        }
+        assert_eq!(
+            tree.node(scroll).unwrap().layout_scroll_offset,
+            Some((0.0, 0.0))
+        );
+        assert_eq!(
+            tree.get_content_size(scroll),
+            Some(Size::new(800.0, 2000.0))
+        );
+        drop(_guard);
+
+        // Paint tree
         let timeline = crate::core::animation::Timeline::new();
         // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
@@ -4457,26 +4532,67 @@ mod tests {
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
-        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let root = tree.create_root(
+            Box::new(TestWidget::new(1).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(100.0, 100.0, 400.0, 300.0)],
+                None,
+            )),
+            None,
+            0,
+        );
         tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Container with overflow=Clip at (100, 100, 400, 300)
-        let container = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        let container = tree.add_child(
+            root,
+            Box::new(TestWidget::new(2).with_layout(
+                Size::new(400.0, 300.0),
+                &[RectF::new(0.0, 0.0, 400.0, 500.0)],
+                None,
+            )),
+            None,
+            0,
+        );
         tree.set_rect(container, RectF::new(100.0, 100.0, 400.0, 300.0));
         tree.set_overflow(container, OverflowMode::Clip);
 
         // Child inside container
-        let child = tree.add_child(container, Box::new(TestWidget::new(3)), None, 0);
+        let child = tree.add_child(
+            container,
+            Box::new(TestWidget::new(3).with_layout(Size::new(400.0, 500.0), &[], None)),
+            None,
+            0,
+        );
         tree.set_rect(child, RectF::new(0.0, 0.0, 400.0, 500.0));
 
-        // Run layout passes
-        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
-        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-        tree.compute_viewports(root);
-
-        // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
+        crate::core::app::test_begin_frame_layout_tracking();
+        assert_eq!(
+            crate::core::app::layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(800.0, 600.0)),
+                &theme,
+                &mut text_engine,
+                None,
+            ),
+            Size::new(800.0, 600.0)
+        );
+        for owner in [root, container, child] {
+            let node = tree.node(owner).unwrap();
+            #[cfg(debug_assertions)]
+            assert!(node.layout_epoch > 0);
+            assert!(!node.dirty_layout);
+        }
+        assert_eq!(
+            tree.get_content_size(container),
+            Some(Size::new(400.0, 500.0))
+        );
+        drop(_guard);
+
+        // Paint tree
         let timeline = crate::core::animation::Timeline::new();
         // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
@@ -4529,31 +4645,87 @@ mod tests {
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
-        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let root = tree.create_root(
+            Box::new(TestWidget::new(1).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(0.0, 0.0, 800.0, 600.0)],
+                None,
+            )),
+            None,
+            0,
+        );
         tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Outer scroll at (0, 0, 800, 600)
-        let outer = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        let outer = tree.add_child(
+            root,
+            Box::new(TestWidget::new(2).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(100.0, 100.0, 400.0, 300.0)],
+                Some((0.0, 0.0)),
+            )),
+            None,
+            0,
+        );
         tree.set_rect(outer, RectF::new(0.0, 0.0, 800.0, 600.0));
         tree.set_layout_scroll_offset(outer, Some((0.0, 0.0)));
 
         // Inner scroll at (100, 100, 400, 300)
-        let inner = tree.add_child(outer, Box::new(TestWidget::new(3)), None, 0);
+        let inner = tree.add_child(
+            outer,
+            Box::new(TestWidget::new(3).with_layout(
+                Size::new(400.0, 300.0),
+                &[RectF::new(0.0, 0.0, 400.0, 1000.0)],
+                Some((0.0, 0.0)),
+            )),
+            None,
+            0,
+        );
         tree.set_rect(inner, RectF::new(100.0, 100.0, 400.0, 300.0));
         tree.set_layout_scroll_offset(inner, Some((0.0, 0.0)));
 
         // Content in inner scroll
-        let content = tree.add_child(inner, Box::new(TestWidget::new(4)), None, 0);
+        let content = tree.add_child(
+            inner,
+            Box::new(TestWidget::new(4).with_layout(Size::new(400.0, 1000.0), &[], None)),
+            None,
+            0,
+        );
         tree.set_rect(content, RectF::new(0.0, 0.0, 400.0, 1000.0));
 
-        // Run layout passes
-        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
-        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-        tree.compute_viewports(root);
-
-        // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
+        crate::core::app::test_begin_frame_layout_tracking();
+        assert_eq!(
+            crate::core::app::layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(800.0, 600.0)),
+                &theme,
+                &mut text_engine,
+                None,
+            ),
+            Size::new(800.0, 600.0)
+        );
+        for owner in [root, outer, inner, content] {
+            let node = tree.node(owner).unwrap();
+            #[cfg(debug_assertions)]
+            assert!(node.layout_epoch > 0);
+            assert!(!node.dirty_layout);
+        }
+        assert_eq!(
+            tree.node(outer).unwrap().layout_scroll_offset,
+            Some((0.0, 0.0))
+        );
+        assert_eq!(
+            tree.node(inner).unwrap().layout_scroll_offset,
+            Some((0.0, 0.0))
+        );
+        assert_eq!(tree.get_content_size(outer), Some(Size::new(800.0, 600.0)));
+        assert_eq!(tree.get_content_size(inner), Some(Size::new(400.0, 1000.0)));
+        drop(_guard);
+
+        // Paint tree
         let timeline = crate::core::animation::Timeline::new();
         // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
@@ -4606,28 +4778,73 @@ mod tests {
         let mut tree = WidgetTree::new();
 
         // Root at (0, 0, 800, 600)
-        let root = tree.create_root(Box::new(TestWidget::new(1)), None, 0);
+        let root = tree.create_root(
+            Box::new(TestWidget::new(1).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(0.0, 0.0, 800.0, 600.0)],
+                None,
+            )),
+            None,
+            0,
+        );
         tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Scroll container with both overflow=Clip AND layout_scroll_offset
         // Should emit only ONE clip node from SPEC-088, not two
-        let scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
+        let scroll = tree.add_child(
+            root,
+            Box::new(TestWidget::new(2).with_layout(
+                Size::new(800.0, 600.0),
+                &[RectF::new(0.0, 0.0, 800.0, 2000.0)],
+                Some((0.0, 0.0)),
+            )),
+            None,
+            0,
+        );
         tree.set_rect(scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
         tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
         tree.set_overflow(scroll, OverflowMode::Clip);
 
         // Content
-        let content = tree.add_child(scroll, Box::new(TestWidget::new(3)), None, 0);
+        let content = tree.add_child(
+            scroll,
+            Box::new(TestWidget::new(3).with_layout(Size::new(800.0, 2000.0), &[], None)),
+            None,
+            0,
+        );
         tree.set_rect(content, RectF::new(0.0, 0.0, 800.0, 2000.0));
 
-        // Run layout passes
-        crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
-        crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-        tree.compute_viewports(root);
-
-        // Paint tree
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
+        crate::core::app::test_begin_frame_layout_tracking();
+        assert_eq!(
+            crate::core::app::layout_tree(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(800.0, 600.0)),
+                &theme,
+                &mut text_engine,
+                None,
+            ),
+            Size::new(800.0, 600.0)
+        );
+        for owner in [root, scroll, content] {
+            let node = tree.node(owner).unwrap();
+            #[cfg(debug_assertions)]
+            assert!(node.layout_epoch > 0);
+            assert!(!node.dirty_layout);
+        }
+        assert_eq!(
+            tree.node(scroll).unwrap().layout_scroll_offset,
+            Some((0.0, 0.0))
+        );
+        assert_eq!(
+            tree.get_content_size(scroll),
+            Some(Size::new(800.0, 2000.0))
+        );
+        drop(_guard);
+
+        // Paint tree
         let timeline = crate::core::animation::Timeline::new();
         // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();

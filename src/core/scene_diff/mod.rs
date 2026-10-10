@@ -2919,6 +2919,7 @@ mod tests {
 
     fn make_text_node(key: Option<SceneNodeKey>) -> SceneNode {
         SceneNode::Text(TextNode {
+            binding: None,
             position: Point::new(0.0, 0.0),
             text: "test".to_string(),
             font_size: 12.0,

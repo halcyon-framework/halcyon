@@ -719,7 +719,8 @@ impl GpuResources {
         width: u32,
         height: u32,
         rgba: Vec<u8>,
-    ) -> Result<crate::renderer::image_binding::ImageBindingRequest, ImageRgba8RegistrationError> {
+    ) -> Result<crate::renderer::image_binding::ImageBindingRequest, ImageRgba8RegistrationError>
+    {
         let mut pending = self
             .pending_rgba8_registrations
             .pending
@@ -1020,6 +1021,7 @@ fn stage_buffer_upload_parts(
 }
 
 pub struct WgpuRenderer {
+    font_manager: crate::platform::font_manager::FontManager,
     // SPEC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
     device: Arc<wgpu::Device>,
@@ -1526,6 +1528,19 @@ impl WgpuRenderer {
             crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
         let font_data = bootstrap_engine.font_data().clone();
         let font_id = bootstrap_engine.font_id();
+        let mut font_manager = crate::platform::font_manager::FontManager::new();
+        let registered_id = font_manager
+            .register_font_asset(crate::platform::font_manager::FontAsset {
+                family_name: bootstrap_engine.identity().family_name.clone(),
+                weight: bootstrap_engine.identity().weight,
+                italic: bootstrap_engine.identity().italic,
+                data: font_data.clone(),
+            })
+            .expect("SystemUI bootstrap must be admitted");
+        assert_eq!(
+            registered_id, font_id,
+            "SystemUI bootstrap identity must remain unchanged"
+        );
 
         // Create TextShaper from the same font data (rustybuzz)
         let shaper = crate::core::text_shaper::TextShaper::from_data(font_data.clone())
@@ -1536,19 +1551,23 @@ impl WgpuRenderer {
         // CRITICAL: Glyph IDs are font-specific. Shaper and rasterizer MUST use identical bytes.
         #[cfg(target_os = "macos")]
         let backend = CoreTextBackend::new_from_data(font_data.clone(), font_id)
-            .unwrap_or_else(|| CoreTextBackend::new()); // Fallback to system font
+            .expect("SystemUI bytes must initialize the CoreText rasterizer");
         #[cfg(target_os = "windows")]
         let backend = DirectWriteBackend::new_from_data(font_data.clone(), font_id)
-            .unwrap_or_else(|| DirectWriteBackend::new()); // Fallback to system font
+            .expect("SystemUI bytes must initialize the DirectWrite rasterizer");
         #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
         let backend =
             FreeTypeBackend::new(font_data.clone(), font_id).expect("FreeType: failed to init");
         #[cfg(target_arch = "wasm32")]
-        let backend = GlyphonBackend::new();
+        let backend = <GlyphonBackend as crate::platform::native_font_backend::NativeFontBackend>::from_font_data(font_data.clone(), font_id)
+            .expect("SystemUI bytes must initialize the Glyphon rasterizer");
 
         let mut text_engine = BackendTextEngine::new(backend);
         text_engine.set_scale(scale_factor);
         text_engine.set_shaper(shaper, font_id);
+        text_engine
+            .admit_face_catalog(font_manager.face_catalog())
+            .expect("bootstrap catalog must rasterize");
 
         // SPEC-R-004: Create path renderer and its bind groups
         let path_renderer = PathRenderer::new(&device, &queue, surface_format);
@@ -1751,6 +1770,7 @@ impl WgpuRenderer {
 
         Self {
             instance,
+            font_manager,
             device,
             queue,
             surface_format,
@@ -1868,6 +1888,33 @@ impl WgpuRenderer {
             // SPEC-HAL-081B: Multi-surface is the only mode
             multi_targets: crate::renderer::render_target::RenderTargetRegistry::new(),
         }
+    }
+
+    /// Admit immutable application fonts before the first compile or Screen measurement.
+    pub fn admit_font_assets(
+        &mut self,
+        assets: &[crate::platform::font_manager::FontAsset],
+    ) -> Result<(), crate::core::text_engine::TextInputError> {
+        if assets.is_empty() {
+            return Ok(());
+        }
+        if self.frame_counter != 0 {
+            return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
+        }
+        let mut admitted = self.font_manager.clone();
+        for asset in assets {
+            admitted
+                .register_font_asset(asset.clone())
+                .map_err(|_| crate::core::text_engine::TextInputError::FontUnavailable)?;
+        }
+        self.text_engine
+            .admit_face_catalog(admitted.face_catalog())?;
+        self.font_manager = admitted;
+        Ok(())
+    }
+
+    pub fn font_face_catalog(&self) -> crate::platform::font_manager::FontFaceCatalog {
+        self.font_manager.face_catalog()
     }
 
     /// Register a headless render target (no wgpu::Surface).
@@ -4636,9 +4683,10 @@ impl WgpuRenderer {
         self.image_admission
             .get()
             .is_some_and(|mailbox| mailbox.has_pending())
-            || self.pending_rgba8_registrations.get().is_some_and(|queue| {
-                queue.has_items.load(std::sync::atomic::Ordering::Acquire)
-            })
+            || self
+                .pending_rgba8_registrations
+                .get()
+                .is_some_and(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire))
     }
 
     #[cfg(test)]
@@ -4910,7 +4958,8 @@ impl WgpuRenderer {
     ///
     /// Panics if the checked `w * h * 4` byte count overflows or differs from `rgba.len()`.
     pub fn register_image_rgba8_srgb(&mut self, texture_id: u64, w: u32, h: u32, rgba: &[u8]) {
-        let expected = image_rgba8_byte_count(w, h).expect("SPEC-HAL-263: RGBA8 byte count overflow");
+        let expected =
+            image_rgba8_byte_count(w, h).expect("SPEC-HAL-263: RGBA8 byte count overflow");
         assert_eq!(
             rgba.len(),
             expected,
@@ -5994,7 +6043,7 @@ impl WgpuRenderer {
         for surface in draw_plan.surface_stack.iter() {
             let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
             let rasterizations = text_demands.get_mut(&surface.id).unwrap().admit(
-                self.text_engine.backend_mut(),
+                &mut self.text_engine,
                 scale,
                 &mut self.glyph_atlas,
                 &mut protected,

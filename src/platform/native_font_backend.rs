@@ -49,6 +49,14 @@ pub struct GlyphBitmap {
 /// - `font_size` is in logical pixels.
 /// - `scale` converts logical → physical (OS scale factor).
 pub trait NativeFontBackend {
+    /// Bootstrap a backend-owned face from manager-admitted immutable bytes.
+    fn from_font_data(_data: std::sync::Arc<Vec<u8>>, _font_id: u64) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Return font metrics for the given size.
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics;
 

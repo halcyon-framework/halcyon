@@ -1,6 +1,14 @@
 # SPEC-HAL-049: Font Collections, Fallback Rules & Font Resolution
 
 Status: Implemented
+
+Scoped addition (JC, delegated Daedalus A1 acceptance, 2026-10-10): HAL-048's
+dated UI typography contract adds an immutable FontManager face-catalog view for
+the existing resolver/adapters, with exact backing and actual metadata, no native
+handles or mutable manager. Requested and actual style remain separate; existing
+registered-face matching and truthful closest-weight fallback apply. No synthetic
+weight or new per-codepoint fallback is admitted. This addition is pending source
+proof and independent review, without changing the document-wide status.
 Author: Daedalus
 
 Depends on:

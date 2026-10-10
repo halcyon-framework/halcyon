@@ -1,6 +1,13 @@
 # SPEC-HAL-092B — Font Roles and Semantic Typography Authority
 
 **Status:** Draft
+
+Scoped relationship (Author JC, delegated Daedalus A1 acceptance, 2026-10-10):
+HAL-048's accepted dated addition permits immutable product typography requests
+on ordinary Label/Button, resolved solely by the framework's registered-face
+owner. The role-only restrictions below do not prohibit that mechanism. This
+does not adopt this Draft's role taxonomy or document-wide enforcement. The
+addition's implementation remains pending source proof and independent review.
 **Layer:** Core Architecture / Typography Semantics
 **Severity:** Structural
 **Enforcement:** Mandatory

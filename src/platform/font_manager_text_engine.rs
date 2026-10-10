@@ -13,8 +13,13 @@
 //! `ParagraphLayoutEngine::layout_with_fonts()` which takes a `&FontManager`.
 
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
-use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
+use crate::core::paragraph::TextStyle;
+use crate::core::text_engine::{
+    FontFaceBinding, GlyphRun, ResolvedTextStyle, TextBinding, TextEngine, TextInputError,
+    TextMetrics, bound_glyph_run,
+};
 use crate::core::text_shaper::TextShaper;
+use crate::platform::font_manager::FontFaceCatalog;
 use crate::platform::font_manager::FontWeight;
 use crate::platform::system_font_provider;
 use crate::renderer::glyph_atlas::GlyphKey;
@@ -155,13 +160,16 @@ pub fn compute_font_id(identity: &FontIdentity, data: &[u8]) -> u64 {
 /// Cache key for shaped text results.
 #[derive(Clone)]
 struct ShapeKey {
+    binding: TextBinding,
     text: String,
     font_size_bits: u32,
 }
 
 impl PartialEq for ShapeKey {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.font_size_bits == other.font_size_bits
+        self.binding == other.binding
+            && self.text == other.text
+            && self.font_size_bits == other.font_size_bits
     }
 }
 
@@ -169,14 +177,16 @@ impl Eq for ShapeKey {}
 
 impl Hash for ShapeKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
+        self.binding.hash(state);
         self.text.hash(state);
         self.font_size_bits.hash(state);
     }
 }
 
 impl ShapeKey {
-    fn new(text: &str, font_size: f32) -> Self {
+    fn new(text: &str, font_size: f32, binding: TextBinding) -> Self {
         Self {
+            binding,
             text: text.to_string(),
             font_size_bits: font_size.to_bits(),
         }
@@ -190,20 +200,21 @@ struct ShapeCacheEntry {
     glyph_keys: Vec<GlyphKey>,
 }
 
-/// Single-font text engine using the legacy embedded Inter font.
+/// Text engine backed by an immutable FontManager face catalog.
 ///
 /// This is a Send-safe TextEngine implementation for the UI thread.
 /// It shapes text using rustybuzz and produces GlyphKeys with a font_id
 /// that matches what FontManager would assign for the same font bytes.
 ///
 /// Key properties:
-/// - Single font only (legacy Inter until SPEC-HAL-103 OS font discovery)
+/// - Legacy constructors preserve their bootstrap face; catalogs admit explicit faces
 /// - font_id computed via generic `compute_font_id()` with `FontIdentity`
 /// - Does NOT hold FontManager reference (lightweight, Send-safe)
 /// - Suitable for simple UI text (labels, buttons, etc.)
 ///
 /// For multi-font paragraphs with fallback, use `ParagraphLayoutEngine::layout_with_fonts()`.
 pub struct FontManagerTextEngine {
+    catalog: crate::platform::font_manager::FontFaceCatalog,
     /// The text shaper (rustybuzz-based)
     shaper: Arc<TextShaper>,
     /// Font data for metrics
@@ -222,6 +233,58 @@ pub struct FontManagerTextEngine {
 }
 
 impl FontManagerTextEngine {
+    fn catalog_for(data: Arc<Vec<u8>>, identity: &FontIdentity) -> FontFaceCatalog {
+        let id = compute_font_id(identity, &data);
+        let shaper =
+            Arc::new(TextShaper::from_data(data.clone()).expect("bootstrap face must shape"));
+        FontFaceCatalog::single(
+            FontFaceBinding::new(
+                id,
+                data,
+                identity.family_name.clone(),
+                identity.weight,
+                identity.italic,
+            ),
+            shaper,
+            identity.postscript_name.clone().unwrap_or_default(),
+        )
+    }
+
+    /// Construct the existing Send adapter from manager-admitted immutable data.
+    pub fn with_face_catalog(
+        catalog: FontFaceCatalog,
+        default_id: u64,
+    ) -> Result<Self, TextInputError> {
+        let face = catalog
+            .get(default_id)
+            .ok_or(TextInputError::FontUnavailable)?;
+        let data = face.binding.data().clone();
+        let units_per_em = ttf_parser::Face::parse(&data, 0)
+            .map_err(|_| TextInputError::FontUnavailable)?
+            .units_per_em();
+        let shaper = face.shaper.clone();
+        let identity = FontIdentity::new(
+            face.binding.family_name(),
+            Some(face.resolved.postscript_name.clone()),
+            face.binding.weight(),
+            face.binding.italic(),
+        );
+        Ok(Self {
+            catalog,
+            shaper,
+            font_data: data,
+            units_per_em,
+            font_id: default_id,
+            identity,
+            shape_cache: HashMap::new(),
+            shape_cache_order: VecDeque::new(),
+            scale: 1.0,
+        })
+    }
+
+    pub fn face_catalog(&self) -> FontFaceCatalog {
+        self.catalog.clone()
+    }
     /// Create a new FontManagerTextEngine with the legacy embedded Inter font.
     ///
     /// The font_id is computed using the same algorithm as FontManager
@@ -257,6 +320,7 @@ impl FontManagerTextEngine {
         let font_id = compute_font_id(&identity, &font_data);
 
         Self {
+            catalog: Self::catalog_for(font_data.clone(), &identity),
             shaper,
             font_data,
             units_per_em,
@@ -299,6 +363,7 @@ impl FontManagerTextEngine {
             let font_id = compute_font_id(&identity, &font_data);
 
             return Self {
+                catalog: Self::catalog_for(font_data.clone(), &identity),
                 shaper,
                 font_data,
                 units_per_em,
@@ -338,6 +403,17 @@ impl FontManagerTextEngine {
         let identity = FontIdentity::from_font_data(&font_data, "Unknown");
 
         Some(Self {
+            catalog: FontFaceCatalog::single(
+                FontFaceBinding::new(
+                    font_id,
+                    font_data.clone(),
+                    identity.family_name.clone(),
+                    identity.weight,
+                    identity.italic,
+                ),
+                shaper.clone(),
+                identity.postscript_name.clone().unwrap_or_default(),
+            ),
             shaper,
             font_data,
             units_per_em,
@@ -401,7 +477,7 @@ impl FontManagerTextEngine {
 
     /// Set the scale factor.
     pub fn set_scale(&mut self, scale: f32) {
-        if (self.scale - scale).abs() > 0.001 {
+        if self.scale.to_bits() != scale.to_bits() {
             self.shape_cache.clear();
             self.shape_cache_order.clear();
             self.scale = scale;
@@ -419,63 +495,79 @@ impl FontManagerTextEngine {
         text: &str,
         font_size: f32,
     ) -> (GlyphRun, TextMetrics, Vec<GlyphKey>) {
-        let key = ShapeKey::new(text, font_size);
-
-        // Check cache
-        if let Some(entry) = self.shape_cache.get(&key) {
-            return (entry.run.clone(), entry.metrics, entry.glyph_keys.clone());
-        }
-
-        // Get font metrics
-        let metrics = self.get_metrics(font_size);
-
-        // Shape text
-        let shaped_clusters = self.shaper.shape_auto(text, font_size, self.scale);
-
-        // Convert to glyphs and glyph keys
-        let mut glyphs = Vec::with_capacity(shaped_clusters.len());
-        let mut glyph_keys = Vec::with_capacity(shaped_clusters.len());
-        let mut pen_x = 0.0_f32;
-
-        for cluster in &shaped_clusters {
-            glyphs.push(Glyph {
-                id: cluster.glyph_id,
-                x: (pen_x + cluster.x_offset_phys) / self.scale,
-                y: cluster.y_offset_phys / self.scale,
-                advance: cluster.advance_phys / self.scale,
-            });
-
-            glyph_keys.push(GlyphKey::new(
-                self.font_id,
-                font_size,
-                cluster.glyph_id,
-                self.scale,
-            ));
-
-            pen_x += cluster.advance_phys;
-        }
-
-        let width = pen_x / self.scale;
-        let height = metrics.line_height;
-
-        let run = GlyphRun {
-            glyphs,
-            width,
-            height,
-            text: text.to_string(),
+        let style = ResolvedTextStyle {
+            binding: TextBinding::new(
+                self.catalog
+                    .get(self.font_id)
+                    .expect("bootstrap catalog face")
+                    .binding
+                    .clone(),
+                Default::default(),
+            ),
             font_size,
-            ascent: metrics.ascent,
-            descent: metrics.descent,
         };
+        self.shape_bound(text, &style)
+            .expect("default text input must be finite")
+    }
 
-        let entry = ShapeCacheEntry {
-            run: run.clone(),
-            metrics,
-            glyph_keys: glyph_keys.clone(),
-        };
-        self.insert_cache_entry(key, entry);
+    fn metrics_bound(&self, style: &ResolvedTextStyle) -> Result<TextMetrics, TextInputError> {
+        let face = self
+            .catalog
+            .get(style.binding.face().font_id())
+            .ok_or(TextInputError::FontUnavailable)?;
+        if face.binding != *style.binding.face() {
+            return Err(TextInputError::FontUnavailable);
+        }
+        let parsed = ttf_parser::Face::parse(face.binding.data(), 0)
+            .map_err(|_| TextInputError::FontUnavailable)?;
+        let unit = style.font_size / parsed.units_per_em() as f32;
+        let ascent = parsed.ascender() as f32 * unit;
+        let descent = -(parsed.descender() as f32) * unit;
+        let line_gap = parsed.line_gap() as f32 * unit;
+        Ok(TextMetrics {
+            ascent,
+            descent,
+            line_gap,
+            line_height: ascent + descent + line_gap,
+        })
+    }
 
-        (run, metrics, glyph_keys)
+    fn shape_bound(
+        &mut self,
+        text: &str,
+        style: &ResolvedTextStyle,
+    ) -> Result<(GlyphRun, TextMetrics, Vec<GlyphKey>), TextInputError> {
+        let key = ShapeKey::new(text, style.font_size, style.binding.clone());
+        if let Some(entry) = self.shape_cache.get(&key) {
+            return Ok((entry.run.clone(), entry.metrics, entry.glyph_keys.clone()));
+        }
+        let metrics = self.metrics_bound(style)?;
+        let face = self
+            .catalog
+            .get(style.binding.face().font_id())
+            .ok_or(TextInputError::FontUnavailable)?;
+        let run = bound_glyph_run(text, style, &face.shaper, metrics, self.scale)?;
+        let keys = run
+            .glyphs
+            .iter()
+            .map(|glyph| {
+                GlyphKey::new(
+                    face.binding.font_id(),
+                    style.font_size,
+                    glyph.id,
+                    self.scale,
+                )
+            })
+            .collect::<Vec<_>>();
+        self.insert_cache_entry(
+            key,
+            ShapeCacheEntry {
+                run: run.clone(),
+                metrics,
+                glyph_keys: keys.clone(),
+            },
+        );
+        Ok((run, metrics, keys))
     }
 
     fn insert_cache_entry(&mut self, key: ShapeKey, entry: ShapeCacheEntry) {
@@ -535,6 +627,35 @@ impl Default for FontManagerTextEngine {
 }
 
 impl TextEngine for FontManagerTextEngine {
+    fn resolve_text_style(&self, style: &TextStyle) -> Result<ResolvedTextStyle, TextInputError> {
+        self.catalog.resolve(self.font_id, style)
+    }
+
+    fn shape_styled(
+        &mut self,
+        text: &str,
+        style: Option<&TextStyle>,
+        default_size: f32,
+    ) -> Result<GlyphRun, TextInputError> {
+        match style {
+            None => Ok(self.shape_internal(text, default_size).0),
+            Some(style) => {
+                let resolved = self.resolve_text_style(style)?;
+                Ok(self.shape_bound(text, &resolved)?.0)
+            }
+        }
+    }
+
+    fn metrics_styled(
+        &mut self,
+        style: Option<&TextStyle>,
+        default_size: f32,
+    ) -> Result<TextMetrics, TextInputError> {
+        match style {
+            None => Ok(self.get_metrics(default_size)),
+            Some(style) => self.metrics_bound(&self.resolve_text_style(style)?),
+        }
+    }
     fn presentation_text_generation(
         &self,
     ) -> Option<crate::core::text_engine::TextGenerationLease> {
@@ -596,6 +717,81 @@ mod tests {
     use super::*;
     use crate::core::scene::{SceneBuilder, SceneNode};
     use crate::platform::font_manager::FontManager;
+
+    #[test]
+    fn ui_typography_catalog_preserves_default_and_reports_actual_weight() {
+        let mut default = FontManagerTextEngine::new_with_system_ui();
+        let legacy = default.shape("AV Привет", 24.0);
+        let style = TextStyle::default().with_size(24.0);
+        let explicit = default
+            .shape_styled("AV Привет", Some(&style), 13.0)
+            .unwrap();
+        assert_eq!(legacy.width, explicit.width);
+        assert_eq!(
+            explicit.binding.as_ref().unwrap().face().font_id(),
+            default.font_id()
+        );
+        assert_eq!(
+            explicit.binding.as_ref().unwrap().face().data().as_slice(),
+            default.font_data().as_slice()
+        );
+        let zero = default
+            .shape_styled(
+                "AV Привет",
+                Some(&style.with_cluster_gap(0.0).unwrap()),
+                13.0,
+            )
+            .unwrap();
+        assert_eq!(zero.width, legacy.width);
+        #[cfg(target_os = "macos")]
+        {
+            let mut manager = FontManager::new();
+            let regular = manager
+                .load_font_memory(
+                    Arc::new(
+                        std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf").unwrap(),
+                    ),
+                    None,
+                )
+                .unwrap();
+            let bold = manager
+                .load_font_memory(
+                    Arc::new(
+                        std::fs::read("/System/Library/Fonts/Supplemental/Arial Bold.ttf").unwrap(),
+                    ),
+                    None,
+                )
+                .unwrap();
+            assert_ne!(regular, bold);
+            let mut engine =
+                FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
+            let family = manager.get(regular).unwrap().family_name.clone();
+            let request = TextStyle::default()
+                .with_family(family)
+                .with_size(24.0)
+                .with_weight(FontWeight::Medium);
+            let resolved = engine.resolve_text_style(&request).unwrap();
+            assert_eq!(resolved.binding.face().font_id(), regular);
+            assert_eq!(resolved.binding.face().weight(), FontWeight::Regular);
+            let heavy = engine
+                .resolve_text_style(&request.clone().with_weight(FontWeight::Bold))
+                .unwrap();
+            assert_eq!(heavy.binding.face().font_id(), bold);
+            assert_eq!(heavy.binding.face().weight(), FontWeight::Bold);
+            let a = engine
+                .shape_styled("AV Привет", Some(&request), 13.0)
+                .unwrap();
+            let b = engine
+                .shape_styled(
+                    "AV Привет",
+                    Some(&request.with_weight(FontWeight::Bold)),
+                    13.0,
+                )
+                .unwrap();
+            assert_ne!(a.binding, b.binding);
+            assert_ne!(a.width, b.width);
+        }
+    }
 
     fn assert_single_text_z(scene: SceneBuilder, expected: crate::core::paint::ZIndex) {
         let graph = scene.build();

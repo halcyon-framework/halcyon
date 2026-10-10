@@ -139,6 +139,7 @@ pub struct Button {
     /// (no child node). Used by the agent widget factory which has no
     /// access to a tree to mount a Label child.
     pub text: Option<String>,
+    typography: Option<crate::core::paragraph::TextStyle>,
     /// Explicit padding override. None = use theme geometry tokens.
     /// Set via `.with_padding()` for per-instance customization.
     pub padding: Option<Padding>,
@@ -184,11 +185,43 @@ pub struct Button {
 }
 
 impl Button {
+    pub fn with_typography(
+        mut self,
+        style: crate::core::paragraph::TextStyle,
+    ) -> Result<Self, crate::core::text_engine::TextInputError> {
+        if self.child.is_some() {
+            return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
+        }
+        style.validate()?;
+        self.typography = Some(style);
+        Ok(self)
+    }
+
+    pub fn set_typography(
+        &mut self,
+        style: Option<crate::core::paragraph::TextStyle>,
+        cx: &mut UpdateContext,
+    ) -> Result<bool, crate::core::text_engine::TextInputError> {
+        if self.child.is_some() && style.is_some() {
+            return Err(crate::core::text_engine::TextInputError::UnsupportedTypography);
+        }
+        if let Some(style) = &style {
+            style.validate()?;
+        }
+        if self.typography == style {
+            return Ok(false);
+        }
+        self.typography = style;
+        cx.invalidate_layout();
+        Ok(true)
+    }
+
     pub fn new(child: NodeId) -> Self {
         Self {
             id: WidgetInternalId::new(),
             child: Some(child),
             text: None,
+            typography: None,
             // None = use theme.geometry.button.padding_x/padding_y
             padding: None,
             state: ButtonState::Normal,
@@ -218,6 +251,7 @@ impl Button {
             id: WidgetInternalId::new(),
             child: None,
             text: Some(text.into()),
+            typography: None,
             padding: None,
             state: ButtonState::Normal,
             pointer_activation: ButtonPointerActivation::default(),
@@ -630,8 +664,15 @@ impl Widget for Button {
             let font_size = cx.theme.typography.font_size;
             let line_height = cx.theme.typography.line_height;
             if let Some(ref text) = self.text {
-                let run = cx.text_engine.shape(text, font_size);
-                Size::new(run.width.max(40.0), line_height)
+                let run = cx
+                    .text_engine
+                    .shape_styled(text, self.typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Button measurement failed");
+                if self.typography.is_some() {
+                    Size::new(run.width, run.height)
+                } else {
+                    Size::new(run.width.max(40.0), line_height)
+                }
             } else {
                 Size::new(40.0, line_height)
             }
@@ -721,22 +762,37 @@ impl Widget for Button {
             }
 
             // Existing content paths retain their text and typography owners.
-            let label_text: Option<(String, f32)> = if let Some(ref text) = self.text {
-                Some((text.clone(), cx.theme.typography.font_size))
-            } else if let Some(child_id) = self.child {
-                cx.tree.node(child_id).and_then(|node| {
-                    node.widget
-                        .text_info()
-                        .map(|(t, fs, _)| (t.to_string(), fs))
-                })
-            } else {
-                None
-            };
+            let label_text: Option<(String, f32, Option<crate::core::paragraph::TextStyle>)> =
+                if let Some(ref text) = self.text {
+                    Some((
+                        text.clone(),
+                        cx.theme.typography.font_size,
+                        self.typography.clone(),
+                    ))
+                } else if let Some(child_id) = self.child {
+                    cx.tree.node(child_id).and_then(|node| {
+                        node.widget.text_presentation().map(|presentation| {
+                            (
+                                presentation.text.to_string(),
+                                presentation.font_size,
+                                presentation.typography.cloned(),
+                            )
+                        })
+                    })
+                } else {
+                    None
+                };
 
-            if let Some((text, font_size)) = label_text {
-                let run = cx.text_engine.shape(&text, font_size);
+            if let Some((text, font_size, typography)) = label_text {
+                let run = cx
+                    .text_engine
+                    .shape_styled(&text, typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Button paint input failed");
                 let label_x = rect.x + (rect.width - run.width) * 0.5;
-                let metrics = cx.text_engine.font_metrics(font_size);
+                let metrics = cx
+                    .text_engine
+                    .metrics_styled(typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Button metrics failed");
                 let baseline_y = rect.y
                     + compute_control_text_baseline_y(
                         rect.height,

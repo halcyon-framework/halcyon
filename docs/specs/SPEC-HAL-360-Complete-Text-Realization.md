@@ -2,6 +2,15 @@
 
 **Status:** Adopted / Binding
 **Author:** JC
+
+Scoped addition (delegated Daedalus A1 acceptance, 2026-10-10): HAL-048's dated
+UI typography contract carries exact immutable admitted face backing and logical
+cluster spacing into Compile. Compile reshapes with that face and rasterizes its
+matching native backing; unchecked IDs/names or a changed shaper alone are not
+admission. Invalid/nonfinite/overflowing typography input is typed unavailable,
+never silent clamping or partial-success text. Existing complete-surface failure,
+atlas residency and Execute rules remain. Implementation pending source proof
+and independent review, with no document-wide status change.
 **Owner:** Halcyon renderer
 **Observation extension:** SPEC-HAL-361 (Adopted / Binding; canonical App attempt/surface receipts without changing renderer Compile identity or text realization authority)
 **Authority:** Daedalus decision `coord_5ee89830d7b3581e / m000003`,

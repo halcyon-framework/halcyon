@@ -14,6 +14,71 @@ use crate::renderer::wgpu_renderer::WgpuRenderer;
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 90;
 
+#[test]
+fn ui_typography_metrics_match_bound_shaping() {
+    use crate::core::paragraph::TextStyle;
+    use crate::core::text_engine::TextEngine;
+    use crate::platform::font_manager::FontWeight;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("headless adapter required for typography metrics");
+    let assets = super::retained_value_updates::ui_typography_font_assets();
+    renderer.admit_font_assets(&assets).unwrap();
+    let catalog = renderer.font_face_catalog();
+    let default_id = renderer
+        .text_engine_mut()
+        .shape("default", 16.0)
+        .binding
+        .unwrap()
+        .face()
+        .font_id();
+    let mut ui = FontManagerTextEngine::with_face_catalog(catalog, default_id).unwrap();
+    for scale in [1.0, 1.25, 2.0] {
+        renderer.text_engine_mut().set_scale(scale);
+        ui.set_scale(scale);
+        for weight in [FontWeight::Regular, FontWeight::Bold] {
+            let style = TextStyle::default()
+                .with_family(assets[0].family_name.clone())
+                .with_size(24.0)
+                .with_weight(weight)
+                .with_cluster_gap(2.25)
+                .unwrap();
+            for text in ["AV office", "Привет e\u{301}", "ffi  AV"] {
+                let a = ui.shape_styled(text, Some(&style), 13.0).unwrap();
+                let b = renderer
+                    .text_engine_mut()
+                    .shape_styled(text, Some(&style), 13.0)
+                    .unwrap();
+                assert_eq!(a.binding, b.binding);
+                assert_eq!(a.clusters.len(), b.clusters.len());
+                assert!((a.width - b.width).abs() < 0.002);
+                for (a, b) in a.glyphs.iter().zip(&b.glyphs) {
+                    assert_eq!(a.id, b.id);
+                    assert!((a.x - b.x).abs() < 0.002);
+                }
+                let (compiled, keys) = renderer
+                    .text_engine_mut()
+                    .shape_bound_with_keys(text, b.font_size, b.binding.as_ref().unwrap())
+                    .unwrap();
+                assert_eq!(compiled.width, b.width);
+                assert!(
+                    keys.iter()
+                        .all(|key| key.font_id == b.binding.as_ref().unwrap().face().font_id())
+                );
+                for key in keys {
+                    assert!(
+                        renderer
+                            .text_engine_mut()
+                            .rasterize_bound_glyph(&key, scale)
+                            .is_some(),
+                        "matching backend bytes must realize each supported glyph"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn text_scene() -> SceneGraph {
     let mut builder = SceneBuilder::new();
     builder.push_rect(

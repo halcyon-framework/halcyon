@@ -3709,6 +3709,8 @@ mod tests {
 
         fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
             GlyphRun {
+                binding: None,
+                clusters: Vec::new(),
                 glyphs: Vec::new(),
                 width: 0.0,
                 height: f32::NAN,

@@ -557,6 +557,7 @@ pub enum PrimitiveData {
     /// Text with optional background spans (selection/caret)
     /// SPEC-EXIT-A1: backgrounds rendered before glyphs via downsample_u sentinel
     Text {
+        binding: Option<crate::core::text_engine::TextBinding>,
         position: crate::core::math::Point,
         text: String,
         font_size: f32,
@@ -1370,6 +1371,19 @@ impl Batcher {
         backgrounds: Vec<TextBackgroundSpan>,
         z_index: ZIndex,
     ) {
+        self.add_bound_text(position, text, font_size, color, backgrounds, z_index, None);
+    }
+
+    fn add_bound_text(
+        &mut self,
+        position: crate::core::math::Point,
+        text: String,
+        font_size: f32,
+        color: Color,
+        backgrounds: Vec<TextBackgroundSpan>,
+        z_index: ZIndex,
+        binding: Option<crate::core::text_engine::TextBinding>,
+    ) {
         let scrolled_position = self.apply_scroll_to_point(position);
         // Text uses a fixed texture_id of 0 for now (glyph atlas)
         let clip_state = self.clip_state();
@@ -1378,6 +1392,7 @@ impl Batcher {
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Text {
+                binding,
                 position: scrolled_position,
                 text,
                 font_size,
@@ -2043,13 +2058,14 @@ impl Batcher {
             }
             SceneNode::Text(text_node) => {
                 // SPEC-EXIT-A1: Pass backgrounds for selection/caret rendering
-                self.add_text(
+                self.add_bound_text(
                     text_node.position,
                     text_node.text.clone(),
                     text_node.font_size,
                     text_node.color,
                     text_node.backgrounds.clone(),
                     text_node.z_index,
+                    text_node.binding.clone(),
                 );
             }
             SceneNode::Image(image_node) => {

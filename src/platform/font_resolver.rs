@@ -4,22 +4,57 @@
 //! Works only with fonts registered in FontManager; never consults OS APIs.
 
 use crate::platform::font_manager::{
-    FontFamily, FontManager, FontStack, FontWeight, LoadedFontFace, ResolvedFontFace,
+    FontFaceCatalog, FontFamily, FontManager, FontStack, FontWeight, ResolvedFontFace,
 };
-use std::sync::Arc;
+
+enum RegistryView<'a> {
+    Manager(&'a FontManager),
+    Catalog(&'a FontFaceCatalog),
+}
 
 /// Font resolver for deterministic style-to-face mapping (SPEC-049 §5).
 ///
 /// Borrows a FontManager and provides pure resolution logic.
 /// Never touches OS APIs; all faces come from the FontManager registry.
 pub struct FontResolver<'a> {
-    font_manager: &'a FontManager,
+    view: RegistryView<'a>,
 }
 
 impl<'a> FontResolver<'a> {
     /// Create a new FontResolver backed by a FontManager.
     pub fn new(font_manager: &'a FontManager) -> Self {
-        Self { font_manager }
+        Self {
+            view: RegistryView::Manager(font_manager),
+        }
+    }
+
+    pub fn with_catalog(catalog: &'a FontFaceCatalog) -> Self {
+        Self {
+            view: RegistryView::Catalog(catalog),
+        }
+    }
+
+    fn faces(&self) -> Vec<ResolvedFontFace> {
+        match self.view {
+            RegistryView::Manager(manager) => manager
+                .faces()
+                .map(|face| ResolvedFontFace::from_loaded(face))
+                .collect(),
+            RegistryView::Catalog(catalog) => {
+                let mut faces: Vec<_> = catalog.faces().map(|face| face.resolved.clone()).collect();
+                faces.sort_by_key(|face| face.font_id);
+                faces
+            }
+        }
+    }
+
+    fn find(&self, family: &str, weight: FontWeight, italic: bool) -> Option<ResolvedFontFace> {
+        match self.view {
+            RegistryView::Manager(manager) => manager
+                .find(family, weight, italic)
+                .map(|face| ResolvedFontFace::from_loaded(&face)),
+            RegistryView::Catalog(catalog) => catalog.find(family, weight, italic),
+        }
     }
 
     /// Resolve a font stack to a concrete face (SPEC-049 §5 resolution pipeline).
@@ -37,7 +72,7 @@ impl<'a> FontResolver<'a> {
         // Stage 1: Primary matching within stack
         for family in stack.iter() {
             if let Some(face) = self.resolve_family(family, weight, italic) {
-                return Some(ResolvedFontFace::from_loaded(&face));
+                return Some(face);
             }
         }
 
@@ -51,7 +86,7 @@ impl<'a> FontResolver<'a> {
 
         for family in &fallback_order {
             if let Some(face) = self.resolve_family(family, weight, italic) {
-                return Some(ResolvedFontFace::from_loaded(&face));
+                return Some(face);
             }
         }
 
@@ -70,9 +105,9 @@ impl<'a> FontResolver<'a> {
         italic: bool,
     ) -> Option<ResolvedFontFace> {
         // Collect faces that cover this codepoint
-        let mut candidates: Vec<&Arc<LoadedFontFace>> = self
-            .font_manager
+        let mut candidates: Vec<ResolvedFontFace> = self
             .faces()
+            .into_iter()
             .filter(|face| face.coverage_map.covers(ch))
             .collect();
 
@@ -88,9 +123,7 @@ impl<'a> FontResolver<'a> {
             b_score.cmp(&a_score)
         });
 
-        candidates
-            .first()
-            .map(|face| ResolvedFontFace::from_loaded(face))
+        candidates.first().cloned()
     }
 
     /// Resolve a single FontFamily to a LoadedFontFace.
@@ -99,9 +132,9 @@ impl<'a> FontResolver<'a> {
         family: &FontFamily,
         weight: FontWeight,
         italic: bool,
-    ) -> Option<Arc<LoadedFontFace>> {
+    ) -> Option<ResolvedFontFace> {
         match family {
-            FontFamily::Named(name) => self.font_manager.find(name, weight, italic),
+            FontFamily::Named(name) => self.find(name, weight, italic),
             FontFamily::Serif => self.find_generic_family("Serif", weight, italic),
             FontFamily::SansSerif => self.find_generic_family("SansSerif", weight, italic),
             FontFamily::Monospace => self.find_generic_family("Monospace", weight, italic),
@@ -118,16 +151,16 @@ impl<'a> FontResolver<'a> {
         generic: &str,
         weight: FontWeight,
         italic: bool,
-    ) -> Option<Arc<LoadedFontFace>> {
+    ) -> Option<ResolvedFontFace> {
         // First, try exact match on generic name
-        if let Some(face) = self.font_manager.find(generic, weight, italic) {
+        if let Some(face) = self.find(generic, weight, italic) {
             return Some(face);
         }
 
         // Search for faces whose names suggest the generic category
         let candidates: Vec<_> = self
-            .font_manager
             .faces()
+            .into_iter()
             .filter(|face| self.matches_generic_category(&face.family_name, generic))
             .collect();
 
@@ -136,8 +169,8 @@ impl<'a> FontResolver<'a> {
         }
 
         // Find best style match
-        let mut best: Option<(&Arc<LoadedFontFace>, i32)> = None;
-        for face in candidates {
+        let mut best: Option<(&ResolvedFontFace, i32)> = None;
+        for face in &candidates {
             let score = self.style_match_score(face, weight, italic);
             if best.is_none() || score > best.as_ref().unwrap().1 {
                 best = Some((face, score));
@@ -185,7 +218,7 @@ impl<'a> FontResolver<'a> {
     /// Calculate a style match score for weight/italic matching.
     ///
     /// Higher score = better match.
-    fn style_match_score(&self, face: &LoadedFontFace, weight: FontWeight, italic: bool) -> i32 {
+    fn style_match_score(&self, face: &ResolvedFontFace, weight: FontWeight, italic: bool) -> i32 {
         let mut score = 0;
 
         // Italic match is worth more
@@ -209,16 +242,16 @@ impl<'a> FontResolver<'a> {
         weight: FontWeight,
         italic: bool,
     ) -> Option<ResolvedFontFace> {
-        let mut best: Option<(&Arc<LoadedFontFace>, i32)> = None;
+        let mut best: Option<(ResolvedFontFace, i32)> = None;
 
-        for face in self.font_manager.faces() {
-            let score = self.style_match_score(face, weight, italic);
+        for face in self.faces() {
+            let score = self.style_match_score(&face, weight, italic);
             if best.is_none() || score > best.as_ref().unwrap().1 {
                 best = Some((face, score));
             }
         }
 
-        best.map(|(face, _)| ResolvedFontFace::from_loaded(face))
+        best.map(|(face, _)| face)
     }
 }
 

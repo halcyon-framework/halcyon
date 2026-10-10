@@ -15,6 +15,7 @@ use crate::renderer::gpu_arena::GpuResourceArena;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextRealizationFailureReason {
     ShapingUnavailable,
+    InvalidTypographyInput(crate::core::text_engine::TextInputError),
     MissingGlyph,
     RasterizationUnavailable,
     InvalidBitmap,
@@ -153,7 +154,10 @@ impl SurfaceTextDemand {
         engine.set_scale(scale);
         for (primitive_index, primitive) in primitives.iter().enumerate() {
             let PrimitiveData::Text {
-                text, font_size, ..
+                text,
+                font_size,
+                binding,
+                ..
             } = &primitive.data
             else {
                 continue;
@@ -171,7 +175,28 @@ impl SurfaceTextDemand {
                 );
                 break;
             }
-            let (glyph_run, keys) = engine.shape_with_keys(text, *font_size);
+            let (glyph_run, keys, metrics) = if let Some(binding) = binding {
+                match engine
+                    .shape_bound_with_keys(text, *font_size, binding)
+                    .and_then(|(run, keys)| {
+                        engine
+                            .metrics_bound(*font_size, binding)
+                            .map(|metrics| (run, keys, metrics))
+                    }) {
+                    Ok(shaped) => shaped,
+                    Err(error) => {
+                        demand.fail(
+                            primitive_index,
+                            None,
+                            TextRealizationFailureReason::InvalidTypographyInput(error),
+                        );
+                        break;
+                    }
+                }
+            } else {
+                let (run, keys) = engine.shape_with_keys(text, *font_size);
+                (run, keys, engine.metrics_for_scale(*font_size, scale))
+            };
             if glyph_run.glyphs.len() != keys.len() || (!text.is_empty() && keys.is_empty()) {
                 demand.fail(
                     primitive_index,
@@ -192,7 +217,7 @@ impl SurfaceTextDemand {
                 primitive_index,
                 glyph_run,
                 keys,
-                metrics: engine.metrics_for_scale(*font_size, scale),
+                metrics,
             });
         }
         engine.set_scale(previous_scale);
@@ -397,6 +422,8 @@ mod tests {
             runs: vec![TextRunDemand {
                 primitive_index: 7,
                 glyph_run: GlyphRun {
+                    binding: None,
+                    clusters: Vec::new(),
                     glyphs: vec![Glyph {
                         id: 3,
                         x: 0.0,

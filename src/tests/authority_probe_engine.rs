@@ -63,6 +63,8 @@ impl TextEngine for NullTextEngine {
 
     fn shape(&mut self, _text: &str, _font_size: f32) -> GlyphRun {
         GlyphRun {
+            binding: None,
+            clusters: Vec::new(),
             glyphs: Vec::new(),
             width: 0.0,
             height: 0.0,

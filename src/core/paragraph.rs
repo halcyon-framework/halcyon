@@ -78,10 +78,12 @@ impl FontFamily {
 
     /// Convert to FontManager's FontFamily for resolution.
     pub fn to_fm_family(&self) -> FmFontFamily {
-        if self.0.is_empty() {
-            FmFontFamily::SansSerif
-        } else {
-            FmFontFamily::named(&self.0)
+        match self.0.as_str() {
+            "" | "SansSerif" => FmFontFamily::SansSerif,
+            "SystemUI" => FmFontFamily::SystemUI,
+            "Serif" => FmFontFamily::Serif,
+            "Monospace" => FmFontFamily::Monospace,
+            _ => FmFontFamily::named(&self.0),
         }
     }
 
@@ -108,6 +110,7 @@ impl From<String> for FontFamily {
 /// Per SPEC-048 Section 4.3.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {
+    pub cluster_gap: crate::core::text_shaper::ClusterGap,
     pub font_family: FontFamily,
     pub font_size: f32,
     pub weight: FontWeight,
@@ -118,6 +121,7 @@ pub struct TextStyle {
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
+            cluster_gap: crate::core::text_shaper::ClusterGap::default(),
             font_family: FontFamily::default(),
             font_size: 16.0,
             weight: FontWeight::Regular,
@@ -128,6 +132,20 @@ impl Default for TextStyle {
 }
 
 impl TextStyle {
+    pub fn with_cluster_gap(
+        mut self,
+        gap: f32,
+    ) -> Result<Self, crate::core::text_shaper::TextInputError> {
+        self.cluster_gap = crate::core::text_shaper::ClusterGap::new(gap)?;
+        Ok(self)
+    }
+
+    pub fn validate(&self) -> Result<(), crate::core::text_shaper::TextInputError> {
+        if !self.font_size.is_finite() || self.font_size <= 0.0 {
+            return Err(crate::core::text_shaper::TextInputError::InvalidFontSize);
+        }
+        Ok(())
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -160,7 +178,8 @@ impl TextStyle {
     /// Check if two styles are identical (for span merging).
     pub fn same_as(&self, other: &TextStyle) -> bool {
         self.font_family == other.font_family
-            && (self.font_size - other.font_size).abs() < 0.001
+            && self.cluster_gap == other.cluster_gap
+            && self.font_size.to_bits() == other.font_size.to_bits()
             && self.weight == other.weight
             && self.italic == other.italic
             && self.color == other.color
@@ -412,18 +431,30 @@ impl ParagraphLayoutEngine {
     /// # Returns
     /// Vector of laid-out lines ready for rendering.
     pub fn layout(paragraph: &Paragraph, shaper: &TextShaper, params: &LayoutParams) -> Vec<Line> {
+        Self::try_layout(paragraph, shaper, params)
+            .expect("UI-TYPOGRAPHY-INPUT: paragraph layout failed")
+    }
+
+    pub fn try_layout(
+        paragraph: &Paragraph,
+        shaper: &TextShaper,
+        params: &LayoutParams,
+    ) -> Result<Vec<Line>, crate::core::text_engine::TextInputError> {
+        for span in &paragraph.spans {
+            span.style.validate()?;
+        }
         if paragraph.text.is_empty() {
-            return vec![Line::empty(params.canonical_metrics)];
+            return Ok(vec![Line::empty(params.canonical_metrics)]);
         }
 
         // Stage 1: Merge adjacent spans with identical style
         let merged_spans = Self::merge_spans(&paragraph.spans);
 
         // Stage 2: Create runs from spans (shape each span)
-        let runs = Self::create_runs(paragraph, &merged_spans, shaper, params);
+        let runs = Self::create_runs(paragraph, &merged_spans, shaper, params)?;
 
         // Stage 3 & 4: Break into lines and assemble
-        Self::break_and_assemble(&paragraph.text, runs, params)
+        Ok(Self::break_and_assemble(&paragraph.text, runs, params))
     }
 
     /// Stage 1: Merge adjacent spans with identical style.
@@ -456,7 +487,7 @@ impl ParagraphLayoutEngine {
         spans: &[Span],
         shaper: &TextShaper,
         params: &LayoutParams,
-    ) -> Vec<Run> {
+    ) -> Result<Vec<Run>, crate::core::text_engine::TextInputError> {
         let mut runs = Vec::with_capacity(spans.len());
 
         for span in spans {
@@ -466,7 +497,14 @@ impl ParagraphLayoutEngine {
             }
 
             // Shape the span text
-            let clusters = shaper.shape_auto(span_text, span.style.font_size, params.scale);
+            let clusters = shaper
+                .shape_with_gap(
+                    span_text,
+                    span.style.font_size,
+                    params.scale,
+                    span.style.cluster_gap,
+                )?
+                .glyphs;
 
             // Convert to logical coordinates
             let glyphs: Vec<ShapedGlyph> = clusters
@@ -490,7 +528,7 @@ impl ParagraphLayoutEngine {
             });
         }
 
-        runs
+        Ok(runs)
     }
 
     /// Stage 2 & 3: Create runs with font resolution and fallback (SPEC-049).
@@ -530,10 +568,16 @@ impl ParagraphLayoutEngine {
             };
 
             // Shape the span text with the resolved font
-            let clusters =
-                loaded_face
-                    .shaper
-                    .shape_auto(span_text, span.style.font_size, params.scale);
+            let clusters = loaded_face
+                .shaper
+                .shape_with_gap(
+                    span_text,
+                    span.style.font_size,
+                    params.scale,
+                    span.style.cluster_gap,
+                )
+                .expect("UI-TYPOGRAPHY-INPUT: resolved paragraph shaping failed")
+                .glyphs;
 
             // Check for missing glyphs and handle fallback
             let span_runs = Self::shape_with_fallback(
@@ -737,7 +781,9 @@ impl ParagraphLayoutEngine {
         // Shape with the fallback font
         let clusters = loaded_face
             .shaper
-            .shape_auto(text, style.font_size, params.scale);
+            .shape_with_gap(text, style.font_size, params.scale, style.cluster_gap)
+            .expect("UI-TYPOGRAPHY-INPUT: paragraph fallback shaping failed")
+            .glyphs;
 
         let glyphs: Vec<ShapedGlyph> = clusters
             .iter()
@@ -1007,16 +1053,34 @@ impl ParagraphLayoutEngine {
     /// Force a break in a run at cluster boundary when no soft break available.
     fn force_break_in_run(run: &Run, max_width: f32) -> Option<(Run, Run)> {
         let mut accumulated_width: f32 = 0.0;
+        let mut end = 0;
 
-        for (i, glyph) in run.glyphs.iter().enumerate() {
-            accumulated_width += glyph.advance;
-
-            if accumulated_width > max_width && i > 0 {
-                // Break before this glyph
-                let break_byte = run.range.start + glyph.cluster as usize;
-                let before = Self::slice_run_by_glyphs(run, 0..i, run.range.start..break_byte);
-                let after =
-                    Self::slice_run_by_glyphs(run, i..run.glyphs.len(), break_byte..run.range.end);
+        while end < run.glyphs.len() {
+            let start = end;
+            let cluster = run.glyphs[start].cluster;
+            while end < run.glyphs.len() && run.glyphs[end].cluster == cluster {
+                accumulated_width += run.glyphs[end].advance;
+                end += 1;
+            }
+            let terminal_gap = if end < run.glyphs.len() {
+                run.style.cluster_gap.value()
+            } else {
+                0.0
+            };
+            if accumulated_width - terminal_gap > max_width {
+                // An oversized first group stays whole; later groups start the next line.
+                let break_idx = if start == 0 { end } else { start };
+                if break_idx == run.glyphs.len() {
+                    return None;
+                }
+                let break_byte = run.range.start + run.glyphs[break_idx].cluster as usize;
+                let before =
+                    Self::slice_run_by_glyphs(run, 0..break_idx, run.range.start..break_byte);
+                let after = Self::slice_run_by_glyphs(
+                    run,
+                    break_idx..run.glyphs.len(),
+                    break_byte..run.range.end,
+                );
                 return Some((before, after));
             }
         }
@@ -1032,7 +1096,7 @@ impl ParagraphLayoutEngine {
         let range_start = range.start.saturating_sub(run.range.start);
         let range_end = range.end.saturating_sub(run.range.start);
 
-        let glyphs: Vec<ShapedGlyph> = run
+        let mut glyphs: Vec<ShapedGlyph> = run
             .glyphs
             .iter()
             .filter(|g| {
@@ -1047,6 +1111,19 @@ impl ParagraphLayoutEngine {
                 }
             })
             .collect();
+
+        if let Some(last) = run.glyphs.iter().rposition(|glyph| {
+            let cluster = glyph.cluster as usize;
+            cluster >= range_start && cluster < range_end
+        }) {
+            if last + 1 < run.glyphs.len()
+                && run.glyphs[last].cluster != run.glyphs[last + 1].cluster
+            {
+                if let Some(glyph) = glyphs.last_mut() {
+                    glyph.advance -= run.style.cluster_gap.value();
+                }
+            }
+        }
 
         let width = glyphs.iter().map(|g| g.advance).sum();
 
@@ -1070,7 +1147,8 @@ impl ParagraphLayoutEngine {
         // New clusters must be relative to byte_range.start
         let cluster_offset = byte_range.start.saturating_sub(run.range.start) as u32;
 
-        let glyphs: Vec<ShapedGlyph> = run.glyphs[glyph_range]
+        let end = glyph_range.end;
+        let mut glyphs: Vec<ShapedGlyph> = run.glyphs[glyph_range]
             .iter()
             .map(|g| {
                 // Rebase cluster to be relative to new byte_range.start
@@ -1080,6 +1158,15 @@ impl ParagraphLayoutEngine {
                 }
             })
             .collect();
+
+        if end > 0
+            && end < run.glyphs.len()
+            && run.glyphs[end - 1].cluster != run.glyphs[end].cluster
+        {
+            if let Some(glyph) = glyphs.last_mut() {
+                glyph.advance -= run.style.cluster_gap.value();
+            }
+        }
 
         let width = glyphs.iter().map(|g| g.advance).sum();
 
@@ -1152,6 +1239,134 @@ mod tests {
     use crate::core::text_engine::TextEngine;
     use crate::platform::font_manager::FontWeight as FmFontWeight;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+    #[test]
+    fn ui_typography_wrapped_line_has_no_terminal_gap() {
+        let shaper = make_test_shaper().expect("existing Inter asset");
+        let style = TextStyle::default()
+            .with_size(24.0)
+            .with_cluster_gap(3.0)
+            .unwrap();
+        let paragraph = Paragraph::new("office Привет e\u{301} alpha beta gamma", style.clone());
+        let mut params = LayoutParams::default();
+        params.max_width = 150.0;
+        for scale in [1.0, 1.25, 2.0] {
+            params.scale = scale;
+            let lines = ParagraphLayoutEngine::try_layout(&paragraph, &shaper, &params).unwrap();
+            assert!(lines.len() > 1);
+            for line in lines {
+                for run in &line.runs {
+                    let shaped = shaper
+                        .shape_with_gap(
+                            &paragraph.text[run.range.clone()],
+                            style.font_size,
+                            scale,
+                            style.cluster_gap,
+                        )
+                        .unwrap();
+                    assert!(
+                        (run.width - shaped.width).abs() < 0.01,
+                        "wrapped run has no terminal cluster gap: {:?}",
+                        run.range
+                    );
+                }
+                assert!(
+                    (line.width - line.runs.iter().map(|run| run.width).sum::<f32>()).abs() < 0.001
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ui_typography_forced_wrap_uses_complete_cluster_width() {
+        let shaper = make_test_shaper().expect("existing Inter asset");
+        for scale in [1.0, 1.25, 2.0] {
+            for gap in [0.0, 3.0] {
+                let style = TextStyle::default()
+                    .with_size(24.0)
+                    .with_cluster_gap(gap)
+                    .unwrap();
+                for source in ["HHH", "ffiHH", "H\u{301}HH"] {
+                    let shaped = shaper
+                        .shape_with_gap(source, 24.0, scale, style.cluster_gap)
+                        .unwrap();
+                    let terminal = match source {
+                        "HHH" => 1,
+                        "ffiHH" => shaped.clusters.len() - 2,
+                        _ => 0,
+                    };
+                    let first_end = shaped.clusters[terminal].source.end;
+                    let mut params = LayoutParams::default();
+                    params.scale = scale;
+                    params.max_width = shaped.clusters[terminal].x_end;
+                    let paragraph = Paragraph::new(source, style.clone());
+                    let lines =
+                        ParagraphLayoutEngine::try_layout(&paragraph, &shaper, &params).unwrap();
+                    assert!(lines.len() > 1);
+                    assert_eq!(lines[0].runs[0].range, 0..first_end);
+                    if source == "HHH" {
+                        assert_eq!(&source[lines[0].runs[0].range.clone()], "HH");
+                    }
+                    if source == "ffiHH" {
+                        assert_eq!(&source[lines[0].runs[0].range.clone()], "ffiH");
+                    }
+                    if source == "H\u{301}HH" {
+                        assert_eq!(first_end, "H\u{301}".len());
+                        assert!(
+                            shaped
+                                .glyphs
+                                .iter()
+                                .filter(|glyph| glyph.cluster == 0)
+                                .count()
+                                > 1
+                        );
+                    }
+                    let mut cursor = 0;
+                    for line in &lines {
+                        assert!(
+                            line.width <= params.max_width + 0.001,
+                            "source={source:?}, scale={scale}, gap={gap}, width={}, max={}",
+                            line.width,
+                            params.max_width
+                        );
+                        for run in &line.runs {
+                            assert_eq!(run.range.start, cursor);
+                            let groups = shaped
+                                .clusters
+                                .iter()
+                                .filter(|group| {
+                                    group.source.start < run.range.end
+                                        && group.source.end > run.range.start
+                                })
+                                .collect::<Vec<_>>();
+                            assert!(!groups.is_empty());
+                            for group in &groups {
+                                assert!(run.range.start <= group.source.start);
+                                assert!(run.range.end >= group.source.end);
+                            }
+                            let width = groups.last().unwrap().x_end - groups[0].x_start;
+                            assert!((run.width - width).abs() < 0.001);
+                            let original = shaped
+                                .glyphs
+                                .iter()
+                                .filter(|glyph| run.range.contains(&(glyph.cluster as usize)))
+                                .collect::<Vec<_>>();
+                            assert_eq!(run.glyphs.len(), original.len());
+                            for (glyph, original) in run.glyphs.iter().zip(original) {
+                                assert_eq!(glyph.glyph_id, original.glyph_id);
+                                assert_eq!(
+                                    glyph.cluster as usize + run.range.start,
+                                    original.cluster as usize
+                                );
+                            }
+                            cursor = run.range.end;
+                        }
+                    }
+                    assert_eq!(cursor, source.len());
+                }
+            }
+        }
+    }
 
     fn make_test_shaper() -> Option<TextShaper> {
         // Load Inter font for testing

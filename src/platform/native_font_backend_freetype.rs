@@ -63,6 +63,10 @@ impl FreeTypeBackend {
 }
 
 impl NativeFontBackend for FreeTypeBackend {
+    fn from_font_data(data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        Self::new(data, font_id)
+    }
+
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
         // Return LOGICAL pixels: compute at physical size, then divide by scale.
         // Physical scaling is renderer's job, not layout's.

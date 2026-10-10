@@ -141,6 +141,10 @@ impl Default for CoreTextBackend {
 }
 
 impl NativeFontBackend for CoreTextBackend {
+    fn from_font_data(data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        Self::new_from_data(data, font_id)
+    }
+
     fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         #[cfg(test)]
         {

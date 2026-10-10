@@ -34,6 +34,8 @@ impl TextEngine for ToastTestTextEngine {
 
     fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
         GlyphRun {
+            binding: None,
+            clusters: Vec::new(),
             glyphs: Vec::new(),
             width: text.len() as f32 * font_size * 0.5,
             height: font_size + 4.0,

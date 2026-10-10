@@ -223,6 +223,14 @@ Any dirty widget marks all ancestors dirty (once per frame).
 
 These five rules guarantee deterministic, recursive, correct reflow.
 
+The scoped HAL-354 section 2.2 incremental-layout qualification (Author JC;
+delegated Daedalus R1 decision, 2026-10-10) owns the corresponding retained-paint
+dependencies. An actually executed layout invalidates its local paint; a cached
+child visit does not. Final changed geometry/viewport publication invalidates
+its affected consumers without changing these upward propagation or skip rules.
+HAL-088 continues to own the viewport equations. Implementation proof remains
+pending with the admitted typography unit.
+
 ---
 
 ## 8. Pseudocode for Full Layout Pass

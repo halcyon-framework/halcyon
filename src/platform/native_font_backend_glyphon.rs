@@ -20,6 +20,7 @@ pub struct GlyphonBackend {
     swash_cache: SwashCache,
     /// Cached raw font data for metric extraction
     font_data: Option<Vec<u8>>,
+    admitted_face: Option<(u64, fontdb::ID)>,
 }
 
 impl GlyphonBackend {
@@ -34,6 +35,7 @@ impl GlyphonBackend {
             font_system,
             swash_cache: SwashCache::new(),
             font_data: None,
+            admitted_face: None,
         };
         backend.load_font_data();
         backend
@@ -206,13 +208,36 @@ impl Default for GlyphonBackend {
 }
 
 impl NativeFontBackend for GlyphonBackend {
+    fn from_font_data(data: std::sync::Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        ttf_parser::Face::parse(&data, 0).ok()?;
+        let mut font_system = FontSystem::new();
+        let native_id = font_system
+            .db_mut()
+            .load_font_source(fontdb::Source::Binary(data.clone()))
+            .into_iter()
+            .next()?;
+        Some(Self {
+            font_system,
+            swash_cache: SwashCache::new(),
+            font_data: Some(data.as_ref().clone()),
+            admitted_face: Some((font_id, native_id)),
+        })
+    }
+
     fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
         self.get_font_metrics(font_size, scale)
     }
 
     fn rasterize_glyph(&mut self, key: &GlyphKey, scale: f32) -> Option<GlyphBitmap> {
         // Reconstruct fontdb::ID from the u64 stored in key
-        let font_id: fontdb::ID = unsafe { std::mem::transmute::<u64, fontdb::ID>(key.font_id) };
+        let font_id = if let Some((admitted_id, native_id)) = self.admitted_face {
+            if admitted_id != key.font_id {
+                return None;
+            }
+            native_id
+        } else {
+            unsafe { std::mem::transmute::<u64, fontdb::ID>(key.font_id) }
+        };
 
         // Compute physical size from key
         let font_size = key.font_size_scaled as f32 / 100.0;

@@ -3,6 +3,150 @@ use crate::core::paint::{Color, PaintSink, TextBackgroundSpan, ZIndex};
 use crate::core::text_shaper::TextShaper;
 use std::sync::Arc;
 
+pub use crate::core::text_shaper::{ClusterGap, SourceCluster, TextInputError};
+
+/// An admitted immutable face, without native handles or shaped text.
+#[derive(Debug, Clone)]
+pub struct FontFaceBinding {
+    font_id: u64,
+    data: Arc<Vec<u8>>,
+    digest: [u8; 32],
+    family_name: String,
+    weight: crate::platform::font_manager::FontWeight,
+    italic: bool,
+}
+
+impl FontFaceBinding {
+    pub(crate) fn new(
+        font_id: u64,
+        data: Arc<Vec<u8>>,
+        family_name: String,
+        weight: crate::platform::font_manager::FontWeight,
+        italic: bool,
+    ) -> Self {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(data.as_slice()).into();
+        Self {
+            font_id,
+            data,
+            digest,
+            family_name,
+            weight,
+            italic,
+        }
+    }
+
+    pub fn font_id(&self) -> u64 {
+        self.font_id
+    }
+    pub fn data(&self) -> &Arc<Vec<u8>> {
+        &self.data
+    }
+    pub fn family_name(&self) -> &str {
+        &self.family_name
+    }
+    pub fn weight(&self) -> crate::platform::font_manager::FontWeight {
+        self.weight
+    }
+    pub fn italic(&self) -> bool {
+        self.italic
+    }
+}
+
+impl PartialEq for FontFaceBinding {
+    fn eq(&self, other: &Self) -> bool {
+        self.font_id == other.font_id
+            && self.digest == other.digest
+            && self.family_name == other.family_name
+            && self.weight == other.weight
+            && self.italic == other.italic
+    }
+}
+impl Eq for FontFaceBinding {}
+impl std::hash::Hash for FontFaceBinding {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+        self.font_id.hash(state);
+        self.digest.hash(state);
+        self.family_name.hash(state);
+        self.weight.hash(state);
+        self.italic.hash(state);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TextBinding {
+    face: FontFaceBinding,
+    gap: ClusterGap,
+}
+
+impl TextBinding {
+    pub(crate) fn new(face: FontFaceBinding, gap: ClusterGap) -> Self {
+        Self { face, gap }
+    }
+    pub fn face(&self) -> &FontFaceBinding {
+        &self.face
+    }
+    pub fn cluster_gap(&self) -> ClusterGap {
+        self.gap
+    }
+}
+
+/// The actual face is independent of the product's family/weight request.
+#[derive(Debug, Clone)]
+pub struct ResolvedTextStyle {
+    pub binding: TextBinding,
+    pub font_size: f32,
+}
+
+pub(crate) fn bound_glyph_run(
+    text: &str,
+    style: &ResolvedTextStyle,
+    shaper: &TextShaper,
+    metrics: TextMetrics,
+    scale: f32,
+) -> Result<GlyphRun, TextInputError> {
+    let shaped =
+        shaper.shape_with_gap(text, style.font_size, scale, style.binding.cluster_gap())?;
+    if ![
+        metrics.ascent,
+        metrics.descent,
+        metrics.line_gap,
+        metrics.line_height,
+    ]
+    .iter()
+    .all(|value| value.is_finite())
+    {
+        return Err(TextInputError::PositionOverflow);
+    }
+    let mut pen = 0.0_f32;
+    let glyphs = shaped
+        .glyphs
+        .iter()
+        .map(|glyph| {
+            let result = Glyph {
+                id: glyph.glyph_id,
+                x: (pen + glyph.x_offset_phys) / scale,
+                y: glyph.y_offset_phys / scale,
+                advance: glyph.advance_phys / scale,
+            };
+            pen += glyph.advance_phys;
+            result
+        })
+        .collect();
+    Ok(GlyphRun {
+        binding: Some(style.binding.clone()),
+        clusters: shaped.clusters,
+        glyphs,
+        width: shaped.width,
+        height: metrics.line_height,
+        text: text.to_string(),
+        font_size: style.font_size,
+        ascent: metrics.ascent,
+        descent: metrics.descent,
+    })
+}
+
 /// Exact immutable font backing for re-realizable presentation text. This holds
 /// font bytes, never a shaped run, glyph atlas address or compiled text quad.
 #[derive(Debug, Clone)]
@@ -41,7 +185,11 @@ pub struct Glyph {
 /// A shaped run of glyphs ready for rendering
 #[derive(Debug, Clone)]
 pub struct GlyphRun {
-    /// Shaped glyphs in logical order
+    /// Logical immutable input for renderer re-shaping, never glyph storage.
+    pub binding: Option<TextBinding>,
+    /// Ephemeral visual cluster mapping for selection; never emitted to SceneGraph.
+    pub clusters: Vec<SourceCluster>,
+    /// Ephemeral shaped glyphs in visual order, using logical coordinates.
     pub glyphs: Vec<Glyph>,
     /// Total width of the text run
     pub width: f32,
@@ -242,6 +390,35 @@ pub struct TextMetrics {
 /// Core text rendering abstraction
 /// Backends can implement this for different text engines (glyphon, cosmic-text, etc.)
 pub trait TextEngine {
+    fn resolve_text_style(
+        &self,
+        _style: &crate::core::paragraph::TextStyle,
+    ) -> Result<ResolvedTextStyle, TextInputError> {
+        Err(TextInputError::UnsupportedTypography)
+    }
+
+    fn shape_styled(
+        &mut self,
+        text: &str,
+        style: Option<&crate::core::paragraph::TextStyle>,
+        default_size: f32,
+    ) -> Result<GlyphRun, TextInputError> {
+        match style {
+            None => Ok(self.shape(text, default_size)),
+            Some(_) => Err(TextInputError::UnsupportedTypography),
+        }
+    }
+
+    fn metrics_styled(
+        &mut self,
+        style: Option<&crate::core::paragraph::TextStyle>,
+        default_size: f32,
+    ) -> Result<TextMetrics, TextInputError> {
+        match style {
+            None => Ok(self.font_metrics(default_size)),
+            Some(_) => Err(TextInputError::UnsupportedTypography),
+        }
+    }
     /// Absent means historical text is not admitted by this text owner.
     fn presentation_text_generation(&self) -> Option<TextGenerationLease> {
         None

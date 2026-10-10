@@ -9,7 +9,7 @@ use std::time::Instant;
 use winit::event::{ElementState, MouseButton, WindowEvent as WinitWindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey};
-use winit::window::Window as WinitWindow;
+use winit::window::{Fullscreen, Window as WinitWindow, WindowAttributes};
 
 /// Application window — OS transport binding only.
 ///
@@ -50,7 +50,7 @@ pub struct Window {
 }
 
 impl Window {
-    /// Create a new window without a signal endpoint.
+    /// Create a windowed window without a signal endpoint.
     pub fn new(event_loop: &EventLoop<()>, title: &str, width: u32, height: u32) -> Self {
         Self::with_endpoint(event_loop, title, width, height, None)
     }
@@ -69,10 +69,18 @@ impl Window {
         height: u32,
         endpoint: Option<SignalEndpoint>,
     ) -> Self {
-        let window_attributes = WinitWindow::default_attributes()
-            .with_title(title)
-            .with_inner_size(winit::dpi::LogicalSize::new(width, height))
-            .with_min_inner_size(winit::dpi::LogicalSize::new(64.0, 64.0));
+        Self::with_endpoint_and_fullscreen(event_loop, title, width, height, endpoint, false)
+    }
+
+    pub(crate) fn with_endpoint_and_fullscreen(
+        event_loop: &EventLoop<()>,
+        title: &str,
+        width: u32,
+        height: u32,
+        endpoint: Option<SignalEndpoint>,
+        fullscreen: bool,
+    ) -> Self {
+        let window_attributes = Self::creation_attributes(title, width, height, fullscreen);
 
         #[allow(deprecated)]
         let winit_window = event_loop.create_window(window_attributes).unwrap();
@@ -85,6 +93,19 @@ impl Window {
             last_cursor_pos: (0.0, 0.0),
             signal_endpoint: endpoint,
         }
+    }
+
+    fn creation_attributes(
+        title: &str,
+        width: u32,
+        height: u32,
+        fullscreen: bool,
+    ) -> WindowAttributes {
+        WinitWindow::default_attributes()
+            .with_title(title)
+            .with_inner_size(winit::dpi::LogicalSize::new(width, height))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(64.0, 64.0))
+            .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
     }
 
     /// SPEC-HAL-161: Get this window's signal endpoint, if any.
@@ -556,4 +577,47 @@ pub fn create_event_loop() -> EventLoop<()> {
 /// Set control flow for event loop
 pub fn set_control_flow(control_flow: &mut ControlFlow) {
     *control_flow = ControlFlow::Wait;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EventLoop, Fullscreen, SignalEndpoint, Window};
+    use winit::dpi::LogicalSize;
+
+    #[test]
+    fn startup_fullscreen_legacy_creation_attributes_are_windowed() {
+        let _: fn(&EventLoop<()>, &str, u32, u32) -> Window = Window::new;
+        let _: fn(&EventLoop<()>, &str, u32, u32, Option<SignalEndpoint>) -> Window =
+            Window::with_endpoint;
+        let attributes = Window::creation_attributes("Home", 720, 480, false);
+        assert_eq!(attributes.fullscreen, None);
+        assert_eq!(attributes.title, "Home");
+        assert_eq!(
+            attributes.inner_size,
+            Some(LogicalSize::new(720, 480).into())
+        );
+        assert_eq!(
+            attributes.min_inner_size,
+            Some(LogicalSize::new(64.0, 64.0).into()),
+        );
+        assert!(!attributes.maximized);
+        assert!(attributes.decorations);
+    }
+
+    #[test]
+    fn startup_fullscreen_creation_attributes_request_borderless() {
+        let attributes = Window::creation_attributes("Home", 720, 480, true);
+        assert_eq!(attributes.fullscreen, Some(Fullscreen::Borderless(None)));
+        assert_eq!(attributes.title, "Home");
+        assert_eq!(
+            attributes.inner_size,
+            Some(LogicalSize::new(720, 480).into())
+        );
+        assert_eq!(
+            attributes.min_inner_size,
+            Some(LogicalSize::new(64.0, 64.0).into()),
+        );
+        assert!(!attributes.maximized);
+        assert!(attributes.decorations);
+    }
 }

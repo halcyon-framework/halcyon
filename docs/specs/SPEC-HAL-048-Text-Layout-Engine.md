@@ -1,5 +1,116 @@
 # SPEC-HAL-048: Paragraph & Text Layout Engine
 
+## Scoped UI typography — accepted 2026-10-10
+
+**Author:** JC. **Decision:** delegated Daedalus acceptance,
+HAL-UI-TYPOGRAPHY-2026-10-09-A1. **Implementation:** Pending source proof and
+independent review. Document-wide status and unrelated Draft/Proposed authority
+remain unchanged.
+
+### Pre-Flight
+
+- Objective: explicit resolved family/weight and nonnegative shaped-cluster gaps
+  for ordinary Label and both Button text paths, preserving default SystemUI.
+- Mandatory startup and authority entry chain completed: live Work Doctrine,
+  ENTRY, Constitution/002A; affected 011/024/048/049/051/066/092 §8A,
+  092B/141/309/315/354/360, PM-000/011/013/018 and advisory Design Intelligence.
+  Draft 047/065/092B/315 are evidence, not blanket implementation authority.
+- Governing authority and status: supreme 002/Permanent 002A; existing text owners,
+  Binding 354/360 and 092 §8A; this explicitly accepted scoped addition.
+- Authority change, if any: logical text carries immutable admitted face backing
+  and cluster spacing; selection uses actual ephemeral source-cluster geometry.
+- Target layer and existing state verified: original master
+  14ab6be4aa321b5c7d9c2d4289d74736c07b6d3c, clean 0.208.0-beta, empty index.
+- Owned mechanisms and files: existing core text/shaper/paragraph/selection,
+  font manager/resolver/adapters/native admission, Label/Button/projection,
+  logical scene/flatten/Compile, nearest tests, affected authority, ENTRY and own
+  release metadata; only mechanically necessary existing callers may migrate.
+- Named invariants: exact admitted face/backing; whole-string shaping; cluster
+  edges; no trailing/intra-cluster gap; logical-only spacing; complete realization;
+  first-successor coherence; unchanged phases/input/clips/order.
+- Forbidden behavior: widget font discovery, native handles in Send catalogs,
+  paint-time registration/IO/rasterization, inserted spaces, glyph-ordinal source
+  mapping, silent missing text/clamping, new assets/services or consumer edits.
+- Existing mechanisms inspected and reuse decision: FontManager/FontResolver,
+  TextStyle/TextShaper, existing native constructors, TextEngine/PaintSink,
+  TextNode/FlatPrimitive, Compile atlas, Label/Button and retained fragments.
+- Relevant external or dependent boundaries: SOLACE retains its accepted font;
+  no consumer adoption/build or native windows/input during this source window.
+- Test ownership and placement: existing inline and registered internal owners;
+  exact `ui_typography_` claims and compatibility commands are declared in ENTRY.
+- Exact runnable verification commands and expected proof: ENTRY supplies six
+  exact sequential Grip invocations; new tests execute nonzero, with real required
+  adapter/Compile/atlas/encode/readback distinguished from check success.
+- Output or artifact completeness boundary: complete control-to-Compile path,
+  focused proof and unstaged candidate for independent review.
+- SemVer and changelog impact: additive 0.209.0-beta; own manifest/lock and newest
+  substantive Unreleased entry only; no dependency upgrades.
+- Git, history-rewrite, destructive, and external effects: no stage/commit/push,
+  reset/stash/checkout, installs/grants/deployment or foreign-work restoration.
+- Out of scope: font picker/default replacement, variable axes/collections,
+  hot reload, new fallback/editor/IME/role taxonomy, assets and native quality.
+
+### Halcyon Pre-Flight
+
+- Governing SPEC and read status: exact text/retained/realization owners above,
+  under unchanged Constitution/002A, with this delegated scoped acceptance.
+- Widget policy or N/A: Label display/opt-in selection and ordinary Button
+  activation, focus, appearance and capture remain unchanged.
+- Interaction added and policy authority: none; correct existing selection
+  geometry without adding editing or changing opt-in policy.
+- Applicable FORBID rules: no cross-widget references, phase mutation, stale
+  fragments, glyph layouts in SceneGraph or silent surface incompleteness.
+- Existing framework mechanism inspected: resolution, shaping, projection,
+  logical emission, retained replacement and Compile/native rasterization.
+- Reinvention risk: extend existing owners, no duplicate registry/shaper/service.
+- Demo/example compliance: no demo/native action or consumer source change.
+
+### Contract
+
+Application assembly may supply immutable owned FontAsset bytes/metadata through
+App bootstrap. FontManager admits them before the first Screen build/measurement.
+Omission preserves the existing SystemUI bootstrap bytes and identity. Its
+immutable catalog contains no LoadedFontFace native handles or mutable manager.
+Native face instances are backend-owner resources from those exact bytes.
+FontResolver remains the registered-face selection policy; requested and actual
+weight/italic are distinct, including closest-weight fallback. No synthetic
+emboldening or new per-codepoint fallback for simple controls is admitted.
+
+Label and standalone Button own optional paragraph TextStyle requests. Child
+Button consumes the child's complete ephemeral public Widget text projection,
+including size, request and spacing, without downcasting/private fields. Legacy
+text_info receives an explicit default projection. Button appearance owns colors
+and padding; the metrics-based baseline helper and input behavior remain.
+
+One whole-string shaping/spacing operation serves measurement, metrics, paint
+input and Compile. Logical TextNode/FlatPrimitive carry immutable actual face
+identity/backing and spacing, without glyph arrays, layout or fallback-run
+references. Compile reshapes ephemeral runs and rasterizes the matching native
+face. Switching only a shaper without its raster backing is invalid; HAL-360's
+complete-surface unavailable outcomes remain truthful.
+
+The gap is finite, nonnegative and logical, zero by default. Shape first with
+unchanged kerning/ligatures. Add one gap between consecutive visual groups of
+glyphs sharing a source cluster, none within a group or after the last. Empty or
+one-group text adds none. Preserve source bytes, offsets, direction, visual order
+and whitespace; never sort visual groups by source offset. Invalid/nonfinite or
+overflowing input produces typed input/realization failure, never clamping.
+This is cluster spacing, not CSS tracking, signed compression or justification.
+
+Selection consumes ephemeral source-cluster ranges/positions. Hits snap to actual
+cluster edges, midpoint ties to the visual trailing edge. Partial source ranges
+highlight the intersected whole cluster without a final added gap. Byte offsets,
+clipboard and opt-in policy remain. Paragraph measurement uses the same spacing;
+wrapped lines have no terminal gap, preserving the existing line breaker.
+
+Lawful runtime typography replacement reports LayoutAndPaint and ancestor
+composition before the first successor scene; equivalent values are no-ops.
+Shaping/metrics/retained/primitive dependencies include exact face/configuration
+and gap. Atlas bitmap identity includes actual face; spacing changes positions.
+No global cache clear, polling, hot swap or font-transfer worker is admitted.
+This scoped request mechanism qualifies Draft 092B's role-only wording without
+adopting its taxonomy or any unrelated Draft/Proposed text.
+
 Status: Implemented
 Author: JC
 Amended: 2026-09-13 — SPEC-HAL-359 requires explicit producer-owned Z on every visible draw.

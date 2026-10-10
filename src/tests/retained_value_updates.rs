@@ -24,11 +24,1335 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 // Layout-only host plus declarative decoration; controls below it are real widgets.
+struct TypographyLayout {
+    id: WidgetInternalId,
+}
+
+impl WidgetDowncast for TypographyLayout {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for TypographyLayout {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        for (row, &child) in children.iter().enumerate() {
+            let size = cx.layout_child(
+                child,
+                Constraints {
+                    min_width: 0.0,
+                    max_width: constraints.max_width - 40.0,
+                    min_height: 0.0,
+                    max_height: 60.0,
+                },
+            );
+            cx.set_child_rect(
+                child,
+                RectF::new(20.0, 20.0 + row as f32 * 70.0, size.width, size.height),
+            );
+        }
+        LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+    }
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        cx.scene.push_rect(rect, Color::BLACK, 0, None);
+    }
+    fn hit_testable(&self) -> bool {
+        false
+    }
+}
+
+pub(super) struct UiTypographyFixture {
+    pub(super) tree: WidgetTree,
+    pub(super) root: NodeId,
+    pub(super) label: NodeId,
+    pub(super) standalone: NodeId,
+    pub(super) child_button: NodeId,
+    pub(super) child_label: NodeId,
+    harness: RetainedSceneTestHarness,
+    domains: crate::core::event::InteractionDomains,
+    theme: Theme,
+}
+
+impl UiTypographyFixture {
+    pub(super) fn new(
+        regular: crate::core::paragraph::TextStyle,
+        bold: crate::core::paragraph::TextStyle,
+    ) -> Self {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(TypographyLayout {
+                id: WidgetInternalId::new(),
+            }),
+            None,
+            0,
+        );
+        let label = tree.add_child(
+            root,
+            Box::new(
+                crate::widgets::label::Label::new("AV office Привет e\u{301}")
+                    .with_color(Color::WHITE)
+                    .with_typography(regular)
+                    .unwrap(),
+            ),
+            None,
+            0,
+        );
+        let standalone = tree.add_child(
+            root,
+            Box::new(
+                crate::widgets::button::Button::with_text("AV office Привет")
+                    .with_typography(bold.clone())
+                    .unwrap(),
+            ),
+            None,
+            0,
+        );
+        let child_button = tree.add_child(
+            root,
+            Box::new(crate::widgets::button::Button::with_text("")),
+            None,
+            0,
+        );
+        let child_label = tree.add_child(
+            child_button,
+            Box::new(
+                crate::widgets::label::Label::new("AV office Привет")
+                    .with_typography(bold)
+                    .unwrap(),
+            ),
+            None,
+            0,
+        );
+        let child = tree
+            .node_mut(child_button)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<crate::widgets::button::Button>()
+            .unwrap();
+        child.child = Some(child_label);
+        child.text = None;
+        tree.add_child(
+            root,
+            Box::new(
+                crate::widgets::label::Label::new("unchanged sibling").with_color(Color::WHITE),
+            ),
+            None,
+            0,
+        );
+        Self {
+            tree,
+            root,
+            label,
+            standalone,
+            child_button,
+            child_label,
+            harness: RetainedSceneTestHarness::new(),
+            domains: crate::core::event::InteractionDomains::new(),
+            theme: Theme::default(),
+        }
+    }
+
+    pub(super) fn frame(
+        &mut self,
+        text: &mut dyn crate::core::text_engine::TextEngine,
+        size: Size,
+    ) -> crate::core::app::RetainedSceneTestFrame {
+        self.harness.frame_with_appearance(
+            &mut self.tree,
+            self.root,
+            Constraints {
+                min_width: 0.0,
+                max_width: size.width,
+                min_height: 0.0,
+                max_height: size.height,
+            },
+            &self.theme,
+            text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        )
+    }
+
+    pub(super) fn change_label_style(&mut self, style: crate::core::paragraph::TextStyle) -> bool {
+        let _phase = UpdateAuthorityGuard::enter();
+        let mut cx = UpdateContext::new(None);
+        cx.begin_widget_update_for_owner(self.tree.widget_id_for_node(self.label).unwrap());
+        let changed = self
+            .tree
+            .node_mut(self.label)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<crate::widgets::label::Label>()
+            .unwrap()
+            .set_typography(Some(style), &mut cx)
+            .unwrap();
+        assert_eq!(cx.take_widget_invalidations(), (changed, false, changed));
+        if changed {
+            self.tree.mark_layout_dirty(self.label);
+            self.tree.mark_paint_dirty(self.label);
+        }
+        changed
+    }
+}
+
+pub(super) fn ui_typography_texts(
+    nodes: &[crate::core::scene::SceneNode],
+) -> Vec<crate::core::scene::TextNode> {
+    use crate::core::scene::SceneNode;
+    let mut result = Vec::new();
+    for node in nodes {
+        match node {
+            SceneNode::Text(text) => result.push(text.clone()),
+            SceneNode::RetainedFragment(fragment) => {
+                result.extend(ui_typography_texts(&fragment.children))
+            }
+            SceneNode::Clip(clip) => result.extend(ui_typography_texts(&clip.children)),
+            SceneNode::Scroll(scroll) => result.extend(ui_typography_texts(&scroll.children)),
+            SceneNode::Layer(layer) => result.extend(ui_typography_texts(&layer.children)),
+            _ => {}
+        }
+    }
+    result
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn ui_typography_font_assets() -> Vec<crate::platform::font_manager::FontAsset> {
+    [
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    ]
+    .iter()
+    .map(|path| {
+        let data = Arc::new(
+            std::fs::read(path).expect("existing static system font required for typography proof"),
+        );
+        let face = ttf_parser::Face::parse(&data, 0).unwrap();
+        assert!(
+            face.tables().fvar.is_none(),
+            "do not fake multiple weights from one variable face"
+        );
+        let identity =
+            crate::platform::font_manager_text_engine::FontIdentity::from_font_data(&data, "Arial");
+        crate::platform::font_manager::FontAsset {
+            family_name: identity.family_name,
+            weight: identity.weight,
+            italic: identity.italic,
+            data,
+        }
+    })
+    .collect()
+}
+
+fn ui_typography_text_arc(
+    nodes: &[crate::core::scene::SceneNode],
+    target: &str,
+) -> Option<Arc<[crate::core::scene::SceneNode]>> {
+    use crate::core::scene::SceneNode;
+    for node in nodes {
+        match node {
+            SceneNode::RetainedFragment(fragment) => {
+                if fragment
+                    .children
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == target))
+                {
+                    return Some(fragment.children.clone());
+                }
+                if let Some(found) = ui_typography_text_arc(&fragment.children, target) {
+                    return Some(found);
+                }
+            }
+            SceneNode::Clip(clip) => {
+                if let Some(found) = ui_typography_text_arc(&clip.children, target) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+#[test]
+fn ui_typography_controls_change_first_successor_and_reuse_sibling() {
+    use crate::core::paragraph::TextStyle;
+    let mut engine = FontManagerTextEngine::new();
+    let regular = TextStyle::default()
+        .with_size(22.0)
+        .with_cluster_gap(2.0)
+        .unwrap();
+    let mut fixture = UiTypographyFixture::new(regular.clone(), regular.clone());
+    let size = Size::new(720.0, 480.0);
+    let first = fixture.frame(&mut engine, size);
+    assert!(first.scene_built);
+    let texts = ui_typography_texts(&first.scene_root);
+    assert_eq!(texts.len(), 4);
+    let a = fixture.tree.get_cached_size(fixture.standalone).unwrap();
+    let b = fixture.tree.get_cached_size(fixture.child_button).unwrap();
+    assert_eq!(
+        a, b,
+        "standalone and public child projection have identical requested text measurement"
+    );
+    let buttons: Vec<_> = texts
+        .iter()
+        .filter(|text| text.text == "AV office Привет")
+        .collect();
+    assert_eq!(buttons.len(), 2);
+    assert_eq!(buttons[0].binding, buttons[1].binding);
+    assert_eq!(buttons[0].font_size, 22.0);
+    assert_eq!(buttons[1].font_size, 22.0);
+    let sibling = ui_typography_text_arc(&first.scene_root, "unchanged sibling").unwrap();
+    assert!(!fixture.frame(&mut engine, size).scene_built);
+    let owner = fixture.tree.widget_id_for_node(fixture.label).unwrap();
+    let next = regular
+        .clone()
+        .with_size(28.0)
+        .with_cluster_gap(5.0)
+        .unwrap();
+    assert!(fixture.change_label_style(next.clone()));
+    let successor = fixture.frame(&mut engine, size);
+    assert!(successor.scene_built);
+    assert_eq!(fixture.tree.widget_id_for_node(fixture.label), Some(owner));
+    let text = ui_typography_texts(&successor.scene_root)
+        .into_iter()
+        .find(|text| text.text.starts_with("AV office Привет e"))
+        .unwrap();
+    assert_eq!(text.font_size, 28.0);
+    assert_eq!(text.binding.as_ref().unwrap().cluster_gap().value(), 5.0);
+    assert!(Arc::ptr_eq(
+        &sibling,
+        &ui_typography_text_arc(&successor.scene_root, "unchanged sibling").unwrap()
+    ));
+    assert!(!fixture.change_label_style(next));
+    assert!(!fixture.frame(&mut engine, size).scene_built);
+}
+
+#[derive(Clone, Copy)]
+enum GeometryLayoutDispatch {
+    Cached,
+    Full,
+    TightRelayout,
+    ConstrainedRelayout,
+}
+
+struct RetainedGeometryProbe {
+    id: WidgetInternalId,
+    size: Size,
+    layouts: Rc<Cell<u32>>,
+    paints: Rc<Cell<u32>>,
+    requested_marker: u32,
+    laid_out_marker: u32,
+    sidecars: bool,
+    dispatch: GeometryLayoutDispatch,
+}
+
+impl RetainedGeometryProbe {
+    fn new(layouts: Rc<Cell<u32>>, paints: Rc<Cell<u32>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            size: Size::new(80.0, 40.0),
+            layouts,
+            paints,
+            requested_marker: 0,
+            laid_out_marker: 0,
+            sidecars: false,
+            dispatch: GeometryLayoutDispatch::Cached,
+        }
+    }
+
+    fn key(&self) -> crate::core::scene_identity::SceneNodeKey {
+        crate::core::scene_identity::SceneNodeKey::new(self.id.0)
+    }
+}
+
+impl WidgetDowncast for RetainedGeometryProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for RetainedGeometryProbe {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        self.layouts.set(self.layouts.get() + 1);
+        self.laid_out_marker = self.requested_marker + u32::from(constraints.max_width > 350.0);
+        for &child in children {
+            let size = Size::new(80.0, 40.0);
+            let tight = Constraints::tight(size);
+            let result = match self.dispatch {
+                GeometryLayoutDispatch::Cached => cx.layout_child(child, tight),
+                GeometryLayoutDispatch::Full => cx.layout_child_full(child, tight).size,
+                GeometryLayoutDispatch::TightRelayout => {
+                    cx.relayout_child_with_size(child, size);
+                    cx.tree.get_cached_size(child).unwrap()
+                }
+                GeometryLayoutDispatch::ConstrainedRelayout => {
+                    cx.relayout_child_with_constraints(child, tight);
+                    cx.tree.get_cached_size(child).unwrap()
+                }
+            };
+            cx.set_child_rect(child, RectF::new(20.0, 20.0, result.width, result.height));
+        }
+        LayoutResult::fit(constraints.constrain(self.size))
+    }
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+        self.paints.set(self.paints.get() + 1);
+        let color = if self.laid_out_marker == 0 {
+            Color::from_hex(0x804000)
+        } else {
+            Color::from_hex(0x408000)
+        };
+        cx.scene.push_rect(rect, color, 2, Some(self.key()));
+        if self.sidecars {
+            cx.register_tooltip(
+                rect,
+                crate::model::tooltip::TooltipPayload::Text("geometry probe".into()),
+            );
+        }
+    }
+    fn paint_overlay(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        owner: crate::utils::id::TreeWidgetId,
+    ) {
+        if self.sidecars {
+            cx.register_overlay_hit_region(crate::core::widget_tree::OverlayHitRegion {
+                abs_rect: rect,
+                owner_abs_rect: rect,
+                widget_id: owner,
+            });
+        }
+    }
+}
+
+type GeometryScenePrimitive = (
+    Option<crate::core::scene_identity::SceneNodeKey>,
+    RectF,
+    crate::core::scene::Color,
+    u32,
+    Vec<(RectF, Option<crate::core::scene::RoundedCorners>)>,
+    Vec<(f32, f32)>,
+);
+
+fn geometry_scene_primitives(
+    nodes: &[crate::core::scene::SceneNode],
+) -> Vec<GeometryScenePrimitive> {
+    use crate::core::scene::SceneNode;
+    fn collect(
+        nodes: &[SceneNode],
+        clips: &mut Vec<(RectF, Option<crate::core::scene::RoundedCorners>)>,
+        scrolls: &mut Vec<(f32, f32)>,
+        out: &mut Vec<GeometryScenePrimitive>,
+    ) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => {
+                    assert!(fragment.control_subtree_member.is_none());
+                    collect(&fragment.children, clips, scrolls, out);
+                }
+                SceneNode::Clip(clip) => {
+                    clips.push((clip.rect, clip.rounded));
+                    collect(&clip.children, clips, scrolls, out);
+                    clips.pop();
+                }
+                SceneNode::Scroll(scroll) => {
+                    scrolls.push(scroll.offset);
+                    collect(&scroll.children, clips, scrolls, out);
+                    scrolls.pop();
+                }
+                SceneNode::Rect(rect) => out.push((
+                    rect.key,
+                    rect.rect,
+                    rect.color,
+                    rect.z_index,
+                    clips.clone(),
+                    scrolls.clone(),
+                )),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(nodes, &mut Vec::new(), &mut Vec::new(), &mut out);
+    out
+}
+
+fn geometry_local_arc(
+    nodes: &[crate::core::scene::SceneNode],
+    key: crate::core::scene_identity::SceneNodeKey,
+) -> Arc<[crate::core::scene::SceneNode]> {
+    use crate::core::scene::SceneNode;
+    fn find(
+        nodes: &[SceneNode],
+        key: crate::core::scene_identity::SceneNodeKey,
+    ) -> Option<Arc<[SceneNode]>> {
+        for node in nodes {
+            let found =
+                match node {
+                    SceneNode::RetainedFragment(fragment) => {
+                        if fragment.children.iter().any(
+                            |node| matches!(node, SceneNode::Rect(rect) if rect.key == Some(key)),
+                        ) {
+                            return Some(fragment.children.clone());
+                        }
+                        find(&fragment.children, key)
+                    }
+                    SceneNode::Clip(clip) => find(&clip.children, key),
+                    SceneNode::Scroll(scroll) => find(&scroll.children, key),
+                    _ => None,
+                };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+    find(nodes, key).expect("mounted probe local Arc")
+}
+
+fn geometry_probe(tree: &mut WidgetTree, node: NodeId) -> &mut RetainedGeometryProbe {
+    tree.node_mut(node)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut()
+        .unwrap()
+}
+
+fn geometry_layout(tree: &mut WidgetTree, node: NodeId) -> &mut ControlOrderLayout {
+    tree.node_mut(node)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut()
+        .unwrap()
+}
+
+fn geometry_assert_fresh_equivalence(
+    tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    text: &mut FontManagerTextEngine,
+    retained: &crate::core::app::RetainedSceneTestFrame,
+) {
+    fn canonical(nodes: &[crate::core::scene::SceneNode]) -> Vec<crate::core::scene::SceneNode> {
+        use crate::core::scene::SceneNode;
+        let mut result = Vec::new();
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => {
+                    assert!(fragment.control_subtree_member.is_none());
+                    result.extend(canonical(&fragment.children));
+                }
+                SceneNode::Clip(clip) => {
+                    let mut clip = clip.clone();
+                    clip.children = canonical(&clip.children);
+                    result.push(SceneNode::Clip(clip));
+                }
+                SceneNode::Scroll(scroll) => {
+                    let mut scroll = scroll.clone();
+                    scroll.children = canonical(&scroll.children);
+                    result.push(SceneNode::Scroll(scroll));
+                }
+                SceneNode::Layer(layer) => {
+                    let mut layer = layer.clone();
+                    layer.children = canonical(&layer.children);
+                    result.push(SceneNode::Layer(layer));
+                }
+                other => result.push(other.clone()),
+            }
+        }
+        result
+    }
+    let fresh = RetainedSceneTestHarness::new().frame(
+        tree,
+        root,
+        constraints,
+        &Theme::default(),
+        text,
+        &IconRegistry::new(&[]),
+    );
+    assert_eq!(
+        geometry_scene_primitives(&retained.scene_root),
+        geometry_scene_primitives(&fresh.scene_root)
+    );
+    assert_eq!(
+        format!("{:?}", canonical(&retained.scene_root)),
+        format!("{:?}", canonical(&fresh.scene_root))
+    );
+    let sidecars = |frame: &crate::core::app::RetainedSceneTestFrame| {
+        frame
+            .tooltip_triggers
+            .iter()
+            .map(|trigger| {
+                (
+                    trigger.widget_id,
+                    trigger.trigger_rect,
+                    trigger.content.clone(),
+                    trigger.placement,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sidecars(retained), sidecars(&fresh));
+}
+
+#[test]
+fn ui_typography_geometry_moved_skipped_subtree_updates_paint_and_sidecars() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(ControlOrderLayout::new(
+            Size::new(320.0, 180.0),
+            vec![
+                RectF::new(20.0, 20.0, 100.0, 80.0),
+                RectF::new(220.0, 20.0, 80.0, 40.0),
+            ],
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let branch_layouts = Rc::new(Cell::new(0));
+    let branch = tree.add_child(
+        root,
+        Box::new(ControlOrderLayout::new(
+            Size::new(100.0, 80.0),
+            vec![RectF::new(0.0, 0.0, 80.0, 40.0)],
+            branch_layouts.clone(),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let layouts = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let mut probe = RetainedGeometryProbe::new(layouts.clone(), paints.clone());
+    probe.sidecars = true;
+    let key = probe.key();
+    let child = tree.add_child(branch, Box::new(probe), None, 0);
+    let sibling_paints = Rc::new(Cell::new(0));
+    let sibling_layouts = Rc::new(Cell::new(0));
+    let sibling = RetainedGeometryProbe::new(sibling_layouts.clone(), sibling_paints.clone());
+    let sibling_key = sibling.key();
+    tree.add_child(root, Box::new(sibling), None, 0);
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let sibling_arc = geometry_local_arc(&first.scene_root, sibling_key);
+    let child_arc = geometry_local_arc(&first.scene_root, key);
+    let owner = tree.widget_id_for_node(child).unwrap();
+    assert_eq!(
+        first.tooltip_triggers[0].trigger_rect,
+        RectF::new(20.0, 20.0, 80.0, 40.0)
+    );
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        geometry_layout(&mut tree, root).slots[0].x = 100.0;
+        tree.mark_layout_dirty(root);
+    }
+    let moved = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(moved.scene_built);
+    assert_eq!(branch_layouts.get(), 1);
+    assert_eq!(layouts.get(), 1);
+    assert_eq!(paints.get(), 2);
+    assert_eq!(sibling_layouts.get(), 1);
+    assert_eq!(sibling_paints.get(), 1);
+    assert!(Arc::ptr_eq(
+        &sibling_arc,
+        &geometry_local_arc(&moved.scene_root, sibling_key)
+    ));
+    assert!(!Arc::ptr_eq(
+        &child_arc,
+        &geometry_local_arc(&moved.scene_root, key)
+    ));
+    assert_eq!(
+        tree.get_absolute_paint_rect(child),
+        Some(RectF::new(100.0, 20.0, 80.0, 40.0))
+    );
+    assert_eq!(
+        tree.hit_test_canonical(110.0, 30.0).unwrap().widget_id,
+        owner
+    );
+    let (hit, origin) = tree.hit_test_for_routing(110.0, 30.0).unwrap();
+    assert_eq!(hit.widget_id, owner);
+    assert!(matches!(
+        origin,
+        crate::core::event::PointerRouteOrigin::Overlay
+    ));
+    assert!(tree.hit_test(30.0, 30.0).is_none());
+    assert_eq!(moved.tooltip_triggers[0].widget_id, owner);
+    assert_eq!(
+        moved.tooltip_triggers[0].trigger_rect,
+        tree.get_absolute_paint_rect(child).unwrap()
+    );
+    assert_eq!(
+        geometry_scene_primitives(&moved.scene_root)
+            .iter()
+            .find(|p| p.0 == Some(key))
+            .unwrap()
+            .1,
+        tree.get_absolute_paint_rect(child).unwrap()
+    );
+    geometry_assert_fresh_equivalence(&mut tree, root, constraints, &mut text, &moved);
+    assert!(
+        !harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+}
+
+#[test]
+fn ui_typography_geometry_overflow_setter_updates_clean_tree() {
+    use crate::core::widget_tree::OverflowMode;
+    let mut tree = WidgetTree::new();
+    let mut root_slots = vec![
+        RectF::new(20.0, 20.0, 100.0, 80.0),
+        RectF::new(220.0, 20.0, 80.0, 40.0),
+        RectF::new(340.0, 20.0, 20.0, 20.0),
+        RectF::new(120.0, 110.0, 60.0, 60.0),
+        RectF::new(220.0, 100.0, 80.0, 60.0),
+    ];
+    root_slots.extend((0..130).map(|i| RectF::new(400.0, i as f32, 10.0, 10.0)));
+    let root = tree.create_root(
+        Box::new(ControlOrderLayout::new(
+            Size::new(320.0, 180.0),
+            root_slots,
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let mut branch_layout = ControlOrderLayout::new(
+        Size::new(100.0, 80.0),
+        vec![RectF::new(70.0, 20.0, 80.0, 40.0)],
+        Rc::new(Cell::new(0)),
+        Rc::new(Cell::new(0)),
+    );
+    branch_layout.hit_target = true;
+    let branch = tree.add_child(root, Box::new(branch_layout), None, 0);
+    let layouts = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let probe = RetainedGeometryProbe::new(layouts.clone(), paints.clone());
+    let key = probe.key();
+    let child = tree.add_child(branch, Box::new(probe), None, 0);
+    let sibling_layouts = Rc::new(Cell::new(0));
+    let sibling_paints = Rc::new(Cell::new(0));
+    let sibling = RetainedGeometryProbe::new(sibling_layouts.clone(), sibling_paints.clone());
+    let sibling_key = sibling.key();
+    let sibling_node = tree.add_child(root, Box::new(sibling), None, 0);
+
+    // This Visible ancestor is wholly outside the root, unlike its children.
+    let outside = tree.add_child(
+        root,
+        Box::new(ControlOrderLayout::new(
+            Size::new(20.0, 20.0),
+            vec![RectF::new(-320.0, 100.0, 80.0, 40.0); 2],
+            Rc::default(),
+            Rc::default(),
+        )),
+        None,
+        0,
+    );
+    tree.add_child(
+        outside,
+        Box::new(RetainedGeometryProbe::new(Rc::default(), Rc::default())),
+        None,
+        0,
+    );
+    let front = tree.add_child(
+        outside,
+        Box::new(RetainedGeometryProbe::new(Rc::default(), Rc::default())),
+        None,
+        1,
+    );
+
+    let mut clipping_layout = ControlOrderLayout::new(
+        Size::new(60.0, 60.0),
+        vec![RectF::new(40.0, 10.0, 80.0, 40.0)],
+        Rc::default(),
+        Rc::default(),
+    );
+    clipping_layout.clip = true;
+    let clipping = tree.add_child(root, Box::new(clipping_layout), None, 0);
+    let clipped_child = tree.add_child(
+        clipping,
+        Box::new(RetainedGeometryProbe::new(Rc::default(), Rc::default())),
+        None,
+        0,
+    );
+
+    let mut scroll_layout = ControlOrderLayout::new(
+        Size::new(80.0, 60.0),
+        vec![RectF::new(0.0, 0.0, 160.0, 60.0)],
+        Rc::default(),
+        Rc::default(),
+    );
+    scroll_layout.scroll = Some((16.0, 0.0));
+    let scrollport = tree.add_child(root, Box::new(scroll_layout), None, 0);
+    let scroll_content = tree.add_child(
+        scrollport,
+        Box::new(ControlOrderLayout::new(
+            Size::new(160.0, 60.0),
+            vec![RectF::new(0.0, 10.0, 160.0, 40.0)],
+            Rc::default(),
+            Rc::default(),
+        )),
+        None,
+        0,
+    );
+    let scrolled_probe = RetainedGeometryProbe::new(Rc::default(), Rc::default());
+    let scrolled_key = scrolled_probe.key();
+    let scrolled_child = tree.add_child(scroll_content, Box::new(scrolled_probe), None, 0);
+    for _ in 0..130 {
+        tree.add_child(
+            root,
+            Box::new(RetainedGeometryProbe::new(Rc::default(), Rc::default())),
+            None,
+            0,
+        );
+    }
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let sibling_arc = geometry_local_arc(&first.scene_root, sibling_key);
+    let owner = tree.widget_id_for_node(child).unwrap();
+    let sibling_owner = tree.widget_id_for_node(sibling_node).unwrap();
+    let branch_owner = tree.widget_id_for_node(branch).unwrap();
+    let front_owner = tree.widget_id_for_node(front).unwrap();
+    let clipped_owner = tree.widget_id_for_node(clipped_child).unwrap();
+    let scrolled_owner = tree.widget_id_for_node(scrolled_child).unwrap();
+    let rect = RectF::new(90.0, 40.0, 80.0, 40.0);
+    assert_eq!(tree.get_absolute_paint_rect(child), Some(rect));
+    assert_eq!(tree.get_viewport(child), Some(rect));
+    assert_eq!(tree.get_viewport(outside), Some(RectF::zero()));
+    assert_eq!(
+        tree.get_absolute_paint_rect(front),
+        Some(RectF::new(20.0, 120.0, 80.0, 40.0))
+    );
+    assert!(tree.node_count() > 128);
+    let viewport = RectF::new(0.0, 0.0, 320.0, 180.0);
+    tree.rebuild_hit_test_grid(viewport);
+    assert!(tree.has_current_hit_test_grid());
+    assert_eq!(tree.hit_test(150.0, 60.0).unwrap().widget_id, owner);
+    let compare = |tree: &WidgetTree, x, y, expected| {
+        assert!(tree.has_current_hit_test_grid());
+        let accelerated = tree.hit_test(x, y);
+        let canonical = tree.hit_test_canonical(x, y);
+        assert_eq!(
+            accelerated
+                .as_ref()
+                .map(|hit| (hit.widget_id, hit.local_pos, hit.absolute_bounds)),
+            canonical
+                .as_ref()
+                .map(|hit| (hit.widget_id, hit.local_pos, hit.absolute_bounds))
+        );
+        assert_eq!(accelerated.map(|hit| hit.widget_id), expected);
+    };
+    let check_boundaries = |tree: &WidgetTree| {
+        compare(tree, 40.0, 30.0, Some(branch_owner));
+        compare(tree, 180.0, 60.0, None);
+        compare(tree, 40.0, 140.0, Some(front_owner));
+        compare(tree, 170.0, 130.0, Some(clipped_owner));
+        compare(tree, 190.0, 130.0, None);
+        compare(tree, 260.0, 130.0, Some(scrolled_owner));
+        compare(tree, 310.0, 130.0, None);
+        compare(tree, -1.0, 60.0, None);
+        compare(tree, 330.0, 60.0, None);
+        let hit = tree.hit_test(40.0, 140.0).unwrap();
+        assert_eq!(hit.local_pos, (20.0, 20.0));
+        assert_eq!(hit.absolute_bounds, (20.0, 120.0, 80.0, 40.0));
+        let hit = tree.hit_test(260.0, 130.0).unwrap();
+        assert_eq!(hit.local_pos, (56.0, 20.0));
+        assert_eq!(hit.absolute_bounds, (220.0, 110.0, 160.0, 40.0));
+    };
+    check_boundaries(&tree);
+    let primitive = geometry_scene_primitives(&first.scene_root)
+        .into_iter()
+        .find(|primitive| primitive.0 == Some(scrolled_key))
+        .unwrap();
+    assert_eq!(primitive.5, vec![(16.0, 0.0)]);
+    assert!(
+        primitive
+            .4
+            .contains(&(RectF::new(220.0, 100.0, 80.0, 60.0), None))
+    );
+    compare(&tree, 110.0, 60.0, Some(owner));
+    compare(&tree, 150.0, 60.0, Some(owner));
+    let hit = tree.hit_test(150.0, 60.0).unwrap();
+    assert_eq!(hit.local_pos, (60.0, 20.0));
+    assert_eq!(hit.absolute_bounds, (90.0, 40.0, 80.0, 40.0));
+    assert!(!tree.node(root).unwrap().dirty_layout);
+    let original_geometry = [root, branch, child, sibling_node].map(|node| {
+        (
+            tree.get_rect(node),
+            tree.get_absolute_paint_rect(node),
+            tree.get_cached_size(node),
+            tree.node(node).unwrap().last_constraints,
+        )
+    });
+
+    for (step, overflow) in [OverflowMode::Clip, OverflowMode::Visible]
+        .into_iter()
+        .enumerate()
+    {
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            tree.set_overflow(branch, overflow);
+        }
+        let changed = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(changed.scene_built);
+        assert!(!tree.node(root).unwrap().dirty_layout);
+        assert_eq!(
+            [root, branch, child, sibling_node].map(|node| {
+                (
+                    tree.get_rect(node),
+                    tree.get_absolute_paint_rect(node),
+                    tree.get_cached_size(node),
+                    tree.node(node).unwrap().last_constraints,
+                )
+            }),
+            original_geometry
+        );
+        let viewport = if overflow == OverflowMode::Clip {
+            RectF::new(90.0, 40.0, 30.0, 40.0)
+        } else {
+            rect
+        };
+        assert_eq!(tree.get_viewport(child), Some(viewport));
+        tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 320.0, 180.0));
+        assert!(tree.has_current_hit_test_grid());
+        assert_eq!(tree.hit_test(110.0, 60.0).unwrap().widget_id, owner);
+        assert_eq!(
+            tree.hit_test(150.0, 60.0).map(|hit| hit.widget_id),
+            (overflow == OverflowMode::Visible).then_some(owner)
+        );
+        compare(&tree, 110.0, 60.0, Some(owner));
+        compare(
+            &tree,
+            150.0,
+            60.0,
+            (overflow == OverflowMode::Visible).then_some(owner),
+        );
+        check_boundaries(&tree);
+        assert_eq!(
+            tree.hit_test_canonical(150.0, 60.0)
+                .map(|hit| hit.widget_id),
+            (overflow == OverflowMode::Visible).then_some(owner)
+        );
+        let primitive = geometry_scene_primitives(&changed.scene_root)
+            .into_iter()
+            .find(|primitive| primitive.0 == Some(key))
+            .unwrap();
+        assert_eq!(primitive.1, rect);
+        assert_eq!(
+            primitive
+                .4
+                .contains(&(RectF::new(20.0, 20.0, 100.0, 80.0), None)),
+            overflow == OverflowMode::Clip
+        );
+        assert_eq!(layouts.get(), 1, "the child remains a skipped layout");
+        assert_eq!(paints.get(), step as u32 + 2);
+        assert_eq!(sibling_layouts.get(), 1);
+        assert_eq!(sibling_paints.get(), 1);
+        assert!(Arc::ptr_eq(
+            &sibling_arc,
+            &geometry_local_arc(&changed.scene_root, sibling_key)
+        ));
+        let child_arc = geometry_local_arc(&changed.scene_root, key);
+        assert!(Arc::ptr_eq(
+            &child_arc,
+            &harness
+                .local_fragment(owner)
+                .expect("mounted child local Arc")
+        ));
+        assert!(Arc::ptr_eq(
+            &sibling_arc,
+            &harness
+                .local_fragment(sibling_owner)
+                .expect("mounted sibling local Arc")
+        ));
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            tree.set_overflow(branch, overflow);
+        }
+        assert!(!tree.node(root).unwrap().dirty_layout);
+        tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 320.0, 180.0));
+        assert!(tree.has_current_hit_test_grid());
+        let unchanged = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!unchanged.scene_built);
+        assert!(unchanged.scene_root.is_empty());
+        tree.rebuild_hit_test_grid(RectF::new(0.0, 0.0, 320.0, 180.0));
+        assert!(tree.has_current_hit_test_grid());
+        compare(&tree, 110.0, 60.0, Some(owner));
+        compare(
+            &tree,
+            150.0,
+            60.0,
+            (overflow == OverflowMode::Visible).then_some(owner),
+        );
+        assert_eq!(paints.get(), step as u32 + 2);
+        assert_eq!(sibling_paints.get(), 1);
+        assert!(Arc::ptr_eq(
+            &child_arc,
+            &harness
+                .local_fragment(owner)
+                .expect("mounted child local Arc")
+        ));
+        assert!(Arc::ptr_eq(
+            &sibling_arc,
+            &harness
+                .local_fragment(sibling_owner)
+                .expect("mounted sibling local Arc")
+        ));
+    }
+}
+
+#[test]
+fn ui_typography_geometry_inherited_viewport_and_clip_update_first_successor() {
+    use crate::core::widget_tree::OverflowMode;
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(ControlOrderLayout::new(
+            Size::new(320.0, 180.0),
+            vec![
+                RectF::new(20.0, 20.0, 100.0, 80.0),
+                RectF::new(220.0, 20.0, 80.0, 40.0),
+            ],
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let branch = tree.add_child(
+        root,
+        Box::new(ControlOrderLayout::new(
+            Size::new(100.0, 80.0),
+            vec![RectF::new(0.0, 0.0, 80.0, 40.0)],
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let layouts = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let probe = RetainedGeometryProbe::new(layouts.clone(), paints.clone());
+    let key = probe.key();
+    let child = tree.add_child(branch, Box::new(probe), None, 0);
+    let sibling_paints = Rc::new(Cell::new(0));
+    let sibling = RetainedGeometryProbe::new(Rc::new(Cell::new(0)), sibling_paints.clone());
+    let sibling_key = sibling.key();
+    tree.add_child(root, Box::new(sibling), None, 0);
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let sibling_arc = geometry_local_arc(&first.scene_root, sibling_key);
+    let rect = tree.get_absolute_paint_rect(child).unwrap();
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        geometry_layout(&mut tree, root).slots[0].width = 60.0;
+        tree.set_overflow(branch, OverflowMode::Clip);
+        tree.mark_layout_dirty(root);
+    }
+    let clipped = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert_eq!(tree.get_absolute_paint_rect(child), Some(rect));
+    assert_eq!(
+        tree.get_viewport(child),
+        Some(RectF::new(20.0, 20.0, 60.0, 40.0))
+    );
+    assert_eq!(layouts.get(), 1);
+    assert_eq!(
+        paints.get(),
+        2,
+        "changed inherited viewport repaints the skipped leaf"
+    );
+    assert_eq!(sibling_paints.get(), 1);
+    assert!(Arc::ptr_eq(
+        &sibling_arc,
+        &geometry_local_arc(&clipped.scene_root, sibling_key)
+    ));
+    let child_arc = geometry_local_arc(&clipped.scene_root, key);
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        geometry_layout(&mut tree, branch).geometry_clip = Some(GeometryClipState {
+            bounds: RectF::new(0.0, 0.0, 30.0, 80.0),
+            rounded: Some(crate::core::paint::RoundedCorners::uniform(8.0)),
+            pending: None,
+            updates: 0,
+        });
+        tree.mark_layout_dirty(branch);
+    }
+    let rounded = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert_eq!(tree.get_absolute_paint_rect(child), Some(rect));
+    assert_eq!(tree.get_cached_size(child), Some(rect.size()));
+    assert_eq!(layouts.get(), 1);
+    assert_eq!(paints.get(), 2);
+    assert!(Arc::ptr_eq(
+        &child_arc,
+        &geometry_local_arc(&rounded.scene_root, key)
+    ));
+    assert!(Arc::ptr_eq(
+        &sibling_arc,
+        &geometry_local_arc(&rounded.scene_root, sibling_key)
+    ));
+    let primitive = geometry_scene_primitives(&rounded.scene_root)
+        .into_iter()
+        .find(|p| p.0 == Some(key))
+        .unwrap();
+    assert!(primitive.4.contains(&(
+        RectF::new(20.0, 20.0, 30.0, 80.0),
+        Some(crate::core::scene::RoundedCorners::uniform(8.0))
+    )));
+    geometry_assert_fresh_equivalence(&mut tree, root, constraints, &mut text, &rounded);
+    assert!(
+        !harness
+            .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+            .scene_built
+    );
+}
+
+#[test]
+fn ui_typography_geometry_executed_same_size_owner_repaints() {
+    let mut tree = WidgetTree::new();
+    let layouts = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let root_probe = RetainedGeometryProbe::new(layouts.clone(), paints.clone());
+    let key = root_probe.key();
+    let root = tree.create_root(Box::new(root_probe), None, 0);
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let constraints = |width| Constraints {
+        min_width: 0.0,
+        max_width: width,
+        min_height: 0.0,
+        max_height: 180.0,
+    };
+    let first = harness.frame(
+        &mut tree,
+        root,
+        constraints(320.0),
+        &theme,
+        &mut text,
+        &icons,
+    );
+    let rect = tree.get_absolute_paint_rect(root);
+    assert!(!tree.node(root).unwrap().dirty_paint);
+    let successor = harness.frame(
+        &mut tree,
+        root,
+        constraints(400.0),
+        &theme,
+        &mut text,
+        &icons,
+    );
+    assert_eq!(tree.get_absolute_paint_rect(root), rect);
+    assert_eq!((layouts.get(), paints.get()), (2, 2));
+    assert_ne!(
+        geometry_scene_primitives(&first.scene_root)[0].2,
+        geometry_scene_primitives(&successor.scene_root)[0].2
+    );
+    assert!(!Arc::ptr_eq(
+        &geometry_local_arc(&first.scene_root, key),
+        &geometry_local_arc(&successor.scene_root, key)
+    ));
+    geometry_assert_fresh_equivalence(&mut tree, root, constraints(400.0), &mut text, &successor);
+
+    for dispatch in [
+        GeometryLayoutDispatch::Cached,
+        GeometryLayoutDispatch::Full,
+        GeometryLayoutDispatch::TightRelayout,
+        GeometryLayoutDispatch::ConstrainedRelayout,
+    ] {
+        let mut tree = WidgetTree::new();
+        let mut host = RetainedGeometryProbe::new(Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        host.dispatch = dispatch;
+        let root = tree.create_root(Box::new(host), None, 0);
+        let layouts = Rc::new(Cell::new(0));
+        let paints = Rc::new(Cell::new(0));
+        let probe = RetainedGeometryProbe::new(layouts.clone(), paints.clone());
+        let key = probe.key();
+        let child = tree.add_child(root, Box::new(probe), None, 0);
+        let constraints = Constraints::tight(Size::new(320.0, 180.0));
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::default();
+        let icons = IconRegistry::new(&[]);
+        let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let rect = tree.get_absolute_paint_rect(child).unwrap();
+        let old_arc = geometry_local_arc(&first.scene_root, key);
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            geometry_probe(&mut tree, child).requested_marker = 1;
+            tree.mark_layout_dirty(root);
+            if matches!(dispatch, GeometryLayoutDispatch::Cached) {
+                tree.mark_layout_dirty(child);
+            }
+        }
+        assert!(
+            !tree.node(child).unwrap().dirty_paint
+                || matches!(dispatch, GeometryLayoutDispatch::Cached)
+        );
+        let successor = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert_eq!(tree.get_absolute_paint_rect(child), Some(rect));
+        assert_eq!(layouts.get(), 2);
+        assert_eq!(paints.get(), 2);
+        assert!(!Arc::ptr_eq(
+            &old_arc,
+            &geometry_local_arc(&successor.scene_root, key)
+        ));
+        let before = geometry_scene_primitives(&first.scene_root)
+            .into_iter()
+            .find(|p| p.0 == Some(key))
+            .unwrap();
+        let after = geometry_scene_primitives(&successor.scene_root)
+            .into_iter()
+            .find(|p| p.0 == Some(key))
+            .unwrap();
+        assert_ne!(before.2, after.2);
+        assert_eq!(before.1, after.1);
+        geometry_assert_fresh_equivalence(&mut tree, root, constraints, &mut text, &successor);
+        assert!(
+            !harness
+                .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+                .scene_built
+        );
+    }
+}
+
+#[test]
+fn ui_typography_geometry_scroll_wrapper_preserves_clean_content() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(ControlOrderLayout::new(
+            Size::new(320.0, 180.0),
+            vec![RectF::new(20.0, 20.0, 100.0, 80.0)],
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+    let content = tree.add_child(
+        scroll,
+        Box::new(ControlOrderLayout::new(
+            Size::new(100.0, 240.0),
+            vec![RectF::new(0.0, 30.0, 80.0, 40.0)],
+            Rc::new(Cell::new(0)),
+            Rc::new(Cell::new(0)),
+        )),
+        None,
+        0,
+    );
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+    let layouts = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let probe = RetainedGeometryProbe::new(layouts.clone(), paints.clone());
+    let key = probe.key();
+    let child = tree.add_child(content, Box::new(probe), None, 0);
+    let constraints = Constraints::tight(Size::new(320.0, 180.0));
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut text = FontManagerTextEngine::new();
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let first = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    let child_arc = geometry_local_arc(&first.scene_root, key);
+    let rect = tree.get_absolute_paint_rect(child).unwrap();
+    let epoch = tree.node(child).unwrap().layout_epoch;
+    {
+        let _update = UpdateAuthorityGuard::enter();
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .scroll_to_y(120.0);
+        tree.update_scroll_animations(1.0);
+    }
+    let scroll_area = tree
+        .node(scroll)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<ScrollArea>()
+        .unwrap();
+    assert_eq!(scroll_area.target_scroll_y(), 120.0);
+    assert_eq!(scroll_area.visual_scroll_y(), 30.0);
+    let successor = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+    assert!(successor.scene_built);
+    assert_eq!(layouts.get(), 1);
+    assert_eq!(paints.get(), 1);
+    assert_eq!(tree.node(child).unwrap().layout_epoch, epoch);
+    assert_eq!(tree.get_absolute_paint_rect(child), Some(rect));
+    assert!(Arc::ptr_eq(
+        &child_arc,
+        &geometry_local_arc(&successor.scene_root, key)
+    ));
+    let primitive = geometry_scene_primitives(&successor.scene_root)
+        .into_iter()
+        .find(|p| p.0 == Some(key))
+        .unwrap();
+    assert_eq!(primitive.5, vec![(0.0, 30.0)]);
+    assert_eq!(
+        tree.hit_test_canonical(30.0, 30.0).unwrap().widget_id,
+        tree.widget_id_for_node(child).unwrap()
+    );
+    geometry_assert_fresh_equivalence(&mut tree, root, constraints, &mut text, &successor);
+}
+
 struct ControlOrderLayout {
     id: WidgetInternalId,
     size: Size,
     slots: Vec<RectF>,
     clip: bool,
+    hit_target: bool,
+    scroll: Option<(f32, f32)>,
     path: Option<(Color, u32)>,
     overlay: bool,
     layouts: Rc<Cell<u32>>,
@@ -51,6 +1375,8 @@ impl ControlOrderLayout {
             size,
             slots,
             clip: false,
+            hit_target: false,
+            scroll: None,
             path: None,
             overlay: false,
             layouts,
@@ -75,7 +1401,10 @@ impl Widget for ControlOrderLayout {
         self.id
     }
     fn hit_testable(&self) -> bool {
-        false
+        self.hit_target
+    }
+    fn scroll_offset(&self) -> Option<(f32, f32)> {
+        self.scroll
     }
     fn has_requested_scroll(&self) -> bool {
         self.requested_scroll.is_some()
@@ -123,7 +1452,7 @@ impl Widget for ControlOrderLayout {
             size: constraints.constrain(self.size),
             content_size: self.size,
             viewport_size: None,
-            scroll_offset: None,
+            scroll_offset: self.scroll,
         }
     }
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {

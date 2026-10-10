@@ -5,8 +5,11 @@
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
 use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
+use crate::core::paragraph::TextStyle;
 use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
+use crate::core::text_engine::{ResolvedTextStyle, TextBinding, TextInputError, bound_glyph_run};
 use crate::core::text_shaper::TextShaper;
+use crate::platform::font_manager::FontFaceCatalog;
 use crate::platform::native_font_backend::NativeFontBackend;
 use crate::renderer::glyph_atlas::GlyphKey;
 use std::collections::{HashMap, VecDeque};
@@ -39,11 +42,14 @@ impl MetricsKey {
 struct ShapeKey {
     text: String,
     font_size_bits: u32,
+    binding: Option<TextBinding>,
 }
 
 impl PartialEq for ShapeKey {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.font_size_bits == other.font_size_bits
+        self.text == other.text
+            && self.font_size_bits == other.font_size_bits
+            && self.binding == other.binding
     }
 }
 
@@ -53,6 +59,7 @@ impl Hash for ShapeKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.text.hash(state);
         self.font_size_bits.hash(state);
+        self.binding.hash(state);
     }
 }
 
@@ -61,6 +68,7 @@ impl ShapeKey {
         Self {
             text: text.to_string(),
             font_size_bits: font_size.to_bits(),
+            binding: None,
         }
     }
 }
@@ -78,6 +86,8 @@ struct ShapeCacheEntry {
 /// Per SPEC-HAL-065, shaping is done via TextShaper (rustybuzz), and backends
 /// only handle rasterization. This allows consistent Unicode shaping across platforms.
 pub struct BackendTextEngine<B: NativeFontBackend> {
+    catalog: Option<FontFaceCatalog>,
+    native_faces: HashMap<u64, B>,
     backend: B,
     /// Text shaper using rustybuzz
     shaper: Option<Arc<TextShaper>>,
@@ -99,6 +109,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
     /// shaping will return empty runs.
     pub fn new(backend: B) -> Self {
         Self {
+            catalog: None,
+            native_faces: HashMap::new(),
             backend,
             shaper: None,
             font_id: 0,
@@ -128,11 +140,129 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         self.shaper.is_some()
     }
 
+    /// Bootstrap only: all native resources are initialized before control measurement.
+    pub fn admit_face_catalog(&mut self, catalog: FontFaceCatalog) -> Result<(), TextInputError> {
+        let mut resources = HashMap::new();
+        for face in catalog.faces() {
+            let backend = B::from_font_data(face.binding.data().clone(), face.binding.font_id())
+                .ok_or(TextInputError::FontUnavailable)?;
+            resources.insert(face.binding.font_id(), backend);
+        }
+        self.native_faces = resources;
+        self.catalog = Some(catalog);
+        Ok(())
+    }
+
+    pub fn shape_bound_with_keys(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        binding: &TextBinding,
+    ) -> Result<(GlyphRun, Vec<GlyphKey>), TextInputError> {
+        let face = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get(binding.face().font_id()))
+            .filter(|face| &face.binding == binding.face())
+            .ok_or(TextInputError::FontUnavailable)?;
+        let shaper = face.shaper.clone();
+        let mut key = ShapeKey::new(text, font_size);
+        key.binding = Some(binding.clone());
+        if let Some(entry) = self.shape_cache.get(&key) {
+            return Ok((entry.run.clone(), entry.glyph_keys.clone()));
+        }
+        let metrics = self.metrics_bound(font_size, binding)?;
+        let style = ResolvedTextStyle {
+            binding: binding.clone(),
+            font_size,
+        };
+        let run = bound_glyph_run(text, &style, &shaper, metrics, self.scale)?;
+        let keys: Vec<_> = run
+            .glyphs
+            .iter()
+            .map(|glyph| GlyphKey::new(binding.face().font_id(), font_size, glyph.id, self.scale))
+            .collect();
+        self.insert_cache_entry(
+            key,
+            ShapeCacheEntry {
+                run: run.clone(),
+                metrics,
+                glyph_keys: keys.clone(),
+            },
+        );
+        Ok((run, keys))
+    }
+
+    pub(crate) fn metrics_bound(
+        &mut self,
+        font_size: f32,
+        binding: &TextBinding,
+    ) -> Result<TextMetrics, TextInputError> {
+        if !font_size.is_finite() || font_size <= 0.0 {
+            return Err(TextInputError::InvalidFontSize);
+        }
+        if !self.scale.is_finite() || self.scale <= 0.0 {
+            return Err(TextInputError::InvalidScale);
+        }
+        let id = binding.face().font_id();
+        let face = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.get(id))
+            .filter(|face| &face.binding == binding.face())
+            .ok_or(TextInputError::FontUnavailable)?;
+        let key = MetricsKey::new(id, font_size, self.scale);
+        if let Some(metrics) = self.metrics_cache.get(&key) {
+            return Ok(*metrics);
+        }
+        let _ = face;
+        let metrics = self
+            .native_faces
+            .get_mut(&id)
+            .ok_or(TextInputError::FontUnavailable)?
+            .font_metrics(font_size, self.scale);
+        if ![
+            metrics.ascent,
+            metrics.descent,
+            metrics.line_gap,
+            metrics.line_height,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
+        {
+            return Err(TextInputError::PositionOverflow);
+        }
+        while self.metrics_cache.len() >= METRICS_CACHE_CAPACITY {
+            if let Some(oldest) = self.metrics_cache_order.pop_front() {
+                self.metrics_cache.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.metrics_cache_order.push_back(key);
+        self.metrics_cache.insert(key, metrics);
+        Ok(metrics)
+    }
+
+    pub(crate) fn rasterize_bound_glyph(
+        &mut self,
+        key: &GlyphKey,
+        scale: f32,
+    ) -> Option<crate::platform::native_font_backend::GlyphBitmap> {
+        if let Some(backend) = self.native_faces.get_mut(&key.font_id) {
+            backend.rasterize_glyph(key, scale)
+        } else if key.font_id == self.font_id {
+            self.backend.rasterize_glyph(key, scale)
+        } else {
+            None
+        }
+    }
+
     /// Set the scale factor for shaping.
     ///
     /// Called by the renderer when scale factor changes.
     pub fn set_scale(&mut self, scale: f32) {
-        if (self.scale - scale).abs() > 0.001 {
+        if self.scale.to_bits() != scale.to_bits() {
             // Scale changed - invalidate cache
             self.shape_cache.clear();
             self.shape_cache_order.clear();
@@ -207,6 +337,8 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         let Some(shaper) = &self.shaper else {
             // No shaper configured - return empty run
             let run = GlyphRun {
+                binding: None,
+                clusters: Vec::new(),
                 glyphs: Vec::new(),
                 width: 0.0,
                 height: metrics.line_height,
@@ -219,7 +351,10 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         };
 
         // Shape text using rustybuzz
-        let shaped_clusters = shaper.shape_auto(text, font_size, self.scale);
+        let shaped = shaper
+            .shape_with_gap(text, font_size, self.scale, Default::default())
+            .expect("default text shaping requires finite input");
+        let shaped_clusters = shaped.glyphs;
 
         // SPEC-HAL-104: Convert ShapedCluster to Glyph using INTEGER accumulation
         // Use f32 accumulation to preserve subpixel precision
@@ -258,6 +393,12 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         let height = metrics.line_height;
 
         let run = GlyphRun {
+            binding: self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.get(self.font_id))
+                .map(|face| TextBinding::new(face.binding.clone(), Default::default())),
+            clusters: shaped.clusters,
             glyphs,
             width,
             height,
@@ -299,6 +440,43 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
 }
 
 impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
+    fn resolve_text_style(&self, style: &TextStyle) -> Result<ResolvedTextStyle, TextInputError> {
+        let catalog = self
+            .catalog
+            .as_ref()
+            .ok_or(TextInputError::FontUnavailable)?;
+        catalog.resolve(self.font_id, style)
+    }
+
+    fn shape_styled(
+        &mut self,
+        text: &str,
+        style: Option<&TextStyle>,
+        default_size: f32,
+    ) -> Result<GlyphRun, TextInputError> {
+        match style {
+            None => Ok(self.shape(text, default_size)),
+            Some(style) => {
+                let resolved = self.resolve_text_style(style)?;
+                self.shape_bound_with_keys(text, resolved.font_size, &resolved.binding)
+                    .map(|(run, _)| run)
+            }
+        }
+    }
+
+    fn metrics_styled(
+        &mut self,
+        style: Option<&TextStyle>,
+        default_size: f32,
+    ) -> Result<TextMetrics, TextInputError> {
+        match style {
+            None => Ok(TextEngine::font_metrics(self, default_size)),
+            Some(style) => {
+                let resolved = self.resolve_text_style(style)?;
+                self.metrics_bound(resolved.font_size, &resolved.binding)
+            }
+        }
+    }
     fn presentation_text_generation(
         &self,
     ) -> Option<crate::core::text_engine::TextGenerationLease> {
@@ -354,6 +532,20 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
     }
 }
 
+impl<B: NativeFontBackend> NativeFontBackend for BackendTextEngine<B> {
+    fn font_metrics(&mut self, font_size: f32, scale: f32) -> TextMetrics {
+        self.metrics_for_scale(font_size, scale)
+    }
+
+    fn rasterize_glyph(
+        &mut self,
+        key: &GlyphKey,
+        scale: f32,
+    ) -> Option<crate::platform::native_font_backend::GlyphBitmap> {
+        self.rasterize_bound_glyph(key, scale)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +582,8 @@ mod tests {
     fn explicit_text_z_draw_entry_points_forward() {
         let mut engine = BackendTextEngine::new(StubBackend);
         let run = GlyphRun {
+            binding: None,
+            clusters: Vec::new(),
             glyphs: Vec::new(),
             width: 1.0,
             height: 1.0,

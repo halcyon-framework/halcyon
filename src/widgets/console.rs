@@ -1091,6 +1091,8 @@ fn console_scene_run(
     metrics: crate::core::text_engine::TextMetrics,
 ) -> crate::core::text_engine::GlyphRun {
     crate::core::text_engine::GlyphRun {
+        binding: None,
+        clusters: Vec::new(),
         glyphs: Vec::new(),
         width,
         height: metrics.line_height,

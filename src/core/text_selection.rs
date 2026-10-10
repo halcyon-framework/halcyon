@@ -323,6 +323,31 @@ impl ReadOnlyTextSelection {
 ///
 /// Algorithm ported from Console's `byte_offset_at_x` (proven in production).
 pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
+    if !run.clusters.is_empty() {
+        let mut best = (f32::INFINITY, 0);
+        for cluster in &run.clusters {
+            let (leading, trailing) =
+                if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
+                    (cluster.source.start, cluster.source.end)
+                } else {
+                    (cluster.source.end, cluster.source.start)
+                };
+            if target_x >= cluster.x_start && target_x <= cluster.x_end {
+                return if target_x < (cluster.x_start + cluster.x_end) * 0.5 {
+                    leading
+                } else {
+                    trailing
+                };
+            }
+            for (x, offset) in [(cluster.x_start, leading), (cluster.x_end, trailing)] {
+                let distance = (target_x - x).abs();
+                if distance <= best.0 {
+                    best = (distance, offset);
+                }
+            }
+        }
+        return best.1;
+    }
     let text = &run.text;
     let char_byte_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     let mut x = 0.0_f32;
@@ -349,6 +374,31 @@ pub fn hit_test_run(run: &GlyphRun, target_x: f32) -> usize {
 ///
 /// Algorithm ported from Console's `x_offset_for_byte` (proven in production).
 pub fn x_for_offset(run: &GlyphRun, byte_offset: usize) -> f32 {
+    if !run.clusters.is_empty() {
+        let offset = byte_offset.min(run.text.len());
+        if let Some(cluster) = run
+            .clusters
+            .iter()
+            .find(|cluster| cluster.source.start == offset || cluster.source.contains(&offset))
+        {
+            return if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
+                cluster.x_start
+            } else {
+                cluster.x_end
+            };
+        }
+        if let Some(cluster) = run
+            .clusters
+            .iter()
+            .find(|cluster| cluster.source.end == offset)
+        {
+            return if cluster.direction == crate::core::text_shaper::TextDirection::LeftToRight {
+                cluster.x_end
+            } else {
+                cluster.x_start
+            };
+        }
+    }
     let text = &run.text;
     if byte_offset == 0 {
         return 0.0;
@@ -389,6 +439,40 @@ pub fn selection_spans(
 ) -> Vec<TextBackgroundSpan> {
     if start >= end {
         return Vec::new();
+    }
+    if !run.clusters.is_empty() {
+        let mut spans: Vec<TextBackgroundSpan> = Vec::new();
+        for cluster in run
+            .clusters
+            .iter()
+            .filter(|cluster| cluster.source.start < end && start < cluster.source.end)
+        {
+            if cluster.x_end <= cluster.x_start {
+                continue;
+            }
+            if let Some(span) = spans.last_mut() {
+                let previous_end = span.x_offset + span.width;
+                if cluster.x_start
+                    <= previous_end
+                        + run
+                            .binding
+                            .as_ref()
+                            .map_or(0.0, |binding| binding.cluster_gap().value())
+                        + 0.001
+                {
+                    span.width = cluster.x_end - span.x_offset;
+                    continue;
+                }
+            }
+            spans.push(TextBackgroundSpan {
+                x_offset: cluster.x_start,
+                y_offset,
+                width: cluster.x_end - cluster.x_start,
+                height: line_height,
+                color,
+            });
+        }
+        return spans;
     }
     let x_start = x_for_offset(run, start);
     let x_end = x_for_offset(run, end);
@@ -472,6 +556,66 @@ pub fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ui_typography_selection_uses_source_cluster_edges() {
+        use crate::core::text_engine::TextEngine;
+        let mut fonts = crate::platform::font_manager::FontManager::new();
+        let font_id = fonts
+            .load_font_memory(
+                std::sync::Arc::new(
+                    std::fs::read("/System/Library/Fonts/Supplemental/STIXGeneral.otf").unwrap(),
+                ),
+                None,
+            )
+            .unwrap();
+        let mut engine =
+            crate::platform::font_manager_text_engine::FontManagerTextEngine::with_face_catalog(
+                fonts.face_catalog(),
+                font_id,
+            )
+            .unwrap();
+        let style = crate::core::paragraph::TextStyle::default()
+            .with_size(24.0)
+            .with_cluster_gap(4.0)
+            .unwrap();
+        for text in ["ffi e\u{301} Привет", "office", "e\u{301}x"] {
+            let run = engine.shape_styled(text, Some(&style), 13.0).unwrap();
+            assert!(
+                run.clusters
+                    .iter()
+                    .any(|cluster| text[cluster.source.clone()].chars().count() > 1)
+            );
+            for cluster in &run.clusters {
+                let middle = (cluster.x_start + cluster.x_end) * 0.5;
+                assert_eq!(
+                    hit_test_run(&run, middle),
+                    cluster.source.end,
+                    "midpoint chooses visual trailing edge"
+                );
+                assert_eq!(hit_test_run(&run, cluster.x_start), cluster.source.start);
+                let spans = selection_spans(
+                    &run,
+                    cluster.source.start,
+                    cluster.source.start + 1,
+                    run.height,
+                    0.0,
+                    Color::WHITE,
+                );
+                assert_eq!(spans.len(), 1);
+                assert!((spans[0].x_offset - cluster.x_start).abs() < 0.001);
+                assert!((spans[0].width - (cluster.x_end - cluster.x_start)).abs() < 0.001);
+            }
+            let all = selection_spans(&run, 0, text.len(), run.height, 0.0, Color::WHITE);
+            assert_eq!(all.len(), 1);
+            assert!((all[0].width - run.width).abs() < 0.001);
+            let mut selection =
+                ReadOnlyTextSelection::new(TextSelectionPolicy::Enabled, text.into());
+            selection.select_all();
+            assert_eq!(selection.selected_text(), text);
+        }
+    }
 
     // --- Policy tests ---
 

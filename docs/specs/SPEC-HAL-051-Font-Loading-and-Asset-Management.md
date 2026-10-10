@@ -4,6 +4,14 @@
 
 **Status:** Implemented
 **Author:** JC
+
+Scoped addition (delegated Daedalus A1 acceptance, 2026-10-10): HAL-048's dated
+UI typography contract admits optional immutable FontAssets through App bootstrap
+before the first Screen build/measurement. Existing omitted configuration keeps
+the same SystemUI bytes/identity. The catalog transfers owned bytes/metadata,
+not LoadedFontFace platform handles; native owners initialize matching faces from
+those bytes. No paint-time loading/registration, new asset, hot swap or worker is
+admitted. Implementation pending source proof and independent review.
 **Depends on:**
 
 * **SPEC-HAL-006** (Text & Font System)

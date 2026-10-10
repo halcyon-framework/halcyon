@@ -2537,6 +2537,13 @@ impl RetainedSceneTestHarness {
             .map(|entry| entry.overlay.clone())
     }
 
+    pub(crate) fn local_fragment(&self, owner: TreeWidgetId) -> Option<Arc<[SceneNode]>> {
+        self.cache
+            .entries
+            .get(&owner)
+            .map(|entry| Arc::clone(&entry.local))
+    }
+
     pub(crate) fn frame(
         &mut self,
         widget_tree: &mut WidgetTree,
@@ -2670,6 +2677,7 @@ impl RetainedSceneTestHarness {
             needs_next_frame: outcome.needs_next_frame,
             cache_entries: self.cache.entries.len(),
             scene_root,
+            tooltip_triggers,
         }
     }
 
@@ -2732,6 +2740,7 @@ impl RetainedSceneTestHarness {
             needs_next_frame: outcome.needs_next_frame,
             cache_entries: self.cache.entries.len(),
             scene_root,
+            tooltip_triggers,
         }
     }
 }
@@ -2743,6 +2752,7 @@ pub(crate) struct RetainedSceneTestFrame {
     pub needs_next_frame: bool,
     pub cache_entries: usize,
     pub scene_root: Vec<SceneNode>,
+    pub tooltip_triggers: Vec<crate::model::tooltip::TooltipTrigger>,
 }
 
 /// SPEC-HAL-042 Phase-2: Executes a full engine frame.
@@ -3022,7 +3032,6 @@ pub fn layout_tree(
     // the persistent leftover (the real §8 target); do not reinstate the net
     // as a permanent fix.
 
-    tree.mark_subtree_paint_dirty(root);
     let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
     // SPEC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
@@ -3122,13 +3131,14 @@ fn layout_node(
     if let Some(node) = tree.node_mut(node_id) {
         node.last_constraints = Some(constraints);
         node.dirty_layout = false;
-        node.layout_scroll_offset = result.scroll_offset;
         // DEBUG: Stamp layout epoch to prove this node was laid out this frame
         #[cfg(debug_assertions)]
         {
             node.layout_epoch = current_layout_epoch();
         }
     }
+    tree.set_layout_scroll_offset(node_id, result.scroll_offset);
+    tree.mark_paint_dirty(node_id);
 
     // SPEC-HAL-026: Size change propagation - mark parent dirty if size changed
     if size != size_before {
@@ -9168,14 +9178,18 @@ mod app_signal_tests {
 
 /// SPEC-HAL-018 Stage 16: Configuration for the App facade.
 ///
-/// Allows customizing window title, size, and theme before running.
+/// Allows customizing window title, windowed size, startup fullscreen, and theme.
 pub struct AppConfig {
+    /// Immutable application faces admitted before the first Screen is measured.
+    pub font_assets: Vec<crate::platform::font_manager::FontAsset>,
     /// Window title
     pub title: String,
-    /// Window width in logical pixels
+    /// Requested windowed width in logical pixels
     pub width: f32,
-    /// Window height in logical pixels
+    /// Requested windowed height in logical pixels
     pub height: f32,
+    /// Request native fullscreen at initial window creation; default is windowed.
+    pub fullscreen: bool,
     /// Theme for widget rendering
     pub theme: Theme,
     /// Agent event channel sender. If set, UI events are emitted
@@ -9205,8 +9219,10 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             title: "Halcyon App".to_string(),
+            font_assets: Vec::new(),
             width: 800.0,
             height: 600.0,
+            fullscreen: false,
             theme: Theme::default(),
             agent_tx: None,
             agent_action_rx: None,
@@ -9223,6 +9239,14 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn with_font_assets(
+        mut self,
+        assets: Vec<crate::platform::font_manager::FontAsset>,
+    ) -> Self {
+        self.font_assets = assets;
+        self
+    }
+
     #[cfg(all(target_os = "macos", debug_assertions))]
     pub(crate) fn with_relative_pointer_engine_conformance(
         mut self,
@@ -9240,10 +9264,16 @@ impl AppConfig {
         }
     }
 
-    /// Set window size
+    /// Set the requested windowed size in logical pixels.
     pub fn with_size(mut self, width: f32, height: f32) -> Self {
         self.width = width;
         self.height = height;
+        self
+    }
+
+    /// Request native fullscreen once at startup, preserving the windowed size.
+    pub fn with_fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
         self
     }
 
@@ -9324,6 +9354,72 @@ impl AppConfig {
             self._agent_action_tx_for_server = Some(action_tx);
         }
         self
+    }
+}
+
+fn startup_viewport_rect(physical_size: winit::dpi::PhysicalSize<u32>, scale_factor: f32) -> RectF {
+    crate::utils::coords::physical_rect_to_logical(
+        RectF::new(
+            0.0,
+            0.0,
+            physical_size.width as f32,
+            physical_size.height as f32,
+        ),
+        crate::utils::coords::DpiScale::uniform(scale_factor),
+    )
+}
+
+#[cfg(test)]
+mod startup_fullscreen_tests {
+    use super::{AppConfig, RectF, startup_viewport_rect};
+    use winit::dpi::PhysicalSize;
+
+    #[test]
+    fn startup_fullscreen_config_defaults_and_builder_preserve_windowed_size() {
+        let default = AppConfig::default();
+        assert!(!default.fullscreen);
+        assert_eq!(default.title, "Halcyon App");
+        assert_eq!((default.width, default.height), (800.0, 600.0));
+
+        let windowed = AppConfig::new("Home").with_size(720.0, 480.0);
+        assert!(!windowed.fullscreen);
+        let fullscreen = windowed.with_fullscreen(true);
+        assert!(fullscreen.fullscreen);
+        assert_eq!(fullscreen.title, "Home");
+        assert_eq!((fullscreen.width, fullscreen.height), (720.0, 480.0));
+
+        let resized = fullscreen.with_size(960.0, 640.0);
+        assert!(resized.fullscreen);
+        let restored = resized.with_fullscreen(false);
+        assert!(!restored.fullscreen);
+        assert_eq!(restored.title, "Home");
+        assert_eq!((restored.width, restored.height), (960.0, 640.0));
+    }
+
+    #[test]
+    fn startup_fullscreen_initial_bounds_use_obtained_extent_once() {
+        let config = AppConfig::new("Home")
+            .with_size(720.0, 480.0)
+            .with_fullscreen(true);
+        for (scale, expected) in [
+            (1.0, RectF::new(0.0, 0.0, 1920.0, 1080.0)),
+            (1.25, RectF::new(0.0, 0.0, 1536.0, 864.0)),
+            (2.0, RectF::new(0.0, 0.0, 960.0, 540.0)),
+        ] {
+            let actual = startup_viewport_rect(PhysicalSize::new(1920, 1080), scale);
+            assert_eq!(actual, expected);
+            assert_ne!(actual, RectF::new(0.0, 0.0, config.width, config.height));
+        }
+        for scale in [1.0, 1.25, 2.0] {
+            let physical = PhysicalSize::new(
+                (config.width * scale) as u32,
+                (config.height * scale) as u32,
+            );
+            assert_eq!(
+                startup_viewport_rect(physical, scale),
+                RectF::new(0.0, 0.0, config.width, config.height),
+            );
+        }
     }
 }
 
@@ -11201,21 +11297,27 @@ impl App {
         }
 
         let event_loop = create_event_loop();
-        let window_obj = Window::new(
+        let window_obj = Window::with_endpoint_and_fullscreen(
             &event_loop,
             &self.config.title,
             self.config.width as u32,
             self.config.height as u32,
+            None,
+            self.config.fullscreen,
         );
         let mut scale_factor = window_obj.scale_factor;
         let window = Arc::new(window_obj.winit_window);
 
         let physical_size = window.inner_size();
+        let viewport_rect = startup_viewport_rect(physical_size, scale_factor);
         let mut renderer = pollster::block_on(WgpuRenderer::new(
             window.clone(),
             physical_size.width,
             physical_size.height,
         ));
+        renderer
+            .admit_font_assets(&self.config.font_assets)
+            .expect("application font admission failed before Screen construction");
 
         // SPEC-HAL-081B: Create wgpu surface for the window and register as render target
         let wgpu_surface = renderer.create_surface_for_window(window.clone());
@@ -11413,7 +11515,6 @@ impl App {
         let icon_registry = crate::core::icons::builtin_registry();
         // SPEC-HAL-081B: Create compositor for surface-ordered rendering
         // Multi-surface contract: base surface covering viewport with scene_key=BASE
-        let viewport_rect = RectF::new(0.0, 0.0, self.config.width, self.config.height);
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
         let base_surface_id =
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);

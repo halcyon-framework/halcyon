@@ -50,6 +50,14 @@ pub use sealed::WidgetDowncast;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WidgetContentKey(pub u64);
 
+/// Ephemeral text presentation; the child remains the request owner.
+pub struct WidgetTextPresentation<'a> {
+    pub text: &'a str,
+    pub font_size: f32,
+    pub color: Color,
+    pub typography: Option<&'a crate::core::paragraph::TextStyle>,
+}
+
 /// Complete conservative allocation and viewport dependency of an Absolute drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AbsoluteDragGeometryDependency {
@@ -320,13 +328,14 @@ impl<'a> LayoutContext<'a> {
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
-            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.mark_paint_dirty(child_id);
 
         size
     }
@@ -460,13 +469,14 @@ impl<'a> LayoutContext<'a> {
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
-            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.mark_paint_dirty(child_id);
 
         result
     }
@@ -533,13 +543,14 @@ impl<'a> LayoutContext<'a> {
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
-            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.mark_paint_dirty(child_id);
     }
 
     /// Re-layout a child with custom constraints
@@ -599,13 +610,14 @@ impl<'a> LayoutContext<'a> {
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
-            node.layout_scroll_offset = result.scroll_offset;
             // DEBUG: Stamp layout epoch (must match layout_node in app.rs)
             #[cfg(debug_assertions)]
             {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
+        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree.mark_paint_dirty(child_id);
     }
 
     /// SPEC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
@@ -2589,6 +2601,16 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Used by Button to paint text with proper centering
     fn text_info(&self) -> Option<(&str, f32, Color)> {
         None
+    }
+
+    fn text_presentation(&self) -> Option<WidgetTextPresentation<'_>> {
+        self.text_info()
+            .map(|(text, font_size, color)| WidgetTextPresentation {
+                text,
+                font_size,
+                color,
+                typography: None,
+            })
     }
 
     /// Disable painting for this widget (used when parent handles rendering)

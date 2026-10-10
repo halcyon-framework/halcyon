@@ -128,6 +128,10 @@ impl Default for DirectWriteBackend {
 }
 
 impl NativeFontBackend for DirectWriteBackend {
+    fn from_font_data(data: std::sync::Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
+        Self::new_from_data(data, font_id)
+    }
+
     fn font_metrics(&mut self, font_size: f32, _scale: f32) -> TextMetrics {
         let Some(face) = self.font_face.as_ref() else {
             return TextMetrics {

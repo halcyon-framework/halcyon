@@ -8,10 +8,109 @@
 //! - Ensuring byte-for-byte consistent input to rustybuzz (shaping) and backends (rasterization)
 //! - Deterministic font resolution and fallback (049)
 
+use crate::core::text_engine::FontFaceBinding;
 use crate::core::text_shaper::TextShaper;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub(crate) struct CatalogFace {
+    pub binding: FontFaceBinding,
+    pub shaper: Arc<TextShaper>,
+    pub resolved: ResolvedFontFace,
+}
+
+/// Immutable manager-created view. No platform handles or mutable registry cross threads.
+#[derive(Debug, Clone, Default)]
+pub struct FontFaceCatalog {
+    faces: Arc<HashMap<u64, CatalogFace>>,
+    families: Arc<HashMap<String, Vec<u64>>>,
+}
+
+impl FontFaceCatalog {
+    pub(crate) fn single(
+        binding: FontFaceBinding,
+        shaper: Arc<TextShaper>,
+        postscript_name: String,
+    ) -> Self {
+        let id = binding.font_id();
+        let family = binding.family_name().to_string();
+        let resolved = ResolvedFontFace {
+            font_id: id,
+            family_name: family.clone(),
+            postscript_name,
+            weight: binding.weight(),
+            italic: binding.italic(),
+            coverage_map: CoverageMap::from_font_data(binding.data()),
+        };
+        Self {
+            faces: Arc::new(HashMap::from([(
+                id,
+                CatalogFace {
+                    binding,
+                    shaper,
+                    resolved,
+                },
+            )])),
+            families: Arc::new(HashMap::from([(family, vec![id])])),
+        }
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        default_id: u64,
+        style: &crate::core::paragraph::TextStyle,
+    ) -> Result<crate::core::text_engine::ResolvedTextStyle, crate::core::text_engine::TextInputError>
+    {
+        use crate::core::text_engine::{ResolvedTextStyle, TextBinding, TextInputError};
+        style.validate()?;
+        let family = if style.font_family.name().is_empty() {
+            FontFamily::named(
+                self.get(default_id)
+                    .ok_or(TextInputError::FontUnavailable)?
+                    .binding
+                    .family_name(),
+            )
+        } else {
+            style.font_family.to_fm_family()
+        };
+        let resolved = crate::platform::font_resolver::FontResolver::with_catalog(self)
+            .resolve(&FontStack::single(family), style.weight, style.italic)
+            .ok_or(TextInputError::FontUnavailable)?;
+        let face = self
+            .get(resolved.font_id)
+            .ok_or(TextInputError::FontUnavailable)?;
+        Ok(ResolvedTextStyle {
+            binding: TextBinding::new(face.binding.clone(), style.cluster_gap),
+            font_size: style.font_size,
+        })
+    }
+
+    pub(crate) fn get(&self, font_id: u64) -> Option<&CatalogFace> {
+        self.faces.get(&font_id)
+    }
+
+    pub(crate) fn faces(&self) -> impl Iterator<Item = &CatalogFace> {
+        self.faces.values()
+    }
+
+    pub(crate) fn find(
+        &self,
+        family: &str,
+        weight: FontWeight,
+        italic: bool,
+    ) -> Option<ResolvedFontFace> {
+        let ids = self.families.get(family)?;
+        ids.iter()
+            .filter_map(|id| self.faces.get(id))
+            .filter(|face| face.resolved.italic == italic)
+            .min_by_key(|face| {
+                (face.resolved.weight.to_value() as i32 - weight.to_value() as i32).abs()
+            })
+            .map(|face| face.resolved.clone())
+    }
+}
 
 /// Font weight as specified in OpenType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -440,7 +539,7 @@ impl LoadedFontFace {
 ///
 /// All font resolution pulls from here. Backends never load fonts
 /// by name from the OS; they only use LoadedFontFace objects.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct FontManager {
     /// Loaded fonts by font_id
     loaded: HashMap<u64, Arc<LoadedFontFace>>,
@@ -449,6 +548,39 @@ pub struct FontManager {
 }
 
 impl FontManager {
+    pub fn face_catalog(&self) -> FontFaceCatalog {
+        FontFaceCatalog {
+            faces: Arc::new(
+                self.loaded
+                    .iter()
+                    .map(|(&id, face)| {
+                        let parsed = ttf_parser::Face::parse(&face.data, 0)
+                            .expect("admitted face remains immutable");
+                        let weight = FontWeight::from_value(parsed.weight().to_number());
+                        let italic = parsed.is_italic();
+                        let mut resolved = ResolvedFontFace::from_loaded(face);
+                        resolved.weight = weight;
+                        resolved.italic = italic;
+                        (
+                            id,
+                            CatalogFace {
+                                binding: FontFaceBinding::new(
+                                    id,
+                                    face.data.clone(),
+                                    face.family_name.clone(),
+                                    weight,
+                                    italic,
+                                ),
+                                shaper: face.shaper.clone(),
+                                resolved,
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
+            families: Arc::new(self.families.clone()),
+        }
+    }
     /// Create a new empty FontManager.
     pub fn new() -> Self {
         Self::default()

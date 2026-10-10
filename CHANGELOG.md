@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Explicit UI typography** — Added immutable admitted face bindings and nonnegative shaped-cluster spacing for Label and standalone/child-backed Button text, carried through measurement, logical scenes and Compile rasterization. Source-cluster selection and wrapped-line terminal spacing follow the same shaping operation; typography replacement invalidates layout and retained paint. The 0.210.0-beta zero-major minor adds fields to public TextStyle, GlyphRun, TextNode, PrimitiveData::Text and AppConfig records; existing struct literals require their explicit default fields. Default SystemUI bootstrap and ordinary input policies remain unchanged. Native/product font acceptance remains separate.
+
+- **Native startup fullscreen** — Added `AppConfig::with_fullscreen` with a windowed default and a creation-time native Borderless fullscreen request. Initial compositor, base-surface and navigation bounds now use the obtained window extent normalized once by its actual scale; requested windowed size and existing resize/fullscreen controls are preserved.
+
+- **Retained geometry and Visible overflow** — Executed layout and changed inherited geometry invalidate their actual paint/composition dependencies while clean skipped siblings retain their fragments. Overflow changes publish viewport and clip state before the first successor; canonical and accelerated hit traversal preserve Visible descendants outside non-clipping ancestor allocations while respecting root, explicit clip and scrollport boundaries.
+
 - **Geometry-dependent Absolute drag retirement** — Added explicit geometry dependencies and sealed physical-press routing. Affecting allocation, reflow and admitted scroll effects retire the exact gesture before stale input or the first affected scene, with complete cancellation and final capture appearance settlement. Ordinary unqualified controls and existing frame/layout ownership remain unchanged.
 
 - **Workspace preview composition** — Added an explicit decorative main channel for current handle overlay output above closed control subtrees, preserving source ownership, clipping, retained reuse and ordinary input/capture.

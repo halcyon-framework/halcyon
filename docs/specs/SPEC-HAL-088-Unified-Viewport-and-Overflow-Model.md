@@ -164,6 +164,18 @@ pointer ∈ absolute_paint_rect(W)
 The **viewport** test ensures clipping correctness.
 The **paint rect** ensures layout correctness.
 
+**2026-10-10 scoped A1/R1 clarification (Author: JC; delegated owner decision:
+Daedalus):** Local target containment and permission to descend are distinct.
+An `OverflowMode::Visible` ancestor's allocation does not clip its descendants,
+even when its own target region misses the pointer or is fully clipped. Canonical
+DFS and the existing grid collector/candidate validation use the same effective
+inherited child clip. Root/window bounds, `OverflowMode::Clip`, scrollports and
+explicit widget clips remain binding in their existing scope order; targets
+still require their own canonical region and inherited clipping. Immediate
+virtualized scroll-content containment, accumulated scroll, local coordinates
+and front-to-back control order remain unchanged. This corrects an existing
+geometry consumer and does not adopt the global Draft status of HAL-032.
+
 ---
 
 # **7. SceneGraph & Clip Nodes**

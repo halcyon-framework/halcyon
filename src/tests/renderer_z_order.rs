@@ -51,6 +51,139 @@ const WIDTH: u32 = 96;
 const HEIGHT: u32 = 64;
 const IMAGE_ID: u64 = 359_001;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn ui_typography_gpu_realizes_two_faces_at_logical_scales() {
+    use super::retained_value_updates::{
+        UiTypographyFixture, ui_typography_font_assets, ui_typography_texts,
+    };
+    use crate::core::paragraph::TextStyle;
+    use crate::core::text_engine::TextEngine;
+    use crate::platform::font_manager::FontWeight;
+    for (width, height) in [(720, 480), (480, 320)] {
+        for scale in [1.0, 1.25, 2.0] {
+            let (mut renderer, compositor, surface) =
+                setup_with_size_and_scale(width, height, scale)
+                    .expect("ui_typography_ requires a real adapter and readback");
+            let assets = ui_typography_font_assets();
+            renderer.admit_font_assets(&assets).unwrap();
+            renderer.text_engine_mut().set_scale(scale);
+            let style = TextStyle::default()
+                .with_family(assets[0].family_name.clone())
+                .with_size(22.0)
+                .with_cluster_gap(2.0)
+                .unwrap();
+            let mut fixture = UiTypographyFixture::new(
+                style.clone(),
+                style.clone().with_weight(FontWeight::Bold),
+            );
+            let frame = fixture.frame(
+                renderer.text_engine_mut(),
+                crate::core::math::Size::new(width as f32, height as f32),
+            );
+            assert!(frame.scene_built);
+            let texts = ui_typography_texts(&frame.scene_root);
+            let regular = texts
+                .iter()
+                .find(|text| text.text.starts_with("AV office Привет e"))
+                .unwrap();
+            let bold = texts
+                .iter()
+                .find(|text| text.text == "AV office Привет")
+                .unwrap();
+            let regular_binding = regular.binding.as_ref().unwrap();
+            let bold_binding = bold.binding.as_ref().unwrap();
+            assert_ne!(
+                regular_binding.face().font_id(),
+                bold_binding.face().font_id()
+            );
+            assert_ne!(regular_binding.face().data(), bold_binding.face().data());
+            assert_eq!(regular_binding.face().weight(), FontWeight::Regular);
+            assert_eq!(bold_binding.face().weight(), FontWeight::Bold);
+            let mut scenes = HashMap::new();
+            scenes.insert(surface, control_order_scene(&frame));
+            let plan = DrawPlanBuilder::new().build_multi(
+                &scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                0,
+            );
+            let compiled = renderer
+                .compile_multi(&plan)
+                .unwrap()
+                .expect("typography compile must be renderable");
+            assert!(
+                compiled
+                    .text_realization(surface)
+                    .unwrap()
+                    .outcome()
+                    .is_complete()
+            );
+            let pixels = read_compiled_surface(&renderer, &compiled, surface)
+                .expect("typography encode/readback required");
+            let physical_width = (width as f32 * scale) as usize;
+            for text in texts.iter().filter(|text| text.binding.is_some()) {
+                let run = renderer
+                    .text_engine_mut()
+                    .shape_bound_with_keys(
+                        &text.text,
+                        text.font_size,
+                        text.binding.as_ref().unwrap(),
+                    )
+                    .unwrap()
+                    .0;
+                let x0 = (text.position.x * scale).floor().max(0.0) as usize;
+                let x1 = ((text.position.x + run.width) * scale)
+                    .ceil()
+                    .min(width as f32 * scale) as usize;
+                let y0 = (text.position.y * scale).floor().max(0.0) as usize;
+                let y1 = ((text.position.y + run.height) * scale)
+                    .ceil()
+                    .min(height as f32 * scale) as usize;
+                let ink = (y0..y1)
+                    .flat_map(|y| (x0..x1).map(move |x| (y * physical_width + x) * 4))
+                    .filter(|&offset| {
+                        pixels[offset..offset + 3]
+                            .iter()
+                            .any(|&channel| channel > 180)
+                    })
+                    .count();
+                assert!(
+                    ink > 20,
+                    "actual face text must have visible readback ink: {} at {}x{} DPR{}",
+                    text.text,
+                    width,
+                    height,
+                    scale
+                );
+            }
+            let fresh = UiTypographyFixture::new(
+                style.clone(),
+                style.clone().with_weight(FontWeight::Bold),
+            )
+            .frame(
+                renderer.text_engine_mut(),
+                crate::core::math::Size::new(width as f32, height as f32),
+            );
+            let mut fresh_scenes = HashMap::new();
+            fresh_scenes.insert(surface, control_order_scene(&fresh));
+            let fresh_plan = DrawPlanBuilder::new().build_multi(
+                &fresh_scenes,
+                compositor.snapshot_multi(),
+                &mut MeshCache::new(),
+                |_| scale,
+                1,
+            );
+            let fresh_compiled = renderer.compile_multi(&fresh_plan).unwrap().unwrap();
+            assert_eq!(
+                pixels,
+                read_compiled_surface(&renderer, &fresh_compiled, surface).unwrap()
+            );
+        }
+    }
+}
+
 fn setup() -> Option<(WgpuRenderer, Compositor, SurfaceId)> {
     setup_with_size(WIDTH, HEIGHT)
 }

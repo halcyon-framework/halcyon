@@ -20,6 +20,7 @@ pub struct Label {
     pub size: Option<f32>,
     /// Text color. None = use theme.colors.typography.primary (default).
     pub color: Option<Color>,
+    typography: Option<crate::core::paragraph::TextStyle>,
     paint_disabled: bool,
     /// Resolved font size from last layout (for text_info() which lacks theme access)
     resolved_font_size: f32,
@@ -33,12 +34,42 @@ pub struct Label {
 }
 
 impl Label {
+    pub fn with_typography(
+        mut self,
+        style: crate::core::paragraph::TextStyle,
+    ) -> Result<Self, crate::core::text_engine::TextInputError> {
+        style.validate()?;
+        self.typography = Some(style);
+        Ok(self)
+    }
+
+    pub fn set_typography(
+        &mut self,
+        style: Option<crate::core::paragraph::TextStyle>,
+        cx: &mut crate::core::widget::UpdateContext,
+    ) -> Result<bool, crate::core::text_engine::TextInputError> {
+        if let Some(style) = &style {
+            style.validate()?;
+        }
+        if self.typography == style {
+            return Ok(false);
+        }
+        self.typography = style;
+        cx.invalidate_layout();
+        Ok(true)
+    }
+
+    pub fn typography(&self) -> Option<&crate::core::paragraph::TextStyle> {
+        self.typography.as_ref()
+    }
+
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             id: WidgetInternalId::new(),
             text: text.into(),
             size: None,  // Default: use theme.typography.font_size
             color: None, // Default: use theme.colors.typography.primary
+            typography: None,
             paint_disabled: false,
             resolved_font_size: 13.0, // EnterpriseGrid baseline (synced in layout)
             text_selection: None,
@@ -116,15 +147,28 @@ impl Widget for Label {
         _children: &[NodeId],
     ) -> LayoutResult {
         // Resolve font size: explicit override or theme default
-        let font_size = self.size.unwrap_or(cx.theme.typography.font_size);
+        let font_size = self.typography.as_ref().map_or_else(
+            || self.size.unwrap_or(cx.theme.typography.font_size),
+            |style| style.font_size,
+        );
         // Cache for text_info() which lacks theme access
         self.resolved_font_size = font_size;
 
         // SPEC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
-        let (width, _) = cx.text_engine.measure(&self.text, font_size);
+        let width = cx
+            .text_engine
+            .shape_styled(&self.text, self.typography.as_ref(), font_size)
+            .expect("UI-TYPOGRAPHY-INPUT: Label measurement failed")
+            .width;
 
         // Get accurate font metrics for height
-        let metrics = cx.text_engine.metrics(&self.text, font_size);
+        let metrics = if self.typography.is_some() {
+            cx.text_engine
+                .metrics_styled(self.typography.as_ref(), font_size)
+                .expect("UI-TYPOGRAPHY-INPUT: Label metrics failed")
+        } else {
+            cx.text_engine.metrics(&self.text, font_size)
+        };
         let height = metrics.line_height; // Use line_height for accurate spacing
 
         // Constrain to bounds
@@ -144,7 +188,10 @@ impl Widget for Label {
         }
 
         let font_size = self.size.unwrap_or(cx.theme.typography.font_size);
-        let run = cx.text_engine.shape(&self.text, font_size);
+        let run = cx
+            .text_engine
+            .shape_styled(&self.text, self.typography.as_ref(), font_size)
+            .expect("UI-TYPOGRAPHY-INPUT: Label paint input failed");
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
 
         // SPEC-HAL-078B §7: Interpolated geometry positions text; completed
@@ -239,7 +286,10 @@ impl Widget for Label {
             {
                 let click_count = cx.click_count();
                 let in_capture = cx.has_pointer_capture();
-                let run = cx.text_engine().shape(&self.text, font_size);
+                let run = cx
+                    .text_engine()
+                    .shape_styled(&self.text, self.typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Label selection failed");
                 let offset = hit_test_run(&run, pe.local_pos.0);
                 let shift = pe.modifiers.shift;
                 if sel.pointer_down(offset, click_count, shift, in_capture, shift) {
@@ -256,7 +306,10 @@ impl Widget for Label {
                     && pe.button == Some(PointerButton::Primary) =>
             {
                 let in_capture = cx.has_pointer_capture();
-                let run = cx.text_engine().shape(&self.text, font_size);
+                let run = cx
+                    .text_engine()
+                    .shape_styled(&self.text, self.typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Label selection failed");
                 let offset = hit_test_run(&run, pe.local_pos.0);
                 if sel.pointer_down(offset, 2, false, in_capture, false) {
                     return true;
@@ -271,7 +324,10 @@ impl Widget for Label {
                     && pe.button == Some(PointerButton::Primary) =>
             {
                 let in_capture = cx.has_pointer_capture();
-                let run = cx.text_engine().shape(&self.text, font_size);
+                let run = cx
+                    .text_engine()
+                    .shape_styled(&self.text, self.typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Label selection failed");
                 let offset = hit_test_run(&run, pe.local_pos.0);
                 if sel.pointer_down(offset, 3, false, in_capture, false) {
                     return true;
@@ -285,7 +341,10 @@ impl Widget for Label {
                     && pe.kind == PointerEventKind::Move
                     && sel.is_dragging() =>
             {
-                let run = cx.text_engine().shape(&self.text, font_size);
+                let run = cx
+                    .text_engine()
+                    .shape_styled(&self.text, self.typography.as_ref(), font_size)
+                    .expect("UI-TYPOGRAPHY-INPUT: Label selection failed");
                 let offset = hit_test_run(&run, pe.local_pos.0);
                 sel.pointer_move(offset);
                 true
@@ -404,5 +463,14 @@ impl Widget for Label {
 
     fn set_paint_disabled(&mut self, disabled: bool) {
         self.paint_disabled = disabled;
+    }
+
+    fn text_presentation(&self) -> Option<crate::core::widget::WidgetTextPresentation<'_>> {
+        Some(crate::core::widget::WidgetTextPresentation {
+            text: &self.text,
+            font_size: self.resolved_font_size,
+            color: self.color.unwrap_or(Color::WHITE),
+            typography: self.typography.as_ref(),
+        })
     }
 }

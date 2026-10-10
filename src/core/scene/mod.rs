@@ -660,11 +660,12 @@ pub struct TextBackgroundSpan {
     pub color: Color,
 }
 
-/// Text run with layouted glyphs.
+/// Logical text input. Compile owns the ephemeral shaped glyphs.
 ///
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
 pub struct TextNode {
+    pub binding: Option<crate::core::text_engine::TextBinding>,
     pub position: Point,
     pub text: String,
     pub font_size: f32,
@@ -1791,6 +1792,7 @@ impl SceneBuilder {
         self.assert_key_unique(key.as_ref());
 
         self.nodes.push(SceneNode::Text(TextNode {
+            binding: None,
             position,
             text,
             font_size,
@@ -1846,6 +1848,7 @@ impl SceneBuilder {
 
         self.nodes.push(SceneNode::Text(TextNode {
             position,
+            binding: None,
             text,
             font_size,
             color,
@@ -1902,6 +1905,7 @@ impl SceneBuilder {
 
         self.nodes.push(SceneNode::Text(TextNode {
             position,
+            binding: None,
             text,
             font_size,
             color,
@@ -3012,6 +3016,9 @@ impl PaintSink for SceneBuilder {
             z_index,
             key,
         );
+        if let Some(SceneNode::Text(node)) = self.nodes.last_mut() {
+            node.binding = run.binding.clone();
+        }
     }
 
     fn set_current_painting_widget(&mut self, widget_id: u64) {

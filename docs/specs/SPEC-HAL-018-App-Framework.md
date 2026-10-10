@@ -426,3 +426,46 @@ With this SPEC implemented:
 * No unnecessary complexity, no data-binding swamp, no magic.
 
 This is the **final structural layer** before you start using Halcyon to build your real trading workstation.
+
+---
+
+# 15. Scoped Native Startup Fullscreen — Binding Addition (2026-10-10)
+
+**Author:** JC. **Decision:** Daedalus's delegated
+HAL-STARTUP-FULLSCREEN-2026-10-10-F1 decision under JC's native-fullscreen
+startup mandate. Only this addition is binding; the document-wide Draft status
+and the unrelated HAL-018/HAL-082 proposals remain unchanged. HAL-002/002A,
+HAL-082A's transport-only window boundary and HAL-024's coordinate authority
+continue to govern.
+
+`AppConfig.fullscreen: bool` defaults to `false` and is configured through
+`with_fullscreen(bool)`. `with_size` continues to specify the requested windowed
+logical size. Existing `Window::new` and `Window::with_endpoint` signatures and
+default windowed behavior remain compatible.
+
+The one native window creation uses a common attributes path. Opt-in startup
+requests `Some(winit::window::Fullscreen::Borderless(None))` before
+`create_window`; windowed startup requests `None`. This is native fullscreen,
+not maximize, manual border removal, an exclusive video-mode takeover or a
+second window. Title, requested windowed size, minimum size, signal endpoint,
+cursor and scale handling retain their existing owners.
+
+Initial renderer target dimensions use the obtained physical `window.inner_size()`.
+The compositor, base surface and navigation viewport use that same obtained
+extent normalized once with the actual window scale through
+`physical_rect_to_logical` and `DpiScale::uniform`. Requested config dimensions
+must not substitute for the obtained startup viewport. Subsequent resize and
+scale events keep the existing projection/layout pipeline and single-root
+lifetime; no synthetic resize or repair frame is introduced.
+
+Startup configuration is applied once. Existing native fullscreen exit/re-entry,
+Shift+F toggle and normal OS controls remain unchanged; redraw never re-forces
+fullscreen and no new Escape or navigation behavior is added. Window remains
+OS transport only and gains no compositor, tree, renderer or input authority.
+
+**Implementation:** Candidate in 0.209.0-beta. Executor refresh/check, build and
+four `startup_fullscreen_` tests passed on 2026-10-10; independent source review
+is pending. Creation-attribute and obtained-extent tests establish the source
+contract, not observed native fullscreen timing or platform quality.
+
+RV1 source acceptance (Daedalus, 2026-10-10): the complete seven-file F1 candidate has been independently source-reviewed and accepted. The recorded four-test/check/build receipt remains its executor evidence. The F1 unstaged hold is released only for an isolated ordinary local commit; native observation, original-worktree integration and consumer adoption remain separate.

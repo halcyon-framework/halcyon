@@ -105,9 +105,25 @@ not imply layout.
 
 ### 2.2 Layout implication
 
-Layout invalidation always implies affected paint/composition invalidation. The implementation may conservatively
-invalidate the laid-out subtree's scene fragments after real geometry work, but it must never convert paint-only
+Layout invalidation always implies affected paint/composition invalidation. It must never convert paint-only
 invalidation into layout invalidation.
+
+**Scoped incremental-layout qualification — Author JC; delegated Daedalus R1
+decision, 2026-10-10.** Every actually executed successful layout dispatch
+invalidates that owner's local paint and ancestor composition after its widget
+borrow is released, including same-sized results whose internal paint inputs
+changed. A clean child returned from the existing layout cache is not an
+executed layout owner. Final authoritative rect and viewport producers compare
+their previous and completed values and invalidate actual changed owners and
+genuinely inherited consumers before retained root/fragment reuse. Translation,
+inherited clip/viewport, overflow and scroll wrappers, rounded clips and
+paint-owned sidecars remain dependencies. Conservative subtree invalidation is
+valid only for genuinely inherited changed dependencies; unchanged skipped
+siblings keep their local fragments. This does not change viewport equations,
+layout skipping, the single layout phase, semantic mutation authority, or the
+existing theme/DPR/transition/shared-state invalidation paths, and does not adopt
+363/364. Implementation of this qualification is pending source proof and
+independent review.
 
 ### 2.3 Data-backed widgets
 
@@ -449,6 +465,15 @@ merely because retained presentation suppresses visual work.
 
 Text content changes invalidate the owning paint fragment. Text shaping and layout remain governed by the Constitution's
 text ephemerality law: no glyph/layout references survive across frames, and any cache uses stable value keys.
+
+The scoped HAL-048 UI typography addition (Author JC, delegated Daedalus A1
+acceptance, 2026-10-10) makes exact admitted face/configuration and cluster gap
+dependencies of text measurement and retained logical output. A lawful changed
+control request invalidates LayoutAndPaint and ancestor composition before the
+first successor scene; equivalent requests are no-ops and unchanged siblings
+remain reusable. Retained values hold immutable font backing, never shaped runs
+or native handles. Atlas bitmaps are face-bound; spacing changes only positions.
+This addition is pending source proof and independent review.
 
 **363/364 scoped amendment:** Dependencies SHALL include the source/configuration/cue,
 capture/content generation, live coverage/order/host, target metric, execution
