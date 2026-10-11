@@ -2,7 +2,7 @@
 // SPEC-HAL-020C: Binding Registry — Layered Binding Tables
 // ============================================================================
 
-use crate::core::event::{KeyCode, Modifiers};
+use crate::core::event::{BindingKey, KeyCode, Modifiers, PhysicalKeyCode};
 use crate::runtime::actions::{ActionId, Shortcut};
 use std::collections::HashMap;
 
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 /// This is the lookup key — one input pattern maps to at most one ActionId.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InputPattern {
-    pub key: KeyCode,
+    pub key: BindingKey,
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
@@ -25,7 +25,7 @@ pub struct InputPattern {
 impl InputPattern {
     pub fn from_key_modifiers(key: KeyCode, modifiers: Modifiers) -> Self {
         Self {
-            key,
+            key: key.into(),
             ctrl: modifiers.ctrl,
             alt: modifiers.alt,
             shift: modifiers.shift,
@@ -35,7 +35,7 @@ impl InputPattern {
 
     pub fn key_only(key: KeyCode) -> Self {
         Self {
-            key,
+            key: key.into(),
             ctrl: false,
             alt: false,
             shift: false,
@@ -53,6 +53,16 @@ impl From<&Shortcut> for InputPattern {
             shift: shortcut.shift,
             meta: shortcut.meta,
         }
+    }
+}
+
+impl InputPattern {
+    pub fn from_physical_key_modifiers(
+        key: PhysicalKeyCode,
+        modifiers: Modifiers,
+    ) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
+        Shortcut::from_physical_key_and_modifiers(key, modifiers)
+            .map(|shortcut| Self::from(&shortcut))
     }
 }
 
@@ -113,6 +123,7 @@ struct ResolvedBinding {
     action_id: ActionId,
     layer: BindingLayer,
     priority: BindingPriority,
+    ordinal: usize,
 }
 
 // ============================================================================
@@ -176,7 +187,7 @@ impl BindingRegistry {
         // Process layers in order (System=0, App=1, User=2, Runtime=3).
         // Within each layer, process bindings in insertion order.
         for layer_idx in 0..4 {
-            for binding in &self.layers[layer_idx] {
+            for (ordinal, binding) in self.layers[layer_idx].iter().enumerate() {
                 let dominated = if let Some(existing) = self.resolved.get(&binding.pattern) {
                     // Higher priority wins unconditionally.
                     // Within same priority, higher layer wins.
@@ -193,6 +204,7 @@ impl BindingRegistry {
                             action_id: binding.action_id,
                             layer: binding.layer,
                             priority: binding.priority,
+                            ordinal,
                         },
                     );
                 }
@@ -209,6 +221,32 @@ impl BindingRegistry {
             self.resolve();
         }
         self.resolved.get(pattern).map(|r| r.action_id)
+    }
+
+    /// Resolve logical and physical candidates once, with the ordinary precedence.
+    pub fn lookup_key(
+        &mut self,
+        logical: KeyCode,
+        physical: PhysicalKeyCode,
+        modifiers: Modifiers,
+    ) -> Option<ActionId> {
+        if self.dirty {
+            self.resolve();
+        }
+        let logical = (logical != KeyCode::Unknown)
+            .then(|| {
+                self.resolved
+                    .get(&InputPattern::from_key_modifiers(logical, modifiers))
+            })
+            .flatten();
+        let physical = InputPattern::from_physical_key_modifiers(physical, modifiers)
+            .ok()
+            .and_then(|pattern| self.resolved.get(&pattern));
+        logical
+            .into_iter()
+            .chain(physical)
+            .max_by_key(|binding| (binding.priority, binding.layer, binding.ordinal))
+            .map(|binding| binding.action_id)
     }
 
     /// Convenience check.

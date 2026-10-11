@@ -929,6 +929,7 @@ impl From<ReplayModifiers> for Modifiers {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplayKeyCode {
+    Unknown,
     Character(char),
     Enter,
     Tab,
@@ -965,6 +966,7 @@ pub enum ReplayKeyCode {
 impl From<KeyCode> for ReplayKeyCode {
     fn from(value: KeyCode) -> Self {
         match value {
+            KeyCode::Unknown => Self::Unknown,
             KeyCode::Character(value) => Self::Character(value),
             KeyCode::Enter => Self::Enter,
             KeyCode::Tab => Self::Tab,
@@ -1003,6 +1005,7 @@ impl From<KeyCode> for ReplayKeyCode {
 impl From<ReplayKeyCode> for KeyCode {
     fn from(value: ReplayKeyCode) -> Self {
         match value {
+            ReplayKeyCode::Unknown => Self::Unknown,
             ReplayKeyCode::Character(value) => Self::Character(value),
             ReplayKeyCode::Enter => Self::Enter,
             ReplayKeyCode::Tab => Self::Tab,
@@ -3404,6 +3407,8 @@ impl InteractionDriver {
                     window_id: self.config.window_id,
                     time,
                     key_code,
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                    reservation: None,
                     state: KeyState::Down,
                     repeat,
                     modifiers,
@@ -3418,6 +3423,8 @@ impl InteractionDriver {
                     window_id: self.config.window_id,
                     time,
                     key_code,
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                    reservation: None,
                     state: KeyState::Up,
                     repeat: false,
                     modifiers,

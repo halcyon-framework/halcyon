@@ -2806,6 +2806,21 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// Static opt-in to physical responses within the existing Capture authority.
+    /// Normal responses do not release Capture. Escape, Tab and focus laws remain.
+    fn physical_keyboard_capture(&self) -> bool {
+        false
+    }
+
+    /// Settle uncommitted response work before an observed interruption releases
+    /// authority. This notification does not undo already committed values.
+    fn on_keyboard_capture_interrupted(
+        &mut self,
+        _interruption: &crate::core::event::KeyboardCaptureInterruption,
+        _cx: &mut EventContext,
+    ) {
+    }
+
     /// SPEC-HAL-176: Whether this widget defines a focus scope boundary.
     ///
     /// Widgets that return true act as focus scope containers. When entered

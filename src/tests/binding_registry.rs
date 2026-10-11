@@ -3,6 +3,273 @@ use crate::runtime::actions::{ActionId, Shortcut};
 use crate::runtime::binding_registry::*;
 
 #[test]
+fn physical_keyboard_binding_classifies_reserved_and_unobserved() {
+    use crate::core::event::{
+        BindingKey, KeyEvent, KeyboardCaptureInterruptionReason as Reason, KeyboardKeyReservation,
+        Modifiers, PhysicalBindingUnavailable as Unavailable, PhysicalKeyCode,
+    };
+    assert_eq!(
+        Shortcut::from_physical_response(None, None),
+        Err(Unavailable::Unobserved)
+    );
+    let key = KeyEvent {
+        key_code: KeyCode::Character('ф'),
+        physical_key: PhysicalKeyCode::KeyA,
+        is_down: true,
+        is_repeat: false,
+        modifiers: Modifiers {
+            ctrl: true,
+            meta: true,
+            shift: false,
+            alt: false,
+        },
+        text: None,
+    };
+    let binding = Shortcut::from_physical_response(Some(&key), None).unwrap();
+    assert_eq!(binding.key, BindingKey::Physical(PhysicalKeyCode::KeyA));
+    assert!(binding.ctrl && binding.meta && !binding.shift && !binding.alt);
+    assert!(binding.matches_key_event(&key));
+    assert_eq!(
+        Shortcut::from_physical_response(
+            Some(&KeyEvent {
+                physical_key: PhysicalKeyCode::Unknown,
+                ..key.clone()
+            }),
+            None
+        ),
+        Err(Unavailable::UnknownPhysicalKey),
+    );
+    for (logical, physical, reason) in [
+        (KeyCode::Escape, PhysicalKeyCode::Escape, Reason::Escape),
+        (KeyCode::Tab, PhysicalKeyCode::Tab, Reason::Tab),
+        (KeyCode::F9, PhysicalKeyCode::F9, Reason::AppConsumed),
+        (KeyCode::F12, PhysicalKeyCode::F12, Reason::AppConsumed),
+    ] {
+        let reserved = KeyEvent {
+            key_code: logical,
+            physical_key: physical,
+            ..key.clone()
+        };
+        assert_eq!(
+            Shortcut::from_physical_response(Some(&reserved), None),
+            Err(Unavailable::Reserved(reason))
+        );
+    }
+    let fullscreen = KeyEvent {
+        key_code: KeyCode::Character('F'),
+        physical_key: PhysicalKeyCode::KeyJ,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        ..key.clone()
+    };
+    assert_eq!(
+        Shortcut::from_physical_response(Some(&fullscreen), None),
+        Err(Unavailable::Reserved(Reason::Reserved(
+            KeyboardKeyReservation::Fullscreen
+        ))),
+    );
+    let other_layout_observation = KeyEvent {
+        key_code: KeyCode::Character('ф'),
+        physical_key: PhysicalKeyCode::KeyF,
+        ..fullscreen
+    };
+    assert_eq!(
+        Shortcut::from_physical_response(Some(&other_layout_observation), None)
+            .unwrap()
+            .key,
+        BindingKey::Physical(PhysicalKeyCode::KeyF),
+    );
+    let clipboard = KeyEvent {
+        key_code: KeyCode::Character('v'),
+        physical_key: PhysicalKeyCode::KeyV,
+        ..key.clone()
+    };
+    assert!(
+        Shortcut::from_physical_response(Some(&clipboard), Some(KeyboardKeyReservation::Clipboard))
+            .is_ok()
+    );
+    assert_eq!(
+        Shortcut::from_physical_response(
+            Some(&KeyEvent {
+                is_repeat: true,
+                ..key.clone()
+            }),
+            None
+        ),
+        Err(Unavailable::NotInitialDown),
+    );
+    assert_eq!(
+        Shortcut::from_physical_response(
+            Some(&KeyEvent {
+                physical_key: PhysicalKeyCode::ControlRight,
+                ..key.clone()
+            }),
+            None
+        ),
+        Err(Unavailable::ModifierOnly),
+    );
+    let logical = Shortcut::from_key_and_modifiers(key.key_code, key.modifiers);
+    assert_eq!(logical.key, BindingKey::Logical(KeyCode::Character('ф')));
+}
+
+#[test]
+fn physical_keyboard_bindings_keep_identity_modifiers_and_single_action() {
+    use crate::core::event::{BindingKey, KeyEvent, Modifiers, PhysicalKeyCode};
+    let modifiers = Modifiers {
+        ctrl: true,
+        meta: false,
+        alt: false,
+        shift: true,
+    };
+    let physical =
+        Shortcut::from_physical_key_and_modifiers(PhysicalKeyCode::KeyA, modifiers).unwrap();
+    let logical = Shortcut::from_key_and_modifiers(KeyCode::Character('ф'), modifiers);
+    assert_ne!(physical, logical);
+    assert_eq!(physical.key, BindingKey::Physical(PhysicalKeyCode::KeyA));
+    let key = KeyEvent {
+        key_code: KeyCode::Character('ф'),
+        physical_key: PhysicalKeyCode::KeyA,
+        is_down: true,
+        is_repeat: false,
+        modifiers,
+        text: None,
+    };
+    assert!(physical.matches_key_event(&key));
+    assert!(logical.matches_key_event(&key));
+    assert!(!physical.matches_key_event(&KeyEvent {
+        modifiers: Modifiers {
+            meta: true,
+            ctrl: false,
+            ..modifiers
+        },
+        ..key.clone()
+    }));
+    let mut registry = BindingRegistry::new();
+    for (pattern, action_id, priority) in [
+        (
+            InputPattern::from(&logical),
+            ActionId::FOCUS_NEXT,
+            BindingPriority::Normal,
+        ),
+        (
+            InputPattern::from(&physical),
+            ActionId::ENTER_WIDGET,
+            BindingPriority::Hard,
+        ),
+    ] {
+        registry.add(Binding {
+            pattern,
+            action_id,
+            priority,
+            layer: BindingLayer::App,
+            tag: None,
+        });
+    }
+    assert_eq!(
+        registry.lookup_key(key.key_code, key.physical_key, modifiers),
+        Some(ActionId::ENTER_WIDGET)
+    );
+    assert_eq!(
+        registry.lookup_key(KeyCode::Character('ф'), PhysicalKeyCode::KeyB, modifiers),
+        Some(ActionId::FOCUS_NEXT)
+    );
+    assert_eq!(
+        registry.lookup_key(KeyCode::Character('a'), PhysicalKeyCode::KeyA, modifiers),
+        Some(ActionId::ENTER_WIDGET)
+    );
+    assert_eq!(
+        registry.lookup_key(KeyCode::Character('a'), PhysicalKeyCode::KeyB, modifiers),
+        None
+    );
+    assert!(
+        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Unknown, modifiers).is_err()
+    );
+    assert_ne!(
+        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Digit1, modifiers).unwrap(),
+        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::Numpad1, modifiers).unwrap()
+    );
+}
+
+#[test]
+fn physical_keyboard_binding_conflicts_follow_priority_layer_and_order() {
+    use crate::core::event::{Modifiers, PhysicalKeyCode};
+    let modifiers = Modifiers::default();
+    let logical = InputPattern::from_key_modifiers(KeyCode::Character('ф'), modifiers);
+    let physical =
+        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::KeyA, modifiers).unwrap();
+    let add = |registry: &mut BindingRegistry, pattern, layer, priority, action_id| {
+        registry.add(Binding {
+            pattern,
+            layer,
+            priority,
+            action_id,
+            tag: None,
+        });
+    };
+    let lookup = |registry: &mut BindingRegistry| {
+        registry.lookup_key(KeyCode::Character('ф'), PhysicalKeyCode::KeyA, modifiers)
+    };
+    let mut registry = BindingRegistry::new();
+    add(
+        &mut registry,
+        logical,
+        BindingLayer::App,
+        BindingPriority::Normal,
+        ActionId(800),
+    );
+    add(
+        &mut registry,
+        physical,
+        BindingLayer::Runtime,
+        BindingPriority::Soft,
+        ActionId(801),
+    );
+    assert_eq!(lookup(&mut registry), Some(ActionId(800)));
+    add(
+        &mut registry,
+        physical,
+        BindingLayer::Runtime,
+        BindingPriority::Normal,
+        ActionId(802),
+    );
+    assert_eq!(lookup(&mut registry), Some(ActionId(802)));
+    add(
+        &mut registry,
+        logical,
+        BindingLayer::Runtime,
+        BindingPriority::Normal,
+        ActionId(803),
+    );
+    assert_eq!(lookup(&mut registry), Some(ActionId(803)));
+    add(
+        &mut registry,
+        physical,
+        BindingLayer::Runtime,
+        BindingPriority::Normal,
+        ActionId(804),
+    );
+    assert_eq!(lookup(&mut registry), Some(ActionId(804)));
+    add(
+        &mut registry,
+        logical,
+        BindingLayer::System,
+        BindingPriority::Hard,
+        ActionId::RELEASE_CAPTURE,
+    );
+    assert_eq!(lookup(&mut registry), Some(ActionId::RELEASE_CAPTURE));
+    add(
+        &mut registry,
+        physical,
+        BindingLayer::App,
+        BindingPriority::Hard,
+        ActionId::ENTER_WIDGET,
+    );
+    assert_eq!(lookup(&mut registry), Some(ActionId::ENTER_WIDGET));
+}
+
+#[test]
 fn test_basic_lookup() {
     let mut reg = BindingRegistry::new();
     let pattern = InputPattern::key_only(KeyCode::Character('a'));

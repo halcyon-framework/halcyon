@@ -181,6 +181,8 @@ fn dispatch_key(tree: &mut WidgetTree, node: NodeId, key_code: KeyCode) -> bool 
     );
     let event = Event::Key(KeyEvent {
         key_code,
+
+        physical_key: crate::core::event::PhysicalKeyCode::Unknown,
         is_down: true,
         is_repeat: false,
         modifiers: Modifiers::default(),

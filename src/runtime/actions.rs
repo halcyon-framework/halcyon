@@ -130,7 +130,7 @@ pub type ActionHandler = fn(&mut crate::core::app::AppContext);
 /// This is a data-only struct - no parsing logic or helpers in Stage 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shortcut {
-    pub key: KeyCode,
+    pub key: crate::core::event::BindingKey,
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
@@ -138,10 +138,45 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
+    /// Admission for training/recording from observed input, distinct from generic bindings.
+    pub fn from_physical_response(
+        observation: Option<&crate::core::event::KeyEvent>,
+        reservation: Option<crate::core::event::KeyboardKeyReservation>,
+    ) -> Result<Self, crate::core::event::PhysicalBindingUnavailable> {
+        crate::core::event::physical_binding_support(observation, reservation)?;
+        let key = observation.expect("physical response admission requires an observation");
+        Self::from_physical_key_and_modifiers(key.physical_key, key.modifiers)
+            .map_err(|_| crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey)
+    }
+
+    pub fn from_physical_key_and_modifiers(
+        key: crate::core::event::PhysicalKeyCode,
+        modifiers: Modifiers,
+    ) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
+        if key == crate::core::event::PhysicalKeyCode::Unknown {
+            return Err(crate::core::event::UnknownPhysicalKey);
+        }
+        Ok(Self {
+            key: crate::core::event::BindingKey::Physical(key),
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            meta: modifiers.meta,
+        })
+    }
+
+    pub fn matches_key_event(&self, event: &crate::core::event::KeyEvent) -> bool {
+        self.key.matches(event.key_code, event.physical_key)
+            && self.ctrl == event.modifiers.ctrl
+            && self.alt == event.modifiers.alt
+            && self.shift == event.modifiers.shift
+            && self.meta == event.modifiers.meta
+    }
+
     /// Create a new shortcut with the given key and modifier flags.
     pub fn new(key: KeyCode, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
         Self {
-            key,
+            key: key.into(),
             ctrl,
             alt,
             shift,
@@ -152,7 +187,7 @@ impl Shortcut {
     /// Create a shortcut with no modifiers.
     pub fn key_only(key: KeyCode) -> Self {
         Self {
-            key,
+            key: key.into(),
             ctrl: false,
             alt: false,
             shift: false,
@@ -166,7 +201,7 @@ impl Shortcut {
     /// and the action system's Shortcut representation.
     pub fn from_key_and_modifiers(key: KeyCode, modifiers: Modifiers) -> Self {
         Self {
-            key,
+            key: key.into(),
             ctrl: modifiers.ctrl,
             alt: modifiers.alt,
             shift: modifiers.shift,
@@ -179,7 +214,7 @@ impl Shortcut {
     /// Convenience helper for registering common shortcut patterns.
     pub fn ctrl_shift(key: KeyCode) -> Self {
         Self {
-            key,
+            key: key.into(),
             ctrl: true,
             alt: false,
             shift: true,
@@ -205,7 +240,7 @@ impl Shortcut {
         #[cfg(target_os = "macos")]
         {
             Self {
-                key,
+                key: key.into(),
                 ctrl: false,
                 alt: false,
                 shift,
@@ -216,7 +251,7 @@ impl Shortcut {
         #[cfg(not(target_os = "macos"))]
         {
             Self {
-                key,
+                key: key.into(),
                 ctrl: true,
                 alt: false,
                 shift,
@@ -243,7 +278,14 @@ impl Shortcut {
         if self.meta {
             result.push_str("Meta+");
         }
-        match self.key {
+        let key = match self.key {
+            crate::core::event::BindingKey::Logical(key) => key,
+            crate::core::event::BindingKey::Physical(key) => {
+                result.push_str(&format!("Physical:{key:?}"));
+                return result;
+            }
+        };
+        match key {
             KeyCode::Character(c) => {
                 for uc in c.to_uppercase() {
                     result.push(uc);
@@ -275,7 +317,7 @@ impl Shortcut {
             KeyCode::F10 => result.push_str("F10"),
             KeyCode::F11 => result.push_str("F11"),
             KeyCode::F12 => result.push_str("F12"),
-            _ => result.push_str(&format!("{:?}", self.key)),
+            _ => result.push_str(&format!("{:?}", key)),
         }
         result
     }

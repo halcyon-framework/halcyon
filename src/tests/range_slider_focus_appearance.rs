@@ -135,6 +135,8 @@ fn range_scene_at(
                 &mut cx,
                 &Event::Key(KeyEvent {
                     key_code: KeyCode::Tab,
+
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
                     is_down: true,
                     is_repeat: false,
                     modifiers: Modifiers {

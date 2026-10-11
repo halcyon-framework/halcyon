@@ -93,6 +93,8 @@ fn handle_key(plot: &mut Plot, key_code: KeyCode, is_down: bool) -> bool {
         &mut event_cx,
         &Event::Key(KeyEvent {
             key_code,
+
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
             is_down,
             is_repeat: false,
             modifiers: Modifiers::default(),

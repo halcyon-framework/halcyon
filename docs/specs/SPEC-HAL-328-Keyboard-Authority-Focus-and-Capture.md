@@ -1254,3 +1254,52 @@ target architecture: same actions fire, same resolution
 order, same results. When 020A-D is implemented, the
 migration is mechanical — replace the direct dispatch with
 scope-stack resolution.
+
+
+## Scoped physical response capture — 2026-10-10
+
+**Author:** JC. Daedalus accepts the physical-input prerequisite, independently
+of unadopted Draft/Proposed scope. Implementation is a 0.211.0-beta source candidate
+with focused executor proof recorded in PROJECT-ENTRY. Independent source
+acceptance remains pending. The owner's later scoped refinement below supersedes
+the candidate's original clipboard-interruption interpretation; earlier proof
+remains bound to its original source.
+
+An existing Capture-eligible widget may statically declare
+`physical_keyboard_capture()`. This does not add a mode or turn Category K into
+a continuous recorder. Ordinary responses remain captured and carry both logical
+and native physical identity, including wrong/unbound keys. Existing logical UI
+defaults retain their policy.
+
+**Owner scope refinement (Daedalus, 2026-10-10):** The existing native clipboard
+annotation selects the ordinary clipboard/text path only outside opted-in
+physical Capture. There it delivers the existing text payload exactly once and
+does not additionally deliver the annotated Key. Inside live physical Capture,
+the original physical Down/Up and authoritative modifiers reach that owner;
+the paired clipboard text is suppressed, including after a one-shot recorder
+has released Capture. No logical binding is reinterpreted.
+
+Fullscreen/debug reservations and actual App/global action consumption produce
+a typed `on_keyboard_capture_interrupted` notification for the current live
+physical capture owner, followed by the existing release action. The original
+operation remains owned by its existing path. Escape still releases
+unconditionally and retains focus; notification cannot veto, roll back committed
+data, or recapture. Tab remains widget-first: an unhandled Tab reports interruption
+before the existing release/focus chain; a handled Tab does not acquire a new
+navigation policy. Focus loss uses the existing domain teardown. Pending
+uncommitted response work is settled synchronously on interruption/leave and the
+existing `on_unmount` boundary before deferred consumer work; committed values
+remain intact. A dead mount receives no synthesized capture callback.
+An OS operation absent from both key and lifecycle transport cannot be invented
+as a physical event. Unverified native/layout behavior is not claimed as proof.
+
+**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** Settlement for
+an observed hard reservation or declared App/global consumption precedes the
+original operation, not merely its return. The existing shared qualified drain
+owns this ordering, including the native fullscreen actuator. Capture loss/focus
+loss settle current pending work; focus return retains Navigation and does not
+auto-rearm. No observation means no guarantee and no synthetic interruption or
+answer. The existing event/binding owner exposes typed reserved/unobserved
+classification so a consumer cannot count these as wrong physical responses or
+accept them as training bindings. Tab's widget-first law and conditional clipboard
+delivery remain unchanged. No mode, router, global hook, or polling is added.

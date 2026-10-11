@@ -161,6 +161,8 @@ fn pointer_event_with_modifiers(kind: PointerEventKind, pos: Point, modifiers: M
 fn key_event(key_code: KeyCode) -> Event {
     Event::Key(KeyEvent {
         key_code,
+
+        physical_key: crate::core::event::PhysicalKeyCode::Unknown,
         is_down: true,
         is_repeat: false,
         modifiers: Modifiers::default(),

@@ -34,25 +34,9 @@ pub struct ConflictInfo {
 }
 
 /// Tracks which modifiers are currently held during a capture session.
-#[derive(Default, Clone, Copy, Debug)]
-struct ModifierTracker {
-    ctrl: bool,
-    alt: bool,
-    shift: bool,
-    meta: bool,
-}
+struct ModifierTracker;
 
 impl ModifierTracker {
-    fn apply(&mut self, key: KeyCode, is_down: bool) {
-        match key {
-            KeyCode::Control => self.ctrl = is_down,
-            KeyCode::Alt => self.alt = is_down,
-            KeyCode::Shift => self.shift = is_down,
-            KeyCode::Meta => self.meta = is_down,
-            _ => {}
-        }
-    }
-
     fn is_modifier(key: KeyCode) -> bool {
         matches!(
             key,
@@ -83,6 +67,14 @@ enum KeyOutcome {
     /// Functionally identical to CommitAndRelease at the cx adapter; the
     /// distinct variant exists so tests can assert which path fired.
     ClearAndRelease,
+    UnavailableAndRelease,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRecordingUnavailable {
+    UnknownPhysicalKey,
+    UnknownLogicalKey,
+    PhysicalBinding(crate::core::event::PhysicalBindingUnavailable),
 }
 
 pub struct KeybindEditor {
@@ -99,10 +91,11 @@ pub struct KeybindEditor {
     /// path. Fires at most once per `enter_capture_core` →
     /// `leave_capture_core` cycle.
     on_cancel: Option<Box<dyn Fn()>>,
+    on_unavailable: Option<Box<dyn Fn(KeyRecordingUnavailable)>>,
+    record_physical: bool,
 
     // Capture-internal state.
     in_capture: bool,
-    modifier_tracker: ModifierTracker,
     /// Last conflict info computed at commit, displayed in idle until value changes.
     last_conflict: Option<ConflictInfo>,
     /// Tracks whether `on_change` fired during the current capture
@@ -131,8 +124,9 @@ impl KeybindEditor {
             conflict_check: None,
             on_change: None,
             on_cancel: None,
+            on_unavailable: None,
+            record_physical: false,
             in_capture: false,
-            modifier_tracker: ModifierTracker::default(),
             last_conflict: None,
             committed_in_session: false,
             layout_bounds: Size::zero(),
@@ -144,6 +138,17 @@ impl KeybindEditor {
 
     pub fn with_value(mut self, value: Option<Shortcut>) -> Self {
         self.value = value;
+        self
+    }
+
+    /// Construction-time choice; ordinary editors continue recording logical keys.
+    pub fn with_physical_keys(mut self, physical: bool) -> Self {
+        self.record_physical = physical;
+        self
+    }
+
+    pub fn on_unavailable<F: Fn(KeyRecordingUnavailable) + 'static>(mut self, callback: F) -> Self {
+        self.on_unavailable = Some(Box::new(callback));
         self
     }
 
@@ -195,7 +200,6 @@ impl KeybindEditor {
     /// Does NOT fire on_change. INV-KBE-EXPLICIT-COMMIT.
     pub fn cancel(&mut self) {
         self.in_capture = false;
-        self.modifier_tracker = ModifierTracker::default();
     }
 
     // ------------------------------------------------------------------
@@ -207,7 +211,6 @@ impl KeybindEditor {
     /// preserved until a commit replaces it.
     fn enter_capture_core(&mut self) {
         self.in_capture = true;
-        self.modifier_tracker = ModifierTracker::default();
         self.committed_in_session = false;
     }
 
@@ -224,7 +227,6 @@ impl KeybindEditor {
     fn leave_capture_core(&mut self) -> bool {
         let was_in_capture = self.in_capture;
         self.in_capture = false;
-        self.modifier_tracker = ModifierTracker::default();
         // Fire on_cancel exactly when a capture session ends without a
         // commit having fired in that session. Guards:
         //  - was_in_capture: only fire on the true→false transition.
@@ -259,8 +261,14 @@ impl KeybindEditor {
 
         // Modifier key: update tracker, never commit.
         // FORBID-KBE-MODIFIER-ONLY-COMMIT.
-        if ModifierTracker::is_modifier(key.key_code) {
-            self.modifier_tracker.apply(key.key_code, key.is_down);
+        if !self.in_capture || self.committed_in_session {
+            return KeyOutcome::Consumed;
+        }
+        if ModifierTracker::is_modifier(key.key_code) || key.physical_key.is_modifier() {
+            return KeyOutcome::Consumed;
+        }
+
+        if key.is_down && key.is_repeat {
             return KeyOutcome::Consumed;
         }
 
@@ -271,10 +279,7 @@ impl KeybindEditor {
         // path. Key Up of Backspace alone falls through to the Key Up branch
         // below (Consumed, no clear).
         if key.key_code == KeyCode::Backspace && key.is_down {
-            let no_modifiers_held = !self.modifier_tracker.ctrl
-                && !self.modifier_tracker.alt
-                && !self.modifier_tracker.shift
-                && !self.modifier_tracker.meta;
+            let no_modifiers_held = key.modifiers == crate::core::event::Modifiers::default();
             if no_modifiers_held {
                 // Guard parallel to FORBID-KBE-MULTI-COMMIT: clear path is
                 // also single-shot. After clear, capture is released; further
@@ -314,12 +319,29 @@ impl KeybindEditor {
         }
 
         // INV-KBE-VERBATIM-COMMIT: build Shortcut from event + tracker.
-        let shortcut = Shortcut {
-            key: key.key_code,
-            ctrl: self.modifier_tracker.ctrl,
-            alt: self.modifier_tracker.alt,
-            shift: self.modifier_tracker.shift,
-            meta: self.modifier_tracker.meta,
+        let shortcut = if self.record_physical {
+            Shortcut::from_physical_response(Some(key), None).map_err(|reason| match reason {
+                crate::core::event::PhysicalBindingUnavailable::UnknownPhysicalKey => {
+                    KeyRecordingUnavailable::UnknownPhysicalKey
+                }
+                other => KeyRecordingUnavailable::PhysicalBinding(other),
+            })
+        } else if key.key_code == KeyCode::Unknown {
+            Err(KeyRecordingUnavailable::UnknownLogicalKey)
+        } else {
+            Ok(Shortcut::from_key_and_modifiers(
+                key.key_code,
+                key.modifiers,
+            ))
+        };
+        let shortcut = match shortcut {
+            Ok(shortcut) => shortcut,
+            Err(reason) => {
+                if let Some(callback) = &self.on_unavailable {
+                    callback(reason);
+                }
+                return KeyOutcome::UnavailableAndRelease;
+            }
         };
 
         // Commit.
@@ -352,7 +374,9 @@ impl KeybindEditor {
         match self.process_key(cx.keyboard_mode, key) {
             KeyOutcome::NotConsumed => false,
             KeyOutcome::Consumed => true,
-            KeyOutcome::CommitAndRelease | KeyOutcome::ClearAndRelease => {
+            KeyOutcome::CommitAndRelease
+            | KeyOutcome::ClearAndRelease
+            | KeyOutcome::UnavailableAndRelease => {
                 cx.release_keyboard_capture();
                 true
             }
@@ -633,6 +657,29 @@ impl Widget for KeybindEditor {
         true
     }
 
+    fn physical_keyboard_capture(&self) -> bool {
+        self.record_physical
+    }
+
+    fn on_keyboard_capture_interrupted(
+        &mut self,
+        interruption: &crate::core::event::KeyboardCaptureInterruption,
+        _cx: &mut EventContext,
+    ) {
+        if self.record_physical
+            && self.in_capture
+            && !self.committed_in_session
+            && interruption.reason
+                != crate::core::event::KeyboardCaptureInterruptionReason::FocusLost
+        {
+            if let Some(callback) = &self.on_unavailable {
+                callback(KeyRecordingUnavailable::PhysicalBinding(
+                    crate::core::event::PhysicalBindingUnavailable::Reserved(interruption.reason),
+                ));
+            }
+        }
+    }
+
     fn defines_focus_scope(&self) -> bool {
         false
     }
@@ -694,6 +741,8 @@ mod tests {
     fn kd(code: KeyCode) -> KeyEvent {
         KeyEvent {
             key_code: code,
+
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
             is_down: true,
             is_repeat: false,
             modifiers: Modifiers::default(),
@@ -704,6 +753,8 @@ mod tests {
     fn ku(code: KeyCode) -> KeyEvent {
         KeyEvent {
             key_code: code,
+
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
             is_down: false,
             is_repeat: false,
             modifiers: Modifiers::default(),
@@ -713,12 +764,236 @@ mod tests {
 
     fn sc(key: KeyCode, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Shortcut {
         Shortcut {
-            key,
+            key: key.into(),
             ctrl,
             alt,
             shift,
             meta,
         }
+    }
+
+    #[test]
+    fn physical_keyboard_editor_reports_reserved_without_committing() {
+        use crate::core::app::{AppContext, AppRoot, dispatch_session_input_to_app_root};
+        use crate::core::event::{
+            InteractionDomainId, InteractionDomainState, KeyState,
+            KeyboardCaptureInterruptionReason, PhysicalBindingUnavailable, PhysicalKeyCode,
+            RawInputEvent, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::input_fusion::InputFusion;
+        use crate::core::theme::Theme;
+        use crate::core::widget_tree::WidgetTree;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use std::cell::Cell;
+        let unavailable = Rc::new(RefCell::new(Vec::new()));
+        let report = Rc::clone(&unavailable);
+        let cancelled = Rc::new(Cell::new(0));
+        let cancellations = Rc::clone(&cancelled);
+        let (editor, log) = editor_with_log();
+        let original = Shortcut::key_only(KeyCode::Character('p'));
+        let editor = editor
+            .with_value(Some(original))
+            .with_physical_keys(true)
+            .on_unavailable(move |reason| report.borrow_mut().push(reason))
+            .on_cancel(move || cancellations.set(cancellations.get() + 1));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(editor), None, 0);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        router.request_focus_for_widget(&mut tree, owner, &mut state);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        let mut fusion = InputFusion::new();
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                key_code: KeyCode::F12,
+                physical_key: PhysicalKeyCode::F12,
+                reservation: None,
+                state: KeyState::Down,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            },
+            InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            &tree,
+            None,
+            &mut events,
+        );
+        fusion.flush_with_gesture_sessions(&mut events);
+        assert_eq!(events.len(), 1);
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &events[0],
+            &mut text,
+        ));
+        assert_eq!(state.keyboard_mode, NAV);
+        assert!(EventRouter::physical_keyboard_capture_owner(&tree, &state).is_none());
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert_eq!(
+            unavailable.borrow().as_slice(),
+            &[KeyRecordingUnavailable::PhysicalBinding(
+                PhysicalBindingUnavailable::Reserved(
+                    KeyboardCaptureInterruptionReason::AppConsumed,
+                )
+            ),]
+        );
+        assert_eq!(cancelled.get(), 1);
+        assert!(log.borrow().is_empty());
+        assert_eq!(
+            tree.node(root)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<KeybindEditor>()
+                .unwrap()
+                .value(),
+            Some(original)
+        );
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        events.clear();
+        fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: std::time::Instant::now(),
+                key_code: KeyCode::F9,
+                physical_key: PhysicalKeyCode::F9,
+                reservation: None,
+                state: KeyState::Down,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            },
+            InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            &tree,
+            None,
+            &mut events,
+        );
+        fusion.flush_with_gesture_sessions(&mut events);
+        assert_eq!(events.len(), 1);
+        assert!(!dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &events[0],
+            &mut text,
+        ));
+        router.route_session_input_event(
+            &mut tree,
+            events.remove(0),
+            Some(root),
+            &mut text,
+            None,
+            &mut state,
+            &mut app.context.registry.binding_registry,
+        );
+        assert_eq!(state.keyboard_mode, NAV);
+        assert!(EventRouter::physical_keyboard_capture_owner(&tree, &state).is_none());
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert_eq!(unavailable.borrow().len(), 2);
+        assert_eq!(
+            unavailable.borrow()[1],
+            KeyRecordingUnavailable::PhysicalBinding(PhysicalBindingUnavailable::Reserved(
+                KeyboardCaptureInterruptionReason::AppConsumed,
+            )),
+        );
+        assert_eq!(cancelled.get(), 2);
+        assert!(log.borrow().is_empty());
+        assert_eq!(
+            tree.node(root)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<KeybindEditor>()
+                .unwrap()
+                .value(),
+            Some(original),
+        );
+    }
+
+    #[test]
+    fn physical_keyboard_editor_records_position_and_authoritative_snapshot() {
+        use crate::core::event::{BindingKey, PhysicalKeyCode};
+        let (editor, log) = editor_with_log();
+        let mut editor = editor.with_physical_keys(true);
+        editor.enter_capture_core();
+        let event = KeyEvent {
+            key_code: KeyCode::Character('ф'),
+            physical_key: PhysicalKeyCode::KeyA,
+            modifiers: Modifiers {
+                ctrl: true,
+                meta: true,
+                shift: true,
+                alt: false,
+            },
+            ..kd(KeyCode::Character('ф'))
+        };
+        assert_eq!(
+            editor.process_key(CAP, &event),
+            KeyOutcome::CommitAndRelease
+        );
+        let recorded = editor.value().unwrap();
+        assert_eq!(recorded.key, BindingKey::Physical(PhysicalKeyCode::KeyA));
+        assert!(recorded.ctrl && recorded.meta && recorded.shift && !recorded.alt);
+        assert_eq!(log.borrow().as_slice(), &[Some(recorded)]);
+        // A deferred mode transition cannot permit a second commit.
+        assert_eq!(editor.process_key(CAP, &event), KeyOutcome::Consumed);
+        assert_eq!(log.borrow().len(), 1);
+        editor.leave_capture_core();
+        assert_eq!(editor.value(), Some(recorded));
+    }
+
+    #[test]
+    fn physical_keyboard_editor_rejects_unknown_and_repeat_without_a_value() {
+        use crate::core::event::PhysicalKeyCode;
+        let unavailable = Rc::new(RefCell::new(Vec::new()));
+        let report = Rc::clone(&unavailable);
+        let (editor, log) = editor_with_log();
+        let mut editor = editor
+            .with_physical_keys(true)
+            .on_unavailable(move |reason| report.borrow_mut().push(reason));
+        editor.enter_capture_core();
+        let mut event = kd(KeyCode::Character('a'));
+        event.physical_key = PhysicalKeyCode::KeyA;
+        event.is_repeat = true;
+        assert_eq!(editor.process_key(CAP, &event), KeyOutcome::Consumed);
+        event.is_repeat = false;
+        event.physical_key = PhysicalKeyCode::ShiftRight;
+        assert_eq!(editor.process_key(CAP, &event), KeyOutcome::Consumed);
+        event.physical_key = PhysicalKeyCode::Unknown;
+        assert_eq!(
+            editor.process_key(CAP, &event),
+            KeyOutcome::UnavailableAndRelease
+        );
+        assert_eq!(
+            unavailable.borrow().as_slice(),
+            &[KeyRecordingUnavailable::UnknownPhysicalKey]
+        );
+        assert!(editor.value().is_none());
+        assert!(log.borrow().is_empty());
     }
 
     type Log = Rc<RefCell<Vec<Option<Shortcut>>>>;
@@ -789,7 +1064,7 @@ mod tests {
         assert_eq!(log.borrow().len(), 0);
     }
 
-    // 4. INV-KBE-VERBATIM-COMMIT: key + tracked modifiers, verbatim.
+    // 4. INV-KBE-VERBATIM-COMMIT: key + authoritative modifiers, verbatim.
     #[test]
     fn inv_kbe_verbatim_commit_modifier_combination() {
         let (mut e, _log) = editor_with_log();
@@ -803,7 +1078,17 @@ mod tests {
             KeyOutcome::Consumed
         );
         assert_eq!(
-            e.process_key(CAP, &kd(KeyCode::Character('s'))),
+            e.process_key(
+                CAP,
+                &KeyEvent {
+                    modifiers: Modifiers {
+                        ctrl: true,
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                    ..kd(KeyCode::Character('s'))
+                }
+            ),
             KeyOutcome::CommitAndRelease
         );
         assert_eq!(
@@ -862,14 +1147,23 @@ mod tests {
             e.process_key(CAP, &kd(KeyCode::Shift)),
             KeyOutcome::Consumed
         );
-        let out = e.process_key(CAP, &kd(KeyCode::Character('A')));
+        let out = e.process_key(
+            CAP,
+            &KeyEvent {
+                modifiers: Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                ..kd(KeyCode::Character('A'))
+            },
+        );
         assert_eq!(out, KeyOutcome::CommitAndRelease);
         assert_eq!(
             e.value(),
             Some(sc(KeyCode::Character('A'), false, false, true, false))
         );
         match e.value().unwrap().key {
-            KeyCode::Character(c) => assert_eq!(c, 'A'),
+            crate::core::event::BindingKey::Logical(KeyCode::Character(c)) => assert_eq!(c, 'A'),
             other => panic!("expected verbatim Character('A'), got {:?}", other),
         }
     }
@@ -936,7 +1230,16 @@ mod tests {
             e.process_key(CAP, &kd(KeyCode::Control)),
             KeyOutcome::Consumed
         );
-        let out = e.process_key(CAP, &kd(KeyCode::Backspace));
+        let out = e.process_key(
+            CAP,
+            &KeyEvent {
+                modifiers: Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                },
+                ..kd(KeyCode::Backspace)
+            },
+        );
         assert_eq!(out, KeyOutcome::CommitAndRelease);
         assert_eq!(
             e.value(),

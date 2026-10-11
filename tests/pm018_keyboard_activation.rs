@@ -126,6 +126,8 @@ fn pm018_keyboard_activation_segmented_selection_and_noop() {
         widget.on_focus(cx);
         let right = Event::Key(KeyEvent {
             key_code: KeyCode::Right,
+
+            physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
             is_down: true,
             is_repeat: false,
             modifiers: Modifiers::default(),

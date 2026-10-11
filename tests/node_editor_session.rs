@@ -160,6 +160,8 @@ fn projection(
 fn key_event(key_code: KeyCode, is_down: bool, shift: bool) -> Event {
     Event::Key(KeyEvent {
         key_code,
+
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
         is_down,
         is_repeat: false,
         modifiers: Modifiers {
@@ -1001,7 +1003,7 @@ fn node_flow_default_bindings_resolve_to_stable_action_ids() {
     );
     assert_eq!(
         registry.lookup(&InputPattern {
-            key: halcyon::core::event::KeyCode::Down,
+            key: (halcyon::core::event::KeyCode::Down).into(),
             ctrl: false,
             alt: false,
             shift: true,

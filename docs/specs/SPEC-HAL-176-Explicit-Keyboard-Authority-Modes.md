@@ -519,3 +519,65 @@ Keyboard authority in Halcyon is **explicit, exclusive, and mode-driven**.
 * Spatial and structural navigation coexist.
 * Focus scopes provide hierarchical enter/exit.
 * Mouse capture is allowed as an ergonomic path, routed through the same action system.
+
+## Scoped physical-input prerequisite — 2026-10-10
+
+**Author:** JC. Daedalus accepts physical key identity separate from logical keys
+and composed text for the SOLACE trainer prerequisite. Implementation is a
+0.211.0-beta source candidate with focused synthetic executor proof recorded in
+PROJECT-ENTRY. Independent source acceptance and native input proof remain
+separate. No additional authority mode, draft adoption, or constitutional
+amendment is made.
+
+Native physical identity is retained through Raw, Fusion, and routed Key events;
+unknown identity is explicit, and character/layout substitution is forbidden for
+physical binding. Existing logical UI defaults remain unchanged. An eligible
+widget may statically opt into physical responses under existing Capture. It
+receives wrong/unbound keys as well as expected keys, and may remain captured
+across responses without manufacturing action IDs. Only initial nonrepeat
+nonmodifier Down is a response/recording intent.
+
+Existing Escape release, widget-first Tab, focus/domain teardown and reserved
+operations keep their authority. A physical capture owner receives a typed
+notification before observed reservations or authority loss settle its pending
+response; notification cannot veto the original operation or undo a committed
+value. Deferred consumer responses must be qualified by the owner's current
+capture lifetime and invalidated synchronously on leave/interruption. Halcyon
+does not synthesize an OS key observation that the native transport did not supply.
+
+The 2026-10-10 owner refinement preserves widget-first Tab and reserves actual
+Escape, fullscreen and debug operations through explicit physical-capture
+interruption. Clipboard annotation is conditional on the current existing
+Capture owner: ordinary consumers retain the one text operation, while opted-in
+physical Capture receives the original key and no paired clipboard text.
+Navigation/Capture remain the existing two modes; no separate physical mode or
+router is admitted. Dual-side modifier accounting, repeat filtering and existing
+focus/unmount settlement remain required.
+
+**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** Framework-
+observed hard reservations and declared App consumption interrupt the current
+physical Capture before their reserved operation executes. Native fullscreen
+recognition remains transport data until the existing qualified App drain has
+settled Capture; the native owner then performs its original toggle. Actual
+focus loss and capture loss interrupt pending work. Focus return never re-arms
+Capture. If the OS supplies neither key nor lifecycle observation, no interruption
+or answer is promised. No synthetic response, OS hook, or polling is admitted.
+Reserved/unobserved combinations are exposed as unavailable physical training
+bindings. The 0.211.0-beta candidate has focused synthetic executor proof recorded
+in PROJECT-ENTRY; independent source acceptance and native proof remain separate.
+
+**Original-key reservation correction (Daedalus, 2026-10-10; Author JC):** A
+selected registered Global Fusion shortcut is retained as private immutable
+normalization evidence on its qualified original Down. Under opted-in physical
+Capture, the shared App owner interrupts and leaves Capture before that Down can
+reach the response/recording owner and suppresses its paired text residue. If App
+already declares a separate operation on that Down, its original handling remains
+after interruption; otherwise that Down delivery is consumed. The derived
+Shortcut still reaches its existing App owner once. Global scope does not grant
+Hard binding priority. Ordinary Capture
+and Navigation retain their existing original-key and derived-shortcut delivery;
+normalization does not inspect authority mode or widget state. No late
+interruption can repair an already committed one-shot value, and no effectful
+Screen callback is used for reservation prediction. This is the accepted bounded
+correction, with focused executor proof recorded in PROJECT-ENTRY and independent
+source review pending.

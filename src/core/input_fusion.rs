@@ -327,6 +327,7 @@ impl PointerFusionState {
 pub struct KeyboardFusionState {
     /// Currently pressed keys
     pressed_keys: HashSet<KeyCode>,
+    pressed_physical_keys: HashSet<crate::core::event::PhysicalKeyCode>,
     /// Current modifier state
     modifiers: Modifiers,
 }
@@ -341,6 +342,7 @@ impl KeyboardFusionState {
     pub fn new() -> Self {
         Self {
             pressed_keys: HashSet::new(),
+            pressed_physical_keys: HashSet::new(),
             modifiers: Modifiers::default(),
         }
     }
@@ -406,13 +408,28 @@ impl ScrollFusionState {
 /// A key chord (single key + modifiers) for shortcut matching
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyChord {
-    pub key: KeyCode,
+    pub key: crate::core::event::BindingKey,
     pub modifiers: Modifiers,
 }
 
 impl KeyChord {
     pub fn new(key: KeyCode, modifiers: Modifiers) -> Self {
-        Self { key, modifiers }
+        Self {
+            key: key.into(),
+            modifiers,
+        }
+    }
+
+    pub fn physical(
+        key: crate::core::event::PhysicalKeyCode,
+        modifiers: Modifiers,
+    ) -> Result<Self, crate::core::event::UnknownPhysicalKey> {
+        crate::runtime::actions::Shortcut::from_physical_key_and_modifiers(key, modifiers).map(
+            |shortcut| Self {
+                key: shortcut.key,
+                modifiers,
+            },
+        )
     }
 }
 
@@ -463,16 +480,18 @@ impl ShortcutFusionState {
     fn find_match(
         &self,
         key: KeyCode,
+        physical: crate::core::event::PhysicalKeyCode,
         modifiers: Modifiers,
     ) -> Option<(ShortcutId, ShortcutScope)> {
         for entry in &self.shortcuts {
-            let keys_match = match (&entry.chord.key, &key) {
+            let keys_match = match (entry.chord.key, key) {
                 // Compare characters case-insensitively (Shift+p gives 'P', but shortcut may register 'p')
-                (KeyCode::Character(a), KeyCode::Character(b)) => {
-                    a.to_ascii_lowercase() == b.to_ascii_lowercase()
-                }
+                (
+                    crate::core::event::BindingKey::Logical(KeyCode::Character(a)),
+                    KeyCode::Character(b),
+                ) => a.to_ascii_lowercase() == b.to_ascii_lowercase(),
                 // All other keys compare exactly
-                (a, b) => a == b,
+                (binding, _) => binding.matches(key, physical),
             };
             if keys_match && entry.chord.modifiers == modifiers {
                 return Some((entry.id, entry.scope));
@@ -517,6 +536,10 @@ static NEXT_FUSION_ID: AtomicU64 = AtomicU64::new(1);
 
 trait FusionOutput {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>);
+
+    fn emit_key(&mut self, event: FusedInputEvent, _global_shortcut: Option<ShortcutId>) {
+        self.emit(event, None);
+    }
 }
 
 impl FusionOutput for Vec<FusedInputEvent> {
@@ -532,6 +555,10 @@ impl FusionOutput for Vec<FusedInputEvent> {
 impl FusionOutput for Vec<SessionQualifiedInput> {
     fn emit(&mut self, event: FusedInputEvent, press: Option<Rc<PhysicalGesturePress>>) {
         self.push(SessionQualifiedInput::emitted(event, press));
+    }
+
+    fn emit_key(&mut self, event: FusedInputEvent, global_shortcut: Option<ShortcutId>) {
+        self.push(SessionQualifiedInput::emitted_key(event, global_shortcut));
     }
 }
 
@@ -936,13 +963,24 @@ impl InputFusion {
                 window_id: _,
                 time,
                 key_code,
+                physical_key,
+                reservation,
                 state,
                 repeat,
                 modifiers,
             } => {
                 // SPEC-HAL-036: Flush all pending events before key events
                 self.flush_impl(out);
-                self.process_key(time, key_code, state, repeat, modifiers, out);
+                self.process_key(
+                    time,
+                    key_code,
+                    physical_key,
+                    reservation,
+                    state,
+                    repeat,
+                    modifiers,
+                    out,
+                );
             }
             RawInputEvent::TextInput {
                 window_id: _,
@@ -972,6 +1010,9 @@ impl InputFusion {
                 // Cancel pointer interaction state on focus loss
                 if !focused {
                     self.cancel_pointer_interaction(time, out);
+                    self.keyboard_state.pressed_keys.clear();
+                    self.keyboard_state.pressed_physical_keys.clear();
+                    self.keyboard_state.modifiers = Modifiers::default();
                 }
                 out.emit(
                     FusedInputEvent::FocusChanged {
@@ -1386,6 +1427,8 @@ impl InputFusion {
         &mut self,
         time: Instant,
         key_code: KeyCode,
+        physical_key: crate::core::event::PhysicalKeyCode,
+        reservation: Option<crate::core::event::KeyboardKeyReservation>,
         state: KeyState,
         repeat: bool,
         modifiers: Modifiers,
@@ -1396,41 +1439,56 @@ impl InputFusion {
         match state {
             KeyState::Down => {
                 self.keyboard_state.pressed_keys.insert(key_code);
+                if physical_key != crate::core::event::PhysicalKeyCode::Unknown {
+                    self.keyboard_state
+                        .pressed_physical_keys
+                        .insert(physical_key);
+                }
 
-                out.emit(
+                let shortcut = (!repeat && reservation.is_none())
+                    .then(|| {
+                        self.shortcut_state
+                            .find_match(key_code, physical_key, modifiers)
+                    })
+                    .flatten();
+                out.emit_key(
                     FusedInputEvent::KeyDown {
                         window_id: self.current_window_id,
                         time,
                         key_code,
+                        physical_key,
+                        reservation,
                         modifiers,
                         repeat,
                     },
-                    None,
+                    shortcut.and_then(|(id, scope)| (scope == ShortcutScope::Global).then_some(id)),
                 );
 
-                // Check for shortcut match (only on non-repeat)
-                if !repeat {
-                    if let Some((id, scope)) = self.shortcut_state.find_match(key_code, modifiers) {
-                        out.emit(
-                            FusedInputEvent::Shortcut {
-                                window_id: self.current_window_id,
-                                time,
-                                id,
-                                scope,
-                            },
-                            None,
-                        );
-                    }
+                if let Some((id, scope)) = shortcut {
+                    out.emit(
+                        FusedInputEvent::Shortcut {
+                            window_id: self.current_window_id,
+                            time,
+                            id,
+                            scope,
+                        },
+                        None,
+                    );
                 }
             }
             KeyState::Up => {
                 self.keyboard_state.pressed_keys.remove(&key_code);
+                self.keyboard_state
+                    .pressed_physical_keys
+                    .remove(&physical_key);
 
                 out.emit(
                     FusedInputEvent::KeyUp {
                         window_id: self.current_window_id,
                         time,
                         key_code,
+                        physical_key,
+                        reservation,
                         modifiers,
                     },
                     None,
@@ -1943,6 +2001,8 @@ mod tests {
                 window_id: WindowId::PRIMARY,
                 time,
                 key_code: KeyCode::Character('s'),
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 state: KeyState::Down,
                 repeat: false,
                 modifiers: Modifiers {

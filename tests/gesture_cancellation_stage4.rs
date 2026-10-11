@@ -271,6 +271,8 @@ fn send_escape(
             window_id: WindowId::PRIMARY,
             time: Instant::now(),
             key_code: KeyCode::Escape,
+            physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
             modifiers: Modifiers::default(),
             repeat: false,
         },

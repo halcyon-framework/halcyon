@@ -694,6 +694,8 @@ mod tests {
             window_id: WindowId::PRIMARY,
             time: Instant::now(),
             key_code: KeyCode::Character(']'),
+            physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
             modifiers: Modifiers::default(),
             repeat: false,
         };

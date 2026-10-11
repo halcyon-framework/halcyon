@@ -67,6 +67,8 @@ impl Harness {
     fn key(&mut self, key_code: KeyCode) {
         self.dispatch(Event::Key(KeyEvent {
             key_code,
+
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
             is_down: true,
             is_repeat: false,
             modifiers: Modifiers::default(),

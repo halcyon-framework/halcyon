@@ -41,6 +41,8 @@ fn controller(mode: CameraNavigationMode3) -> CameraNavigationController3 {
 fn key(key_code: KeyCode, is_down: bool, is_repeat: bool) -> KeyEvent {
     KeyEvent {
         key_code,
+
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
         is_down,
         is_repeat,
         modifiers: Modifiers::default(),

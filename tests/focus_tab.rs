@@ -158,6 +158,8 @@ fn tab_key_event(shift: bool) -> FusedInputEvent {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Tab,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers {
             shift,
             ctrl: false,

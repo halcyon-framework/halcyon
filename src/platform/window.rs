@@ -1,6 +1,6 @@
 use crate::core::event::{
-    KeyCode as HalcyonKeyCode, KeyState, Modifiers, PointerButton, PointerDevice, RawButtonState,
-    RawInputEvent, WheelDelta, WindowEvent, WindowId,
+    KeyCode as HalcyonKeyCode, KeyState, KeyboardKeyReservation, Modifiers, PhysicalKeyCode,
+    PointerButton, PointerDevice, RawButtonState, RawInputEvent, WheelDelta, WindowEvent, WindowId,
 };
 use crate::core::math::Point;
 use crate::core::signal_bus::SignalEndpoint;
@@ -180,6 +180,59 @@ pub fn convert_modifiers(modifiers: &winit::keyboard::ModifiersState) -> Modifie
     }
 }
 
+/// Native modifier bookkeeping keeps left and right positions independent.
+#[derive(Debug, Default)]
+pub struct ModifierKeyTracker {
+    held: [bool; 8],
+    unobserved_held: [bool; 4],
+    snapshot: Modifiers,
+}
+
+impl ModifierKeyTracker {
+    pub fn observe_snapshot(&mut self, snapshot: Modifiers) {
+        self.snapshot = snapshot;
+        for (pair, active) in [snapshot.shift, snapshot.ctrl, snapshot.alt, snapshot.meta]
+            .into_iter()
+            .enumerate()
+        {
+            if !active {
+                self.held[pair * 2] = false;
+                self.held[pair * 2 + 1] = false;
+            }
+            self.unobserved_held[pair] = active && !self.held[pair * 2] && !self.held[pair * 2 + 1];
+        }
+    }
+
+    pub fn update_key(&mut self, key: PhysicalKeyCode, down: bool) -> Modifiers {
+        let index = match key {
+            PhysicalKeyCode::ShiftLeft => 0,
+            PhysicalKeyCode::ShiftRight => 1,
+            PhysicalKeyCode::ControlLeft => 2,
+            PhysicalKeyCode::ControlRight => 3,
+            PhysicalKeyCode::AltLeft => 4,
+            PhysicalKeyCode::AltRight => 5,
+            PhysicalKeyCode::SuperLeft => 6,
+            PhysicalKeyCode::SuperRight => 7,
+            _ => return self.snapshot,
+        };
+        self.held[index] = down;
+        let pair = index / 2;
+        let active = self.held[pair * 2] || self.held[pair * 2 + 1] || self.unobserved_held[pair];
+        match pair {
+            0 => self.snapshot.shift = active,
+            1 => self.snapshot.ctrl = active,
+            2 => self.snapshot.alt = active,
+            3 => self.snapshot.meta = active,
+            _ => unreachable!(),
+        }
+        self.snapshot
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Update modifier state from a KeyboardInput event.
 ///
 /// Winit sends KeyboardInput BEFORE ModifiersChanged for modifier key releases.
@@ -344,11 +397,8 @@ pub fn convert_window_event(
             // through them. TextInput is for typing into focused input
             // controls only; it never triggers framework bindings.
             //
-            // Carve-out: clipboard combos (Cmd/Ctrl + A/C/V/X/Z/Y) emit
-            // TextInput only, no Key event — TextField's Text-event
-            // clipboard handler is the sole consumer for those, and
-            // emitting Key alongside would create a parallel consumer
-            // path with no clear authority.
+            // Clipboard keys retain identity with a reserved disposition.
+            // The existing TextInput clipboard consumer still owns the operation.
 
             // Step 1: Map physical_key to a HalcyonKeyCode.
             let control_key = match event.physical_key {
@@ -440,24 +490,20 @@ pub fn convert_window_event(
 
             let mut events: Vec<HalcyonEvent> = Vec::new();
 
-            // Step 3: Emit paired Key event (Down on Press, Up on Release),
-            // unless this is a clipboard shortcut (suppressed).
-            if !is_clipboard_shortcut {
-                if let Some(key_code) = halcyon_key_code {
-                    let key_state = match event.state {
-                        ElementState::Pressed => KeyState::Down,
-                        ElementState::Released => KeyState::Up,
-                    };
-                    events.push(HalcyonEvent::RawInput(RawInputEvent::Key {
-                        window_id,
-                        time,
-                        key_code,
-                        state: key_state,
-                        repeat: event.repeat,
-                        modifiers: current_modifiers,
-                    }));
-                }
-            }
+            let key_state = match event.state {
+                ElementState::Pressed => KeyState::Down,
+                ElementState::Released => KeyState::Up,
+            };
+            events.push(HalcyonEvent::RawInput(RawInputEvent::Key {
+                window_id,
+                time,
+                key_code: halcyon_key_code.unwrap_or(HalcyonKeyCode::Unknown),
+                physical_key: convert_physical_key(event.physical_key),
+                reservation: is_clipboard_shortcut.then_some(KeyboardKeyReservation::Clipboard),
+                state: key_state,
+                repeat: event.repeat,
+                modifiers: current_modifiers,
+            }));
 
             // Step 4: On Press with non-empty composed text, emit
             // secondary TextInput event. For Capture mode this drives
@@ -507,7 +553,143 @@ pub fn convert_window_event(
     }
 }
 
-/// Map physical key codes to lowercase ASCII characters.
+pub fn convert_physical_key(key: PhysicalKey) -> PhysicalKeyCode {
+    macro_rules! positions {
+        ($($position:ident),+ $(,)?) => {
+            match key {
+                $(PhysicalKey::Code(WinitKeyCode::$position) => PhysicalKeyCode::$position,)+
+                _ => PhysicalKeyCode::Unknown,
+            }
+        };
+    }
+    positions!(
+        KeyA,
+        KeyB,
+        KeyC,
+        KeyD,
+        KeyE,
+        KeyF,
+        KeyG,
+        KeyH,
+        KeyI,
+        KeyJ,
+        KeyK,
+        KeyL,
+        KeyM,
+        KeyN,
+        KeyO,
+        KeyP,
+        KeyQ,
+        KeyR,
+        KeyS,
+        KeyT,
+        KeyU,
+        KeyV,
+        KeyW,
+        KeyX,
+        KeyY,
+        KeyZ,
+        Digit0,
+        Digit1,
+        Digit2,
+        Digit3,
+        Digit4,
+        Digit5,
+        Digit6,
+        Digit7,
+        Digit8,
+        Digit9,
+        Backquote,
+        Backslash,
+        BracketLeft,
+        BracketRight,
+        Comma,
+        Equal,
+        Minus,
+        Period,
+        Quote,
+        Semicolon,
+        Slash,
+        IntlBackslash,
+        IntlRo,
+        IntlYen,
+        Enter,
+        Tab,
+        Backspace,
+        Delete,
+        Space,
+        Escape,
+        Insert,
+        Home,
+        End,
+        PageUp,
+        PageDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        ArrowDown,
+        ShiftLeft,
+        ShiftRight,
+        ControlLeft,
+        ControlRight,
+        AltLeft,
+        AltRight,
+        SuperLeft,
+        SuperRight,
+        CapsLock,
+        NumLock,
+        ScrollLock,
+        ContextMenu,
+        PrintScreen,
+        Pause,
+        Numpad0,
+        Numpad1,
+        Numpad2,
+        Numpad3,
+        Numpad4,
+        Numpad5,
+        Numpad6,
+        Numpad7,
+        Numpad8,
+        Numpad9,
+        NumpadAdd,
+        NumpadSubtract,
+        NumpadMultiply,
+        NumpadDivide,
+        NumpadDecimal,
+        NumpadEnter,
+        NumpadEqual,
+        NumpadComma,
+        NumpadBackspace,
+        NumpadClear,
+        F1,
+        F2,
+        F3,
+        F4,
+        F5,
+        F6,
+        F7,
+        F8,
+        F9,
+        F10,
+        F11,
+        F12,
+        F13,
+        F14,
+        F15,
+        F16,
+        F17,
+        F18,
+        F19,
+        F20,
+        F21,
+        F22,
+        F23,
+        F24,
+    )
+}
+
+/// Map physical key codes to lowercase ASCII characters for legacy logical UI input.
 /// Used when logical_key produces a control character
 /// (e.g., Ctrl+S → "\x13") and we need the actual letter.
 fn physical_key_to_char(code: WinitKeyCode) -> Option<char> {
@@ -581,7 +763,10 @@ pub fn set_control_flow(control_flow: &mut ControlFlow) {
 
 #[cfg(test)]
 mod tests {
-    use super::{EventLoop, Fullscreen, SignalEndpoint, Window};
+    use super::{
+        EventLoop, Fullscreen, ModifierKeyTracker, SignalEndpoint, Window, convert_physical_key,
+    };
+    use crate::core::event::{Modifiers, PhysicalKeyCode};
     use winit::dpi::LogicalSize;
 
     #[test]
@@ -619,5 +804,47 @@ mod tests {
         );
         assert!(!attributes.maximized);
         assert!(attributes.decorations);
+    }
+
+    #[test]
+    fn physical_keyboard_native_positions_and_side_modifiers_are_distinct() {
+        use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
+        for (native, expected) in [
+            (KeyCode::KeyA, PhysicalKeyCode::KeyA),
+            (KeyCode::Digit1, PhysicalKeyCode::Digit1),
+            (KeyCode::Numpad1, PhysicalKeyCode::Numpad1),
+            (KeyCode::Enter, PhysicalKeyCode::Enter),
+            (KeyCode::NumpadEnter, PhysicalKeyCode::NumpadEnter),
+            (KeyCode::ControlLeft, PhysicalKeyCode::ControlLeft),
+            (KeyCode::ControlRight, PhysicalKeyCode::ControlRight),
+            (KeyCode::SuperLeft, PhysicalKeyCode::SuperLeft),
+        ] {
+            assert_eq!(convert_physical_key(PhysicalKey::Code(native)), expected);
+        }
+        assert_eq!(
+            convert_physical_key(PhysicalKey::Unidentified(NativeKeyCode::Unidentified)),
+            PhysicalKeyCode::Unknown
+        );
+        let mut tracker = ModifierKeyTracker::default();
+        assert!(tracker.update_key(PhysicalKeyCode::ControlLeft, true).ctrl);
+        assert!(tracker.update_key(PhysicalKeyCode::ControlRight, true).ctrl);
+        assert!(tracker.update_key(PhysicalKeyCode::ControlLeft, false).ctrl);
+        let both = tracker.update_key(PhysicalKeyCode::SuperRight, true);
+        assert!(both.ctrl && both.meta);
+        let command = tracker.update_key(PhysicalKeyCode::ControlRight, false);
+        assert!(!command.ctrl && command.meta);
+        tracker.clear();
+        tracker.observe_snapshot(Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        });
+        assert!(tracker.update_key(PhysicalKeyCode::KeyA, true).shift);
+        // An aggregate pre-held modifier does not identify its physical side.
+        assert!(tracker.update_key(PhysicalKeyCode::ShiftLeft, false).shift);
+        tracker.observe_snapshot(Modifiers::default());
+        assert_eq!(
+            tracker.update_key(PhysicalKeyCode::KeyA, true),
+            Modifiers::default()
+        );
     }
 }

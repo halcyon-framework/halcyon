@@ -747,6 +747,7 @@ mod tests {
     fn key_event(key_code: KeyCode, shift: bool) -> Event {
         Event::Key(KeyEvent {
             key_code,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
             is_down: true,
             is_repeat: false,
             modifiers: Modifiers {

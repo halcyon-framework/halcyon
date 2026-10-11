@@ -46,6 +46,7 @@ pub struct SessionQualifiedInput {
     event: Rc<FusedInputEvent>,
     pub(crate) press: Option<Rc<PhysicalGesturePress>>,
     ordinal: u64,
+    registered_global_shortcut: Option<ShortcutId>,
 }
 
 impl SessionQualifiedInput {
@@ -67,7 +68,21 @@ impl SessionQualifiedInput {
             event: Rc::new(event),
             press,
             ordinal,
+            registered_global_shortcut: None,
         }
+    }
+
+    pub(crate) fn emitted_key(
+        event: FusedInputEvent,
+        registered_global_shortcut: Option<ShortcutId>,
+    ) -> Self {
+        let mut input = Self::emitted(event, None);
+        input.registered_global_shortcut = registered_global_shortcut;
+        input
+    }
+
+    pub(crate) fn registered_global_shortcut(&self) -> Option<ShortcutId> {
+        self.registered_global_shortcut
     }
 
     pub(crate) fn unqualified(event: FusedInputEvent) -> Self {
@@ -296,6 +311,8 @@ pub struct PointerEvent {
 /// Key codes (simplified for now, can be extended)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyCode {
+    /// No logical key was supplied. Physical identity remains independent.
+    Unknown,
     Character(char),
     Enter,
     Tab,
@@ -330,14 +347,327 @@ pub enum KeyCode {
     Meta,
 }
 
+/// Framework-owned keyboard positions, independent of layout and composed text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PhysicalKeyCode {
+    #[default]
+    Unknown,
+    KeyA,
+    KeyB,
+    KeyC,
+    KeyD,
+    KeyE,
+    KeyF,
+    KeyG,
+    KeyH,
+    KeyI,
+    KeyJ,
+    KeyK,
+    KeyL,
+    KeyM,
+    KeyN,
+    KeyO,
+    KeyP,
+    KeyQ,
+    KeyR,
+    KeyS,
+    KeyT,
+    KeyU,
+    KeyV,
+    KeyW,
+    KeyX,
+    KeyY,
+    KeyZ,
+    Digit0,
+    Digit1,
+    Digit2,
+    Digit3,
+    Digit4,
+    Digit5,
+    Digit6,
+    Digit7,
+    Digit8,
+    Digit9,
+    Backquote,
+    Backslash,
+    BracketLeft,
+    BracketRight,
+    Comma,
+    Equal,
+    Minus,
+    Period,
+    Quote,
+    Semicolon,
+    Slash,
+    IntlBackslash,
+    IntlRo,
+    IntlYen,
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Space,
+    Escape,
+    Insert,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    ShiftLeft,
+    ShiftRight,
+    ControlLeft,
+    ControlRight,
+    AltLeft,
+    AltRight,
+    SuperLeft,
+    SuperRight,
+    CapsLock,
+    NumLock,
+    ScrollLock,
+    ContextMenu,
+    PrintScreen,
+    Pause,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadMultiply,
+    NumpadDivide,
+    NumpadDecimal,
+    NumpadEnter,
+    NumpadEqual,
+    NumpadComma,
+    NumpadBackspace,
+    NumpadClear,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+}
+
+impl PhysicalKeyCode {
+    pub fn is_modifier(self) -> bool {
+        matches!(
+            self,
+            Self::ShiftLeft
+                | Self::ShiftRight
+                | Self::ControlLeft
+                | Self::ControlRight
+                | Self::AltLeft
+                | Self::AltRight
+                | Self::SuperLeft
+                | Self::SuperRight
+        )
+    }
+}
+
+/// Canonical binding identity. Neither variant is an alias for the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BindingKey {
+    Logical(KeyCode),
+    Physical(PhysicalKeyCode),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownPhysicalKey;
+
+impl std::fmt::Display for UnknownPhysicalKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("physical key identity is unknown")
+    }
+}
+
+impl std::error::Error for UnknownPhysicalKey {}
+
+/// An existing reserved path; the original operation still owns execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyboardKeyReservation {
+    Clipboard,
+    Fullscreen,
+}
+
+impl KeyboardKeyReservation {
+    /// Recognition of the existing native Shift+F operation; this executes nothing.
+    pub fn from_observed_key(
+        key: KeyCode,
+        modifiers: Modifiers,
+        is_down: bool,
+        is_repeat: bool,
+    ) -> Option<Self> {
+        (is_down
+            && !is_repeat
+            && matches!(key, KeyCode::Character('f' | 'F'))
+            && modifiers.shift
+            && !modifiers.ctrl
+            && !modifiers.alt
+            && !modifiers.meta)
+            .then_some(Self::Fullscreen)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyboardCaptureInterruptionReason {
+    Reserved(KeyboardKeyReservation),
+    AppConsumed,
+    Escape,
+    Tab,
+    FocusLost,
+}
+
+#[derive(Debug, Clone)]
+pub struct KeyboardCaptureInterruption {
+    pub reason: KeyboardCaptureInterruptionReason,
+    pub key: Option<KeyEvent>,
+}
+
+impl From<KeyCode> for BindingKey {
+    fn from(key: KeyCode) -> Self {
+        Self::Logical(key)
+    }
+}
+
+impl PartialEq<KeyCode> for BindingKey {
+    fn eq(&self, key: &KeyCode) -> bool {
+        matches!(self, Self::Logical(logical) if logical == key)
+    }
+}
+
+impl BindingKey {
+    pub fn matches(self, logical: KeyCode, physical: PhysicalKeyCode) -> bool {
+        match self {
+            Self::Logical(key) => key != KeyCode::Unknown && key == logical,
+            Self::Physical(key) => key != PhysicalKeyCode::Unknown && key == physical,
+        }
+    }
+}
+
 /// Keyboard event
 #[derive(Debug, Clone)]
 pub struct KeyEvent {
     pub key_code: KeyCode,
+    pub physical_key: PhysicalKeyCode,
     pub is_down: bool,
     pub is_repeat: bool,
     pub modifiers: Modifiers,
     pub text: Option<String>, // non-empty for text input chars
+}
+
+/// Unavailable physical response input, not an incorrect trainer answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicalBindingUnavailable {
+    Unobserved,
+    UnknownPhysicalKey,
+    NotInitialDown,
+    ModifierOnly,
+    Reserved(KeyboardCaptureInterruptionReason),
+}
+
+/// Checks an actual observation without promising future OS delivery or layout coverage.
+pub fn physical_binding_support(
+    observation: Option<&KeyEvent>,
+    reservation: Option<KeyboardKeyReservation>,
+) -> Result<(), PhysicalBindingUnavailable> {
+    let key = observation.ok_or(PhysicalBindingUnavailable::Unobserved)?;
+    if !key.is_down || key.is_repeat {
+        return Err(PhysicalBindingUnavailable::NotInitialDown);
+    }
+    let hard = reservation
+        .filter(|reservation| *reservation != KeyboardKeyReservation::Clipboard)
+        .map(KeyboardCaptureInterruptionReason::Reserved)
+        .or_else(|| match key.key_code {
+            KeyCode::Escape => Some(KeyboardCaptureInterruptionReason::Escape),
+            KeyCode::Tab => Some(KeyboardCaptureInterruptionReason::Tab),
+            KeyCode::F9 | KeyCode::F12 => Some(KeyboardCaptureInterruptionReason::AppConsumed),
+            _ => KeyboardKeyReservation::from_observed_key(
+                key.key_code,
+                key.modifiers,
+                key.is_down,
+                key.is_repeat,
+            )
+            .map(KeyboardCaptureInterruptionReason::Reserved),
+        });
+    if let Some(reason) = hard {
+        return Err(PhysicalBindingUnavailable::Reserved(reason));
+    }
+    if key.physical_key == PhysicalKeyCode::Unknown {
+        return Err(PhysicalBindingUnavailable::UnknownPhysicalKey);
+    }
+    if key.physical_key.is_modifier()
+        || matches!(
+            key.key_code,
+            KeyCode::Control | KeyCode::Alt | KeyCode::Shift | KeyCode::Meta
+        )
+    {
+        return Err(PhysicalBindingUnavailable::ModifierOnly);
+    }
+    Ok(())
+}
+
+impl FusedInputEvent {
+    pub fn key_event(&self) -> Option<KeyEvent> {
+        match self {
+            Self::KeyDown {
+                key_code,
+                physical_key,
+                modifiers,
+                repeat,
+                ..
+            } => Some(KeyEvent {
+                key_code: *key_code,
+                physical_key: *physical_key,
+                is_down: true,
+                is_repeat: *repeat,
+                modifiers: *modifiers,
+                text: None,
+            }),
+            Self::KeyUp {
+                key_code,
+                physical_key,
+                modifiers,
+                ..
+            } => Some(KeyEvent {
+                key_code: *key_code,
+                physical_key: *physical_key,
+                is_down: false,
+                is_repeat: false,
+                modifiers: *modifiers,
+                text: None,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// Focus events
@@ -2424,6 +2754,8 @@ pub enum RawInputEvent {
         window_id: WindowId,
         time: Instant,
         key_code: KeyCode,
+        physical_key: PhysicalKeyCode,
+        reservation: Option<KeyboardKeyReservation>,
         state: KeyState,
         repeat: bool,
         modifiers: Modifiers,
@@ -2586,6 +2918,8 @@ pub enum FusedInputEvent {
         window_id: WindowId,
         time: Instant,
         key_code: KeyCode,
+        physical_key: PhysicalKeyCode,
+        reservation: Option<KeyboardKeyReservation>,
         modifiers: Modifiers,
         repeat: bool,
     },
@@ -2593,6 +2927,8 @@ pub enum FusedInputEvent {
         window_id: WindowId,
         time: Instant,
         key_code: KeyCode,
+        physical_key: PhysicalKeyCode,
+        reservation: Option<KeyboardKeyReservation>,
         modifiers: Modifiers,
     },
     TextInput {

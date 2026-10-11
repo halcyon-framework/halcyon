@@ -3246,6 +3246,62 @@ impl EventRouter {
         }
     }
 
+    pub(crate) fn physical_keyboard_capture_owner(
+        tree: &WidgetTree,
+        state: &InteractionDomainState,
+    ) -> Option<TreeWidgetId> {
+        if state.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
+            return None;
+        }
+        let owner = state.focus_manager.focused()?;
+        let node = tree.node(tree.find_node_by_widget_id(owner)?)?;
+        (node.widget.capture_eligible() && node.widget.physical_keyboard_capture()).then_some(owner)
+    }
+
+    pub(crate) fn interrupt_physical_keyboard_capture(
+        &mut self,
+        tree: &mut WidgetTree,
+        state: &mut InteractionDomainState,
+        interruption: crate::core::event::KeyboardCaptureInterruption,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> bool {
+        let Some(owner) = Self::physical_keyboard_capture_owner(tree, state) else {
+            return false;
+        };
+        let node_id = tree
+            .find_node_by_widget_id(owner)
+            .expect("live capture owner");
+        let tree_ptr = tree as *mut WidgetTree;
+        let mut cx = crate::core::widget::EventContext::new(
+            owner,
+            tree_ptr,
+            self.frame_time_ms,
+            self.clipboard_ptr(),
+            Some(text_engine),
+            None,
+            false,
+            false,
+            state.keyboard_mode,
+        );
+        tree.node_mut(node_id)
+            .expect("live capture owner")
+            .widget
+            .on_keyboard_capture_interrupted(&interruption, &mut cx);
+        assert!(
+            !cx.is_keyboard_capture_requested() && !cx.is_focus_requested(),
+            "PHYSICAL-KEY-INTERRUPTION: settlement cannot recapture or change focus"
+        );
+        self.handle_engine_action(
+            tree,
+            crate::runtime::actions::ActionId::RELEASE_CAPTURE,
+            None,
+            state,
+            text_engine,
+            None,
+        );
+        true
+    }
+
     /// SPEC-HAL-038: Check if a widget is focusable.
     fn is_widget_focusable(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
@@ -3601,6 +3657,8 @@ impl EventRouter {
                     if let Some(node) = tree.node_mut(node_id) {
                         let escape_event = Event::Key(crate::core::event::KeyEvent {
                             key_code: crate::core::event::KeyCode::Escape,
+
+                            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
                             is_down: true,
                             is_repeat: false,
                             modifiers: crate::core::event::Modifiers::default(),
@@ -5837,10 +5895,64 @@ impl EventRouter {
             FusedInputEvent::KeyDown {
                 time,
                 key_code,
+                physical_key,
+                reservation,
                 modifiers,
                 repeat,
                 ..
             } => {
+                if let Some(reservation) = reservation {
+                    if reservation == crate::core::event::KeyboardKeyReservation::Clipboard
+                        && Self::physical_keyboard_capture_owner(tree, domain_state).is_some()
+                    {
+                        domain_state.swallow_text_at = Some(time);
+                    } else {
+                        self.interrupt_physical_keyboard_capture(
+                            tree,
+                            domain_state,
+                            crate::core::event::KeyboardCaptureInterruption {
+                                reason:
+                                    crate::core::event::KeyboardCaptureInterruptionReason::Reserved(
+                                        reservation,
+                                    ),
+                                key: Some(KeyEvent {
+                                    key_code,
+                                    physical_key,
+                                    is_down: true,
+                                    is_repeat: repeat,
+                                    modifiers,
+                                    text: None,
+                                }),
+                            },
+                            text_engine,
+                        );
+                        if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen {
+                            domain_state.swallow_text_at = Some(time);
+                        }
+                        return;
+                    }
+                }
+                if key_code == KeyCode::Escape
+                    && self.interrupt_physical_keyboard_capture(
+                        tree,
+                        domain_state,
+                        crate::core::event::KeyboardCaptureInterruption {
+                            reason: crate::core::event::KeyboardCaptureInterruptionReason::Escape,
+                            key: Some(KeyEvent {
+                                key_code,
+                                physical_key,
+                                is_down: true,
+                                is_repeat: repeat,
+                                modifiers,
+                                text: None,
+                            }),
+                        },
+                        text_engine,
+                    )
+                {
+                    domain_state.swallow_text_at = Some(time);
+                    return;
+                }
                 // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyDown
                 let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
                 let event_kind = "KeyDown";
@@ -5905,6 +6017,8 @@ impl EventRouter {
                 // SPEC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
                 let key_event = KeyEvent {
                     key_code: translated_key,
+
+                    physical_key,
                     is_down: true,
                     is_repeat: repeat,
                     modifiers,
@@ -5955,11 +6069,20 @@ impl EventRouter {
                 if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture
                 {
                     if key_code == KeyCode::Tab {
-                        // Release capture and fall through to Tab navigation
-                        domain_state.keyboard_mode =
-                            crate::core::event::KeyboardAuthorityMode::Navigation;
-                        let te = unsafe { &mut *text_engine_ptr.unwrap() };
-                        self.notify_capture_leave(tree, domain_state, te);
+                        if !self.interrupt_physical_keyboard_capture(
+                            tree,
+                            domain_state,
+                            crate::core::event::KeyboardCaptureInterruption {
+                                reason: crate::core::event::KeyboardCaptureInterruptionReason::Tab,
+                                key: Some(key_event.clone()),
+                            },
+                            text_engine,
+                        ) {
+                            domain_state.keyboard_mode =
+                                crate::core::event::KeyboardAuthorityMode::Navigation;
+                            let te = unsafe { &mut *text_engine_ptr.unwrap() };
+                            self.notify_capture_leave(tree, domain_state, te);
+                        }
                     } else {
                         self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
                         self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
@@ -6336,9 +6459,17 @@ impl EventRouter {
 
             FusedInputEvent::KeyUp {
                 key_code,
+                physical_key,
+                reservation,
                 modifiers,
                 ..
             } => {
+                if reservation.is_some()
+                    && !(reservation == Some(crate::core::event::KeyboardKeyReservation::Clipboard)
+                        && Self::physical_keyboard_capture_owner(tree, domain_state).is_some())
+                {
+                    return;
+                }
                 // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyUp
                 let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
                 let event_kind = "KeyUp";
@@ -6378,6 +6509,7 @@ impl EventRouter {
 
                 let key_event = KeyEvent {
                     key_code,
+                    physical_key,
                     is_down: false,
                     is_repeat: false,
                     modifiers,
@@ -6393,8 +6525,14 @@ impl EventRouter {
             }
 
             FusedInputEvent::TextInput {
-                text, modifiers, ..
+                time,
+                text,
+                modifiers,
+                ..
             } => {
+                if domain_state.swallow_text_at.take() == Some(time) {
+                    return;
+                }
                 // SPEC-HAL-176: TextInput is a one-shot Press event for
                 // composed/IME text. It is dispatched as a Text event
                 // to the focused widget — meaningful only in Capture
@@ -6455,6 +6593,16 @@ impl EventRouter {
                         tree,
                         CancellationReason::SystemCancel,
                         domain_state,
+                    );
+                    self.interrupt_physical_keyboard_capture(
+                        tree,
+                        domain_state,
+                        crate::core::event::KeyboardCaptureInterruption {
+                            reason:
+                                crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
+                            key: None,
+                        },
+                        text_engine,
                     );
                     self.clear_focus(tree, domain_state);
 
@@ -7148,6 +7296,8 @@ mod tests {
                 window_id: WindowId::PRIMARY,
                 time: std::time::Instant::now(),
                 key_code: KeyCode::Right,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
                 repeat: false,
             },

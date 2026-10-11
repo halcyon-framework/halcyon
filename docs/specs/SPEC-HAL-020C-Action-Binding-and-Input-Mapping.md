@@ -242,3 +242,45 @@ SPEC-HAL-020C is satisfied when:
 * 020B — decides *which* action fires
 * 020C — maps input to action intent
 * 020D — executes actions and manages lifecycle
+
+## Scoped physical-key admission — 2026-10-10
+
+**Author:** JC. **Decision:** Daedalus's accepted physical-input prerequisite for
+the first SOLACE physical-key trainer. Implementation is a 0.211.0-beta source
+candidate with focused executor proof recorded in PROJECT-ENTRY. Independent
+source acceptance remains pending; this addition does not promote any other
+Draft scope.
+
+The canonical binding key explicitly selects logical `KeyCode` or framework-owned
+`PhysicalKeyCode`. Physical identity originates only from native physical-key
+transport, never from a character, keyboard layout, or text. Unknown identity is
+explicit and cannot match or be recorded as a physical binding. Existing logical
+constructors and UI defaults remain logical. Ctrl and Meta remain distinct.
+
+Both candidates from one key event resolve to at most one action using the
+existing priority, layer, and stable last-entry rules. The binding owner remains
+context-free; physical response values do not require a fabricated action.
+
+**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** A checked
+physical-response binding is admitted only from an observed initial nonrepeat
+nonmodifier Down with known physical identity. The existing shared event/binding
+owners expose typed reserved/unsupported classification. No observation is
+`Unobserved`, not an inferred key, wrong answer, or trainable binding. Observed
+Escape, Tab, debug and fullscreen reservations are not training values; actual
+App consumption is reported by its existing owner. Clipboard keys remain
+admitted inside physical Capture under the separately accepted conditional law.
+Ordinary logical constructors and generic binding tables keep their behavior;
+they do not certify a physical response's observability. This is not an OS
+shortcut blacklist, layout inference, global hook, or polling contract.
+
+**Original-key reservation correction (Daedalus, 2026-10-10; Author JC):** The
+existing Fusion registration's selected Global shortcut declares an App input
+intent for its original nonrepeat Down. Qualified normalization retains that
+selected identity before emitting Down and the derived Shortcut. App settles
+physical Capture before delivering the original Down; a one-shot recorder cannot
+commit that reserved input. This does not make Global scope `BindingPriority::Hard`
+or change binding conflict resolution. Existing BindingRegistry action admission
+and the original shortcut execution owners remain in place. No Screen callback
+is invoked to predict consumption. Ordinary non-opted-in and logical delivery
+retain their existing KeyDown/Shortcut order. Focused executor proof is recorded
+in PROJECT-ENTRY; the candidate remains pending independent re-review.

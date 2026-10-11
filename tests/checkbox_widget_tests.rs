@@ -333,6 +333,8 @@ fn make_pointer_up(x: f32, y: f32) -> Event {
 fn make_key_down(key_code: KeyCode) -> Event {
     Event::Key(KeyEvent {
         key_code,
+
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
         is_down: true,
         is_repeat: false,
         modifiers: Modifiers::default(),

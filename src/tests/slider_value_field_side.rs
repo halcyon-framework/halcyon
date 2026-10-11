@@ -476,6 +476,8 @@ fn radial_value_field_hit_region_enters_the_existing_editor() {
             let commit = fixture.event(
                 Event::Key(KeyEvent {
                     key_code: KeyCode::Enter,
+
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
                     is_down: true,
                     is_repeat: false,
                     modifiers: modifiers(),

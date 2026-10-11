@@ -217,6 +217,8 @@ fn tab_key_event(shift: bool) -> FusedInputEvent {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Tab,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers {
             shift,
             ctrl: false,
@@ -1284,6 +1286,8 @@ fn arrow_key_event(key_code: KeyCode) -> FusedInputEvent {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     }
@@ -1295,6 +1299,8 @@ fn esc_key_event() -> FusedInputEvent {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     }
@@ -2042,6 +2048,8 @@ fn enter_key_event(repeat: bool) -> FusedInputEvent {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Enter,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat,
     }
@@ -2053,6 +2061,8 @@ fn space_key_event(repeat: bool) -> FusedInputEvent {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Space,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat,
     }

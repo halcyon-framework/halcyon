@@ -53,6 +53,8 @@ fn pointer_event(kind: PointerEventKind, local_pos: (f32, f32)) -> Event {
 fn key_up_event(key_code: KeyCode) -> Event {
     Event::Key(KeyEvent {
         key_code,
+
+        physical_key: crate::core::event::PhysicalKeyCode::Unknown,
         is_down: false,
         is_repeat: false,
         modifiers: Modifiers::default(),

@@ -19,7 +19,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
 
-use crate::core::event::KeyCode;
+use crate::core::event::{BindingKey, KeyCode};
 use crate::model::menu_item::{MenuItem, MenuItemId};
 use crate::model::menu_model::MenuModel;
 use crate::platform::menu_host::MenuHost;
@@ -271,7 +271,10 @@ fn shortcut_projection(shortcut: Shortcut) -> Option<(String, NSEventModifierFla
         return None;
     }
 
-    let key = key_equivalent(shortcut.key)?;
+    let BindingKey::Logical(logical_key) = shortcut.key else {
+        return None;
+    };
+    let key = key_equivalent(logical_key)?;
     let mut modifiers = NSEventModifierFlags::empty();
 
     if shortcut.meta {
@@ -294,7 +297,7 @@ fn is_macos_reserved_shortcut(shortcut: Shortcut) -> bool {
     matches!(
         shortcut,
         Shortcut {
-            key: KeyCode::Character('q' | 'Q'),
+            key: BindingKey::Logical(KeyCode::Character('q' | 'Q')),
             ctrl: false,
             alt: false,
             shift: false,
@@ -332,7 +335,7 @@ fn key_equivalent(key: KeyCode) -> Option<String> {
         KeyCode::F10 => private_key_equivalent(NSF10FunctionKey),
         KeyCode::F11 => private_key_equivalent(NSF11FunctionKey),
         KeyCode::F12 => private_key_equivalent(NSF12FunctionKey),
-        KeyCode::Shift | KeyCode::Control | KeyCode::Alt | KeyCode::Meta => None,
+        KeyCode::Unknown | KeyCode::Shift | KeyCode::Control | KeyCode::Alt | KeyCode::Meta => None,
     }
 }
 

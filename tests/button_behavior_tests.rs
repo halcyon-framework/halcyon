@@ -125,6 +125,8 @@ fn pointer_event(
 fn key_event(key_code: KeyCode, is_down: bool) -> Event {
     Event::Key(KeyEvent {
         key_code,
+
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
         is_down,
         is_repeat: false,
         modifiers: Modifiers::default(),

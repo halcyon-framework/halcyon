@@ -446,3 +446,31 @@ The above text is the exact insertion proposed for SPEC-HAL-328 §11 (appended a
 ---
 
 **End of SPEC-HAL-329.**
+
+
+## Scoped physical recording — 2026-10-10
+
+**Author:** JC. Daedalus accepts an explicit construction-time physical-key
+choice on the existing KeybindEditor. Implementation is a 0.211.0-beta source
+candidate with focused executor proof recorded in PROJECT-ENTRY. Independent
+source acceptance remains pending; all other scope and the document-wide status
+remain unchanged.
+
+`Shortcut` uses the canonical logical/physical `BindingKey` discriminator. Existing
+constructors and the editor default stay logical. Physical recording stores the
+actual position, never a character substitute. Modifier Down/Up are observed, but
+the first nonrepeat nonmodifier Down's authoritative modifier snapshot determines
+the value, including modifiers held before Capture and distinct Ctrl/Meta.
+Unknown selected identity reports `KeyRecordingUnavailable`, produces no value or
+commit callback, and releases through the existing Capture owner. Escape, Tab and
+unmodified Backspace keep their existing laws. Equivalent repeated or trailing
+events cannot issue a second commit. `on_unavailable` is a typed recording failure,
+not an action or registry mutation.
+
+**Observable-boundary decision (Daedalus, 2026-10-10; Author JC):** The physical
+choice uses the shared checked physical-response admission. Reserved/unsupported
+input is reported through the existing typed `on_unavailable` callback with no
+value/commit. An observed reserved interruption reports its reason before the
+existing Capture leave/cancel. Unobserved OS input cannot be recorded or fabricated;
+there is no automatic re-entry on focus return. Ordinary logical recording,
+Escape/Tab, Backspace clear and the one-shot lifetime remain unchanged.

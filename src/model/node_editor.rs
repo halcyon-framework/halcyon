@@ -861,7 +861,7 @@ fn node_flow_key_binding(key: KeyCode, action_id: ActionId) -> Binding {
 fn node_flow_shift_key_binding(key: KeyCode, action_id: ActionId) -> Binding {
     Binding {
         pattern: InputPattern {
-            key,
+            key: key.into(),
             ctrl: false,
             alt: false,
             shift: true,

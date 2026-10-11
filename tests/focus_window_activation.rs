@@ -539,6 +539,8 @@ fn test_esc_preserves_focused_widget() {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     };
@@ -588,6 +590,8 @@ fn test_esc_does_not_clear_when_no_focus() {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     };
@@ -683,6 +687,8 @@ fn test_esc_pops_scope_preserves_outside_focus() {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Escape,
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     };

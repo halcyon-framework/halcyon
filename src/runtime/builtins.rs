@@ -222,7 +222,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
     registry.binding_registry.add(Binding {
         pattern: InputPattern {
-            key: KeyCode::Tab,
+            key: (KeyCode::Tab).into(),
             ctrl: false,
             alt: false,
             shift: true,

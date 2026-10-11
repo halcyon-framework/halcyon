@@ -247,6 +247,8 @@ fn semantic_events_are_ordering_barriers_for_relative_motion() {
             window_id: gate.window_id(),
             time: time + Duration::from_millis(1),
             key_code: KeyCode::Escape,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
             state: KeyState::Down,
             repeat: false,
             modifiers: Modifiers::default(),

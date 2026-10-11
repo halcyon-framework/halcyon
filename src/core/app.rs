@@ -1905,9 +1905,120 @@ pub(crate) fn dispatch_session_input_to_app_root(
     router: &mut EventRouter,
     state: &mut crate::core::event::InteractionDomainState,
     input: &crate::core::event::SessionQualifiedInput,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+) -> bool {
+    dispatch_session_input_to_app_root_with_reserved_action(
+        app,
+        tree,
+        router,
+        state,
+        input,
+        text_engine,
+        None,
+    )
+}
+
+fn dispatch_session_input_to_app_root_with_reserved_action(
+    app: &mut AppRoot,
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    state: &mut crate::core::event::InteractionDomainState,
+    input: &crate::core::event::SessionQualifiedInput,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    reserved_action: Option<&mut dyn FnMut(crate::core::event::KeyboardKeyReservation)>,
 ) -> bool {
     if !prepare_session_input_for_app(tree, router, state, input) {
         return true;
+    }
+    if let FusedInputEvent::TextInput { time, .. } = input.event() {
+        if state.swallow_text_at.take() == Some(*time) {
+            input.finish_delivery(true);
+            return true;
+        }
+    }
+    use crate::core::event::{
+        KeyboardCaptureInterruption, KeyboardCaptureInterruptionReason, KeyboardKeyReservation,
+    };
+    let physical_owner = EventRouter::physical_keyboard_capture_owner(tree, state);
+    if let Some(key) = input.event().key_event() {
+        let reservation = match input.event() {
+            FusedInputEvent::KeyDown { reservation, .. }
+            | FusedInputEvent::KeyUp { reservation, .. } => *reservation,
+            _ => None,
+        };
+        if let Some(reservation) = reservation {
+            if reservation == KeyboardKeyReservation::Clipboard && physical_owner.is_some() {
+                if let FusedInputEvent::KeyDown { time, .. } = input.event() {
+                    state.swallow_text_at = Some(*time);
+                }
+                return false;
+            }
+            if key.is_down {
+                router.interrupt_physical_keyboard_capture(
+                    tree,
+                    state,
+                    KeyboardCaptureInterruption {
+                        reason: KeyboardCaptureInterruptionReason::Reserved(reservation),
+                        key: Some(key),
+                    },
+                    text_engine,
+                );
+                if reservation == KeyboardKeyReservation::Fullscreen {
+                    if let FusedInputEvent::KeyDown { time, .. } = input.event() {
+                        state.swallow_text_at = Some(*time);
+                    }
+                }
+                if let Some(action) = reserved_action {
+                    action(reservation);
+                }
+            }
+            input.finish_delivery(true);
+            return true;
+        }
+        if physical_owner.is_some() {
+            if key.is_down && key.key_code == crate::core::event::KeyCode::Escape {
+                router.interrupt_physical_keyboard_capture(
+                    tree,
+                    state,
+                    KeyboardCaptureInterruption {
+                        reason: KeyboardCaptureInterruptionReason::Escape,
+                        key: Some(key),
+                    },
+                    text_engine,
+                );
+                input.finish_delivery(true);
+                return true;
+            }
+            if !key.is_down {
+                return false;
+            }
+            let app_reserved = app.reserves_key(&key);
+            let registered_global = input.registered_global_shortcut().is_some();
+            if !app_reserved && !registered_global {
+                return false;
+            }
+            router.interrupt_physical_keyboard_capture(
+                tree,
+                state,
+                KeyboardCaptureInterruption {
+                    reason: KeyboardCaptureInterruptionReason::AppConsumed,
+                    key: Some(key),
+                },
+                text_engine,
+            );
+            if registered_global {
+                if let FusedInputEvent::KeyDown { time, .. } = input.event() {
+                    state.swallow_text_at = Some(*time);
+                }
+                if !app_reserved {
+                    input.finish_delivery(true);
+                    return true;
+                }
+            }
+        }
+    } else if physical_owner.is_some() && matches!(input.event(), FusedInputEvent::TextInput { .. })
+    {
+        return false;
     }
     let consumed = app.handle_fused_input_modal_first(input.event(), tree);
     let current = prepare_session_input_for_app(tree, router, state, input);
@@ -4663,6 +4774,17 @@ pub(crate) fn handle_window_focus_changed<'a>(
                 state,
             );
             if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                event_router.interrupt_physical_keyboard_capture(
+                    widget_tree,
+                    state,
+                    crate::core::event::KeyboardCaptureInterruption {
+                        reason: crate::core::event::KeyboardCaptureInterruptionReason::FocusLost,
+                        key: None,
+                    },
+                    text_engine,
+                );
+            }
+            if state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
                 state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Navigation;
                 event_router.notify_capture_leave(widget_tree, state, text_engine);
             }
@@ -4683,12 +4805,11 @@ fn dispatch_engine_action(
     animation: Option<crate::core::animation::AnimationContext<'_>>,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
-    use crate::runtime::binding_registry::InputPattern;
-
     // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
     if let FusedInputEvent::KeyDown {
         time,
         key_code,
+        physical_key,
         modifiers,
         ..
     } = event
@@ -4718,8 +4839,7 @@ fn dispatch_engine_action(
                 }
             }
             KeyboardAuthorityMode::Navigation => {
-                let pattern = InputPattern::from_key_modifiers(*key_code, *modifiers);
-                let action_id = binding_registry.lookup(&pattern);
+                let action_id = binding_registry.lookup_key(*key_code, *physical_key, *modifiers);
                 match action_id {
                     // SPEC-HAL-328 §3.7: Spatial navigation (FOCUS_LEFT/
                     // RIGHT/UP/DOWN) is routed widget-first via
@@ -5124,6 +5244,18 @@ pub fn run_ui_loop<F>(
             // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
             if let FusedInputEvent::KeyDown { key_code, .. } = &event {
                 if *key_code == crate::core::event::KeyCode::F9 {
+                    if interaction_domains.should_route_event(&event) {
+                        if let Some(state) =
+                            interaction_domains.resolve_window_mut(event.window_id())
+                        {
+                            event_router.interrupt_physical_keyboard_capture(
+                                &mut widget_tree, state,
+                                crate::core::event::KeyboardCaptureInterruption {
+                                    reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
+                                    key: event.key_event(),
+                                }, text_engine.as_mut());
+                        }
+                    }
                     eprintln!("[F9] Exporting BlueprintSnapshot...");
                     let snapshot = capture_tree_snapshot(&widget_tree);
                     let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
@@ -5135,6 +5267,7 @@ pub fn run_ui_loop<F>(
                         Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
                         Err(e) => eprintln!("[F9] Export failed: {}", e),
                     }
+                    qualified.finish_delivery(true);
                     continue;
                 }
             }
@@ -5265,6 +5398,7 @@ pub fn run_ui_loop<F>(
                 &mut event_router,
                 domain_state,
                 &qualified,
+                text_engine.as_mut(),
             );
             cancel_relative_overlay_takeover(
                 &app_root,
@@ -6582,19 +6716,22 @@ impl Default for ModalStack {
 /// SPEC-HAL-018: Keyboard shortcut (key + modifier state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shortcut {
-    pub key: crate::core::event::KeyCode,
+    pub key: crate::core::event::BindingKey,
     pub modifiers: crate::core::event::Modifiers,
 }
 
 impl Shortcut {
     pub fn new(key: crate::core::event::KeyCode, modifiers: crate::core::event::Modifiers) -> Self {
-        Self { key, modifiers }
+        Self {
+            key: key.into(),
+            modifiers,
+        }
     }
 
     /// Convenience: shortcut with no modifiers.
     pub fn key(key: crate::core::event::KeyCode) -> Self {
         Self {
-            key,
+            key: key.into(),
             modifiers: crate::core::event::Modifiers::default(),
         }
     }
@@ -6614,6 +6751,12 @@ pub struct GlobalShortcuts {
 }
 
 impl GlobalShortcuts {
+    fn contains_key(&self, event: &crate::core::event::KeyEvent) -> bool {
+        self.bindings.iter().any(|(shortcut, _)| {
+            shortcut.key.matches(event.key_code, event.physical_key)
+                && shortcut.modifiers == event.modifiers
+        })
+    }
     pub fn new() -> Self {
         Self {
             bindings: Vec::new(),
@@ -6644,8 +6787,23 @@ impl GlobalShortcuts {
         modifiers: crate::core::event::Modifiers,
         cx: &mut ScreenContext<'_>,
     ) -> bool {
+        self.try_handle_key(
+            key,
+            crate::core::event::PhysicalKeyCode::Unknown,
+            modifiers,
+            cx,
+        )
+    }
+
+    fn try_handle_key(
+        &self,
+        key: crate::core::event::KeyCode,
+        physical: crate::core::event::PhysicalKeyCode,
+        modifiers: crate::core::event::Modifiers,
+        cx: &mut ScreenContext<'_>,
+    ) -> bool {
         for (shortcut, handler) in &self.bindings {
-            if shortcut.key == key && shortcut.modifiers == modifiers {
+            if shortcut.key.matches(key, physical) && shortcut.modifiers == modifiers {
                 if handler(cx) {
                     return true;
                 }
@@ -7375,12 +7533,26 @@ impl AppRoot {
     /// 3. Otherwise, event falls through
     ///
     /// Note: Stage 7 introduces handle_fused_input_modal_first which wraps this.
+    fn reserves_key(&mut self, key: &crate::core::event::KeyEvent) -> bool {
+        key.key_code == crate::core::event::KeyCode::F12
+            || self.shortcuts.contains_key(key)
+            || self
+                .context
+                .registry
+                .binding_registry
+                .lookup_key(key.key_code, key.physical_key, key.modifiers)
+                .is_some_and(|id| {
+                    !id.is_engine_action() && self.context.registry.actions.contains_key(&id)
+                })
+    }
+
     fn handle_fused_input_pre(&mut self, event: &crate::core::event::FusedInputEvent) -> bool {
         use crate::core::event::{FusedInputEvent, KeyCode};
 
         // Only handle KeyDown events at app level
         if let FusedInputEvent::KeyDown {
             key_code,
+            physical_key,
             modifiers,
             ..
         } = event
@@ -7402,7 +7574,10 @@ impl AppRoot {
                 tree: None,
             };
 
-            if self.shortcuts.try_handle(*key_code, *modifiers, &mut cx) {
+            if self
+                .shortcuts
+                .try_handle_key(*key_code, *physical_key, *modifiers, &mut cx)
+            {
                 return true;
             }
 
@@ -7592,19 +7767,21 @@ impl AppRoot {
         //    Only handles KeyDown events.
         if let FusedInputEvent::KeyDown {
             key_code,
+            physical_key,
             modifiers,
             ..
         } = event
         {
             // SPEC-HAL-020C: Layered binding lookup
-            let pattern = crate::runtime::binding_registry::InputPattern::from_key_modifiers(
-                *key_code, *modifiers,
-            );
             // Look up action via binding_registry (mutable for lazy resolve), then copy handler.
             // SPEC-HAL-176: Skip engine-level actions (100..199) — they are dispatched by
             // the event router which has full context (tree, domain_state, focus).
             let handler_opt = {
-                let action_id = self.context.registry.binding_registry.lookup(&pattern);
+                let action_id = self.context.registry.binding_registry.lookup_key(
+                    *key_code,
+                    *physical_key,
+                    *modifiers,
+                );
                 action_id
                     .filter(|id| !id.is_engine_action())
                     .and_then(|id| self.context.registry.actions.get(&id))
@@ -8115,6 +8292,8 @@ mod app_root_toast_tests {
                     window_id: WindowId::PRIMARY,
                     time: Instant::now(),
                     key_code,
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                    reservation: None,
                     modifiers: Modifiers::default(),
                     repeat: false,
                 },
@@ -8159,6 +8338,8 @@ mod app_root_toast_tests {
                     window_id: WindowId::PRIMARY,
                     time: Instant::now(),
                     key_code,
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                    reservation: None,
                     modifiers: Modifiers::default(),
                 },
                 Some(root),
@@ -8293,6 +8474,8 @@ mod app_root_toast_tests {
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
                 key_code: KeyCode::Character('w'),
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
                 repeat: false,
             },
@@ -8800,6 +8983,1243 @@ mod app_root_overlay_input_tests {
         }
     }
 
+    #[derive(Default)]
+    struct PhysicalResponseTrace {
+        keys: RefCell<Vec<crate::core::event::KeyEvent>>,
+        responses: RefCell<Vec<crate::core::event::KeyEvent>>,
+        pending: RefCell<Vec<crate::core::event::KeyEvent>>,
+        committed: Cell<usize>,
+        interruptions: RefCell<Vec<crate::core::event::KeyboardCaptureInterruption>>,
+        leaves: Cell<u32>,
+        unmounts: Cell<u32>,
+        screen_keys: Cell<u32>,
+        screen_shortcuts: Cell<u32>,
+        pending_at_shortcut: Cell<usize>,
+        text: RefCell<Vec<String>>,
+    }
+
+    struct PhysicalResponseWidget {
+        id: WidgetInternalId,
+        trace: Rc<PhysicalResponseTrace>,
+        active: bool,
+        physical: bool,
+    }
+
+    impl WidgetDowncast for PhysicalResponseWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for PhysicalResponseWidget {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(80.0, 24.0))
+        }
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn focusable(&self) -> bool {
+            true
+        }
+        fn capture_eligible(&self) -> bool {
+            true
+        }
+        fn physical_keyboard_capture(&self) -> bool {
+            self.physical
+        }
+        fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+            self.active = true;
+        }
+        fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+            self.active = false;
+            self.trace.pending.borrow_mut().clear();
+            self.trace.leaves.set(self.trace.leaves.get() + 1);
+        }
+        fn on_unmount(&mut self) {
+            self.active = false;
+            self.trace.pending.borrow_mut().clear();
+            self.trace.unmounts.set(self.trace.unmounts.get() + 1);
+        }
+        fn on_keyboard_capture_interrupted(
+            &mut self,
+            interruption: &crate::core::event::KeyboardCaptureInterruption,
+            _cx: &mut EventContext,
+        ) {
+            self.trace
+                .interruptions
+                .borrow_mut()
+                .push(interruption.clone());
+            self.trace.pending.borrow_mut().clear();
+        }
+        fn handle_event(
+            &mut self,
+            _cx: &mut EventContext,
+            event: &crate::core::event::Event,
+            phase: crate::core::event::EventPhase,
+        ) -> bool {
+            use crate::core::event::{Event, EventPhase};
+            if phase != EventPhase::Target {
+                return false;
+            }
+            match event {
+                Event::Key(key) if self.active => {
+                    self.trace.keys.borrow_mut().push(key.clone());
+                    if key.key_code == KeyCode::Tab {
+                        return false;
+                    }
+                    if key.is_down && !key.is_repeat && !key.physical_key.is_modifier() {
+                        self.trace.responses.borrow_mut().push(key.clone());
+                        self.trace.pending.borrow_mut().push(key.clone());
+                    }
+                    true
+                }
+                Event::Text(text) => {
+                    self.trace.text.borrow_mut().push(text.text.clone());
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+
+    struct PhysicalResponseScreen {
+        host: ScreenHost,
+        trace: Rc<PhysicalResponseTrace>,
+    }
+
+    impl Screen for PhysicalResponseScreen {
+        fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            &mut self.host
+        }
+        fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            if event.key_event().is_some() {
+                self.trace.screen_keys.set(self.trace.screen_keys.get() + 1);
+            }
+            if matches!(event, FusedInputEvent::Shortcut { .. }) {
+                self.trace
+                    .screen_shortcuts
+                    .set(self.trace.screen_shortcuts.get() + 1);
+                self.trace
+                    .pending_at_shortcut
+                    .set(self.trace.pending.borrow().len());
+                return true;
+            }
+            false
+        }
+        fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+            let count = self.trace.pending.borrow_mut().drain(..).count();
+            self.trace.committed.set(self.trace.committed.get() + count);
+        }
+    }
+
+    fn physical_response_fixture() -> (
+        AppRoot,
+        WidgetTree,
+        EventRouter,
+        InteractionDomainState,
+        NodeId,
+        crate::utils::id::TreeWidgetId,
+        Rc<PhysicalResponseTrace>,
+    ) {
+        physical_response_fixture_with_policy(true)
+    }
+
+    fn physical_response_fixture_with_policy(
+        physical: bool,
+    ) -> (
+        AppRoot,
+        WidgetTree,
+        EventRouter,
+        InteractionDomainState,
+        NodeId,
+        crate::utils::id::TreeWidgetId,
+        Rc<PhysicalResponseTrace>,
+    ) {
+        let trace = Rc::new(PhysicalResponseTrace::default());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let owner = tree.add_child(
+            root,
+            Box::new(PhysicalResponseWidget {
+                id: WidgetInternalId::new(),
+                trace: Rc::clone(&trace),
+                active: false,
+                physical,
+            }),
+            None,
+            0,
+        );
+        let owner_id = tree.widget_id_for_node(owner).unwrap();
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(PhysicalResponseScreen {
+            host: ScreenHost::new(),
+            trace: Rc::clone(&trace),
+        }));
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        router.request_focus_for_widget(&mut tree, owner_id, &mut state);
+        (app, tree, router, state, root, owner_id, trace)
+    }
+
+    fn dispatch_physical_raw(
+        app: &mut AppRoot,
+        tree: &mut WidgetTree,
+        router: &mut EventRouter,
+        state: &mut InteractionDomainState,
+        fusion: &mut InputFusion,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        raw: RawInputEvent,
+    ) {
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            raw,
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            tree,
+            None,
+            &mut events,
+        );
+        fusion.flush_with_gesture_sessions(&mut events);
+        for input in events {
+            if dispatch_session_input_to_app_root(app, tree, router, state, &input, text_engine) {
+                continue;
+            }
+            let root = app.active_input_root_node();
+            if dispatch_engine_action(
+                input.event(),
+                &mut app.context.registry.binding_registry,
+                router,
+                tree,
+                root,
+                state,
+                text_engine,
+                None,
+            ) {
+                continue;
+            }
+            router.route_session_input_event(
+                tree,
+                input,
+                Some(root),
+                text_engine,
+                None,
+                state,
+                &mut app.context.registry.binding_registry,
+            );
+        }
+    }
+
+    fn physical_raw_key(
+        logical: KeyCode,
+        physical: crate::core::event::PhysicalKeyCode,
+        modifiers: Modifiers,
+        repeat: bool,
+        reservation: Option<crate::core::event::KeyboardKeyReservation>,
+    ) -> RawInputEvent {
+        RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: logical,
+            physical_key: physical,
+            reservation,
+            state: crate::core::event::KeyState::Down,
+            repeat,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn physical_keyboard_capture_interrupts_before_fusion_shortcut_consumption() {
+        use crate::core::event::{KeyboardAuthorityMode, PhysicalKeyCode, ShortcutScope};
+        use crate::core::input_fusion::KeyChord;
+        let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+            physical_response_fixture();
+        let mut text = FontManagerTextEngine::new();
+        let mut fusion = InputFusion::new();
+        let modifiers = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        fusion.register_shortcut(
+            ShortcutScope::Global,
+            KeyChord::physical(PhysicalKeyCode::KeyA, modifiers).unwrap(),
+        );
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('ф'),
+                PhysicalKeyCode::KeyA,
+                modifiers,
+                false,
+                None,
+            ),
+        );
+        assert_eq!(trace.screen_shortcuts.get(), 1);
+        assert_eq!(trace.pending_at_shortcut.get(), 0);
+        assert_eq!(trace.interruptions.borrow().len(), 1);
+        assert_eq!(trace.leaves.get(), 1);
+        assert!(trace.pending.borrow().is_empty());
+        assert_eq!(trace.committed.get(), 0);
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert!(trace.keys.borrow().is_empty());
+        assert!(trace.responses.borrow().is_empty());
+    }
+
+    #[test]
+    fn physical_keyboard_registered_global_reservation_preserves_other_modes() {
+        use crate::core::event::{KeyboardAuthorityMode, PhysicalKeyCode, ShortcutScope};
+        use crate::core::input_fusion::KeyChord;
+        use crate::runtime::binding_registry::{
+            Binding, BindingLayer, BindingPriority, InputPattern,
+        };
+        let modifiers = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        for (captured, physical) in [(false, true), (true, false), (true, true)] {
+            let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+                physical_response_fixture_with_policy(physical);
+            let mut text = FontManagerTextEngine::new();
+            let mut fusion = InputFusion::new();
+            let normal = crate::runtime::actions::ActionId(900);
+            app.context.registry.binding_registry.add(Binding {
+                pattern: InputPattern::from_key_modifiers(KeyCode::Character('ф'), modifiers),
+                action_id: normal,
+                layer: BindingLayer::App,
+                priority: BindingPriority::Normal,
+                tag: None,
+            });
+            app.context.registry.binding_registry.add(Binding {
+                pattern: InputPattern::from_physical_key_modifiers(
+                    PhysicalKeyCode::KeyA,
+                    modifiers,
+                )
+                .unwrap(),
+                action_id: crate::runtime::actions::ActionId(901),
+                layer: BindingLayer::Runtime,
+                priority: BindingPriority::Soft,
+                tag: None,
+            });
+            fusion.register_shortcut(
+                ShortcutScope::Global,
+                KeyChord::physical(PhysicalKeyCode::KeyA, modifiers).unwrap(),
+            );
+            if captured {
+                assert!(router.handle_engine_action(
+                    &mut tree,
+                    crate::runtime::actions::ActionId::ENTER_WIDGET,
+                    Some(root),
+                    &mut state,
+                    &mut text,
+                    None,
+                ));
+            }
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                physical_raw_key(
+                    KeyCode::Character('ф'),
+                    PhysicalKeyCode::KeyA,
+                    modifiers,
+                    false,
+                    None,
+                ),
+            );
+            assert_eq!(
+                app.context.registry.binding_registry.lookup_key(
+                    KeyCode::Character('ф'),
+                    PhysicalKeyCode::KeyA,
+                    modifiers,
+                ),
+                Some(normal),
+            );
+            assert_eq!(trace.screen_shortcuts.get(), 1);
+            assert_eq!(state.focus_manager.focused(), Some(owner));
+            if captured && physical {
+                assert_eq!(trace.screen_keys.get(), 0);
+                assert_eq!(trace.pending_at_shortcut.get(), 0);
+                assert!(trace.keys.borrow().is_empty());
+                assert!(trace.responses.borrow().is_empty());
+                assert_eq!(trace.interruptions.borrow().len(), 1);
+                assert_eq!(trace.leaves.get(), 1);
+                assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            } else {
+                assert_eq!(trace.screen_keys.get(), 1);
+                assert!(trace.interruptions.borrow().is_empty());
+                assert_eq!(trace.leaves.get(), 0);
+                if captured {
+                    assert_eq!(trace.keys.borrow().len(), 1);
+                    let key = trace.keys.borrow()[0].clone();
+                    assert_eq!(key.key_code, KeyCode::Character('ф'));
+                    assert_eq!(key.physical_key, PhysicalKeyCode::KeyA);
+                    assert_eq!(key.modifiers, modifiers);
+                    assert_eq!(trace.pending_at_shortcut.get(), 1);
+                    assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+                } else {
+                    assert!(trace.keys.borrow().is_empty());
+                    assert_eq!(trace.pending_at_shortcut.get(), 0);
+                    assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn physical_keyboard_keybind_editor_registered_global_does_not_commit() {
+        use crate::core::event::{
+            KeyboardAuthorityMode, KeyboardCaptureInterruptionReason, PhysicalBindingUnavailable,
+            PhysicalKeyCode, ShortcutScope,
+        };
+        use crate::core::input_fusion::KeyChord;
+        use crate::runtime::actions::Shortcut as RecordedShortcut;
+        use crate::widgets::keybind_editor::{KeyRecordingUnavailable, KeybindEditor};
+        let trace = Rc::new(PhysicalResponseTrace::default());
+        let committed = Rc::clone(&trace);
+        let unavailable = Rc::new(RefCell::new(Vec::new()));
+        let unavailable_log = Rc::clone(&unavailable);
+        let cancelled = Rc::new(Cell::new(0));
+        let cancellation_log = Rc::clone(&cancelled);
+        let original = RecordedShortcut::key_only(KeyCode::Character('p'));
+        let editor = KeybindEditor::new()
+            .with_value(Some(original))
+            .with_physical_keys(true)
+            .on_change(move |_| committed.committed.set(committed.committed.get() + 1))
+            .on_unavailable(move |reason| unavailable_log.borrow_mut().push(reason))
+            .on_cancel(move || cancellation_log.set(cancellation_log.get() + 1));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(editor), None, 0);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(PhysicalResponseScreen {
+            host: ScreenHost::new(),
+            trace: Rc::clone(&trace),
+        }));
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        let mut fusion = InputFusion::new();
+        let modifiers = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        fusion.register_shortcut(
+            ShortcutScope::Global,
+            KeyChord::physical(PhysicalKeyCode::KeyA, modifiers).unwrap(),
+        );
+        router.request_focus_for_widget(&mut tree, owner, &mut state);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('ф'),
+                PhysicalKeyCode::KeyA,
+                modifiers,
+                false,
+                None,
+            ),
+        );
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert_eq!(trace.committed.get(), 0);
+        assert_eq!(trace.screen_keys.get(), 0);
+        assert_eq!(trace.screen_shortcuts.get(), 1);
+        assert_eq!(cancelled.get(), 1);
+        assert_eq!(
+            unavailable.borrow().as_slice(),
+            &[KeyRecordingUnavailable::PhysicalBinding(
+                PhysicalBindingUnavailable::Reserved(
+                    KeyboardCaptureInterruptionReason::AppConsumed
+                )
+            )],
+        );
+        assert_eq!(
+            tree.node(root)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<KeybindEditor>()
+                .unwrap()
+                .value(),
+            Some(original),
+        );
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('й'),
+                PhysicalKeyCode::KeyQ,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(trace.committed.get(), 1);
+        assert_eq!(cancelled.get(), 1);
+        assert_eq!(trace.screen_shortcuts.get(), 1);
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(
+            tree.node(root)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<KeybindEditor>()
+                .unwrap()
+                .value(),
+            Some(
+                RecordedShortcut::from_physical_key_and_modifiers(
+                    PhysicalKeyCode::KeyQ,
+                    Modifiers::default(),
+                )
+                .unwrap()
+            ),
+        );
+    }
+
+    #[test]
+    fn physical_keyboard_capture_settles_before_reserved_actions() {
+        use crate::core::event::{
+            KeyboardAuthorityMode, KeyboardCaptureInterruptionReason as Reason,
+            KeyboardKeyReservation, PhysicalKeyCode,
+        };
+        let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+            physical_response_fixture();
+        let mut text = FontManagerTextEngine::new();
+        let mut fusion = InputFusion::new();
+        let action_count = Rc::new(Cell::new(0));
+        let count = Rc::clone(&action_count);
+        let observed = Rc::clone(&trace);
+        app.bind_shortcut(Shortcut::key(KeyCode::F9), move |_cx| {
+            assert!(observed.pending.borrow().is_empty());
+            assert_eq!(observed.leaves.get(), 1);
+            assert_eq!(
+                observed.interruptions.borrow().last().unwrap().reason,
+                Reason::AppConsumed
+            );
+            count.set(count.get() + 1);
+            true
+        });
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('a'),
+                PhysicalKeyCode::KeyA,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(trace.pending.borrow().len(), 1);
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::F9,
+                PhysicalKeyCode::F9,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(action_count.get(), 1);
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert!(EventRouter::physical_keyboard_capture_owner(&tree, &state).is_none());
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(trace.committed.get(), 0);
+
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('x'),
+                PhysicalKeyCode::KeyX,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        let modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let reservation = KeyboardKeyReservation::from_observed_key(
+            KeyCode::Character('F'),
+            modifiers,
+            true,
+            false,
+        );
+        let raw = physical_raw_key(
+            KeyCode::Character('F'),
+            PhysicalKeyCode::KeyJ,
+            modifiers,
+            false,
+            reservation,
+        );
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            raw,
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            &tree,
+            None,
+            &mut events,
+        );
+        fusion.flush_with_gesture_sessions(&mut events);
+        assert_eq!(events.len(), 1);
+        let mut actuator_calls = 0;
+        let mut actuator = |reservation| {
+            assert_eq!(reservation, KeyboardKeyReservation::Fullscreen);
+            assert!(trace.pending.borrow().is_empty());
+            assert_eq!(trace.leaves.get(), 2);
+            let interruptions = trace.interruptions.borrow();
+            let interruption = interruptions.last().unwrap();
+            assert_eq!(
+                interruption.reason,
+                Reason::Reserved(KeyboardKeyReservation::Fullscreen)
+            );
+            assert_eq!(
+                interruption.key.as_ref().unwrap().physical_key,
+                PhysicalKeyCode::KeyJ
+            );
+            actuator_calls += 1;
+        };
+        assert!(dispatch_session_input_to_app_root_with_reserved_action(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &events[0],
+            &mut text,
+            Some(&mut actuator),
+        ));
+        assert_eq!(actuator_calls, 1);
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert!(EventRouter::physical_keyboard_capture_owner(&tree, &state).is_none());
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(trace.committed.get(), 0);
+    }
+
+    #[test]
+    fn physical_keyboard_capture_keeps_wrong_responses_and_settles_interruptions() {
+        use crate::core::event::{
+            KeyboardAuthorityMode, KeyboardCaptureInterruptionReason as Reason,
+            KeyboardKeyReservation, PhysicalKeyCode,
+        };
+        let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+            physical_response_fixture();
+        let mut fusion = InputFusion::new();
+        let mut text = FontManagerTextEngine::new();
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None
+        ));
+        let mods = Modifiers {
+            ctrl: true,
+            meta: false,
+            alt: false,
+            shift: true,
+        };
+        for (logical, physical, repeat) in [
+            (KeyCode::Character('ф'), PhysicalKeyCode::KeyA, false),
+            (KeyCode::Character('w'), PhysicalKeyCode::KeyW, false),
+            (KeyCode::Character('w'), PhysicalKeyCode::KeyW, true),
+            (KeyCode::Shift, PhysicalKeyCode::ShiftRight, false),
+        ] {
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                physical_raw_key(logical, physical, mods, repeat, None),
+            );
+        }
+        assert_eq!(trace.responses.borrow().len(), 2);
+        assert_eq!(
+            trace.responses.borrow()[0].physical_key,
+            PhysicalKeyCode::KeyA
+        );
+        assert_eq!(
+            trace.responses.borrow()[0].key_code,
+            KeyCode::Character('ф')
+        );
+        assert_eq!(trace.responses.borrow()[1].modifiers, mods);
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert_eq!(trace.screen_keys.get(), 0);
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(trace.committed.get(), 2);
+
+        for (logical, physical, reservation, reason) in [
+            (
+                KeyCode::Character('F'),
+                PhysicalKeyCode::KeyF,
+                Some(KeyboardKeyReservation::Fullscreen),
+                Reason::Reserved(KeyboardKeyReservation::Fullscreen),
+            ),
+            (
+                KeyCode::F12,
+                PhysicalKeyCode::F12,
+                None,
+                Reason::AppConsumed,
+            ),
+            (
+                KeyCode::Escape,
+                PhysicalKeyCode::Escape,
+                None,
+                Reason::Escape,
+            ),
+        ] {
+            if state.keyboard_mode != KeyboardAuthorityMode::Capture {
+                assert!(router.handle_engine_action(
+                    &mut tree,
+                    crate::runtime::actions::ActionId::ENTER_WIDGET,
+                    Some(root),
+                    &mut state,
+                    &mut text,
+                    None
+                ));
+            }
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                physical_raw_key(
+                    KeyCode::Character('x'),
+                    PhysicalKeyCode::KeyX,
+                    Modifiers::default(),
+                    false,
+                    None,
+                ),
+            );
+            assert_eq!(trace.pending.borrow().len(), 1);
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                physical_raw_key(logical, physical, mods, false, reservation),
+            );
+            assert_eq!(trace.interruptions.borrow().last().unwrap().reason, reason);
+            assert_eq!(
+                trace
+                    .interruptions
+                    .borrow()
+                    .last()
+                    .unwrap()
+                    .key
+                    .as_ref()
+                    .unwrap()
+                    .physical_key,
+                physical
+            );
+            assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert_eq!(state.focus_manager.focused(), Some(owner));
+            app.flush_pending_actions_all(&mut tree);
+            assert_eq!(
+                trace.committed.get(),
+                2,
+                "no interrupted pending response may commit"
+            );
+        }
+        assert_eq!(trace.leaves.get(), 3);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('a'),
+                PhysicalKeyCode::KeyA,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        let mut domains = InteractionDomains::new();
+        domains.register_window(WindowId::PRIMARY);
+        *domains.resolve_window_mut(WindowId::PRIMARY).unwrap() = state;
+        handle_window_focus_changed(
+            &mut domains,
+            &mut router,
+            &mut tree,
+            WindowId::PRIMARY,
+            false,
+            &mut text,
+        );
+        assert_eq!(
+            trace.interruptions.borrow().last().unwrap().reason,
+            Reason::FocusLost
+        );
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(trace.committed.get(), 2);
+        assert_eq!(trace.leaves.get(), 4);
+        let responses_before_return = trace.responses.borrow().len();
+        handle_window_focus_changed(
+            &mut domains,
+            &mut router,
+            &mut tree,
+            WindowId::PRIMARY,
+            true,
+            &mut text,
+        );
+        let returned = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
+        assert_eq!(returned.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert!(EventRouter::physical_keyboard_capture_owner(&tree, returned).is_none());
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            returned,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('ж'),
+                PhysicalKeyCode::KeyZ,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(returned.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert!(EventRouter::physical_keyboard_capture_owner(&tree, returned).is_none());
+        assert_eq!(trace.responses.borrow().len(), responses_before_return);
+        assert!(trace.pending.borrow().is_empty());
+        assert_eq!(trace.leaves.get(), 4);
+    }
+
+    #[test]
+    fn physical_keyboard_capture_preserves_tab_and_logical_screen_defaults() {
+        use crate::core::event::{KeyboardAuthorityMode, PhysicalKeyCode};
+        let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+            physical_response_fixture();
+        let activations = Rc::new(Cell::new(0));
+        let next = tree.add_child(root, Box::new(ActivatingWidget::new(activations)), None, 1);
+        let next_id = tree.widget_id_for_node(next).unwrap();
+        let mut text = FontManagerTextEngine::new();
+        let mut fusion = InputFusion::new();
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Tab,
+                PhysicalKeyCode::Tab,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(state.focus_manager.focused(), Some(next_id));
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(trace.leaves.get(), 1);
+        assert!(trace.responses.borrow().is_empty());
+        assert_eq!(trace.interruptions.borrow().len(), 1);
+        assert_eq!(
+            trace.interruptions.borrow()[0].reason,
+            crate::core::event::KeyboardCaptureInterruptionReason::Tab
+        );
+        assert_eq!(
+            trace.interruptions.borrow()[0]
+                .key
+                .as_ref()
+                .unwrap()
+                .physical_key,
+            PhysicalKeyCode::Tab
+        );
+        let count = Rc::new(Cell::new(0));
+        app.push_screen(Box::new(CountingScreen::new(Rc::clone(&count))));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('a'),
+                PhysicalKeyCode::KeyA,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(count.get(), 1);
+        assert_ne!(state.focus_manager.focused(), Some(owner));
+    }
+
+    #[test]
+    fn physical_keyboard_capture_selects_clipboard_key_or_text_once() {
+        use crate::core::event::{
+            KeyState, KeyboardAuthorityMode, KeyboardKeyReservation, PhysicalKeyCode,
+        };
+        let modifiers = Modifiers {
+            ctrl: !cfg!(target_os = "macos"),
+            meta: cfg!(target_os = "macos"),
+            alt: false,
+            shift: false,
+        };
+        for physical in [false, true] {
+            let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+                physical_response_fixture_with_policy(physical);
+            let mut fusion = InputFusion::new();
+            let mut text = FontManagerTextEngine::new();
+            assert!(router.handle_engine_action(
+                &mut tree,
+                crate::runtime::actions::ActionId::ENTER_WIDGET,
+                Some(root),
+                &mut state,
+                &mut text,
+                None
+            ));
+            let time = Instant::now();
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code: KeyCode::Character('v'),
+                    physical_key: PhysicalKeyCode::KeyV,
+                    reservation: Some(KeyboardKeyReservation::Clipboard),
+                    state: KeyState::Down,
+                    repeat: false,
+                    modifiers,
+                },
+            );
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    text: "v".into(),
+                    modifiers,
+                },
+            );
+            assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+            assert_eq!(state.focus_manager.focused(), Some(owner));
+            assert!(trace.interruptions.borrow().is_empty());
+            assert_eq!(trace.screen_keys.get(), 0);
+            if !physical {
+                assert!(trace.keys.borrow().is_empty());
+                assert!(trace.responses.borrow().is_empty());
+                assert_eq!(&*trace.text.borrow(), &[String::from("v")]);
+                app.flush_pending_actions_all(&mut tree);
+                assert_eq!(trace.committed.get(), 0);
+                continue;
+            }
+            assert_eq!(trace.responses.borrow().len(), 1);
+            assert_eq!(
+                trace.responses.borrow()[0].physical_key,
+                PhysicalKeyCode::KeyV
+            );
+            assert_eq!(trace.responses.borrow()[0].modifiers, modifiers);
+            assert!(trace.text.borrow().is_empty());
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                physical_raw_key(
+                    KeyCode::Character('v'),
+                    PhysicalKeyCode::KeyV,
+                    modifiers,
+                    true,
+                    Some(KeyboardKeyReservation::Clipboard),
+                ),
+            );
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code: KeyCode::Character('v'),
+                    physical_key: PhysicalKeyCode::KeyV,
+                    reservation: Some(KeyboardKeyReservation::Clipboard),
+                    state: KeyState::Up,
+                    repeat: false,
+                    modifiers,
+                },
+            );
+            assert_eq!(trace.keys.borrow().len(), 3);
+            assert!(trace.keys.borrow()[1].is_repeat);
+            assert!(!trace.keys.borrow()[2].is_down);
+            assert_eq!(trace.responses.borrow().len(), 1);
+            app.flush_pending_actions_all(&mut tree);
+            assert_eq!(trace.committed.get(), 1);
+            assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+
+            let time = Instant::now();
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code: KeyCode::Character('v'),
+                    physical_key: PhysicalKeyCode::KeyV,
+                    reservation: Some(KeyboardKeyReservation::Clipboard),
+                    state: KeyState::Down,
+                    repeat: false,
+                    modifiers,
+                },
+            );
+            assert_eq!(trace.pending.borrow().len(), 1);
+            assert!(router.handle_engine_action(
+                &mut tree,
+                crate::runtime::actions::ActionId::RELEASE_CAPTURE,
+                Some(root),
+                &mut state,
+                &mut text,
+                None
+            ));
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    text: "v".into(),
+                    modifiers,
+                },
+            );
+            assert!(trace.text.borrow().is_empty());
+            assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            app.flush_pending_actions_all(&mut tree);
+            assert_eq!(trace.committed.get(), 1);
+            assert_eq!(trace.leaves.get(), 1);
+        }
+    }
+
+    #[test]
+    fn physical_keyboard_capture_unmount_discards_pending_and_fresh_owner_works() {
+        use crate::core::event::{KeyboardAuthorityMode, PhysicalKeyCode};
+        let (mut app, mut tree, mut router, mut state, root, owner, trace) =
+            physical_response_fixture();
+        let mut fusion = InputFusion::new();
+        let mut text = FontManagerTextEngine::new();
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('a'),
+                PhysicalKeyCode::KeyA,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        assert_eq!(trace.pending.borrow().len(), 1);
+        let old_node = tree.find_node_by_widget_id(owner).unwrap();
+        tree.remove_node(old_node);
+        router.on_widgets_destroyed(&[owner], &mut state);
+        router.clear_focus(&mut tree, &mut state);
+        assert!(tree.find_node_by_widget_id(owner).is_none());
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(
+            EventRouter::physical_keyboard_capture_owner(&tree, &state),
+            None
+        );
+        assert_eq!(trace.unmounts.get(), 1);
+        assert_eq!(trace.leaves.get(), 0, "no callback to a dead capture mount");
+        assert!(trace.interruptions.borrow().is_empty());
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(trace.committed.get(), 0);
+
+        let new_node = tree.add_child(
+            root,
+            Box::new(PhysicalResponseWidget {
+                id: WidgetInternalId::new(),
+                trace: Rc::clone(&trace),
+                active: false,
+                physical: true,
+            }),
+            None,
+            0,
+        );
+        let new_owner = tree.widget_id_for_node(new_node).unwrap();
+        assert_eq!(new_node, old_node);
+        assert_ne!(new_owner, owner);
+        router.request_focus_for_widget(&mut tree, new_owner, &mut state);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None
+        ));
+        dispatch_physical_raw(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            &mut text,
+            physical_raw_key(
+                KeyCode::Character('b'),
+                PhysicalKeyCode::KeyB,
+                Modifiers::default(),
+                false,
+                None,
+            ),
+        );
+        app.flush_pending_actions_all(&mut tree);
+        assert_eq!(trace.committed.get(), 1);
+        assert_eq!(state.focus_manager.focused(), Some(new_owner));
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_eq!(trace.unmounts.get(), 1);
+        assert_eq!(trace.leaves.get(), 0);
+    }
+
     fn test_app_root(base_count: Rc<Cell<u32>>) -> (AppRoot, WidgetTree) {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
@@ -8814,6 +10234,8 @@ mod app_root_overlay_input_tests {
             window_id: WindowId::PRIMARY,
             time: Instant::now(),
             key_code: KeyCode::Enter,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
             modifiers: empty_modifiers(),
             repeat: false,
         }
@@ -8845,6 +10267,8 @@ mod app_root_overlay_input_tests {
             window_id: WindowId::PRIMARY,
             time: Instant::now(),
             key_code: KeyCode::Escape,
+            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+            reservation: None,
             modifiers: empty_modifiers(),
             repeat: false,
         };
@@ -9599,6 +11023,8 @@ pub(crate) fn convert_agent_action(
                     window_id: WindowId(0),
                     time: Instant::now(),
                     key_code: hal_key,
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                    reservation: None,
                     modifiers: mods,
                     repeat: false,
                 },
@@ -9606,6 +11032,8 @@ pub(crate) fn convert_agent_action(
                     window_id: WindowId(0),
                     time: Instant::now(),
                     key_code: hal_key,
+                    physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                    reservation: None,
                     modifiers: mods,
                 },
             ]
@@ -11503,6 +12931,7 @@ impl App {
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
         let mut current_modifiers = Modifiers::default();
+        let mut modifier_keys = crate::platform::window::ModifierKeyTracker::default();
         #[cfg(target_os = "macos")]
         let mut primary_os_focused = false;
         // SPEC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
@@ -11968,47 +13397,22 @@ impl App {
                         // Track modifier key state from ModifiersChanged events
                         if let WinitWindowEvent::ModifiersChanged(mods) = &win_event {
                             current_modifiers = convert_modifiers(&mods.state());
+                            modifier_keys.observe_snapshot(current_modifiers);
                         }
 
                         // Track modifier key state from KeyboardInput events.
                         // Winit sends KeyboardInput BEFORE ModifiersChanged for modifier
                         // key releases, so we must update modifiers here to avoid stale
                         // state when processing subsequent pointer events.
-                        crate::platform::window::update_modifiers_from_key_event(
-                            &win_event,
-                            &mut current_modifiers,
-                        );
-
-                        // OS fullscreen toggle: Shift+F
-                        if let WinitWindowEvent::KeyboardInput {
-                            event: key_event, ..
-                        } = &win_event
-                        {
-                            if key_event.state == winit::event::ElementState::Pressed
-                                && !key_event.repeat
-                            {
-                                if let winit::keyboard::Key::Character(ch) =
-                                    &key_event.logical_key
-                                {
-                                    if (ch == "F" || ch == "f")
-                                        && current_modifiers.shift
-                                        && !current_modifiers.ctrl
-                                        && !current_modifiers.alt
-                                        && !current_modifiers.meta
-                                    {
-                                        let is_fullscreen = window.fullscreen().is_some();
-                                        if is_fullscreen {
-                                            window.set_fullscreen(None);
-                                        } else {
-                                            window.set_fullscreen(Some(
-                                                winit::window::Fullscreen::Borderless(None),
-                                            ));
-                                        }
-                                        window.request_redraw();
-                                        return;
-                                    }
-                                }
-                            }
+                        if let WinitWindowEvent::KeyboardInput { event, .. } = &win_event {
+                            current_modifiers = modifier_keys.update_key(
+                                crate::platform::window::convert_physical_key(event.physical_key),
+                                event.state == winit::event::ElementState::Pressed,
+                            );
+                        }
+                        if matches!(&win_event, WinitWindowEvent::Focused(false)) {
+                            modifier_keys.clear();
+                            current_modifiers = Modifiers::default();
                         }
 
                         // Handle cursor movement
@@ -12063,7 +13467,15 @@ impl App {
                                 last_cursor_pos,
                                 current_modifiers,
                             ) {
-                                if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                if let HalcyonEvent::RawInput(mut raw) = halcyon_event {
+                                    if let RawInputEvent::Key { key_code, modifiers, state, repeat, reservation, .. } = &mut raw {
+                                        if let Some(observed) = crate::core::event::KeyboardKeyReservation::from_observed_key(
+                                            *key_code, *modifiers, *state == crate::core::event::KeyState::Down, *repeat,
+                                        ) {
+                                            *reservation = Some(observed);
+                                            window.request_redraw();
+                                        }
+                                    }
                                     let gate = EventRouter::relative_ingress_gate(
                                         interaction_domains.primary_state(),
                                     );
@@ -12626,6 +14038,16 @@ impl App {
                                     // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
                                     if let FusedInputEvent::KeyDown { key_code, .. } = &event {
                                         if *key_code == crate::core::event::KeyCode::F9 {
+                                            if interaction_domains.should_route_event(&event) {
+                                                if let Some(state) = interaction_domains.resolve_window_mut(event.window_id()) {
+                                                    event_router.interrupt_physical_keyboard_capture(
+                                                        &mut widget_tree, state,
+                                                        crate::core::event::KeyboardCaptureInterruption {
+                                                            reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
+                                                            key: event.key_event(),
+                                                        }, renderer.text_engine_mut());
+                                                }
+                                            }
                                             eprintln!("[F9] Exporting BlueprintSnapshot...");
                                             let snapshot = capture_tree_snapshot(&widget_tree);
                                             let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
@@ -12634,6 +14056,7 @@ impl App {
                                                 Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
                                                 Err(e) => eprintln!("[F9] Export failed: {}", e),
                                             }
+                                            qualified.finish_delivery(true);
                                             continue; // Consume the event — don't route F9 to widgets
                                         }
                                     }
@@ -12836,12 +14259,24 @@ impl App {
                                         }
                                     }
 
-                                    let app_handled = dispatch_session_input_to_app_root(
+                                    let mut reserved_action = |reservation| {
+                                        if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen {
+                                            if window.fullscreen().is_some() {
+                                                window.set_fullscreen(None);
+                                            } else {
+                                                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                            }
+                                            window.request_redraw();
+                                        }
+                                    };
+                                    let app_handled = dispatch_session_input_to_app_root_with_reserved_action(
                                         &mut app_root,
                                         &mut widget_tree,
                                         &mut event_router,
                                         domain_state,
                                         &qualified,
+                                        renderer.text_engine_mut(),
+                                        Some(&mut reserved_action),
                                     );
                                     cancel_relative_overlay_takeover(
                                         &app_root,

@@ -1947,6 +1947,8 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
                 key_code: KeyCode::Backspace,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
                 repeat: false,
             },

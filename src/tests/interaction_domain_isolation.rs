@@ -168,6 +168,8 @@ fn test_non_active_window_events_ignored() {
         window_id: window_b,
         time: Instant::now(),
         key_code: crate::core::event::KeyCode::Tab,
+        physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: crate::core::event::Modifiers::default(),
         repeat: false,
     };

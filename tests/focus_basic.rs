@@ -365,6 +365,8 @@ fn test_keyboard_routing_to_focused() {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Character('X'),
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     };
@@ -411,6 +413,8 @@ fn test_keyboard_not_routed_without_focus() {
         window_id: WindowId::PRIMARY,
         time: Instant::now(),
         key_code: KeyCode::Character('Y'),
+        physical_key: halcyon::core::event::PhysicalKeyCode::Unknown,
+        reservation: None,
         modifiers: Modifiers::default(),
         repeat: false,
     };

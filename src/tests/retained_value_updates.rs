@@ -2761,7 +2761,8 @@ fn geometry_dependent_absolute_viewport_change_clears_first_retained_preview() {
             &mut f.tree,
             &mut f.router,
             f.domains.primary_state_mut(),
-            &event
+            &event,
+            &mut f.text
         ));
     }
     assert_eq!(
@@ -2963,7 +2964,8 @@ fn geometry_dependent_absolute_paint_only_work_preserves_live_preview() {
                 &mut f.tree,
                 &mut f.router,
                 f.domains.primary_state_mut(),
-                &event
+                &event,
+                &mut f.text
             ));
         }
         assert!(
@@ -6499,6 +6501,8 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
                 key_code,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
                 repeat: false,
             },
@@ -6555,6 +6559,8 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
                 key_code,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
             },
         );
@@ -6568,6 +6574,8 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
                 key_code,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
                 repeat: false,
             },
@@ -6575,6 +6583,8 @@ fn button_appearance_window_loss_cancels_keyboard_press_without_late_activation(
                 window_id: WindowId::PRIMARY,
                 time: Instant::now(),
                 key_code,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
             },
         ] {
@@ -6756,6 +6766,8 @@ impl PointerAppearanceFixture {
                 window_id: WindowId::PRIMARY,
                 time,
                 key_code: KeyCode::Enter,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
                 repeat: false,
             }
@@ -6764,6 +6776,8 @@ impl PointerAppearanceFixture {
                 window_id: WindowId::PRIMARY,
                 time,
                 key_code: KeyCode::Enter,
+                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
+                reservation: None,
                 modifiers: Modifiers::default(),
             }
         });
@@ -7812,6 +7826,8 @@ fn button_appearance_independent_hover_press_selection_and_focus_preserve_activa
     );
     let key_up = Event::Key(KeyEvent {
         key_code: KeyCode::Enter,
+
+        physical_key: crate::core::event::PhysicalKeyCode::Unknown,
         is_down: false,
         modifiers: Modifiers::default(),
         is_repeat: false,
