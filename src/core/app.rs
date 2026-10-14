@@ -6418,6 +6418,15 @@ pub trait Screen {
     /// Called when this screen is no longer the active screen.
     fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {}
 
+    /// Whether this screen's required initial content is ready for presentation.
+    ///
+    /// Called read-only after ordinary action settlement, before scene preparation.
+    /// Pending producers must use their existing wake ingress. An error aborts
+    /// startup; readiness alone does not certify rendering or presentation.
+    fn startup_ready(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+
     /// Handle application-level events not routed through the widget tree.
     fn handle_app_event(&mut self, _event: &AppEvent, _cx: &mut ScreenContext<'_>) {}
 
@@ -7890,6 +7899,36 @@ impl AppRoot {
 
         self.sync_toast_widget(tree);
         self.sync_menu_host(tree);
+    }
+
+    fn flush_pending_startup_modal_actions(&mut self, tree: &mut WidgetTree) {
+        for index in (0..self.modals.stack.len().saturating_sub(1)).rev() {
+            let mut entry = self.modals.stack.remove(index);
+            {
+                let mut cx = ScreenContext {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                    tree: Some(tree),
+                };
+                entry.screen.flush_pending_actions(&mut cx);
+            }
+            self.modals.stack.insert(index, entry);
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
+        }
+    }
+
+    fn startup_ready(&self) -> Result<bool, String> {
+        let mut ready = true;
+        if let Some(entry) = self.screens.stack.last() {
+            ready &= entry.screen.startup_ready()?;
+        }
+        for entry in &self.modals.stack {
+            ready &= entry.screen.startup_ready()?;
+        }
+        Ok(ready)
     }
 
     /// Deliver a signal to application-level screen owners.
@@ -11111,8 +11150,80 @@ fn startup_viewport_rect(physical_size: winit::dpi::PhysicalSize<u32>, scale_fac
 
 #[cfg(test)]
 mod startup_fullscreen_tests {
-    use super::{AppConfig, RectF, startup_viewport_rect};
+    use super::{
+        AppConfig, AppContext, AppRoot, RectF, Screen, ScreenEntry, ScreenFrameContext, Theme,
+        WidgetTree, startup_viewport_rect,
+    };
+    use crate::core::widget::Widget;
+    use crate::widgets::label::Label;
     use winit::dpi::PhysicalSize;
+
+    struct ReadinessScreen(Result<bool, String>, Label);
+
+    impl Screen for ReadinessScreen {
+        fn build<'a>(&'a mut self, _: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            &mut self.1
+        }
+
+        fn startup_ready(&self) -> Result<bool, String> {
+            self.0.clone()
+        }
+
+        fn flush_pending_actions(&mut self, _: &mut super::ScreenContext<'_>) {
+            if self.0 == Ok(false) {
+                self.0 = Ok(true);
+            }
+        }
+    }
+
+    fn readiness_screen(readiness: Result<bool, String>) -> Box<dyn Screen> {
+        Box::new(ReadinessScreen(readiness, Label::new("startup")))
+    }
+
+    #[test]
+    fn startup_readiness_combines_active_screen_and_modals_without_masking_failure() {
+        let mut tree = WidgetTree::new();
+        let host = tree.create_root(Box::new(Label::new("host")), None, 0);
+        let mut root = AppRoot::new(AppContext::new(Theme::default()), host);
+        assert_eq!(root.startup_ready(), Ok(true));
+        root.screens
+            .push(readiness_screen(Err("inactive screen".into())));
+        root.screens.push(readiness_screen(Ok(true)));
+        assert_eq!(root.startup_ready(), Ok(true));
+        root.modals
+            .stack
+            .push(ScreenEntry::new(readiness_screen(Ok(false))));
+        assert_eq!(root.startup_ready(), Ok(false));
+        root.screens.push(readiness_screen(Ok(false)));
+        root.modals
+            .stack
+            .push(ScreenEntry::new(readiness_screen(Err(
+                "modal resource failure".into(),
+            ))));
+        assert_eq!(root.startup_ready(), Err("modal resource failure".into()));
+        root.modals.stack.clear();
+        root.screens
+            .push(readiness_screen(Err("screen resource failure".into())));
+        assert_eq!(root.startup_ready(), Err("screen resource failure".into()));
+    }
+
+    #[test]
+    fn startup_lower_modal_receives_action_settlement_before_readiness() {
+        let mut tree = WidgetTree::new();
+        let host = tree.create_root(Box::new(Label::new("host")), None, 0);
+        let mut root = AppRoot::new(AppContext::new(Theme::default()), host);
+        root.screens.push(readiness_screen(Ok(true)));
+        for _ in 0..2 {
+            root.modals
+                .stack
+                .push(ScreenEntry::new(readiness_screen(Ok(false))));
+        }
+        root.flush_pending_actions_all(&mut tree);
+        assert_eq!(root.startup_ready(), Ok(false));
+        root.flush_pending_startup_modal_actions(&mut tree);
+        assert_eq!(root.startup_ready(), Ok(true));
+        assert_eq!(root.modals.stack.len(), 2);
+    }
 
     #[test]
     fn startup_fullscreen_config_defaults_and_builder_preserve_windowed_size() {
@@ -13048,6 +13159,7 @@ impl App {
             self.config.height as u32,
             None,
             self.config.fullscreen,
+            false,
         );
         let mut scale_factor = window_obj.scale_factor;
         let window = Arc::new(window_obj.winit_window);
@@ -13370,7 +13482,8 @@ impl App {
 
         // Single pending-render flag. Input event handlers set this; AboutToWait
         // translates it into at most one window.request_redraw() per vsync cadence.
-        let mut pending_render: bool = false;
+        let mut pending_render: bool = true;
+        let mut primary_visible = false;
 
         // SPEC-HAL-226A: Framework-level tooltip manager
         let mut tooltip_manager =
@@ -13422,7 +13535,2008 @@ impl App {
                     }
                 }
 
+                let startup_frame = !primary_visible
+                    && matches!(&event, WinitEvent::AboutToWait)
+                    && (pending_render || pending_resize.is_some());
+                let primary_redraw = primary_visible
+                    && matches!(
+                        &event,
+                        WinitEvent::WindowEvent {
+                            window_id,
+                            event: WinitWindowEvent::RedrawRequested,
+                        } if *window_id == window.id()
+                    );
                 match event {
+                    _ if startup_frame || primary_redraw => {
+                        pending_render = false;
+                        if startup_frame {
+                            ticker.notify_reason(FrameReason::Forced);
+                            #[cfg(target_os = "linux")]
+                            {
+                                linux_redraw_pending = true;
+                            }
+                        }
+                        #[cfg(all(target_os = "macos", debug_assertions))]
+                        if let Some(recorder) = engine_conformance.as_ref() {
+                            recorder.set_frame(frame_number + 1);
+                        }
+                        // INV-LINUX-REDRAW-2: Skip compositor-injected RedrawRequested during burst
+                        #[cfg(target_os = "linux")]
+                        {
+                            if in_resize_burst && !linux_redraw_pending {
+                                return;
+                            }
+                            linux_redraw_pending = false;
+                        }
+
+                        // Adaptive pacing: track frame start for duration measurement
+                        #[cfg(target_os = "linux")]
+                        let frame_start = Instant::now();
+
+                        // SPEC-HAL-317: Frame timing for FrameRendered agent event
+                        let agent_frame_start = Instant::now();
+
+                        // Stage 42G: Reset continuous frames flag at start of each frame.
+                        // INV-42G-3: Widgets must re-request if still needed.
+                        event_router.reset_continuous_frames_request();
+
+                        // INV-CURSOR-EPHEMERAL: Reset cursor request at start of each frame.
+                        // Widgets must re-request cursor each frame if still hovering.
+                        event_router.reset_cursor_request();
+
+                        // Process coalesced resize events (once per frame)
+                        // This reduces 100-200+ resize events/second to 1 per frame
+                        if let Some(size) = pending_resize.take() {
+                            let resize_frame_start = Instant::now();
+
+                            // SPEC-HAL-081B: Resize via render target registry
+                            let resize_target_start = Instant::now();
+                            let _ = renderer
+                                .resize_render_target(base_surface_id, (size.width, size.height));
+                            let resize_target_us = resize_target_start.elapsed().as_micros();
+
+                            // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
+                            // factor is used for compositor bounds as compile_multi uses.
+                            // INV-SCALE-001: Per-target scale factor from registry.
+                            let sf = renderer.scale_factor(base_surface_id);
+                            let logical_w = size.width as f32 / sf;
+                            let logical_h = size.height as f32 / sf;
+                            let new_bounds = RectF::new(0.0, 0.0, logical_w, logical_h);
+
+                            let compositor_start = Instant::now();
+                            compositor.set_viewport(new_bounds);
+                            // INV-RSZ-002: Update compositor surface bounds so compile_multi()
+                            // derives correct per-target dimensions from snapshot.
+                            compositor.set_surface_bounds(base_surface_id, new_bounds);
+                            let compositor_us = compositor_start.elapsed().as_micros();
+
+                            let resize_total_us = resize_frame_start.elapsed().as_micros();
+                            tracing::debug!(
+                                w = size.width,
+                                h = size.height,
+                                resize_target_us,
+                                compositor_us,
+                                resize_total_us,
+                                "frame: resize applied"
+                            );
+
+                        }
+
+                        let physical_size = window.inner_size();
+                        // INV-SCALE-001: Per-target scale factor from registry.
+                        let scale = renderer.scale_factor(base_surface_id);
+                        let logical_w = physical_size.width as f32 / scale;
+                        let logical_h = physical_size.height as f32 / scale;
+                        let constraints =
+                            Constraints::loose(Size::new(logical_w, logical_h));
+                        widget_tree.observe_geometry_allocation(
+                            app_root.active_root_node(),
+                            constraints,
+                            scale_factor,
+                        );
+
+                        // SPEC-HAL-041/042: Canonical frame timing
+                        let frame_time = ticker.begin_frame();
+
+                        // SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+                        // SPEC-HAL-146: Must hold Update authority for visual state mutations.
+                        let dt_secs = frame_time.dt.as_secs_f32();
+                        {
+                            let _update_authority = UpdateAuthorityGuard::enter();
+                            widget_tree.update_scroll_animations(dt_secs);
+                        }
+                        geometry_effect_checkpoint(
+                            &mut widget_tree,
+                            &mut event_router,
+                            interaction_domains.primary_state_mut(),
+                            Some(&active_layout_transitions),
+                            None,
+                        );
+
+                        // Get active root for this frame (used by geometry update, event routing, and scene building)
+                        let active_root = app_root.active_root_node();
+
+                        // SPEC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
+                        // SPEC-HAL-141: Must hold Layout authority for geometry mutations.
+                        {
+                            let _layout_authority = LayoutAuthorityGuard::enter();
+                            compute_absolute_positions(
+                                &mut widget_tree,
+                                active_root,
+                                Point::zero(),
+                            );
+                            compute_absolute_paint_rects(
+                                &mut widget_tree,
+                                active_root,
+                                Point::zero(),
+                            );
+                            widget_tree.compute_viewports(active_root);
+                        }
+
+                        // SPEC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
+                        if widget_tree.any_scroll_needs_animation() {
+                            ticker.notify_reason(FrameReason::Animation);
+                        }
+
+                        // SPEC-HAL-354: Signal update ticks for animation
+                        // and update-only widgets.
+                        if widget_tree.any_widget_needs_update() {
+                            ticker.notify_reason(FrameReason::Animation);
+                        }
+
+                        // Latch: any widget needs continuous update ticks.
+                        animation_needed = widget_tree.any_scroll_needs_animation()
+                            || widget_tree.any_widget_needs_update()
+                            || transition_layer.has_active_animations();
+
+                        // SPEC-HAL-241: Update drag ghost smoothing
+                        if let Some(session) = interaction_domains.primary_state_mut().drag_drop.session_mut() {
+                            session.update(dt_secs);
+                            ticker.notify_reason(FrameReason::Animation);
+                        }
+                        interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
+
+                        // Process input fusion
+                        input_fusion.process_frame_with_gesture_sessions(
+                            &frame_time,
+                            &mut ticker,
+                            &mut fused_events,
+                        );
+
+                        // SPEC-HAL-317 Phase 2: Drain agent actions
+                        // INV-317-4: Actions processed during Phase 1
+                        // alongside OS events. Same dispatch pipeline.
+                        if let Some(ref action_rx) = agent_action_rx {
+                            while let Ok(action) = action_rx.try_recv() {
+                                // Focus is handled directly, not via FusedInputEvent
+                                if let crate::core::agent::AgentAction::Focus {
+                                    widget_id,
+                                } = &action
+                                {
+                                    let wid =
+                                        crate::utils::id::TreeWidgetId(*widget_id);
+                                    let domain_state =
+                                        interaction_domains.primary_state_mut();
+                                    event_router.request_focus_for_widget(
+                                        &mut widget_tree,
+                                        wid,
+                                        domain_state,
+                                    );
+                                }
+
+                                // SPEC-HAL-318: Queue multi-char TypeText for animated typing
+                                if let crate::core::agent::AgentAction::TypeText {
+                                    ref text,
+                                } = action
+                                {
+                                    if text.chars().count() > 1 {
+                                        agent_typing_queue.extend(text.chars());
+                                        // Adaptive: cap total at ~60 frames (~1s at 60fps)
+                                        let total = agent_typing_queue.len();
+                                        agent_typing_chars_per_frame =
+                                            (total / 60).max(1);
+                                        continue;
+                                    }
+                                }
+
+                                fused_events.extend(
+                                    convert_agent_action(&action, &widget_tree, &event_router)
+                                        .into_iter()
+                                        .map(crate::core::event::SessionQualifiedInput::unqualified),
+                                );
+
+                                // SPEC-HAL-317 Layer 3: Process agent queries
+                                if let crate::core::agent::AgentAction::Query(ref query) = action {
+                                    if let Some(ref tx) = agent_tx {
+                                        let result = process_agent_query(
+                                            query,
+                                            &widget_tree,
+                                            interaction_domains.primary_state(),
+                                        );
+                                        crate::core::agent::emit(
+                                            tx,
+                                            crate::core::agent::AgentEventKind::QueryResult {
+                                                query: format!("{:?}", query),
+                                                data: result,
+                                            },
+                                        );
+                                    }
+                                }
+
+                                // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
+                                // Queue composition actions for Phase 2. Structural
+                                // tree mutations must not happen during Phase 1.
+                                match &action {
+                                    crate::core::agent::AgentAction::AddWidget {
+                                        parent_id,
+                                        widget_type,
+                                        index: _,
+                                        config,
+                                        hint,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::AddWidget {
+                                                parent_id: *parent_id,
+                                                widget_type: widget_type.clone(),
+                                                config: config.clone(),
+                                                hint: hint.clone(),
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::RemoveWidget {
+                                        widget_id,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::RemoveWidget {
+                                                widget_id: *widget_id,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::ClearChildren {
+                                        widget_id,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::ClearChildren {
+                                                widget_id: *widget_id,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::SetHint {
+                                        widget_id,
+                                        hint,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::SetHint {
+                                                widget_id: *widget_id,
+                                                hint: hint.clone(),
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::Snapshot {
+                                        name,
+                                        format,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::Snapshot {
+                                                name: name.clone(),
+                                                format: format.clone(),
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::ConfigureWidget {
+                                        widget_id,
+                                        config,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::ConfigureWidget {
+                                                widget_id: *widget_id,
+                                                config: config.clone(),
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::CreateTabLayout {
+                                        parent_id,
+                                        tabs,
+                                        index,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::CreateTabLayout {
+                                                parent_id: *parent_id,
+                                                tabs: tabs.clone(),
+                                                index: *index,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::CreateSplitLayout {
+                                        parent_id,
+                                        orientation,
+                                        ratio,
+                                        index,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::CreateSplitLayout {
+                                                parent_id: *parent_id,
+                                                orientation: orientation.clone(),
+                                                ratio: *ratio,
+                                                index: *index,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::CreateFormSection {
+                                        parent_id,
+                                        title,
+                                        description,
+                                        index,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::CreateFormSection {
+                                                parent_id: *parent_id,
+                                                title: title.clone(),
+                                                description: description.clone(),
+                                                index: *index,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::CreateWindowRegion {
+                                        parent_id,
+                                        title,
+                                        width,
+                                        height,
+                                        index,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::CreateWindowRegion {
+                                                parent_id: *parent_id,
+                                                title: title.clone(),
+                                                width: *width,
+                                                height: *height,
+                                                index: *index,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::Annotate {
+                                        widget_id,
+                                        note,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::Annotate {
+                                                widget_id: *widget_id,
+                                                note: note.clone(),
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::SetWindowSize {
+                                        width,
+                                        height,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::SetWindowSize {
+                                                width: *width,
+                                                height: *height,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::GetWindowSize {} => {
+                                        pending_compositions
+                                            .push(PendingComposition::GetWindowSize {});
+                                    }
+                                    crate::core::agent::AgentAction::SetResizable {
+                                        resizable,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::SetResizable {
+                                                resizable: *resizable,
+                                            },
+                                        );
+                                    }
+                                    crate::core::agent::AgentAction::MeasureText {
+                                        text,
+                                        size,
+                                    } => {
+                                        pending_compositions.push(
+                                            PendingComposition::MeasureText {
+                                                text: text.clone(),
+                                                size: *size,
+                                            },
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+
+                        // SPEC-HAL-319: Composition actions arrived via the agent
+                        // channel. They don't pass through input_fusion, so nothing
+                        // else has registered a FrameReason — without this, the
+                        // throttle check below would skip the frame and Phase 2
+                        // would never run for idle apps. Force the frame through
+                        // so the structural mutations land before layout.
+                        if !pending_compositions.is_empty() {
+                            ticker.notify_reason(FrameReason::Forced);
+                        }
+
+                        // SPEC-HAL-318: Emit queued agent typing characters (frame-by-frame pacing)
+                        if !agent_typing_queue.is_empty() {
+                            let count = agent_typing_chars_per_frame
+                                .min(agent_typing_queue.len());
+                            let chars: String =
+                                agent_typing_queue.drain(..count).collect();
+                            fused_events.push(
+                                crate::core::event::SessionQualifiedInput::unqualified(
+                                    crate::core::event::FusedInputEvent::TextInput {
+                                        window_id: crate::core::event::WindowId(0),
+                                        time: Instant::now(),
+                                        text: chars,
+                                        modifiers: Modifiers::default(),
+                                    },
+                                ),
+                            );
+                            // Keep requesting frames while queue has characters
+                            // (ensure the event loop doesn't go idle)
+                            if !agent_typing_queue.is_empty() {
+                                ticker.notify_reason(FrameReason::Animation);
+                            }
+                        }
+
+                        // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
+                        event_router
+                            .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
+
+                        // SPEC-HAL-021 Stage 5: Advance timeline BEFORE events
+                        // so that animations started during this frame's events
+                        // get start_time = current now (not stale last_update_time).
+                        // ANIM-INV-4: Still before layout (events → advance → layout).
+                        let now_secs = ticker.timeline_time_secs(frame_time.now);
+                        transition_layer.advance(now_secs);
+
+                        // Route events through AppRoot first
+                        let mut default_cursor_event = false;
+                        for qualified in fused_events.drain(..) {
+                            let _delivery = SessionInputDelivery(&qualified);
+                            let event = qualified.event().clone();
+                            // SPEC-HAL-226A: Track pointer position for tooltip hover detection
+                            match &event {
+                                FusedInputEvent::PointerMove { pos, .. }
+                                | FusedInputEvent::PointerDown { pos, .. }
+                                | FusedInputEvent::PointerUp { pos, .. } => {
+                                    last_pointer_pos = *pos;
+                                }
+                                _ => {}
+                            }
+                            default_cursor_event = matches!(
+                                &event,
+                                FusedInputEvent::PointerMove { .. }
+                                    | FusedInputEvent::PointerDown { .. }
+                                    | FusedInputEvent::PointerUp { .. }
+                                    | FusedInputEvent::DragStart { .. }
+                                    | FusedInputEvent::DragUpdate { .. }
+                                    | FusedInputEvent::DragEnd { .. }
+                                    | FusedInputEvent::Scroll { .. }
+                            );
+                            // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
+                            if matches!(&event, FusedInputEvent::PointerDown { .. }) {
+                                tooltip_manager.pointer_down();
+                            }
+                            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                                if *key_code == crate::core::event::KeyCode::Escape {
+                                    tooltip_manager.escape_pressed();
+                                }
+                            }
+
+                            // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
+                            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                                if *key_code == crate::core::event::KeyCode::F9 {
+                                    if interaction_domains.should_route_event(&event) {
+                                        if let Some(state) = interaction_domains.resolve_window_mut(event.window_id()) {
+                                            event_router.interrupt_physical_keyboard_capture(
+                                                &mut widget_tree, state,
+                                                crate::core::event::KeyboardCaptureInterruption {
+                                                    reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
+                                                    key: event.key_event(),
+                                                }, renderer.text_engine_mut());
+                                        }
+                                    }
+                                    eprintln!("[F9] Exporting BlueprintSnapshot...");
+                                    let snapshot = capture_tree_snapshot(&widget_tree);
+                                    let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
+                                    let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
+                                    match std::fs::write(&filename, &json) {
+                                        Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
+                                        Err(e) => eprintln!("[F9] Export failed: {}", e),
+                                    }
+                                    qualified.finish_delivery(true);
+                                    continue; // Consume the event — don't route F9 to widgets
+                                }
+                            }
+
+                            // SPEC-HAL-151: Active-window gate - drop events from non-active windows
+                            // except FocusChanged, Resize, and Tick which are always routed
+                            if !interaction_domains.should_route_event(&event) {
+                                tracing::debug!(
+                                    "SPEC-HAL-151: Dropped event from non-active window {:?}",
+                                    event.window_id().0
+                                );
+                                continue;
+                            }
+
+                            let event_window_id = event.window_id();
+                            let relative_facts = interaction_domains
+                                .domain_for_window(event_window_id)
+                                .map(|interaction_domain_id| RelativePointerWindowFacts {
+                                    window_id: event_window_id,
+                                    interaction_domain_id,
+                                    focused_window_id: interaction_domains.active_window(),
+                                    client_bounds: compositor.viewport(),
+                                });
+                            if let FusedInputEvent::FocusChanged {
+                                window_id,
+                                focused: false,
+                                ..
+                            } = &event
+                            {
+                                if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    if let Some(recorder) = engine_conformance.as_ref() {
+                                        recorder.record(
+                                            "engine_trigger",
+                                            serde_json::json!({"trigger": "focus_loss"}),
+                                        );
+                                    }
+                                    event_router.cancel_active_relative_with_tree(
+                                        &mut widget_tree,
+                                        state,
+                                        RelativePointerCancellationReason::FocusLost,
+                                        None,
+                                    );
+                                    input_fusion.discard_pending_relative_pointer();
+                                    #[cfg(all(target_os = "macos", debug_assertions))]
+                                    if let Some(recorder) = engine_conformance.as_ref() {
+                                        recorder.record_state("focus_loss", state);
+                                    }
+                                }
+                            }
+
+                            // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
+                            let domain_state =
+                                if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
+                                    &event
+                                {
+                                    match handle_window_focus_changed(
+                                        &mut interaction_domains,
+                                        &mut event_router,
+                                        &mut widget_tree,
+                                        *window_id,
+                                        *focused,
+                                        renderer.text_engine_mut(),
+                                    )
+                                    {
+                                        Some(state) => state,
+                                        None => {
+                                            tracing::debug!(
+                                                "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
+                                                window_id.0
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                } else {
+                                    // SPEC-HAL-151: Resolve domain from window_id
+                                    let window_id = event.window_id();
+                                    match interaction_domains.resolve_window_mut(window_id) {
+                                        Some(state) => state,
+                                        None => {
+                                            tracing::debug!(
+                                                "SPEC-HAL-151: No domain for window {:?}, dropping event",
+                                                window_id.0
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                };
+
+                            if !prepare_session_input_for_app(
+                                &mut widget_tree,
+                                &mut event_router,
+                                domain_state,
+                                &qualified,
+                            ) {
+                                continue;
+                            }
+                            if matches!(
+                                &event,
+                                FusedInputEvent::KeyDown {
+                                    key_code: crate::core::event::KeyCode::Escape,
+                                    ..
+                                }
+                            ) {
+                                if event_router.cancel_active_relative_with_tree(
+                                    &mut widget_tree,
+                                    domain_state,
+                                    RelativePointerCancellationReason::ExplicitSemanticCancel,
+                                    relative_facts,
+                                ) {
+                                    input_fusion.discard_pending_relative_pointer();
+                                }
+                            }
+                            cancel_relative_overlay_takeover(
+                                &app_root,
+                                &mut widget_tree,
+                                &mut event_router,
+                                domain_state,
+                            );
+                            if EventRouter::claims_relative_event(&event, domain_state) {
+                                let input_root = app_root.active_input_root_node();
+                                event_router.route_session_input_event_with_relative_facts(
+                                    &mut widget_tree,
+                                    qualified.clone(),
+                                    Some(input_root),
+                                    renderer.text_engine_mut(),
+                                    Some(transition_layer.animation_context()),
+                                    domain_state,
+                                    &mut app_root.context.registry.binding_registry,
+                                    relative_facts.expect("active relative lease has a registered domain"),
+                                );
+                                let gate = EventRouter::relative_ingress_gate(domain_state);
+                                input_fusion.reconcile_relative_ingress(gate.as_ref());
+                                #[cfg(all(target_os = "macos", debug_assertions))]
+                                if let Some(recorder) = engine_conformance.as_ref() {
+                                    recorder.record_state("relative_route", domain_state);
+                                }
+                                continue;
+                            }
+
+                            // SPEC-HAL-317: Emit agent events for input
+                            if let Some(ref tx) = agent_tx {
+                                match &event {
+                                    FusedInputEvent::PointerDown { pos, button, .. } => {
+                                        let wid = domain_state
+                                            .focus_manager
+                                            .focused()
+                                            .map(|id| id.0)
+                                            .unwrap_or(0);
+                                        let btn = match button {
+                                            crate::core::event::PointerButton::Primary => {
+                                                0u8
+                                            }
+                                            crate::core::event::PointerButton::Secondary => {
+                                                1u8
+                                            }
+                                            crate::core::event::PointerButton::Auxiliary => {
+                                                2u8
+                                            }
+                                        };
+                                        crate::core::agent::emit(
+                                            tx,
+                                            crate::core::agent::AgentEventKind::PointerDown {
+                                                widget_id: wid,
+                                                button: btn,
+                                                x: pos.x,
+                                                y: pos.y,
+                                            },
+                                        );
+                                    }
+                                    FusedInputEvent::KeyDown { key_code, .. } => {
+                                        let wid = domain_state
+                                            .focus_manager
+                                            .focused()
+                                            .map(|id| id.0)
+                                            .unwrap_or(0);
+                                        crate::core::agent::emit(
+                                            tx,
+                                            crate::core::agent::AgentEventKind::KeyDown {
+                                                widget_id: wid,
+                                                key: format!("{:?}", key_code),
+                                            },
+                                        );
+                                    }
+                                    FusedInputEvent::TextInput { text, .. } => {
+                                        let wid = domain_state
+                                            .focus_manager
+                                            .focused()
+                                            .map(|id| id.0)
+                                            .unwrap_or(0);
+                                        crate::core::agent::emit(
+                                            tx,
+                                            crate::core::agent::AgentEventKind::TextInput {
+                                                widget_id: wid,
+                                                text: text.clone(),
+                                            },
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
+
+                            let mut reserved_action = |reservation| {
+                                if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen {
+                                    if window.fullscreen().is_some() {
+                                        window.set_fullscreen(None);
+                                    } else {
+                                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                    }
+                                    window.request_redraw();
+                                }
+                            };
+                            let app_handled = dispatch_session_input_to_app_root_with_reserved_action(
+                                &mut app_root,
+                                &mut widget_tree,
+                                &mut event_router,
+                                domain_state,
+                                &qualified,
+                                renderer.text_engine_mut(),
+                                Some(&mut reserved_action),
+                            );
+                            cancel_relative_overlay_takeover(
+                                &app_root,
+                                &mut widget_tree,
+                                &mut event_router,
+                                domain_state,
+                            );
+                            if app_handled {
+                                continue;
+                            }
+                            let input_root = app_root.active_input_root_node();
+                            if let Some(modal_root) =
+                                app_root.active_modal_input_root_node()
+                            {
+                                event_router.enforce_modal_input_boundary(
+                                    &mut widget_tree,
+                                    modal_root,
+                                    domain_state,
+                                );
+                            }
+                            // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
+                            // animation capability BEFORE dispatch_engine_action so
+                            // keyboard activation receives it.
+                            let animation = Some(transition_layer.animation_context());
+                            // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
+                            if dispatch_engine_action(
+                                &event,
+                                &mut app_root.context.registry.binding_registry,
+                                &mut event_router,
+                                &mut widget_tree,
+                                input_root,
+                                domain_state,
+                                renderer.text_engine_mut(),
+                                animation,
+                            ) {
+                                qualified.finish_delivery(true);
+                                geometry_effect_checkpoint(
+                                    &mut widget_tree,
+                                    &mut event_router,
+                                    domain_state,
+                                    None,
+                                    None,
+                                );
+                                continue;
+                            }
+                            // SPEC-HAL-021 Stage 5: Animation capability for all event types.
+                            // INV-TL-2: Router accepts but does not own animation.
+                            let animation = Some(transition_layer.animation_context());
+                            if domain_state.relative_pointer_authority.is_some() {
+                                event_router.route_session_input_event_with_relative_facts(
+                                    &mut widget_tree,
+                                    qualified.clone(),
+                                    Some(input_root),
+                                    renderer.text_engine_mut(),
+                                    animation,
+                                    domain_state,
+                                    &mut app_root.context.registry.binding_registry,
+                                    relative_facts.expect("relative authority has a registered domain"),
+                                );
+                            } else {
+                                event_router.route_session_input_event(
+                                    &mut widget_tree,
+                                    qualified.clone(),
+                                    Some(input_root),
+                                    renderer.text_engine_mut(),
+                                    animation,
+                                    domain_state,
+                                    &mut app_root.context.registry.binding_registry,
+                                );
+                            }
+                            let pending_focus = event_router.geometry_pending_focus_reveal();
+                            geometry_effect_checkpoint(
+                                &mut widget_tree,
+                                &mut event_router,
+                                domain_state,
+                                Some(&active_layout_transitions),
+                                pending_focus,
+                            );
+                            let gate = EventRouter::relative_ingress_gate(domain_state);
+                            input_fusion.reconcile_relative_ingress(gate.as_ref());
+                            #[cfg(all(target_os = "macos", debug_assertions))]
+                            if let Some(recorder) = engine_conformance.as_ref() {
+                                recorder.record_state("route", domain_state);
+                            }
+                        }
+
+                        // SPEC-HAL-021: Keep engine active while timeline animations run.
+                        // Must be BEFORE should_throttle — otherwise throttled frames
+                        // never reach the animation_needed check, starving the animation.
+                        if transition_layer.has_active_animations()
+                            || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation()) {
+                            ticker.notify_reason(FrameReason::Animation);
+                            animation_needed = true;
+                        }
+
+                        // Post-route flush: Apply pending actions from screens/widgets
+                        // before build_scene. Enables same-frame application of discrete
+                        // actions (e.g., column auto-size) without affecting continuous
+                        // smoothing paths like drag-resize.
+                        if !primary_visible {
+                            app_root.flush_pending_startup_modal_actions(&mut widget_tree);
+                        }
+                        app_root.flush_pending_actions_all(&mut widget_tree);
+
+                        for request in app_root.context.take_child_window_requests() {
+                            let child_logical_size = winit::dpi::LogicalSize::new(
+                                request.width as f64,
+                                request.height as f64,
+                            );
+                            let attrs = winit::window::Window::default_attributes()
+                                .with_title(request.title.clone())
+                                .with_inner_size(child_logical_size)
+                                .with_min_inner_size(child_logical_size)
+                                .with_max_inner_size(child_logical_size)
+                                .with_resizable(false)
+                                .with_enabled_buttons(
+                                    winit::window::WindowButtons::MINIMIZE
+                                        | winit::window::WindowButtons::CLOSE,
+                                );
+                            let child_window = match elwt.create_window(attrs) {
+                                Ok(child_window) => Arc::new(child_window),
+                                Err(err) => {
+                                    tracing::error!(
+                                        "runtime child window creation failed: {:?}",
+                                        err
+                                    );
+                                    continue;
+                                }
+                            };
+
+                            let child_winit_id = child_window.id();
+                            let child_scale_factor = child_window.scale_factor() as f32;
+                            let child_size = child_window.inner_size();
+                            let child_viewport = RectF::new(
+                                0.0,
+                                0.0,
+                                child_size.width as f32 / child_scale_factor,
+                                child_size.height as f32 / child_scale_factor,
+                            );
+                            let child_surface =
+                                renderer.create_surface_for_window(child_window.clone());
+                            let surface_id = compositor.create_surface(
+                                1,
+                                child_viewport,
+                                shared_scene_key_allocator.allocate_key(),
+                            );
+                            match renderer.register_render_target(
+                                surface_id,
+                                child_surface,
+                                (child_size.width, child_size.height),
+                                child_scale_factor,
+                            ) {
+                                Ok(()) => {
+                                    lifecycle.register_window(request.id);
+                                    lifecycle.activate_window(request.id);
+                                    runtime_child_windows.insert(
+                                        child_winit_id,
+                                        RuntimeChildWindow {
+                                            window: child_window.clone(),
+                                            window_id: request.id,
+                                            parent_window_id: request.parent,
+                                            surface_id,
+                                            title: request.title,
+                                            scale_factor: child_scale_factor,
+                                            edit_buffer: request.initial_value,
+                                            action_regions: Vec::new(),
+                                            last_cursor_pos: Point::zero(),
+                                            hovered_action: None,
+                                            armed_action: None,
+                                        },
+                                    );
+                                    app_root.context.signal_bus.enqueue(
+                                        crate::core::signal_bus::SignalEnvelope::window_to_window(
+                                            request.id,
+                                            request.parent,
+                                            crate::core::signal_bus::SignalKind::Notification,
+                                            crate::core::signal_bus::SignalPayload::Custom {
+                                                id: 0x4857_4F50,
+                                                data: b"opened".to_vec(),
+                                            },
+                                        ),
+                                    );
+                                    child_window.request_redraw();
+                                    window.request_redraw();
+                                    ticker.notify_reason(FrameReason::Forced);
+                                }
+                                Err(err) => {
+                                    tracing::error!(
+                                        "runtime child render target registration failed: {:?}",
+                                        err
+                                    );
+                                    compositor.destroy_surface(surface_id);
+                                }
+                            }
+                        }
+
+                        // SPEC-HAL-269: Flush dismissed toasts in Phase 2
+                        app_root.context.toast_manager.borrow_mut().flush_dismissed();
+                        app_root.sync_toast_widget(&mut widget_tree);
+
+                        // SPEC-HAL-161: Signal Delivery Phase.
+                        // Must run after input routing and before layout/scene/paint.
+                        let mut delivered_signals = Vec::new();
+                        deliver_signals(
+                            &mut app_root.context.signal_bus,
+                            &lifecycle,
+                            |envelope| delivered_signals.push(envelope),
+                        );
+
+                        let mut handled_signal = false;
+                        for envelope in delivered_signals {
+                            handled_signal |=
+                                app_root.deliver_signal_modal_first(&envelope, &mut widget_tree);
+                        }
+                        if handled_signal {
+                            ticker.notify_reason(FrameReason::Forced);
+                        }
+
+                        // Stage 42I: Immediate redraw after event routing when continuous frames needed.
+                        // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after
+                        // routing to ensure smooth frame cadence. AboutToWait alone is too indirect
+                        // during heavy event traffic.
+                        // INV-LINUX-REDRAW-1: On Linux, latch intent; AboutToWait schedules.
+                        if event_router.continuous_frames_requested() {
+                            #[cfg(target_os = "linux")]
+                            {
+                                linux_continuous_redraw_latch = true;
+                            }
+                            #[cfg(not(target_os = "linux"))]
+                            {
+                                window.request_redraw();
+                            }
+                        }
+
+                        // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
+                        // SPEC-HAL-268: Sticky cursor-hidden state — Hidden persists across
+                        // events that don't explicitly request a cursor.
+                        apply_event_router_cursor(
+                            window.as_ref(),
+                            &mut event_router,
+                            default_cursor_event,
+                            EventRouter::relative_ingress_gate(
+                                interaction_domains.primary_state(),
+                            )
+                            .is_some(),
+                        );
+
+                        // Process navigation commands
+                        app_root.process_nav_queue();
+
+                        // Check for exit request
+                        if app_root.context.exit_requested() {
+                            event_router.cancel_active_relative_with_tree(
+                                &mut widget_tree,
+                                interaction_domains.primary_state_mut(),
+                                RelativePointerCancellationReason::ApplicationShutdown,
+                                None,
+                            );
+                            input_fusion.discard_pending_relative_pointer();
+                            #[cfg(all(target_os = "macos", debug_assertions))]
+                            if let Some(recorder) = engine_conformance.as_ref() {
+                                recorder.record_state(
+                                    "application_shutdown",
+                                    interaction_domains.primary_state(),
+                                );
+                            }
+                            window.set_cursor_visible(true);
+                            event_router.cursor_hidden_sticky = false;
+                            elwt.exit();
+                            return;
+                        }
+
+                        // SPEC-HAL-248: Pull navigation projection into ScreenHost.
+                        debug_assert_eq!(
+                            nav_orchestrator.compositor_identity(),
+                            compositor.identity()
+                        );
+                        let _ = pull_navigation_frame_projection(
+                            FrameProjectionRuntimeAccess::new(
+                                &mut projection_bindings,
+                                FrameProjectionAuthorityAccess::new(
+                                    &interaction_domains,
+                                    &overlay_domains,
+                                    &focus_resolver,
+                                ),
+                                &compositor,
+                                FrameProjectionWindowAccess::new(
+                                    WindowId::PRIMARY,
+                                    crate::core::event::InteractionDomainId::PRIMARY,
+                                    &compositor,
+                                    &mut widget_tree,
+                                ),
+                            ),
+                            screen_host_key,
+                        );
+
+                        // Rebuild active view
+                        app_root.rebuild_active_view(&mut widget_tree);
+
+                        // SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
+                        //
+                        // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
+                        // Multi-window requires per-window widget trees (not yet implemented).
+                        debug_assert!(
+                            interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                                || interaction_domains.active_window().is_none(),
+                            "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
+                        );
+                        let removed_widget_ids = widget_tree.drain_pending_removals();
+                        if !removed_widget_ids.is_empty() {
+                            for widget_id in &removed_widget_ids {
+                                transition_layer.cancel_animation_owner(
+                                    crate::core::animation::AnimationOwnerId::new(
+                                        widget_id.0,
+                                    ),
+                                );
+                            }
+                            let domain_state = interaction_domains.primary_state_mut();
+                            event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
+                            #[cfg(all(target_os = "macos", debug_assertions))]
+                            if let Some(recorder) = engine_conformance.as_ref() {
+                                recorder.record_state("owner_unmount", domain_state);
+                            }
+
+                            // Focus recovery: if the focused widget was destroyed by rebuild,
+                            // remember its position in the focus chain, rebuild the chain on the
+                            // new tree, and re-focus the widget at the same index.
+                            if let Some(focused_id) = domain_state.focus_manager.focused() {
+                                if removed_widget_ids.contains(&focused_id) {
+                                    let old_index =
+                                        domain_state.focus_manager.focus_chain_index(focused_id);
+                                    event_router.clear_focus(&mut widget_tree, domain_state);
+                                    domain_state
+                                        .focus_manager
+                                        .rebuild_focus_chain(&widget_tree, active_root);
+                                    let target = old_index
+                                        .and_then(|idx| {
+                                            domain_state.focus_manager.focus_chain_at(idx)
+                                        })
+                                        .or_else(|| domain_state.focus_manager.focus_chain_at(0));
+                                    if let Some(target_id) = target {
+                                        event_router.request_focus_for_widget(
+                                            &mut widget_tree,
+                                            target_id,
+                                            domain_state,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        let relative_facts = interaction_domains
+                            .domain_for_window(WindowId::PRIMARY)
+                            .map(|interaction_domain_id| RelativePointerWindowFacts {
+                                window_id: WindowId::PRIMARY,
+                                interaction_domain_id,
+                                focused_window_id: interaction_domains.active_window(),
+                                client_bounds: compositor.viewport(),
+                            });
+                        {
+                            let domain_state = interaction_domains.primary_state_mut();
+                            let _semantic_cancelled =
+                                event_router.drain_relative_pointer_semantic_cancels(
+                                &mut widget_tree,
+                                domain_state,
+                                relative_facts,
+                            );
+                            let gate = EventRouter::relative_ingress_gate(domain_state);
+                            input_fusion.reconcile_relative_ingress(gate.as_ref());
+                            #[cfg(all(target_os = "macos", debug_assertions))]
+                            if _semantic_cancelled {
+                                if let Some(recorder) = engine_conformance.as_ref() {
+                                    recorder.record_state("semantic_cancel", domain_state);
+                                }
+                            }
+                        }
+                        // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
+                        let removed_node_ids = widget_tree.drain_pending_node_removals();
+                        if !removed_node_ids.is_empty() {
+                            app_root.context.signals.remove_subscribers(&removed_node_ids);
+                        }
+
+                        // Sync focus scopes with modal state
+                        //
+                        // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
+                        debug_assert!(
+                            interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                                || interaction_domains.active_window().is_none(),
+                            "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
+                        );
+                        let modal_nodes = app_root.modal_mounted_nodes();
+                        {
+                            let domain_state = interaction_domains.primary_state_mut();
+                            event_router.sync_focus_scopes(
+                                &mut widget_tree,
+                                &modal_nodes,
+                                domain_state,
+                            );
+                            event_router.ensure_focus_within_active_scope(
+                                &mut widget_tree,
+                                domain_state,
+                            );
+                        }
+
+                        // SPEC-HAL-356: Rebuild lifecycle can destroy the active cursor
+                        // owner after the routed-event cursor pass. Apply that restoration
+                        // immediately instead of waiting for another input event.
+                        apply_event_router_cursor(
+                            window.as_ref(),
+                            &mut event_router,
+                            false,
+                            EventRouter::relative_ingress_gate(
+                                interaction_domains.primary_state(),
+                            )
+                            .is_some(),
+                        );
+
+                        // SPEC-HAL-226A: Keep engine active while tooltip timer runs.
+                        // notify_reason prevents throttle-skipping the frame.
+                        // animation_needed drives AboutToWait → request_redraw → next frame.
+                        // Both are required: one prevents skipping, the other causes delivery.
+                        if tooltip_manager.needs_tick() {
+                            ticker.notify_reason(FrameReason::Timer);
+                            animation_needed = true;
+                        }
+
+                        // SPEC-HAL-021 / SPEC-HAL-354: Keep engine active during animations
+                        // and update-only polling.
+                        // Must run BEFORE should_throttle — mirrors run_ui_loop lines 2806-2814.
+                        if widget_tree.any_widget_needs_update() {
+                            ticker.notify_reason(FrameReason::Animation);
+                            animation_needed = true;
+                        }
+                        if transition_layer.has_active_animations() {
+                            ticker.notify_reason(FrameReason::Animation);
+                            animation_needed = true;
+                        }
+
+                        // Check throttling
+                        if ticker.should_throttle(frame_time.now) {
+                            return;
+                        }
+
+                        // Runtime theme switch: sync local theme from AppContext if changed
+                        if app_root.context.take_theme_changed() {
+                            theme = app_root.context.theme.clone();
+                            widget_tree.mark_subtree_dirty(active_root);
+                        }
+
+                        // SPEC-HAL-031: Apply signal-driven dirty marks before layout
+                        let dirty_nodes = app_root.context.signals.take_pending_dirty();
+                        for node_id in dirty_nodes {
+                            widget_tree.mark_layout_dirty(node_id);
+                        }
+
+                        // SPEC-HAL-190: Deferred Mutation Phase
+                        // Process intents emitted during event routing before layout runs.
+                        // This allows authority owners to mutate their state in response to
+                        // child widget intents, with changes reflected in the upcoming layout.
+                        run_deferred_mutation_phase(&mut widget_tree);
+
+                        // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
+                        // Apply pending composition actions (Phase 2 — Deferred Mutations).
+                        // Structural tree mutations happen here, not during event processing,
+                        // so the upcoming layout pass naturally visits all new nodes.
+                        let pre_snapshot = if !pending_compositions.is_empty() {
+                            Some(capture_tree_snapshot(&widget_tree))
+                        } else {
+                            None
+                        };
+                        if !pending_compositions.is_empty() {
+                            for action in pending_compositions.drain(..) {
+                                eprintln!(
+                                    "[Composition] Processing: {:?}",
+                                    std::mem::discriminant(&action)
+                                );
+                                match action {
+                                    PendingComposition::AddWidget {
+                                        parent_id,
+                                        widget_type,
+                                        config,
+                                        hint,
+                                    } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_add_widget(
+                                                &mut widget_tree,
+                                                parent_id,
+                                                &widget_type,
+                                                None,
+                                                &config,
+                                                hint.as_deref(),
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::RemoveWidget { widget_id } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_remove_widget(
+                                                &mut widget_tree,
+                                                widget_id,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::ClearChildren { widget_id } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_clear_children(
+                                                &mut widget_tree,
+                                                widget_id,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::SetHint { widget_id, hint } => {
+                                        let wid =
+                                            crate::utils::id::TreeWidgetId(widget_id);
+                                        if let Some(node_id) =
+                                            widget_tree.find_node_by_widget_id(wid)
+                                        {
+                                            widget_tree.set_agent_hint(node_id, hint);
+                                        }
+                                    }
+                                    PendingComposition::Snapshot { name, format } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let data = match format.as_deref() {
+                                                Some("compact") => {
+                                                    // SPEC-HAL-319: compact text tree for low-token-budget agents.
+                                                    serde_json::Value::String(
+                                                        build_compact_tree(&widget_tree),
+                                                    )
+                                                }
+                                                _ => build_blueprint(&widget_tree, &name),
+                                            };
+                                            crate::core::agent::emit(
+                                                tx,
+                                                crate::core::agent::AgentEventKind::BlueprintSnapshot {
+                                                    name,
+                                                    data,
+                                                },
+                                            );
+                                        }
+                                    }
+                                    PendingComposition::ConfigureWidget {
+                                        widget_id,
+                                        config,
+                                    } => {
+                                        let wid =
+                                            crate::utils::id::TreeWidgetId(widget_id);
+                                        if let Some(node_id) =
+                                            widget_tree.find_node_by_widget_id(wid)
+                                        {
+                                            configure_widget(
+                                                &mut widget_tree,
+                                                node_id,
+                                                &config,
+                                            );
+                                            // SPEC-HAL-319: flex params (grow/shrink/basis)
+                                            // live on the tree node, not the widget.
+                                            if let Some(params) =
+                                                crate::agent::widget_factory::extract_flex_params(
+                                                    &config,
+                                                )
+                                            {
+                                                widget_tree.set_flex(node_id, params);
+                                            }
+                                            widget_tree.mark_layout_dirty(node_id);
+                                            if let Some(ref tx) = agent_tx {
+                                                crate::core::agent::emit(
+                                                    tx,
+                                                    crate::core::agent::AgentEventKind::CompositionResult {
+                                                        action: "ConfigureWidget".into(),
+                                                        success: true,
+                                                        widget_id: Some(widget_id),
+                                                        message: format!(
+                                                            "Configured widget {}",
+                                                            widget_id
+                                                        ),
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                    PendingComposition::CreateTabLayout {
+                                        parent_id,
+                                        tabs,
+                                        index,
+                                    } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_create_tab_layout(
+                                                &mut widget_tree,
+                                                parent_id,
+                                                &tabs,
+                                                index,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::CreateSplitLayout {
+                                        parent_id,
+                                        orientation,
+                                        ratio,
+                                        index,
+                                    } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_create_split_layout(
+                                                &mut widget_tree,
+                                                parent_id,
+                                                &orientation,
+                                                ratio,
+                                                index,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::CreateFormSection {
+                                        parent_id,
+                                        title,
+                                        description,
+                                        index,
+                                    } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_create_form_section(
+                                                &mut widget_tree,
+                                                parent_id,
+                                                &title,
+                                                description.as_deref(),
+                                                index,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::CreateWindowRegion {
+                                        parent_id,
+                                        title,
+                                        width,
+                                        height,
+                                        index,
+                                    } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_create_window_region(
+                                                &mut widget_tree,
+                                                parent_id,
+                                                &title,
+                                                width,
+                                                height,
+                                                index,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::Annotate { widget_id, note } => {
+                                        if let Some(ref tx) = agent_tx {
+                                            let result = process_annotate(
+                                                &mut widget_tree,
+                                                widget_id,
+                                                &note,
+                                            );
+                                            crate::core::agent::emit(tx, result);
+                                        }
+                                    }
+                                    PendingComposition::SetWindowSize {
+                                        width,
+                                        height,
+                                    } => {
+                                        eprintln!(
+                                            "[Composition] SetWindowSize {}x{}",
+                                            width, height
+                                        );
+                                        let _ = window.request_inner_size(
+                                            winit::dpi::LogicalSize::new(width, height),
+                                        );
+                                        if let Some(ref tx) = agent_tx {
+                                            crate::core::agent::emit(
+                                                tx,
+                                                crate::core::agent::AgentEventKind::CompositionResult {
+                                                    action: "SetWindowSize".into(),
+                                                    success: true,
+                                                    widget_id: None,
+                                                    message: format!(
+                                                        "Window resized to {}x{}",
+                                                        width, height
+                                                    ),
+                                                },
+                                            );
+                                        }
+                                    }
+                                    PendingComposition::GetWindowSize {} => {
+                                        eprintln!("[Composition] GetWindowSize");
+                                        let size = window.inner_size();
+                                        eprintln!(
+                                            "[Composition] Window size: {}x{}",
+                                            size.width, size.height
+                                        );
+                                        let w = size.width as f32;
+                                        let h = size.height as f32;
+                                        if let Some(ref tx) = agent_tx {
+                                            crate::core::agent::emit(
+                                                tx,
+                                                crate::core::agent::AgentEventKind::CompositionResult {
+                                                    action: "GetWindowSize".into(),
+                                                    success: true,
+                                                    widget_id: None,
+                                                    message: format!("{}x{}", w, h),
+                                                },
+                                            );
+                                        }
+                                    }
+                                    PendingComposition::SetResizable { resizable } => {
+                                        window.set_resizable(resizable);
+                                        if let Some(ref tx) = agent_tx {
+                                            crate::core::agent::emit(
+                                                tx,
+                                                crate::core::agent::AgentEventKind::CompositionResult {
+                                                    action: "SetResizable".into(),
+                                                    success: true,
+                                                    widget_id: None,
+                                                    message: format!(
+                                                        "Resizable: {}",
+                                                        resizable
+                                                    ),
+                                                },
+                                            );
+                                        }
+                                    }
+                                    PendingComposition::MeasureText { text, size } => {
+                                        let font_size = size
+                                            .unwrap_or(theme.typography.font_size);
+                                        let (width, height) = renderer
+                                            .text_engine_mut()
+                                            .measure(&text, font_size);
+                                        if let Some(ref tx) = agent_tx {
+                                            crate::core::agent::emit(
+                                                tx,
+                                                crate::core::agent::AgentEventKind::CompositionResult {
+                                                    action: "MeasureText".into(),
+                                                    success: true,
+                                                    widget_id: None,
+                                                    message: format!(
+                                                        "width={:.1},height={:.1},font_size={:.1}",
+                                                        width, height, font_size
+                                                    ),
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // SPEC-HAL-319: Emit a compact diff describing what
+                        // the just-applied composition batch changed, so the
+                        // agent does not have to re-read the full tree.
+                        if let Some(pre) = pre_snapshot {
+                            let post = capture_tree_snapshot(&widget_tree);
+                            let diff = compute_tree_diff(&pre, &post);
+                            if let Some(ref tx) = agent_tx {
+                                crate::core::agent::emit(
+                                    tx,
+                                    crate::core::agent::AgentEventKind::CompositionDiff {
+                                        diff: format_tree_diff(&diff),
+                                    },
+                                );
+                            }
+                        }
+
+                        // Build and render scene
+                        // SPEC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
+                        // SPEC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
+                        // SPEC-HAL-021 Stage 5: transition_layer.advance() ran BEFORE event routing.
+                        let frame_time_ms = ticker.frame_time_ms(frame_time.now);
+                        let frame_dt = frame_time.dt.as_secs_f32();
+                        // Take pending focus reveal for post-layout scroll adjustment
+                        let pending_focus_reveal = event_router.take_pending_focus_reveal();
+                        geometry_effect_checkpoint(
+                            &mut widget_tree,
+                            &mut event_router,
+                            interaction_domains.primary_state_mut(),
+                            Some(&active_layout_transitions),
+                            pending_focus_reveal,
+                        );
+                        // SPEC-HAL-078 Stage 0: Swap layout transition geometry buffers.
+                        // begin_layout_transition_frame() clears the current-frame geometry
+                        // map and moves it to previous. Without this, the map grows unboundedly
+                        // (~69 entries per frame) and collect_rect_change_candidates() becomes
+                        // O(total_frames × widgets), causing linear FPS decay.
+                        widget_tree.begin_layout_transition_frame();
+
+                        let build_scene_start = Instant::now();
+                        let active_drag = None;
+                        let active_drag_present = interaction_domains
+                            .primary_state()
+                            .drag_drop
+                            .session()
+                            .is_some();
+                        let focused_widget = interaction_domains.primary_state().focus_manager.focused();
+                        let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
+                        let any_pointer_captured = interaction_domains
+                            .primary_state()
+                            .pointer_capture_manager
+                            .is_any_captured();
+                        let tooltip_suppressed = should_suppress_tooltips(
+                            &widget_tree,
+                            keyboard_mode,
+                            any_pointer_captured,
+                            active_drag_present,
+                        );
+
+                        // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene.
+                        if tooltip_suppressed {
+                            tooltip_manager.suppress_interaction();
+                        } else {
+                            tooltip_manager.tick(frame_dt, frame_time_ms);
+                        }
+                        let tooltip_render = if !tooltip_suppressed && tooltip_manager.is_visible() {
+                            if let (Some(content), Some(trigger_rect)) = (
+                                tooltip_manager.content().cloned(),
+                                tooltip_manager.trigger_rect(),
+                            ) {
+                                let text = match &content {
+                                    crate::model::tooltip::TooltipPayload::Text(s) => s.as_str(),
+                                };
+                                let run = renderer.text_engine_mut().shape(text, theme.typography.font_size);
+                                let tooltip_w = run.width + 16.0;
+                                let tooltip_h = run.height + 8.0;
+                                let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
+                                let anchor = crate::model::tooltip::compute_tooltip_anchor(
+                                    trigger_rect,
+                                    Size::new(tooltip_w, tooltip_h),
+                                    viewport,
+                                    theme.tooltip.gap,
+                                    tooltip_manager.placement(),
+                                );
+                                tooltip_manager.set_anchor(anchor);
+                                Some(TooltipRenderState { anchor, content })
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+
+                        // SPEC-HAL-161: Production frame path must enforce the
+                        // same no-signal-delivery critical section as run_single_frame().
+                        let startup_ready = if !primary_visible {
+                            let ready = app_root.startup_ready().unwrap_or_else(|error| {
+                                panic!("SPEC-HAL-018 §16: startup readiness failed: {error}")
+                            });
+                            if ready {
+                                widget_tree.mark_paint_dirty(active_root);
+                            }
+                            ready
+                        } else {
+                            false
+                        };
+                        let mut startup_primary_output = None;
+                        let attempt_id = frame_attempts.next();
+                        let mut frame_recorder = app_root.context.frame_realization_observer()
+                            .map(|_| AppFrameRecorder::new(
+                                attempt_id,
+                                compositor.snapshot_multi().iter().map(|surface| surface.id),
+                            ));
+                        let _frame_critical_section = FrameCriticalSectionGuard::enter();
+                        let mut tooltip_triggers = Vec::new();
+                        let custom_render_target = if widget_tree
+                            .has_custom_render_participants()
+                            || widget_tree.presentation_inbox.is_some()
+                        {
+                            Some(
+                                renderer
+                                    .custom_render_target_snapshot(base_surface_id)
+                                    .unwrap_or_else(|error| {
+                                        panic!(
+                                            "SPEC-HAL-266A: base target snapshot failed: {error}"
+                                        )
+                                    })
+                                    .with_app_frame_attempt(attempt_id),
+                            )
+                        } else {
+                            None
+                        };
+                        let scene_scale_factor = custom_render_target
+                            .map_or(scale, CustomRenderTargetSnapshot::scale_factor);
+                        let scene_outcome = build_scene_reusing(
+                            &mut widget_tree,
+                            active_root,
+                            constraints,
+                            &theme,
+                            renderer.text_engine_mut(),
+                            &icon_registry,
+                            frame_time_ms,
+                            frame_dt,
+                            &mut transition_layer,
+                            &mut active_layout_transitions,
+                            pending_focus_reveal,
+                            scene_scale_factor,
+                            custom_render_target,
+                            &mut custom_render_presentation_bindings,
+                            Some(&mut app_root.context.signals),
+                            active_drag,
+                            any_pointer_captured,
+                            &mut tooltip_triggers,
+                            tooltip_render.as_ref(),
+                            focused_widget,
+                            keyboard_mode,
+                            None,
+                            !runtime_child_windows.is_empty(),
+                            &mut recycled_primary_scene,
+                            &mut retained_scene_cache,
+                            Some(GestureSceneAccess {
+                                domains: &mut interaction_domains,
+                                window: WindowId::PRIMARY,
+                                router: &mut event_router,
+                                fusion: &mut input_fusion,
+                            }),
+                        );
+                        resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+                        if scene_outcome.needs_next_frame {
+                            if !primary_visible {
+                                pending_render = true;
+                                if let Some(wake) = retained_scene_cache.image_wake.as_ref() {
+                                    let _ = wake.send_event(());
+                                }
+                            }
+                            ticker.notify_reason(FrameReason::Animation);
+                            animation_needed = true;
+                            drop(_frame_critical_section);
+                            if let Some(mut recorder) = frame_recorder {
+                                recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
+                                app_root.context.frame_realization_observer().unwrap()
+                                    .publish(recorder.finish());
+                            }
+                            return;
+                        }
+
+                        // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
+                        apply_deferred_focus_requests(
+                            &mut widget_tree,
+                            &mut event_router,
+                            interaction_domains.primary_state_mut(),
+                            renderer.text_engine_mut(),
+                        );
+
+                        // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
+                        {
+                            let tooltip_suppressed = should_suppress_tooltips(
+                                &widget_tree,
+                                keyboard_mode,
+                                any_pointer_captured,
+                                active_drag_present,
+                            );
+                            if tooltip_suppressed {
+                                tooltip_manager.suppress_interaction();
+                            } else {
+                                if !tooltip_triggers.is_empty() {
+                                    *tooltip_manager.triggers_mut() = tooltip_triggers;
+                                }
+                                tooltip_manager.update_from_pointer(
+                                    last_pointer_pos.x,
+                                    last_pointer_pos.y,
+                                    frame_time_ms,
+                                );
+                            }
+                        }
+
+                        // Recompute animation_needed AFTER event routing + build_scene.
+                        // Widget state may have changed (e.g. capture entered, zone switched),
+                        // and layout can set a new smooth-scroll target.
+                        if widget_tree.any_widget_needs_update()
+                            || widget_tree.any_scroll_needs_animation()
+                            || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation())
+                        {
+                            animation_needed = true;
+                        }
+
+                        let should_present = scene_outcome.visual_changed
+                            || !runtime_child_windows.is_empty();
+                        if !should_present {
+                            drain_requested_images_for_reused_scene(&mut renderer);
+                        }
+                        if should_present {
+                            let scene = scene_outcome
+                                .scene
+                                .expect("presented frame must produce a scene");
+                        // ============================================================
+                        // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
+                        // Compute identity-based diff, then update the CPU-only scene cache.
+                        // ============================================================
+                        let (current_keys, delta) =
+                            compute_scene_diff_for_cache(prev_scene_keys.as_ref(), &scene, &scene_cache);
+
+                        #[cfg(debug_assertions)]
+                        {
+                            // Log if env flag set (check every frame is fine for debug)
+                            if std::env::var("HALCYON_TRACE_SCENE_DIFF").is_ok() && !delta.is_empty()
+                            {
+                                tracing::debug!(
+                                    "SPEC-HAL-083 SceneDiff: +{} -{} ~{}",
+                                    delta.inserts.len(),
+                                    delta.removes.len(),
+                                    delta.updates.len()
+                                );
+                            }
+
+                            // SPEC-HAL-083 Phase-11: Identity consumption dry-run
+                            // Logs detailed identity changes when HALCYON_TRACE_SCENE_IDENTITY=1
+                            trace_identity_changes(&delta, &current_keys);
+
+                            // SPEC-HAL-083 Phase-12: Identity stability assertions
+                            // Verifies stable keys maintain widget affinity across frames
+                            assert_identity_stability(&delta, scene.key_widget_map());
+                        }
+
+                        // SPEC-HAL-083 Phase-16: Dispatch cache operations after diff, before render.
+                        dispatch_cache_operations(
+                            SceneCacheExecutionMode::Enabled,
+                            &mut cache_consumers,
+                            &delta,
+                            &scene,
+                            &mut scene_cache,
+                        );
+
+                        prev_scene_keys = Some(current_keys);
+
+                        // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scene to produce DrawPlan
+                        // Multi-surface path via snapshot_multi() and build_multi()
+                        let surface_stack = compositor.snapshot_multi();
+
+                        // ============================================================
+                        // SPEC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
+                        // ============================================================
+                        // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
+                        // Any reintroduction of `scene.clone()` here is an invariant violation.
+                        //
+                        // Enforcement: Primary surface receives scene via Option::take() (move).
+                        // All other surfaces receive SceneGraph::new() (empty, valid per INV-SCENE-005).
+                        // ============================================================
+                        let mut surface_scenes = std::collections::HashMap::new();
+                        let mut scene_slot = Some(scene);
+                        for surface_desc in surface_stack.iter() {
+                            let surface_scene = if surface_desc.id == base_surface_id {
+                                scene_slot
+                                    .take()
+                                    .unwrap_or_else(crate::core::scene::SceneGraph::new)
+                            } else if let Some((
+                                child_winit_id,
+                                child_size,
+                                child_window_id,
+                                parent_window_id,
+                                title,
+                                scale_factor,
+                                edit_buffer,
+                                hovered_action,
+                                armed_action,
+                            )) = runtime_child_windows
+                                .iter()
+                                .find(|(_, child)| child.surface_id == surface_desc.id)
+                                .map(|(child_winit_id, child_window)| {
+                                    (
+                                        *child_winit_id,
+                                        child_window.window.inner_size(),
+                                        child_window.window_id,
+                                        child_window.parent_window_id,
+                                        child_window.title.clone(),
+                                        child_window.scale_factor,
+                                        child_window.edit_buffer.clone(),
+                                        child_window.hovered_action,
+                                        child_window.armed_action,
+                                    )
+                                })
+                            {
+                                let child_bounds = RectF::new(
+                                    0.0,
+                                    0.0,
+                                    child_size.width as f32 / scale_factor,
+                                    child_size.height as f32 / scale_factor,
+                                );
+                                let mut child_scene_builder =
+                                    SceneBuilder::with_scale_factor(scale_factor);
+                                child_scene_builder
+                                    .set_clear_color(theme.colors.surfaces.base0.into());
+                                let child_window_state = ChildWindowSceneState {
+                                    window_id: child_window_id,
+                                    parent_window_id,
+                                    title,
+                                    bounds: child_bounds,
+                                    edit_buffer,
+                                    hovered_action,
+                                    armed_action,
+                                };
+                                let mut action_regions = Vec::new();
+                                {
+                                    let text_engine = renderer.text_engine_mut();
+                                    let scene = &mut child_scene_builder
+                                        as &mut dyn crate::core::paint::PaintSink;
+                                    let _ = app_root.paint_child_window_scene_modal_first(
+                                        &child_window_state,
+                                        &theme,
+                                        text_engine,
+                                        scene,
+                                        &mut action_regions,
+                                    );
+                                }
+                                if let Some(child) =
+                                    runtime_child_windows.get_mut(&child_winit_id)
+                                {
+                                    child.action_regions = action_regions;
+                                }
+                                child_scene_builder.build()
+                            } else {
+                                let mut child_scene = crate::core::scene::SceneGraph::new();
+                                child_scene.clear_color =
+                                    theme.colors.surfaces.level2.into();
+                                child_scene
+                            };
+                            surface_scenes.insert(surface_desc.id, surface_scene);
+                        }
+
+                        // SPEC-HAL-295: Process deferred texture registrations.
+                        // Admitted producers queue them through their declared publication
+                        // lifecycle. Drain before compile so the renderer knows about new textures.
+                        renderer.drain_pending_image_registrations();
+
+                        let draw_plan_start = Instant::now();
+                        let fc = renderer.frame_counter();
+                        let surface_scale_factors: std::collections::HashMap<_, _> =
+                            surface_stack
+                                .iter()
+                                .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
+                                .collect();
+                        let draw_plan = draw_plan_builder
+                            .build_multi_with_presentation_bindings(
+                            &surface_scenes,
+                            surface_stack,
+                            renderer.mesh_cache(),
+                            &custom_render_presentation_bindings,
+                            |surface_id| {
+                                surface_scale_factors
+                                    .get(&surface_id)
+                                    .copied()
+                                    .unwrap_or(1.0)
+                            },
+                            fc,
+                        );
+                        recycled_primary_scene = surface_scenes
+                            .remove(&base_surface_id)
+                            .map(SceneGraph::into_recycled_storage);
+                        let draw_plan_us = draw_plan_start.elapsed().as_micros();
+                        resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
+
+                        // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
+                        let compile_start = Instant::now();
+                        match renderer.compile_multi(&draw_plan) {
+                            Ok(Some(compiled)) => {
+                                if let Some(recorder) = &mut frame_recorder {
+                                    recorder.compiled(&compiled);
+                                }
+                                let compile_us = compile_start.elapsed().as_micros();
+                                resize_profiler::add_compile_time_us(compile_us as u64);
+
+                                // SPEC-HAL-081B: Execute phase — command encoding per target
+                                let render_start = Instant::now();
+                                let outputs = renderer.render_multi(compiled);
+                                let render_us = render_start.elapsed().as_micros();
+                                resize_profiler::add_render_time_us(render_us as u64);
+
+                                // Platform-layer submission (INV-RG-013) for each target
+                                let submit_start = Instant::now();
+                                for output in outputs {
+                                    let surface_id = output.surface_id;
+                                    if let Some(recorder) = &mut frame_recorder {
+                                        recorder.output_produced(surface_id);
+                                    }
+                                    if !primary_visible
+                                        && startup_ready
+                                        && surface_id == base_surface_id
+                                    {
+                                        startup_primary_output = Some(output);
+                                        continue;
+                                    }
+                                    renderer.submit_and_present(output);
+                                    if let Some(runtime) = &mut retained_scene_cache.presentation {
+                                        runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
+                                    }
+                                    if let Some(recorder) = &mut frame_recorder {
+                                        recorder.submitted_and_presented(surface_id);
+                                    }
+                                }
+                                let submit_us = submit_start.elapsed().as_micros();
+                                resize_profiler::add_submit_time_us(submit_us as u64);
+
+                                if startup_primary_output.is_none() {
+                                    renderer.advance_frame();
+                                }
+
+                                // Tracing for pipeline stages (debug level, silent unless RUST_LOG enables)
+                                let build_scene_us = build_scene_start.elapsed().as_micros();
+                                tracing::debug!(
+                                    build_scene_us,
+                                    draw_plan_us,
+                                    compile_us,
+                                    render_us,
+                                    submit_us,
+                                    "frame: pipeline stages"
+                                );
+                            }
+                            Ok(None) => {
+                                // Frame skipped (no registered targets)
+                                if let Some(recorder) = &mut frame_recorder {
+                                    recorder.unavailable(AppFrameCompileOutcome::NoTargets);
+                                }
+                            }
+                            Err(e) => {
+                                tracing::error!("Multi-surface compile error: {:?}", e);
+                                if let Some(recorder) = &mut frame_recorder {
+                                    recorder.unavailable(AppFrameCompileOutcome::Failed(e));
+                                }
+                            }
+                        }
+
+                        }
+
+                        drop(_frame_critical_section);
+                        if !primary_visible && startup_ready {
+                            let output = startup_primary_output.expect(
+                                "SPEC-HAL-018 §16: ready startup frame produced no primary output",
+                            );
+                            crate::platform::window::prepare_startup_visibility(window.as_ref());
+                            renderer
+                                .submit_and_present_startup(output, || window.set_visible(true));
+                            crate::platform::window::finish_startup_visibility(window.as_ref());
+                            primary_visible = true;
+                            if let Some(runtime) = &mut retained_scene_cache.presentation {
+                                runtime.submitted(attempt_id, base_surface_id, renderer.frame_epoch());
+                            }
+                            if let Some(recorder) = &mut frame_recorder {
+                                recorder.submitted_and_presented(base_surface_id);
+                            }
+                            renderer.advance_frame();
+                        }
+                        if should_present {
+                            ticker.mark_rendered(frame_time.now);
+
+                            // SPEC-HAL-317: Emit frame-rendered agent event
+                            if let Some(ref tx) = agent_tx {
+                                crate::core::agent::emit(
+                                    tx,
+                                    crate::core::agent::AgentEventKind::FrameRendered {
+                                        frame_number,
+                                        duration_us: agent_frame_start.elapsed().as_micros()
+                                            as u64,
+                                    },
+                                );
+                            }
+                            frame_number += 1;
+
+                            // HAL_PROFILE_RESIZE: Count completed frames
+                            resize_profiler::inc_frame();
+                        }
+                        if let Some(recorder) = frame_recorder {
+                            app_root.context.frame_realization_observer().unwrap()
+                                .publish(recorder.finish());
+                        }
+
+                        // Adaptive pacing: update EMA of frame cost
+                        #[cfg(target_os = "linux")]
+                        {
+                            let cost_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+                            linux_frame_cost_ema_ms = Some(match linux_frame_cost_ema_ms {
+                                Some(ema) => ema * 0.8 + cost_ms * 0.2,
+                                None => cost_ms,
+                            });
+                        }
+                    }
                     WinitEvent::WindowEvent {
                         window_id,
                         event: win_event,
@@ -13883,1939 +15997,7 @@ impl App {
                                     window.request_redraw();
                                 }
                             }
-                            WinitWindowEvent::RedrawRequested => {
-                                #[cfg(all(target_os = "macos", debug_assertions))]
-                                if let Some(recorder) = engine_conformance.as_ref() {
-                                    recorder.set_frame(frame_number + 1);
-                                }
-                                // INV-LINUX-REDRAW-2: Skip compositor-injected RedrawRequested during burst
-                                #[cfg(target_os = "linux")]
-                                {
-                                    if in_resize_burst && !linux_redraw_pending {
-                                        return;
-                                    }
-                                    linux_redraw_pending = false;
-                                }
-
-                                // Adaptive pacing: track frame start for duration measurement
-                                #[cfg(target_os = "linux")]
-                                let frame_start = Instant::now();
-
-                                // SPEC-HAL-317: Frame timing for FrameRendered agent event
-                                let agent_frame_start = Instant::now();
-
-                                // Stage 42G: Reset continuous frames flag at start of each frame.
-                                // INV-42G-3: Widgets must re-request if still needed.
-                                event_router.reset_continuous_frames_request();
-
-                                // INV-CURSOR-EPHEMERAL: Reset cursor request at start of each frame.
-                                // Widgets must re-request cursor each frame if still hovering.
-                                event_router.reset_cursor_request();
-
-                                // Process coalesced resize events (once per frame)
-                                // This reduces 100-200+ resize events/second to 1 per frame
-                                if let Some(size) = pending_resize.take() {
-                                    let resize_frame_start = Instant::now();
-
-                                    // SPEC-HAL-081B: Resize via render target registry
-                                    let resize_target_start = Instant::now();
-                                    let _ = renderer
-                                        .resize_render_target(base_surface_id, (size.width, size.height));
-                                    let resize_target_us = resize_target_start.elapsed().as_micros();
-
-                                    // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
-                                    // factor is used for compositor bounds as compile_multi uses.
-                                    // INV-SCALE-001: Per-target scale factor from registry.
-                                    let sf = renderer.scale_factor(base_surface_id);
-                                    let logical_w = size.width as f32 / sf;
-                                    let logical_h = size.height as f32 / sf;
-                                    let new_bounds = RectF::new(0.0, 0.0, logical_w, logical_h);
-
-                                    let compositor_start = Instant::now();
-                                    compositor.set_viewport(new_bounds);
-                                    // INV-RSZ-002: Update compositor surface bounds so compile_multi()
-                                    // derives correct per-target dimensions from snapshot.
-                                    compositor.set_surface_bounds(base_surface_id, new_bounds);
-                                    let compositor_us = compositor_start.elapsed().as_micros();
-
-                                    let resize_total_us = resize_frame_start.elapsed().as_micros();
-                                    tracing::debug!(
-                                        w = size.width,
-                                        h = size.height,
-                                        resize_target_us,
-                                        compositor_us,
-                                        resize_total_us,
-                                        "frame: resize applied"
-                                    );
-
-                                }
-
-                                let physical_size = window.inner_size();
-                                // INV-SCALE-001: Per-target scale factor from registry.
-                                let scale = renderer.scale_factor(base_surface_id);
-                                let logical_w = physical_size.width as f32 / scale;
-                                let logical_h = physical_size.height as f32 / scale;
-                                let constraints =
-                                    Constraints::loose(Size::new(logical_w, logical_h));
-                                widget_tree.observe_geometry_allocation(
-                                    app_root.active_root_node(),
-                                    constraints,
-                                    scale_factor,
-                                );
-
-                                // SPEC-HAL-041/042: Canonical frame timing
-                                let frame_time = ticker.begin_frame();
-
-                                // SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
-                                // SPEC-HAL-146: Must hold Update authority for visual state mutations.
-                                let dt_secs = frame_time.dt.as_secs_f32();
-                                {
-                                    let _update_authority = UpdateAuthorityGuard::enter();
-                                    widget_tree.update_scroll_animations(dt_secs);
-                                }
-                                geometry_effect_checkpoint(
-                                    &mut widget_tree,
-                                    &mut event_router,
-                                    interaction_domains.primary_state_mut(),
-                                    Some(&active_layout_transitions),
-                                    None,
-                                );
-
-                                // Get active root for this frame (used by geometry update, event routing, and scene building)
-                                let active_root = app_root.active_root_node();
-
-                                // SPEC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
-                                // SPEC-HAL-141: Must hold Layout authority for geometry mutations.
-                                {
-                                    let _layout_authority = LayoutAuthorityGuard::enter();
-                                    compute_absolute_positions(
-                                        &mut widget_tree,
-                                        active_root,
-                                        Point::zero(),
-                                    );
-                                    compute_absolute_paint_rects(
-                                        &mut widget_tree,
-                                        active_root,
-                                        Point::zero(),
-                                    );
-                                    widget_tree.compute_viewports(active_root);
-                                }
-
-                                // SPEC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
-                                if widget_tree.any_scroll_needs_animation() {
-                                    ticker.notify_reason(FrameReason::Animation);
-                                }
-
-                                // SPEC-HAL-354: Signal update ticks for animation
-                                // and update-only widgets.
-                                if widget_tree.any_widget_needs_update() {
-                                    ticker.notify_reason(FrameReason::Animation);
-                                }
-
-                                // Latch: any widget needs continuous update ticks.
-                                animation_needed = widget_tree.any_scroll_needs_animation()
-                                    || widget_tree.any_widget_needs_update()
-                                    || transition_layer.has_active_animations();
-
-                                // SPEC-HAL-241: Update drag ghost smoothing
-                                if let Some(session) = interaction_domains.primary_state_mut().drag_drop.session_mut() {
-                                    session.update(dt_secs);
-                                    ticker.notify_reason(FrameReason::Animation);
-                                }
-                                interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
-
-                                // Process input fusion
-                                input_fusion.process_frame_with_gesture_sessions(
-                                    &frame_time,
-                                    &mut ticker,
-                                    &mut fused_events,
-                                );
-
-                                // SPEC-HAL-317 Phase 2: Drain agent actions
-                                // INV-317-4: Actions processed during Phase 1
-                                // alongside OS events. Same dispatch pipeline.
-                                if let Some(ref action_rx) = agent_action_rx {
-                                    while let Ok(action) = action_rx.try_recv() {
-                                        // Focus is handled directly, not via FusedInputEvent
-                                        if let crate::core::agent::AgentAction::Focus {
-                                            widget_id,
-                                        } = &action
-                                        {
-                                            let wid =
-                                                crate::utils::id::TreeWidgetId(*widget_id);
-                                            let domain_state =
-                                                interaction_domains.primary_state_mut();
-                                            event_router.request_focus_for_widget(
-                                                &mut widget_tree,
-                                                wid,
-                                                domain_state,
-                                            );
-                                        }
-
-                                        // SPEC-HAL-318: Queue multi-char TypeText for animated typing
-                                        if let crate::core::agent::AgentAction::TypeText {
-                                            ref text,
-                                        } = action
-                                        {
-                                            if text.chars().count() > 1 {
-                                                agent_typing_queue.extend(text.chars());
-                                                // Adaptive: cap total at ~60 frames (~1s at 60fps)
-                                                let total = agent_typing_queue.len();
-                                                agent_typing_chars_per_frame =
-                                                    (total / 60).max(1);
-                                                continue;
-                                            }
-                                        }
-
-                                        fused_events.extend(
-                                            convert_agent_action(&action, &widget_tree, &event_router)
-                                                .into_iter()
-                                                .map(crate::core::event::SessionQualifiedInput::unqualified),
-                                        );
-
-                                        // SPEC-HAL-317 Layer 3: Process agent queries
-                                        if let crate::core::agent::AgentAction::Query(ref query) = action {
-                                            if let Some(ref tx) = agent_tx {
-                                                let result = process_agent_query(
-                                                    query,
-                                                    &widget_tree,
-                                                    interaction_domains.primary_state(),
-                                                );
-                                                crate::core::agent::emit(
-                                                    tx,
-                                                    crate::core::agent::AgentEventKind::QueryResult {
-                                                        query: format!("{:?}", query),
-                                                        data: result,
-                                                    },
-                                                );
-                                            }
-                                        }
-
-                                        // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
-                                        // Queue composition actions for Phase 2. Structural
-                                        // tree mutations must not happen during Phase 1.
-                                        match &action {
-                                            crate::core::agent::AgentAction::AddWidget {
-                                                parent_id,
-                                                widget_type,
-                                                index: _,
-                                                config,
-                                                hint,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::AddWidget {
-                                                        parent_id: *parent_id,
-                                                        widget_type: widget_type.clone(),
-                                                        config: config.clone(),
-                                                        hint: hint.clone(),
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::RemoveWidget {
-                                                widget_id,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::RemoveWidget {
-                                                        widget_id: *widget_id,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::ClearChildren {
-                                                widget_id,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::ClearChildren {
-                                                        widget_id: *widget_id,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::SetHint {
-                                                widget_id,
-                                                hint,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::SetHint {
-                                                        widget_id: *widget_id,
-                                                        hint: hint.clone(),
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::Snapshot {
-                                                name,
-                                                format,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::Snapshot {
-                                                        name: name.clone(),
-                                                        format: format.clone(),
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::ConfigureWidget {
-                                                widget_id,
-                                                config,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::ConfigureWidget {
-                                                        widget_id: *widget_id,
-                                                        config: config.clone(),
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::CreateTabLayout {
-                                                parent_id,
-                                                tabs,
-                                                index,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::CreateTabLayout {
-                                                        parent_id: *parent_id,
-                                                        tabs: tabs.clone(),
-                                                        index: *index,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::CreateSplitLayout {
-                                                parent_id,
-                                                orientation,
-                                                ratio,
-                                                index,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::CreateSplitLayout {
-                                                        parent_id: *parent_id,
-                                                        orientation: orientation.clone(),
-                                                        ratio: *ratio,
-                                                        index: *index,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::CreateFormSection {
-                                                parent_id,
-                                                title,
-                                                description,
-                                                index,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::CreateFormSection {
-                                                        parent_id: *parent_id,
-                                                        title: title.clone(),
-                                                        description: description.clone(),
-                                                        index: *index,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::CreateWindowRegion {
-                                                parent_id,
-                                                title,
-                                                width,
-                                                height,
-                                                index,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::CreateWindowRegion {
-                                                        parent_id: *parent_id,
-                                                        title: title.clone(),
-                                                        width: *width,
-                                                        height: *height,
-                                                        index: *index,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::Annotate {
-                                                widget_id,
-                                                note,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::Annotate {
-                                                        widget_id: *widget_id,
-                                                        note: note.clone(),
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::SetWindowSize {
-                                                width,
-                                                height,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::SetWindowSize {
-                                                        width: *width,
-                                                        height: *height,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::GetWindowSize {} => {
-                                                pending_compositions
-                                                    .push(PendingComposition::GetWindowSize {});
-                                            }
-                                            crate::core::agent::AgentAction::SetResizable {
-                                                resizable,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::SetResizable {
-                                                        resizable: *resizable,
-                                                    },
-                                                );
-                                            }
-                                            crate::core::agent::AgentAction::MeasureText {
-                                                text,
-                                                size,
-                                            } => {
-                                                pending_compositions.push(
-                                                    PendingComposition::MeasureText {
-                                                        text: text.clone(),
-                                                        size: *size,
-                                                    },
-                                                );
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                }
-
-                                // SPEC-HAL-319: Composition actions arrived via the agent
-                                // channel. They don't pass through input_fusion, so nothing
-                                // else has registered a FrameReason — without this, the
-                                // throttle check below would skip the frame and Phase 2
-                                // would never run for idle apps. Force the frame through
-                                // so the structural mutations land before layout.
-                                if !pending_compositions.is_empty() {
-                                    ticker.notify_reason(FrameReason::Forced);
-                                }
-
-                                // SPEC-HAL-318: Emit queued agent typing characters (frame-by-frame pacing)
-                                if !agent_typing_queue.is_empty() {
-                                    let count = agent_typing_chars_per_frame
-                                        .min(agent_typing_queue.len());
-                                    let chars: String =
-                                        agent_typing_queue.drain(..count).collect();
-                                    fused_events.push(
-                                        crate::core::event::SessionQualifiedInput::unqualified(
-                                            crate::core::event::FusedInputEvent::TextInput {
-                                                window_id: crate::core::event::WindowId(0),
-                                                time: Instant::now(),
-                                                text: chars,
-                                                modifiers: Modifiers::default(),
-                                            },
-                                        ),
-                                    );
-                                    // Keep requesting frames while queue has characters
-                                    // (ensure the event loop doesn't go idle)
-                                    if !agent_typing_queue.is_empty() {
-                                        ticker.notify_reason(FrameReason::Animation);
-                                    }
-                                }
-
-                                // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
-                                event_router
-                                    .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
-
-                                // SPEC-HAL-021 Stage 5: Advance timeline BEFORE events
-                                // so that animations started during this frame's events
-                                // get start_time = current now (not stale last_update_time).
-                                // ANIM-INV-4: Still before layout (events → advance → layout).
-                                let now_secs = ticker.timeline_time_secs(frame_time.now);
-                                transition_layer.advance(now_secs);
-
-                                // Route events through AppRoot first
-                                let mut default_cursor_event = false;
-                                for qualified in fused_events.drain(..) {
-                                    let _delivery = SessionInputDelivery(&qualified);
-                                    let event = qualified.event().clone();
-                                    // SPEC-HAL-226A: Track pointer position for tooltip hover detection
-                                    match &event {
-                                        FusedInputEvent::PointerMove { pos, .. }
-                                        | FusedInputEvent::PointerDown { pos, .. }
-                                        | FusedInputEvent::PointerUp { pos, .. } => {
-                                            last_pointer_pos = *pos;
-                                        }
-                                        _ => {}
-                                    }
-                                    default_cursor_event = matches!(
-                                        &event,
-                                        FusedInputEvent::PointerMove { .. }
-                                            | FusedInputEvent::PointerDown { .. }
-                                            | FusedInputEvent::PointerUp { .. }
-                                            | FusedInputEvent::DragStart { .. }
-                                            | FusedInputEvent::DragUpdate { .. }
-                                            | FusedInputEvent::DragEnd { .. }
-                                            | FusedInputEvent::Scroll { .. }
-                                    );
-                                    // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
-                                    if matches!(&event, FusedInputEvent::PointerDown { .. }) {
-                                        tooltip_manager.pointer_down();
-                                    }
-                                    if let FusedInputEvent::KeyDown { key_code, .. } = &event {
-                                        if *key_code == crate::core::event::KeyCode::Escape {
-                                            tooltip_manager.escape_pressed();
-                                        }
-                                    }
-
-                                    // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
-                                    if let FusedInputEvent::KeyDown { key_code, .. } = &event {
-                                        if *key_code == crate::core::event::KeyCode::F9 {
-                                            if interaction_domains.should_route_event(&event) {
-                                                if let Some(state) = interaction_domains.resolve_window_mut(event.window_id()) {
-                                                    event_router.interrupt_physical_keyboard_capture(
-                                                        &mut widget_tree, state,
-                                                        crate::core::event::KeyboardCaptureInterruption {
-                                                            reason: crate::core::event::KeyboardCaptureInterruptionReason::AppConsumed,
-                                                            key: event.key_event(),
-                                                        }, renderer.text_engine_mut());
-                                                }
-                                            }
-                                            eprintln!("[F9] Exporting BlueprintSnapshot...");
-                                            let snapshot = capture_tree_snapshot(&widget_tree);
-                                            let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
-                                            let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
-                                            match std::fs::write(&filename, &json) {
-                                                Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
-                                                Err(e) => eprintln!("[F9] Export failed: {}", e),
-                                            }
-                                            qualified.finish_delivery(true);
-                                            continue; // Consume the event — don't route F9 to widgets
-                                        }
-                                    }
-
-                                    // SPEC-HAL-151: Active-window gate - drop events from non-active windows
-                                    // except FocusChanged, Resize, and Tick which are always routed
-                                    if !interaction_domains.should_route_event(&event) {
-                                        tracing::debug!(
-                                            "SPEC-HAL-151: Dropped event from non-active window {:?}",
-                                            event.window_id().0
-                                        );
-                                        continue;
-                                    }
-
-                                    let event_window_id = event.window_id();
-                                    let relative_facts = interaction_domains
-                                        .domain_for_window(event_window_id)
-                                        .map(|interaction_domain_id| RelativePointerWindowFacts {
-                                            window_id: event_window_id,
-                                            interaction_domain_id,
-                                            focused_window_id: interaction_domains.active_window(),
-                                            client_bounds: compositor.viewport(),
-                                        });
-                                    if let FusedInputEvent::FocusChanged {
-                                        window_id,
-                                        focused: false,
-                                        ..
-                                    } = &event
-                                    {
-                                        if let Some(state) = interaction_domains.resolve_window_mut(*window_id) {
-                                            #[cfg(all(target_os = "macos", debug_assertions))]
-                                            if let Some(recorder) = engine_conformance.as_ref() {
-                                                recorder.record(
-                                                    "engine_trigger",
-                                                    serde_json::json!({"trigger": "focus_loss"}),
-                                                );
-                                            }
-                                            event_router.cancel_active_relative_with_tree(
-                                                &mut widget_tree,
-                                                state,
-                                                RelativePointerCancellationReason::FocusLost,
-                                                None,
-                                            );
-                                            input_fusion.discard_pending_relative_pointer();
-                                            #[cfg(all(target_os = "macos", debug_assertions))]
-                                            if let Some(recorder) = engine_conformance.as_ref() {
-                                                recorder.record_state("focus_loss", state);
-                                            }
-                                        }
-                                    }
-
-                                    // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
-                                    let domain_state =
-                                        if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
-                                            &event
-                                        {
-                                            match handle_window_focus_changed(
-                                                &mut interaction_domains,
-                                                &mut event_router,
-                                                &mut widget_tree,
-                                                *window_id,
-                                                *focused,
-                                                renderer.text_engine_mut(),
-                                            )
-                                            {
-                                                Some(state) => state,
-                                                None => {
-                                                    tracing::debug!(
-                                                        "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
-                                                        window_id.0
-                                                    );
-                                                    continue;
-                                                }
-                                            }
-                                        } else {
-                                            // SPEC-HAL-151: Resolve domain from window_id
-                                            let window_id = event.window_id();
-                                            match interaction_domains.resolve_window_mut(window_id) {
-                                                Some(state) => state,
-                                                None => {
-                                                    tracing::debug!(
-                                                        "SPEC-HAL-151: No domain for window {:?}, dropping event",
-                                                        window_id.0
-                                                    );
-                                                    continue;
-                                                }
-                                            }
-                                        };
-
-                                    if !prepare_session_input_for_app(
-                                        &mut widget_tree,
-                                        &mut event_router,
-                                        domain_state,
-                                        &qualified,
-                                    ) {
-                                        continue;
-                                    }
-                                    if matches!(
-                                        &event,
-                                        FusedInputEvent::KeyDown {
-                                            key_code: crate::core::event::KeyCode::Escape,
-                                            ..
-                                        }
-                                    ) {
-                                        if event_router.cancel_active_relative_with_tree(
-                                            &mut widget_tree,
-                                            domain_state,
-                                            RelativePointerCancellationReason::ExplicitSemanticCancel,
-                                            relative_facts,
-                                        ) {
-                                            input_fusion.discard_pending_relative_pointer();
-                                        }
-                                    }
-                                    cancel_relative_overlay_takeover(
-                                        &app_root,
-                                        &mut widget_tree,
-                                        &mut event_router,
-                                        domain_state,
-                                    );
-                                    if EventRouter::claims_relative_event(&event, domain_state) {
-                                        let input_root = app_root.active_input_root_node();
-                                        event_router.route_session_input_event_with_relative_facts(
-                                            &mut widget_tree,
-                                            qualified.clone(),
-                                            Some(input_root),
-                                            renderer.text_engine_mut(),
-                                            Some(transition_layer.animation_context()),
-                                            domain_state,
-                                            &mut app_root.context.registry.binding_registry,
-                                            relative_facts.expect("active relative lease has a registered domain"),
-                                        );
-                                        let gate = EventRouter::relative_ingress_gate(domain_state);
-                                        input_fusion.reconcile_relative_ingress(gate.as_ref());
-                                        #[cfg(all(target_os = "macos", debug_assertions))]
-                                        if let Some(recorder) = engine_conformance.as_ref() {
-                                            recorder.record_state("relative_route", domain_state);
-                                        }
-                                        continue;
-                                    }
-
-                                    // SPEC-HAL-317: Emit agent events for input
-                                    if let Some(ref tx) = agent_tx {
-                                        match &event {
-                                            FusedInputEvent::PointerDown { pos, button, .. } => {
-                                                let wid = domain_state
-                                                    .focus_manager
-                                                    .focused()
-                                                    .map(|id| id.0)
-                                                    .unwrap_or(0);
-                                                let btn = match button {
-                                                    crate::core::event::PointerButton::Primary => {
-                                                        0u8
-                                                    }
-                                                    crate::core::event::PointerButton::Secondary => {
-                                                        1u8
-                                                    }
-                                                    crate::core::event::PointerButton::Auxiliary => {
-                                                        2u8
-                                                    }
-                                                };
-                                                crate::core::agent::emit(
-                                                    tx,
-                                                    crate::core::agent::AgentEventKind::PointerDown {
-                                                        widget_id: wid,
-                                                        button: btn,
-                                                        x: pos.x,
-                                                        y: pos.y,
-                                                    },
-                                                );
-                                            }
-                                            FusedInputEvent::KeyDown { key_code, .. } => {
-                                                let wid = domain_state
-                                                    .focus_manager
-                                                    .focused()
-                                                    .map(|id| id.0)
-                                                    .unwrap_or(0);
-                                                crate::core::agent::emit(
-                                                    tx,
-                                                    crate::core::agent::AgentEventKind::KeyDown {
-                                                        widget_id: wid,
-                                                        key: format!("{:?}", key_code),
-                                                    },
-                                                );
-                                            }
-                                            FusedInputEvent::TextInput { text, .. } => {
-                                                let wid = domain_state
-                                                    .focus_manager
-                                                    .focused()
-                                                    .map(|id| id.0)
-                                                    .unwrap_or(0);
-                                                crate::core::agent::emit(
-                                                    tx,
-                                                    crate::core::agent::AgentEventKind::TextInput {
-                                                        widget_id: wid,
-                                                        text: text.clone(),
-                                                    },
-                                                );
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-
-                                    let mut reserved_action = |reservation| {
-                                        if reservation == crate::core::event::KeyboardKeyReservation::Fullscreen {
-                                            if window.fullscreen().is_some() {
-                                                window.set_fullscreen(None);
-                                            } else {
-                                                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-                                            }
-                                            window.request_redraw();
-                                        }
-                                    };
-                                    let app_handled = dispatch_session_input_to_app_root_with_reserved_action(
-                                        &mut app_root,
-                                        &mut widget_tree,
-                                        &mut event_router,
-                                        domain_state,
-                                        &qualified,
-                                        renderer.text_engine_mut(),
-                                        Some(&mut reserved_action),
-                                    );
-                                    cancel_relative_overlay_takeover(
-                                        &app_root,
-                                        &mut widget_tree,
-                                        &mut event_router,
-                                        domain_state,
-                                    );
-                                    if app_handled {
-                                        continue;
-                                    }
-                                    let input_root = app_root.active_input_root_node();
-                                    if let Some(modal_root) =
-                                        app_root.active_modal_input_root_node()
-                                    {
-                                        event_router.enforce_modal_input_boundary(
-                                            &mut widget_tree,
-                                            modal_root,
-                                            domain_state,
-                                        );
-                                    }
-                                    // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
-                                    // animation capability BEFORE dispatch_engine_action so
-                                    // keyboard activation receives it.
-                                    let animation = Some(transition_layer.animation_context());
-                                    // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
-                                    if dispatch_engine_action(
-                                        &event,
-                                        &mut app_root.context.registry.binding_registry,
-                                        &mut event_router,
-                                        &mut widget_tree,
-                                        input_root,
-                                        domain_state,
-                                        renderer.text_engine_mut(),
-                                        animation,
-                                    ) {
-                                        qualified.finish_delivery(true);
-                                        geometry_effect_checkpoint(
-                                            &mut widget_tree,
-                                            &mut event_router,
-                                            domain_state,
-                                            None,
-                                            None,
-                                        );
-                                        continue;
-                                    }
-                                    // SPEC-HAL-021 Stage 5: Animation capability for all event types.
-                                    // INV-TL-2: Router accepts but does not own animation.
-                                    let animation = Some(transition_layer.animation_context());
-                                    if domain_state.relative_pointer_authority.is_some() {
-                                        event_router.route_session_input_event_with_relative_facts(
-                                            &mut widget_tree,
-                                            qualified.clone(),
-                                            Some(input_root),
-                                            renderer.text_engine_mut(),
-                                            animation,
-                                            domain_state,
-                                            &mut app_root.context.registry.binding_registry,
-                                            relative_facts.expect("relative authority has a registered domain"),
-                                        );
-                                    } else {
-                                        event_router.route_session_input_event(
-                                            &mut widget_tree,
-                                            qualified.clone(),
-                                            Some(input_root),
-                                            renderer.text_engine_mut(),
-                                            animation,
-                                            domain_state,
-                                            &mut app_root.context.registry.binding_registry,
-                                        );
-                                    }
-                                    let pending_focus = event_router.geometry_pending_focus_reveal();
-                                    geometry_effect_checkpoint(
-                                        &mut widget_tree,
-                                        &mut event_router,
-                                        domain_state,
-                                        Some(&active_layout_transitions),
-                                        pending_focus,
-                                    );
-                                    let gate = EventRouter::relative_ingress_gate(domain_state);
-                                    input_fusion.reconcile_relative_ingress(gate.as_ref());
-                                    #[cfg(all(target_os = "macos", debug_assertions))]
-                                    if let Some(recorder) = engine_conformance.as_ref() {
-                                        recorder.record_state("route", domain_state);
-                                    }
-                                }
-
-                                // SPEC-HAL-021: Keep engine active while timeline animations run.
-                                // Must be BEFORE should_throttle — otherwise throttled frames
-                                // never reach the animation_needed check, starving the animation.
-                                if transition_layer.has_active_animations()
-                                    || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation()) {
-                                    ticker.notify_reason(FrameReason::Animation);
-                                    animation_needed = true;
-                                }
-
-                                // Post-route flush: Apply pending actions from screens/widgets
-                                // before build_scene. Enables same-frame application of discrete
-                                // actions (e.g., column auto-size) without affecting continuous
-                                // smoothing paths like drag-resize.
-                                app_root.flush_pending_actions_all(&mut widget_tree);
-
-                                for request in app_root.context.take_child_window_requests() {
-                                    let child_logical_size = winit::dpi::LogicalSize::new(
-                                        request.width as f64,
-                                        request.height as f64,
-                                    );
-                                    let attrs = winit::window::Window::default_attributes()
-                                        .with_title(request.title.clone())
-                                        .with_inner_size(child_logical_size)
-                                        .with_min_inner_size(child_logical_size)
-                                        .with_max_inner_size(child_logical_size)
-                                        .with_resizable(false)
-                                        .with_enabled_buttons(
-                                            winit::window::WindowButtons::MINIMIZE
-                                                | winit::window::WindowButtons::CLOSE,
-                                        );
-                                    let child_window = match elwt.create_window(attrs) {
-                                        Ok(child_window) => Arc::new(child_window),
-                                        Err(err) => {
-                                            tracing::error!(
-                                                "runtime child window creation failed: {:?}",
-                                                err
-                                            );
-                                            continue;
-                                        }
-                                    };
-
-                                    let child_winit_id = child_window.id();
-                                    let child_scale_factor = child_window.scale_factor() as f32;
-                                    let child_size = child_window.inner_size();
-                                    let child_viewport = RectF::new(
-                                        0.0,
-                                        0.0,
-                                        child_size.width as f32 / child_scale_factor,
-                                        child_size.height as f32 / child_scale_factor,
-                                    );
-                                    let child_surface =
-                                        renderer.create_surface_for_window(child_window.clone());
-                                    let surface_id = compositor.create_surface(
-                                        1,
-                                        child_viewport,
-                                        shared_scene_key_allocator.allocate_key(),
-                                    );
-                                    match renderer.register_render_target(
-                                        surface_id,
-                                        child_surface,
-                                        (child_size.width, child_size.height),
-                                        child_scale_factor,
-                                    ) {
-                                        Ok(()) => {
-                                            lifecycle.register_window(request.id);
-                                            lifecycle.activate_window(request.id);
-                                            runtime_child_windows.insert(
-                                                child_winit_id,
-                                                RuntimeChildWindow {
-                                                    window: child_window.clone(),
-                                                    window_id: request.id,
-                                                    parent_window_id: request.parent,
-                                                    surface_id,
-                                                    title: request.title,
-                                                    scale_factor: child_scale_factor,
-                                                    edit_buffer: request.initial_value,
-                                                    action_regions: Vec::new(),
-                                                    last_cursor_pos: Point::zero(),
-                                                    hovered_action: None,
-                                                    armed_action: None,
-                                                },
-                                            );
-                                            app_root.context.signal_bus.enqueue(
-                                                crate::core::signal_bus::SignalEnvelope::window_to_window(
-                                                    request.id,
-                                                    request.parent,
-                                                    crate::core::signal_bus::SignalKind::Notification,
-                                                    crate::core::signal_bus::SignalPayload::Custom {
-                                                        id: 0x4857_4F50,
-                                                        data: b"opened".to_vec(),
-                                                    },
-                                                ),
-                                            );
-                                            child_window.request_redraw();
-                                            window.request_redraw();
-                                            ticker.notify_reason(FrameReason::Forced);
-                                        }
-                                        Err(err) => {
-                                            tracing::error!(
-                                                "runtime child render target registration failed: {:?}",
-                                                err
-                                            );
-                                            compositor.destroy_surface(surface_id);
-                                        }
-                                    }
-                                }
-
-                                // SPEC-HAL-269: Flush dismissed toasts in Phase 2
-                                app_root.context.toast_manager.borrow_mut().flush_dismissed();
-                                app_root.sync_toast_widget(&mut widget_tree);
-
-                                // SPEC-HAL-161: Signal Delivery Phase.
-                                // Must run after input routing and before layout/scene/paint.
-                                let mut delivered_signals = Vec::new();
-                                deliver_signals(
-                                    &mut app_root.context.signal_bus,
-                                    &lifecycle,
-                                    |envelope| delivered_signals.push(envelope),
-                                );
-
-                                let mut handled_signal = false;
-                                for envelope in delivered_signals {
-                                    handled_signal |=
-                                        app_root.deliver_signal_modal_first(&envelope, &mut widget_tree);
-                                }
-                                if handled_signal {
-                                    ticker.notify_reason(FrameReason::Forced);
-                                }
-
-                                // Stage 42I: Immediate redraw after event routing when continuous frames needed.
-                                // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after
-                                // routing to ensure smooth frame cadence. AboutToWait alone is too indirect
-                                // during heavy event traffic.
-                                // INV-LINUX-REDRAW-1: On Linux, latch intent; AboutToWait schedules.
-                                if event_router.continuous_frames_requested() {
-                                    #[cfg(target_os = "linux")]
-                                    {
-                                        linux_continuous_redraw_latch = true;
-                                    }
-                                    #[cfg(not(target_os = "linux"))]
-                                    {
-                                        window.request_redraw();
-                                    }
-                                }
-
-                                // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
-                                // SPEC-HAL-268: Sticky cursor-hidden state — Hidden persists across
-                                // events that don't explicitly request a cursor.
-                                apply_event_router_cursor(
-                                    window.as_ref(),
-                                    &mut event_router,
-                                    default_cursor_event,
-                                    EventRouter::relative_ingress_gate(
-                                        interaction_domains.primary_state(),
-                                    )
-                                    .is_some(),
-                                );
-
-                                // Process navigation commands
-                                app_root.process_nav_queue();
-
-                                // Check for exit request
-                                if app_root.context.exit_requested() {
-                                    event_router.cancel_active_relative_with_tree(
-                                        &mut widget_tree,
-                                        interaction_domains.primary_state_mut(),
-                                        RelativePointerCancellationReason::ApplicationShutdown,
-                                        None,
-                                    );
-                                    input_fusion.discard_pending_relative_pointer();
-                                    #[cfg(all(target_os = "macos", debug_assertions))]
-                                    if let Some(recorder) = engine_conformance.as_ref() {
-                                        recorder.record_state(
-                                            "application_shutdown",
-                                            interaction_domains.primary_state(),
-                                        );
-                                    }
-                                    window.set_cursor_visible(true);
-                                    event_router.cursor_hidden_sticky = false;
-                                    elwt.exit();
-                                    return;
-                                }
-
-                                // SPEC-HAL-248: Pull navigation projection into ScreenHost.
-                                debug_assert_eq!(
-                                    nav_orchestrator.compositor_identity(),
-                                    compositor.identity()
-                                );
-                                let _ = pull_navigation_frame_projection(
-                                    FrameProjectionRuntimeAccess::new(
-                                        &mut projection_bindings,
-                                        FrameProjectionAuthorityAccess::new(
-                                            &interaction_domains,
-                                            &overlay_domains,
-                                            &focus_resolver,
-                                        ),
-                                        &compositor,
-                                        FrameProjectionWindowAccess::new(
-                                            WindowId::PRIMARY,
-                                            crate::core::event::InteractionDomainId::PRIMARY,
-                                            &compositor,
-                                            &mut widget_tree,
-                                        ),
-                                    ),
-                                    screen_host_key,
-                                );
-
-                                // Rebuild active view
-                                app_root.rebuild_active_view(&mut widget_tree);
-
-                                // SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
-                                //
-                                // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
-                                // Multi-window requires per-window widget trees (not yet implemented).
-                                debug_assert!(
-                                    interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                                        || interaction_domains.active_window().is_none(),
-                                    "INV-151-PRIMARY-ONLY: Lifecycle cleanup uses primary domain; multi-window requires per-window trees"
-                                );
-                                let removed_widget_ids = widget_tree.drain_pending_removals();
-                                if !removed_widget_ids.is_empty() {
-                                    for widget_id in &removed_widget_ids {
-                                        transition_layer.cancel_animation_owner(
-                                            crate::core::animation::AnimationOwnerId::new(
-                                                widget_id.0,
-                                            ),
-                                        );
-                                    }
-                                    let domain_state = interaction_domains.primary_state_mut();
-                                    event_router.on_widgets_destroyed(&removed_widget_ids, domain_state);
-                                    #[cfg(all(target_os = "macos", debug_assertions))]
-                                    if let Some(recorder) = engine_conformance.as_ref() {
-                                        recorder.record_state("owner_unmount", domain_state);
-                                    }
-
-                                    // Focus recovery: if the focused widget was destroyed by rebuild,
-                                    // remember its position in the focus chain, rebuild the chain on the
-                                    // new tree, and re-focus the widget at the same index.
-                                    if let Some(focused_id) = domain_state.focus_manager.focused() {
-                                        if removed_widget_ids.contains(&focused_id) {
-                                            let old_index =
-                                                domain_state.focus_manager.focus_chain_index(focused_id);
-                                            event_router.clear_focus(&mut widget_tree, domain_state);
-                                            domain_state
-                                                .focus_manager
-                                                .rebuild_focus_chain(&widget_tree, active_root);
-                                            let target = old_index
-                                                .and_then(|idx| {
-                                                    domain_state.focus_manager.focus_chain_at(idx)
-                                                })
-                                                .or_else(|| domain_state.focus_manager.focus_chain_at(0));
-                                            if let Some(target_id) = target {
-                                                event_router.request_focus_for_widget(
-                                                    &mut widget_tree,
-                                                    target_id,
-                                                    domain_state,
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                                let relative_facts = interaction_domains
-                                    .domain_for_window(WindowId::PRIMARY)
-                                    .map(|interaction_domain_id| RelativePointerWindowFacts {
-                                        window_id: WindowId::PRIMARY,
-                                        interaction_domain_id,
-                                        focused_window_id: interaction_domains.active_window(),
-                                        client_bounds: compositor.viewport(),
-                                    });
-                                {
-                                    let domain_state = interaction_domains.primary_state_mut();
-                                    let _semantic_cancelled =
-                                        event_router.drain_relative_pointer_semantic_cancels(
-                                        &mut widget_tree,
-                                        domain_state,
-                                        relative_facts,
-                                    );
-                                    let gate = EventRouter::relative_ingress_gate(domain_state);
-                                    input_fusion.reconcile_relative_ingress(gate.as_ref());
-                                    #[cfg(all(target_os = "macos", debug_assertions))]
-                                    if _semantic_cancelled {
-                                        if let Some(recorder) = engine_conformance.as_ref() {
-                                            recorder.record_state("semantic_cancel", domain_state);
-                                        }
-                                    }
-                                }
-                                // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
-                                let removed_node_ids = widget_tree.drain_pending_node_removals();
-                                if !removed_node_ids.is_empty() {
-                                    app_root.context.signals.remove_subscribers(&removed_node_ids);
-                                }
-
-                                // Sync focus scopes with modal state
-                                //
-                                // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
-                                debug_assert!(
-                                    interaction_domains.active_window() == Some(WindowId::PRIMARY)
-                                        || interaction_domains.active_window().is_none(),
-                                    "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
-                                );
-                                let modal_nodes = app_root.modal_mounted_nodes();
-                                {
-                                    let domain_state = interaction_domains.primary_state_mut();
-                                    event_router.sync_focus_scopes(
-                                        &mut widget_tree,
-                                        &modal_nodes,
-                                        domain_state,
-                                    );
-                                    event_router.ensure_focus_within_active_scope(
-                                        &mut widget_tree,
-                                        domain_state,
-                                    );
-                                }
-
-                                // SPEC-HAL-356: Rebuild lifecycle can destroy the active cursor
-                                // owner after the routed-event cursor pass. Apply that restoration
-                                // immediately instead of waiting for another input event.
-                                apply_event_router_cursor(
-                                    window.as_ref(),
-                                    &mut event_router,
-                                    false,
-                                    EventRouter::relative_ingress_gate(
-                                        interaction_domains.primary_state(),
-                                    )
-                                    .is_some(),
-                                );
-
-                                // SPEC-HAL-226A: Keep engine active while tooltip timer runs.
-                                // notify_reason prevents throttle-skipping the frame.
-                                // animation_needed drives AboutToWait → request_redraw → next frame.
-                                // Both are required: one prevents skipping, the other causes delivery.
-                                if tooltip_manager.needs_tick() {
-                                    ticker.notify_reason(FrameReason::Timer);
-                                    animation_needed = true;
-                                }
-
-                                // SPEC-HAL-021 / SPEC-HAL-354: Keep engine active during animations
-                                // and update-only polling.
-                                // Must run BEFORE should_throttle — mirrors run_ui_loop lines 2806-2814.
-                                if widget_tree.any_widget_needs_update() {
-                                    ticker.notify_reason(FrameReason::Animation);
-                                    animation_needed = true;
-                                }
-                                if transition_layer.has_active_animations() {
-                                    ticker.notify_reason(FrameReason::Animation);
-                                    animation_needed = true;
-                                }
-
-                                // Check throttling
-                                if ticker.should_throttle(frame_time.now) {
-                                    return;
-                                }
-
-                                // Runtime theme switch: sync local theme from AppContext if changed
-                                if app_root.context.take_theme_changed() {
-                                    theme = app_root.context.theme.clone();
-                                    widget_tree.mark_subtree_dirty(active_root);
-                                }
-
-                                // SPEC-HAL-031: Apply signal-driven dirty marks before layout
-                                let dirty_nodes = app_root.context.signals.take_pending_dirty();
-                                for node_id in dirty_nodes {
-                                    widget_tree.mark_layout_dirty(node_id);
-                                }
-
-                                // SPEC-HAL-190: Deferred Mutation Phase
-                                // Process intents emitted during event routing before layout runs.
-                                // This allows authority owners to mutate their state in response to
-                                // child widget intents, with changes reflected in the upcoming layout.
-                                run_deferred_mutation_phase(&mut widget_tree);
-
-                                // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
-                                // Apply pending composition actions (Phase 2 — Deferred Mutations).
-                                // Structural tree mutations happen here, not during event processing,
-                                // so the upcoming layout pass naturally visits all new nodes.
-                                let pre_snapshot = if !pending_compositions.is_empty() {
-                                    Some(capture_tree_snapshot(&widget_tree))
-                                } else {
-                                    None
-                                };
-                                if !pending_compositions.is_empty() {
-                                    for action in pending_compositions.drain(..) {
-                                        eprintln!(
-                                            "[Composition] Processing: {:?}",
-                                            std::mem::discriminant(&action)
-                                        );
-                                        match action {
-                                            PendingComposition::AddWidget {
-                                                parent_id,
-                                                widget_type,
-                                                config,
-                                                hint,
-                                            } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_add_widget(
-                                                        &mut widget_tree,
-                                                        parent_id,
-                                                        &widget_type,
-                                                        None,
-                                                        &config,
-                                                        hint.as_deref(),
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::RemoveWidget { widget_id } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_remove_widget(
-                                                        &mut widget_tree,
-                                                        widget_id,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::ClearChildren { widget_id } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_clear_children(
-                                                        &mut widget_tree,
-                                                        widget_id,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::SetHint { widget_id, hint } => {
-                                                let wid =
-                                                    crate::utils::id::TreeWidgetId(widget_id);
-                                                if let Some(node_id) =
-                                                    widget_tree.find_node_by_widget_id(wid)
-                                                {
-                                                    widget_tree.set_agent_hint(node_id, hint);
-                                                }
-                                            }
-                                            PendingComposition::Snapshot { name, format } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let data = match format.as_deref() {
-                                                        Some("compact") => {
-                                                            // SPEC-HAL-319: compact text tree for low-token-budget agents.
-                                                            serde_json::Value::String(
-                                                                build_compact_tree(&widget_tree),
-                                                            )
-                                                        }
-                                                        _ => build_blueprint(&widget_tree, &name),
-                                                    };
-                                                    crate::core::agent::emit(
-                                                        tx,
-                                                        crate::core::agent::AgentEventKind::BlueprintSnapshot {
-                                                            name,
-                                                            data,
-                                                        },
-                                                    );
-                                                }
-                                            }
-                                            PendingComposition::ConfigureWidget {
-                                                widget_id,
-                                                config,
-                                            } => {
-                                                let wid =
-                                                    crate::utils::id::TreeWidgetId(widget_id);
-                                                if let Some(node_id) =
-                                                    widget_tree.find_node_by_widget_id(wid)
-                                                {
-                                                    configure_widget(
-                                                        &mut widget_tree,
-                                                        node_id,
-                                                        &config,
-                                                    );
-                                                    // SPEC-HAL-319: flex params (grow/shrink/basis)
-                                                    // live on the tree node, not the widget.
-                                                    if let Some(params) =
-                                                        crate::agent::widget_factory::extract_flex_params(
-                                                            &config,
-                                                        )
-                                                    {
-                                                        widget_tree.set_flex(node_id, params);
-                                                    }
-                                                    widget_tree.mark_layout_dirty(node_id);
-                                                    if let Some(ref tx) = agent_tx {
-                                                        crate::core::agent::emit(
-                                                            tx,
-                                                            crate::core::agent::AgentEventKind::CompositionResult {
-                                                                action: "ConfigureWidget".into(),
-                                                                success: true,
-                                                                widget_id: Some(widget_id),
-                                                                message: format!(
-                                                                    "Configured widget {}",
-                                                                    widget_id
-                                                                ),
-                                                            },
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                            PendingComposition::CreateTabLayout {
-                                                parent_id,
-                                                tabs,
-                                                index,
-                                            } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_create_tab_layout(
-                                                        &mut widget_tree,
-                                                        parent_id,
-                                                        &tabs,
-                                                        index,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::CreateSplitLayout {
-                                                parent_id,
-                                                orientation,
-                                                ratio,
-                                                index,
-                                            } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_create_split_layout(
-                                                        &mut widget_tree,
-                                                        parent_id,
-                                                        &orientation,
-                                                        ratio,
-                                                        index,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::CreateFormSection {
-                                                parent_id,
-                                                title,
-                                                description,
-                                                index,
-                                            } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_create_form_section(
-                                                        &mut widget_tree,
-                                                        parent_id,
-                                                        &title,
-                                                        description.as_deref(),
-                                                        index,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::CreateWindowRegion {
-                                                parent_id,
-                                                title,
-                                                width,
-                                                height,
-                                                index,
-                                            } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_create_window_region(
-                                                        &mut widget_tree,
-                                                        parent_id,
-                                                        &title,
-                                                        width,
-                                                        height,
-                                                        index,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::Annotate { widget_id, note } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_annotate(
-                                                        &mut widget_tree,
-                                                        widget_id,
-                                                        &note,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
-                                            }
-                                            PendingComposition::SetWindowSize {
-                                                width,
-                                                height,
-                                            } => {
-                                                eprintln!(
-                                                    "[Composition] SetWindowSize {}x{}",
-                                                    width, height
-                                                );
-                                                let _ = window.request_inner_size(
-                                                    winit::dpi::LogicalSize::new(width, height),
-                                                );
-                                                if let Some(ref tx) = agent_tx {
-                                                    crate::core::agent::emit(
-                                                        tx,
-                                                        crate::core::agent::AgentEventKind::CompositionResult {
-                                                            action: "SetWindowSize".into(),
-                                                            success: true,
-                                                            widget_id: None,
-                                                            message: format!(
-                                                                "Window resized to {}x{}",
-                                                                width, height
-                                                            ),
-                                                        },
-                                                    );
-                                                }
-                                            }
-                                            PendingComposition::GetWindowSize {} => {
-                                                eprintln!("[Composition] GetWindowSize");
-                                                let size = window.inner_size();
-                                                eprintln!(
-                                                    "[Composition] Window size: {}x{}",
-                                                    size.width, size.height
-                                                );
-                                                let w = size.width as f32;
-                                                let h = size.height as f32;
-                                                if let Some(ref tx) = agent_tx {
-                                                    crate::core::agent::emit(
-                                                        tx,
-                                                        crate::core::agent::AgentEventKind::CompositionResult {
-                                                            action: "GetWindowSize".into(),
-                                                            success: true,
-                                                            widget_id: None,
-                                                            message: format!("{}x{}", w, h),
-                                                        },
-                                                    );
-                                                }
-                                            }
-                                            PendingComposition::SetResizable { resizable } => {
-                                                window.set_resizable(resizable);
-                                                if let Some(ref tx) = agent_tx {
-                                                    crate::core::agent::emit(
-                                                        tx,
-                                                        crate::core::agent::AgentEventKind::CompositionResult {
-                                                            action: "SetResizable".into(),
-                                                            success: true,
-                                                            widget_id: None,
-                                                            message: format!(
-                                                                "Resizable: {}",
-                                                                resizable
-                                                            ),
-                                                        },
-                                                    );
-                                                }
-                                            }
-                                            PendingComposition::MeasureText { text, size } => {
-                                                let font_size = size
-                                                    .unwrap_or(theme.typography.font_size);
-                                                let (width, height) = renderer
-                                                    .text_engine_mut()
-                                                    .measure(&text, font_size);
-                                                if let Some(ref tx) = agent_tx {
-                                                    crate::core::agent::emit(
-                                                        tx,
-                                                        crate::core::agent::AgentEventKind::CompositionResult {
-                                                            action: "MeasureText".into(),
-                                                            success: true,
-                                                            widget_id: None,
-                                                            message: format!(
-                                                                "width={:.1},height={:.1},font_size={:.1}",
-                                                                width, height, font_size
-                                                            ),
-                                                        },
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // SPEC-HAL-319: Emit a compact diff describing what
-                                // the just-applied composition batch changed, so the
-                                // agent does not have to re-read the full tree.
-                                if let Some(pre) = pre_snapshot {
-                                    let post = capture_tree_snapshot(&widget_tree);
-                                    let diff = compute_tree_diff(&pre, &post);
-                                    if let Some(ref tx) = agent_tx {
-                                        crate::core::agent::emit(
-                                            tx,
-                                            crate::core::agent::AgentEventKind::CompositionDiff {
-                                                diff: format_tree_diff(&diff),
-                                            },
-                                        );
-                                    }
-                                }
-
-                                // Build and render scene
-                                // SPEC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
-                                // SPEC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
-                                // SPEC-HAL-021 Stage 5: transition_layer.advance() ran BEFORE event routing.
-                                let frame_time_ms = ticker.frame_time_ms(frame_time.now);
-                                let frame_dt = frame_time.dt.as_secs_f32();
-                                // Take pending focus reveal for post-layout scroll adjustment
-                                let pending_focus_reveal = event_router.take_pending_focus_reveal();
-                                geometry_effect_checkpoint(
-                                    &mut widget_tree,
-                                    &mut event_router,
-                                    interaction_domains.primary_state_mut(),
-                                    Some(&active_layout_transitions),
-                                    pending_focus_reveal,
-                                );
-                                // SPEC-HAL-078 Stage 0: Swap layout transition geometry buffers.
-                                // begin_layout_transition_frame() clears the current-frame geometry
-                                // map and moves it to previous. Without this, the map grows unboundedly
-                                // (~69 entries per frame) and collect_rect_change_candidates() becomes
-                                // O(total_frames × widgets), causing linear FPS decay.
-                                widget_tree.begin_layout_transition_frame();
-
-                                let build_scene_start = Instant::now();
-                                let active_drag = None;
-                                let active_drag_present = interaction_domains
-                                    .primary_state()
-                                    .drag_drop
-                                    .session()
-                                    .is_some();
-                                let focused_widget = interaction_domains.primary_state().focus_manager.focused();
-                                let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
-                                let any_pointer_captured = interaction_domains
-                                    .primary_state()
-                                    .pointer_capture_manager
-                                    .is_any_captured();
-                                let tooltip_suppressed = should_suppress_tooltips(
-                                    &widget_tree,
-                                    keyboard_mode,
-                                    any_pointer_captured,
-                                    active_drag_present,
-                                );
-
-                                // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene.
-                                if tooltip_suppressed {
-                                    tooltip_manager.suppress_interaction();
-                                } else {
-                                    tooltip_manager.tick(frame_dt, frame_time_ms);
-                                }
-                                let tooltip_render = if !tooltip_suppressed && tooltip_manager.is_visible() {
-                                    if let (Some(content), Some(trigger_rect)) = (
-                                        tooltip_manager.content().cloned(),
-                                        tooltip_manager.trigger_rect(),
-                                    ) {
-                                        let text = match &content {
-                                            crate::model::tooltip::TooltipPayload::Text(s) => s.as_str(),
-                                        };
-                                        let run = renderer.text_engine_mut().shape(text, theme.typography.font_size);
-                                        let tooltip_w = run.width + 16.0;
-                                        let tooltip_h = run.height + 8.0;
-                                        let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
-                                        let anchor = crate::model::tooltip::compute_tooltip_anchor(
-                                            trigger_rect,
-                                            Size::new(tooltip_w, tooltip_h),
-                                            viewport,
-                                            theme.tooltip.gap,
-                                            tooltip_manager.placement(),
-                                        );
-                                        tooltip_manager.set_anchor(anchor);
-                                        Some(TooltipRenderState { anchor, content })
-                                    } else {
-                                        None
-                                    }
-                                } else {
-                                    None
-                                };
-
-                                // SPEC-HAL-161: Production frame path must enforce the
-                                // same no-signal-delivery critical section as run_single_frame().
-                                let attempt_id = frame_attempts.next();
-                                let mut frame_recorder = app_root.context.frame_realization_observer()
-                                    .map(|_| AppFrameRecorder::new(
-                                        attempt_id,
-                                        compositor.snapshot_multi().iter().map(|surface| surface.id),
-                                    ));
-                                let _frame_critical_section = FrameCriticalSectionGuard::enter();
-                                let mut tooltip_triggers = Vec::new();
-                                let custom_render_target = if widget_tree
-                                    .has_custom_render_participants()
-                                    || widget_tree.presentation_inbox.is_some()
-                                {
-                                    Some(
-                                        renderer
-                                            .custom_render_target_snapshot(base_surface_id)
-                                            .unwrap_or_else(|error| {
-                                                panic!(
-                                                    "SPEC-HAL-266A: base target snapshot failed: {error}"
-                                                )
-                                            })
-                                            .with_app_frame_attempt(attempt_id),
-                                    )
-                                } else {
-                                    None
-                                };
-                                let scene_scale_factor = custom_render_target
-                                    .map_or(scale, CustomRenderTargetSnapshot::scale_factor);
-                                let scene_outcome = build_scene_reusing(
-                                    &mut widget_tree,
-                                    active_root,
-                                    constraints,
-                                    &theme,
-                                    renderer.text_engine_mut(),
-                                    &icon_registry,
-                                    frame_time_ms,
-                                    frame_dt,
-                                    &mut transition_layer,
-                                    &mut active_layout_transitions,
-                                    pending_focus_reveal,
-                                    scene_scale_factor,
-                                    custom_render_target,
-                                    &mut custom_render_presentation_bindings,
-                                    Some(&mut app_root.context.signals),
-                                    active_drag,
-                                    any_pointer_captured,
-                                    &mut tooltip_triggers,
-                                    tooltip_render.as_ref(),
-                                    focused_widget,
-                                    keyboard_mode,
-                                    None,
-                                    !runtime_child_windows.is_empty(),
-                                    &mut recycled_primary_scene,
-                                    &mut retained_scene_cache,
-                                    Some(GestureSceneAccess {
-                                        domains: &mut interaction_domains,
-                                        window: WindowId::PRIMARY,
-                                        router: &mut event_router,
-                                        fusion: &mut input_fusion,
-                                    }),
-                                );
-                                resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
-                                if scene_outcome.needs_next_frame {
-                                    ticker.notify_reason(FrameReason::Animation);
-                                    animation_needed = true;
-                                    drop(_frame_critical_section);
-                                    if let Some(mut recorder) = frame_recorder {
-                                        recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
-                                        app_root.context.frame_realization_observer().unwrap()
-                                            .publish(recorder.finish());
-                                    }
-                                    return;
-                                }
-
-                                // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
-                                apply_deferred_focus_requests(
-                                    &mut widget_tree,
-                                    &mut event_router,
-                                    interaction_domains.primary_state_mut(),
-                                    renderer.text_engine_mut(),
-                                );
-
-                                // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
-                                {
-                                    let tooltip_suppressed = should_suppress_tooltips(
-                                        &widget_tree,
-                                        keyboard_mode,
-                                        any_pointer_captured,
-                                        active_drag_present,
-                                    );
-                                    if tooltip_suppressed {
-                                        tooltip_manager.suppress_interaction();
-                                    } else {
-                                        if !tooltip_triggers.is_empty() {
-                                            *tooltip_manager.triggers_mut() = tooltip_triggers;
-                                        }
-                                        tooltip_manager.update_from_pointer(
-                                            last_pointer_pos.x,
-                                            last_pointer_pos.y,
-                                            frame_time_ms,
-                                        );
-                                    }
-                                }
-
-                                // Recompute animation_needed AFTER event routing + build_scene.
-                                // Widget state may have changed (e.g. capture entered, zone switched),
-                                // and layout can set a new smooth-scroll target.
-                                if widget_tree.any_widget_needs_update()
-                                    || widget_tree.any_scroll_needs_animation()
-                                    || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation())
-                                {
-                                    animation_needed = true;
-                                }
-
-                                let should_present = scene_outcome.visual_changed
-                                    || !runtime_child_windows.is_empty();
-                                if !should_present {
-                                    drain_requested_images_for_reused_scene(&mut renderer);
-                                }
-                                if should_present {
-                                    let scene = scene_outcome
-                                        .scene
-                                        .expect("presented frame must produce a scene");
-                                // ============================================================
-                                // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
-                                // Compute identity-based diff, then update the CPU-only scene cache.
-                                // ============================================================
-                                let (current_keys, delta) =
-                                    compute_scene_diff_for_cache(prev_scene_keys.as_ref(), &scene, &scene_cache);
-
-                                #[cfg(debug_assertions)]
-                                {
-                                    // Log if env flag set (check every frame is fine for debug)
-                                    if std::env::var("HALCYON_TRACE_SCENE_DIFF").is_ok() && !delta.is_empty()
-                                    {
-                                        tracing::debug!(
-                                            "SPEC-HAL-083 SceneDiff: +{} -{} ~{}",
-                                            delta.inserts.len(),
-                                            delta.removes.len(),
-                                            delta.updates.len()
-                                        );
-                                    }
-
-                                    // SPEC-HAL-083 Phase-11: Identity consumption dry-run
-                                    // Logs detailed identity changes when HALCYON_TRACE_SCENE_IDENTITY=1
-                                    trace_identity_changes(&delta, &current_keys);
-
-                                    // SPEC-HAL-083 Phase-12: Identity stability assertions
-                                    // Verifies stable keys maintain widget affinity across frames
-                                    assert_identity_stability(&delta, scene.key_widget_map());
-                                }
-
-                                // SPEC-HAL-083 Phase-16: Dispatch cache operations after diff, before render.
-                                dispatch_cache_operations(
-                                    SceneCacheExecutionMode::Enabled,
-                                    &mut cache_consumers,
-                                    &delta,
-                                    &scene,
-                                    &mut scene_cache,
-                                );
-
-                                prev_scene_keys = Some(current_keys);
-
-                                // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scene to produce DrawPlan
-                                // Multi-surface path via snapshot_multi() and build_multi()
-                                let surface_stack = compositor.snapshot_multi();
-
-                                // ============================================================
-                                // SPEC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
-                                // ============================================================
-                                // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
-                                // Any reintroduction of `scene.clone()` here is an invariant violation.
-                                //
-                                // Enforcement: Primary surface receives scene via Option::take() (move).
-                                // All other surfaces receive SceneGraph::new() (empty, valid per INV-SCENE-005).
-                                // ============================================================
-                                let mut surface_scenes = std::collections::HashMap::new();
-                                let mut scene_slot = Some(scene);
-                                for surface_desc in surface_stack.iter() {
-                                    let surface_scene = if surface_desc.id == base_surface_id {
-                                        scene_slot
-                                            .take()
-                                            .unwrap_or_else(crate::core::scene::SceneGraph::new)
-                                    } else if let Some((
-                                        child_winit_id,
-                                        child_size,
-                                        child_window_id,
-                                        parent_window_id,
-                                        title,
-                                        scale_factor,
-                                        edit_buffer,
-                                        hovered_action,
-                                        armed_action,
-                                    )) = runtime_child_windows
-                                        .iter()
-                                        .find(|(_, child)| child.surface_id == surface_desc.id)
-                                        .map(|(child_winit_id, child_window)| {
-                                            (
-                                                *child_winit_id,
-                                                child_window.window.inner_size(),
-                                                child_window.window_id,
-                                                child_window.parent_window_id,
-                                                child_window.title.clone(),
-                                                child_window.scale_factor,
-                                                child_window.edit_buffer.clone(),
-                                                child_window.hovered_action,
-                                                child_window.armed_action,
-                                            )
-                                        })
-                                    {
-                                        let child_bounds = RectF::new(
-                                            0.0,
-                                            0.0,
-                                            child_size.width as f32 / scale_factor,
-                                            child_size.height as f32 / scale_factor,
-                                        );
-                                        let mut child_scene_builder =
-                                            SceneBuilder::with_scale_factor(scale_factor);
-                                        child_scene_builder
-                                            .set_clear_color(theme.colors.surfaces.base0.into());
-                                        let child_window_state = ChildWindowSceneState {
-                                            window_id: child_window_id,
-                                            parent_window_id,
-                                            title,
-                                            bounds: child_bounds,
-                                            edit_buffer,
-                                            hovered_action,
-                                            armed_action,
-                                        };
-                                        let mut action_regions = Vec::new();
-                                        {
-                                            let text_engine = renderer.text_engine_mut();
-                                            let scene = &mut child_scene_builder
-                                                as &mut dyn crate::core::paint::PaintSink;
-                                            let _ = app_root.paint_child_window_scene_modal_first(
-                                                &child_window_state,
-                                                &theme,
-                                                text_engine,
-                                                scene,
-                                                &mut action_regions,
-                                            );
-                                        }
-                                        if let Some(child) =
-                                            runtime_child_windows.get_mut(&child_winit_id)
-                                        {
-                                            child.action_regions = action_regions;
-                                        }
-                                        child_scene_builder.build()
-                                    } else {
-                                        let mut child_scene = crate::core::scene::SceneGraph::new();
-                                        child_scene.clear_color =
-                                            theme.colors.surfaces.level2.into();
-                                        child_scene
-                                    };
-                                    surface_scenes.insert(surface_desc.id, surface_scene);
-                                }
-
-                                // SPEC-HAL-295: Process deferred texture registrations.
-                                // Admitted producers queue them through their declared publication
-                                // lifecycle. Drain before compile so the renderer knows about new textures.
-                                renderer.drain_pending_image_registrations();
-
-                                let draw_plan_start = Instant::now();
-                                let fc = renderer.frame_counter();
-                                let surface_scale_factors: std::collections::HashMap<_, _> =
-                                    surface_stack
-                                        .iter()
-                                        .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
-                                        .collect();
-                                let draw_plan = draw_plan_builder
-                                    .build_multi_with_presentation_bindings(
-                                    &surface_scenes,
-                                    surface_stack,
-                                    renderer.mesh_cache(),
-                                    &custom_render_presentation_bindings,
-                                    |surface_id| {
-                                        surface_scale_factors
-                                            .get(&surface_id)
-                                            .copied()
-                                            .unwrap_or(1.0)
-                                    },
-                                    fc,
-                                );
-                                recycled_primary_scene = surface_scenes
-                                    .remove(&base_surface_id)
-                                    .map(SceneGraph::into_recycled_storage);
-                                let draw_plan_us = draw_plan_start.elapsed().as_micros();
-                                resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
-
-                                // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
-                                let compile_start = Instant::now();
-                                match renderer.compile_multi(&draw_plan) {
-                                    Ok(Some(compiled)) => {
-                                        if let Some(recorder) = &mut frame_recorder {
-                                            recorder.compiled(&compiled);
-                                        }
-                                        let compile_us = compile_start.elapsed().as_micros();
-                                        resize_profiler::add_compile_time_us(compile_us as u64);
-
-                                        // SPEC-HAL-081B: Execute phase — command encoding per target
-                                        let render_start = Instant::now();
-                                        let outputs = renderer.render_multi(compiled);
-                                        let render_us = render_start.elapsed().as_micros();
-                                        resize_profiler::add_render_time_us(render_us as u64);
-
-                                        // Platform-layer submission (INV-RG-013) for each target
-                                        let submit_start = Instant::now();
-                                        for output in outputs {
-                                            let surface_id = output.surface_id;
-                                            if let Some(recorder) = &mut frame_recorder {
-                                                recorder.output_produced(surface_id);
-                                            }
-                                            renderer.submit_and_present(output);
-                                            if let Some(runtime) = &mut retained_scene_cache.presentation {
-                                                runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
-                                            }
-                                            if let Some(recorder) = &mut frame_recorder {
-                                                recorder.submitted_and_presented(surface_id);
-                                            }
-                                        }
-                                        let submit_us = submit_start.elapsed().as_micros();
-                                        resize_profiler::add_submit_time_us(submit_us as u64);
-
-                                        renderer.advance_frame();
-
-                                        // Tracing for pipeline stages (debug level, silent unless RUST_LOG enables)
-                                        let build_scene_us = build_scene_start.elapsed().as_micros();
-                                        tracing::debug!(
-                                            build_scene_us,
-                                            draw_plan_us,
-                                            compile_us,
-                                            render_us,
-                                            submit_us,
-                                            "frame: pipeline stages"
-                                        );
-                                    }
-                                    Ok(None) => {
-                                        // Frame skipped (no registered targets)
-                                        if let Some(recorder) = &mut frame_recorder {
-                                            recorder.unavailable(AppFrameCompileOutcome::NoTargets);
-                                        }
-                                    }
-                                    Err(e) => {
-                                        tracing::error!("Multi-surface compile error: {:?}", e);
-                                        if let Some(recorder) = &mut frame_recorder {
-                                            recorder.unavailable(AppFrameCompileOutcome::Failed(e));
-                                        }
-                                    }
-                                }
-
-                                ticker.mark_rendered(frame_time.now);
-
-                                // SPEC-HAL-317: Emit frame-rendered agent event
-                                if let Some(ref tx) = agent_tx {
-                                    crate::core::agent::emit(
-                                        tx,
-                                        crate::core::agent::AgentEventKind::FrameRendered {
-                                            frame_number,
-                                            duration_us: agent_frame_start.elapsed().as_micros()
-                                                as u64,
-                                        },
-                                    );
-                                }
-                                frame_number += 1;
-
-                                // HAL_PROFILE_RESIZE: Count completed frames
-                                resize_profiler::inc_frame();
-                                }
-
-                                drop(_frame_critical_section);
-                                if let Some(recorder) = frame_recorder {
-                                    app_root.context.frame_realization_observer().unwrap()
-                                        .publish(recorder.finish());
-                                }
-
-                                // Adaptive pacing: update EMA of frame cost
-                                #[cfg(target_os = "linux")]
-                                {
-                                    let cost_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
-                                    linux_frame_cost_ema_ms = Some(match linux_frame_cost_ema_ms {
-                                        Some(ema) => ema * 0.8 + cost_ms * 0.2,
-                                        None => cost_ms,
-                                    });
-                                }
-                            }
+                            WinitWindowEvent::RedrawRequested => {}
                             _ => {}
                         }
                     }
@@ -15867,13 +16049,19 @@ impl App {
                         }
                     }
                     WinitEvent::NewEvents(StartCause::Init) => {
-                        window.request_redraw();
+                        pending_render = true;
+                        if primary_visible {
+                            window.request_redraw();
+                        }
                     }
                     WinitEvent::UserEvent(()) => {
                         // Wake-only ingress for agent actions and resource dependency changes.
                         pending_render = true;
                     }
                     WinitEvent::AboutToWait => {
+                        if !primary_visible {
+                            return;
+                        }
                         // Coalesced input redraw: at most one request_redraw per vsync cadence.
                         if pending_render {
                             pending_render = false;

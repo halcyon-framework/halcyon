@@ -69,7 +69,7 @@ impl Window {
         height: u32,
         endpoint: Option<SignalEndpoint>,
     ) -> Self {
-        Self::with_endpoint_and_fullscreen(event_loop, title, width, height, endpoint, false)
+        Self::with_endpoint_and_fullscreen(event_loop, title, width, height, endpoint, false, true)
     }
 
     pub(crate) fn with_endpoint_and_fullscreen(
@@ -79,8 +79,10 @@ impl Window {
         height: u32,
         endpoint: Option<SignalEndpoint>,
         fullscreen: bool,
+        visible: bool,
     ) -> Self {
-        let window_attributes = Self::creation_attributes(title, width, height, fullscreen);
+        let window_attributes =
+            Self::creation_attributes(title, width, height, fullscreen, visible);
 
         #[allow(deprecated)]
         let winit_window = event_loop.create_window(window_attributes).unwrap();
@@ -100,9 +102,11 @@ impl Window {
         width: u32,
         height: u32,
         fullscreen: bool,
+        visible: bool,
     ) -> WindowAttributes {
         WinitWindow::default_attributes()
             .with_title(title)
+            .with_visible(visible)
             .with_inner_size(winit::dpi::LogicalSize::new(width, height))
             .with_min_inner_size(winit::dpi::LogicalSize::new(64.0, 64.0))
             .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
@@ -163,6 +167,75 @@ impl Window {
     /// SPEC-HAL-268: Show or hide the OS cursor.
     pub fn set_cursor_visible(&self, visible: bool) {
         self.winit_window.set_cursor_visible(visible);
+    }
+}
+
+pub(crate) fn prepare_startup_visibility(_window: &WinitWindow) {
+    #[cfg(windows)]
+    startup_visibility_windows::prepare(_window);
+}
+
+pub(crate) fn finish_startup_visibility(_window: &WinitWindow) {
+    #[cfg(windows)]
+    startup_visibility_windows::finish(_window);
+}
+
+#[cfg(windows)]
+mod startup_visibility_windows {
+    use std::ffi::c_void;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    use super::WinitWindow;
+
+    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            attribute: u32,
+            value: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn DwmFlush() -> i32;
+    }
+
+    fn set_transitions_disabled(window: &WinitWindow, disabled: bool) {
+        let handle = window
+            .window_handle()
+            .expect("SPEC-HAL-018 §16: startup window handle unavailable");
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            panic!("SPEC-HAL-018 §16: startup window requires a Win32 handle");
+        };
+        let value: i32 = if disabled { 1 } else { 0 };
+        let result = unsafe {
+            DwmSetWindowAttribute(
+                handle.hwnd.get() as *mut c_void,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&value as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            )
+        };
+        assert!(
+            result >= 0,
+            "SPEC-HAL-018 §16: startup DWM transition setting ({disabled}) failed: {:#010x}",
+            result as u32,
+        );
+    }
+
+    pub(super) fn prepare(window: &WinitWindow) {
+        set_transitions_disabled(window, true);
+    }
+
+    pub(super) fn finish(window: &WinitWindow) {
+        let result = unsafe { DwmFlush() };
+        assert!(
+            result >= 0,
+            "SPEC-HAL-018 §16: first composition flush failed: {:#010x}",
+            result as u32,
+        );
+        // Restore native transitions only after the first composition completes.
+        set_transitions_disabled(window, false);
     }
 }
 
@@ -774,8 +847,9 @@ mod tests {
         let _: fn(&EventLoop<()>, &str, u32, u32) -> Window = Window::new;
         let _: fn(&EventLoop<()>, &str, u32, u32, Option<SignalEndpoint>) -> Window =
             Window::with_endpoint;
-        let attributes = Window::creation_attributes("Home", 720, 480, false);
+        let attributes = Window::creation_attributes("Home", 720, 480, false, true);
         assert_eq!(attributes.fullscreen, None);
+        assert!(attributes.visible);
         assert_eq!(attributes.title, "Home");
         assert_eq!(
             attributes.inner_size,
@@ -791,8 +865,9 @@ mod tests {
 
     #[test]
     fn startup_fullscreen_creation_attributes_request_borderless() {
-        let attributes = Window::creation_attributes("Home", 720, 480, true);
+        let attributes = Window::creation_attributes("Home", 720, 480, true, true);
         assert_eq!(attributes.fullscreen, Some(Fullscreen::Borderless(None)));
+        assert!(attributes.visible);
         assert_eq!(attributes.title, "Home");
         assert_eq!(
             attributes.inner_size,
@@ -804,6 +879,26 @@ mod tests {
         );
         assert!(!attributes.maximized);
         assert!(attributes.decorations);
+    }
+
+    #[test]
+    fn startup_hidden_creation_preserves_requested_mode_and_dimensions() {
+        for fullscreen in [false, true] {
+            let attributes = Window::creation_attributes("Home", 720, 480, fullscreen, false);
+            assert!(!attributes.visible);
+            assert_eq!(
+                attributes.fullscreen,
+                fullscreen.then_some(Fullscreen::Borderless(None)),
+            );
+            assert_eq!(
+                attributes.inner_size,
+                Some(LogicalSize::new(720, 480).into()),
+            );
+            assert_eq!(
+                attributes.min_inner_size,
+                Some(LogicalSize::new(64.0, 64.0).into()),
+            );
+        }
     }
 
     #[test]

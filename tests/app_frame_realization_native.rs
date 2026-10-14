@@ -1,4 +1,4 @@
-//! Native public-API proof. Run this test executable with --run-native.
+//! Native public-API proofs. Run with --run-native or --run-startup-native.
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::compositor::SurfaceId;
@@ -292,10 +292,360 @@ impl Screen for ProbeScreen {
     }
 }
 
-fn main() {
-    if !std::env::args().any(|arg| arg == "--run-native") {
+#[cfg(windows)]
+mod startup_native_proof {
+    use super::*;
+    use halcyon::renderer::image_binding::{
+        ImageBinding, ImageBindingIdentity, ImageBindingRequest,
+    };
+    use std::ffi::c_void;
+
+    const IMAGE: u64 = 263_361_990;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn IsWindowVisible(window: *mut c_void) -> i32;
+        fn GetClientRect(window: *mut c_void, rect: *mut ClientRect) -> i32;
+        fn GetDC(window: *mut c_void) -> *mut c_void;
+        fn ReleaseDC(window: *mut c_void, dc: *mut c_void) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetPixel(dc: *mut c_void, x: i32, y: i32) -> u32;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmFlush() -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ClientRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    fn primary_window(title: &str) -> *mut c_void {
+        let title: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+        let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+        assert!(!window.is_null(), "startup proof primary HWND must exist");
+        window
+    }
+
+    fn primary_window_visible(title: &str) -> bool {
+        let window = primary_window(title);
+        unsafe { IsWindowVisible(window) != 0 }
+    }
+
+    fn assert_first_visible_pixels(title: &str) {
+        let window = primary_window(title);
+        assert!(unsafe { IsWindowVisible(window) != 0 });
+        assert!(unsafe { DwmFlush() } >= 0, "DWM composition flush failed");
+        let mut rect = ClientRect::default();
+        assert!(unsafe { GetClientRect(window, &mut rect) } != 0);
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        assert!(width >= 4 && height >= 4);
+        let dc = unsafe { GetDC(window) };
+        assert!(!dc.is_null(), "startup proof primary client DC unavailable");
+        let positions = [
+            (rect.left + width / 4, rect.top + height / 4),
+            (rect.left + 3 * width / 4, rect.top + height / 4),
+            (rect.left + width / 4, rect.top + 3 * height / 4),
+            (rect.left + 3 * width / 4, rect.top + 3 * height / 4),
+        ];
+        let samples = positions.map(|(x, y)| unsafe { GetPixel(dc, x, y) });
+        assert!(unsafe { ReleaseDC(window, dc) } != 0);
+        let colors = samples.map(|sample| {
+            assert_ne!(
+                sample,
+                u32::MAX,
+                "primary client GDI pixel observation unavailable"
+            );
+            [
+                (sample & 0xff) as u8,
+                ((sample >> 8) & 0xff) as u8,
+                ((sample >> 16) & 0xff) as u8,
+            ]
+        });
+        println!("app_frame_realization_startup_native: first_visible_client_rgb={colors:?}");
+        let expected = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+        for (index, (actual, expected)) in colors.into_iter().zip(expected).enumerate() {
+            assert!(
+                actual
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(channel, expected)| channel.abs_diff(expected) <= 24),
+                "first visible primary client sample {index} was {actual:?}, expected near {expected:?}; GDI alone cannot distinguish flip-model observation failure from incorrect visible pixels",
+            );
+        }
+    }
+
+    #[derive(Default)]
+    struct StartupState {
+        binding: Option<ImageBinding>,
+        painted_binding: Option<ImageBindingIdentity>,
+        entered_hidden: bool,
+        pending_flushes: usize,
+        done: bool,
+    }
+
+    struct ImageProbe {
+        id: WidgetInternalId,
+        state: Arc<Mutex<StartupState>>,
+    }
+
+    impl ImageProbe {
+        fn new(state: Arc<Mutex<StartupState>>) -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                state,
+            }
+        }
+    }
+
+    impl WidgetDowncast for ImageProbe {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for ImageProbe {
+        fn layout(
+            &mut self,
+            _: &mut LayoutContext,
+            constraints: Constraints,
+            _: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
+        }
+
+        fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
+            cx.scene.push_rect(rect, Color::BLACK, 0, None);
+            let mut state = self.state.lock().unwrap();
+            if let Some(binding) = state.binding.as_ref() {
+                binding
+                    .availability()
+                    .expect("startup image remains admitted");
+                cx.scene.push_admitted_image(
+                    rect,
+                    binding,
+                    RectF::new(0.0, 0.0, 1.0, 1.0),
+                    Color::WHITE,
+                    1,
+                    None,
+                );
+                state.painted_binding = Some(binding.identity());
+            }
+        }
+
+        fn needs_update(&self) -> bool {
+            !self.state.lock().unwrap().done
+        }
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+    }
+
+    struct StartupScreen {
+        title: String,
+        state: Arc<Mutex<StartupState>>,
+        observer: AppFrameObserver,
+        request: Option<ImageBindingRequest>,
+        node: Option<NodeId>,
+        stub: ImageProbe,
+        fullscreen: bool,
+    }
+
+    impl Screen for StartupScreen {
+        fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+            assert!(
+                !primary_window_visible(&self.title),
+                "on_enter must run hidden"
+            );
+            assert!(self.observer.latest().is_none());
+            self.state.lock().unwrap().entered_hidden = true;
+            self.request = Some(
+                cx.app
+                    .gpu_resources()
+                    .expect("startup probe GPU resources")
+                    .queue_image_rgba8_srgb(
+                        IMAGE,
+                        2,
+                        2,
+                        vec![
+                            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+                        ],
+                    )
+                    .expect("queue startup image pixels"),
+            );
+        }
+
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            self.node = Some(cx.mount_child(Box::new(ImageProbe::new(self.state.clone()))));
+            &mut self.stub
+        }
+
+        fn take_rebuild_flag(&mut self) -> bool {
+            false
+        }
+
+        fn startup_ready(&self) -> Result<bool, String> {
+            let state = self.state.lock().unwrap();
+            match &state.binding {
+                Some(binding) => binding
+                    .availability()
+                    .map(|()| true)
+                    .map_err(|failure| format!("startup image unavailable: {failure:?}")),
+                None => Ok(false),
+            }
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            let mut state = self.state.lock().unwrap();
+            if state.done {
+                return;
+            }
+            if state.binding.is_none() {
+                assert!(
+                    !primary_window_visible(&self.title),
+                    "primary window became visible before ordinary image admission settled"
+                );
+                match self
+                    .request
+                    .as_ref()
+                    .expect("on_enter queued startup image")
+                    .try_resolve()
+                    .expect("startup image admission failed")
+                {
+                    None => {
+                        state.pending_flushes += 1;
+                        return;
+                    }
+                    Some(binding) => {
+                        assert!(
+                            state.pending_flushes > 0,
+                            "ordinary pending frame must precede admission"
+                        );
+                        assert_eq!(binding.identity().texture_id(), IMAGE);
+                        binding
+                            .availability()
+                            .expect("startup image admission availability");
+                        state.binding = Some(binding);
+                        cx.tree
+                            .as_deref_mut()
+                            .unwrap()
+                            .mark_paint_dirty(self.node.expect("startup image probe mounted"));
+                        return;
+                    }
+                }
+            }
+
+            assert!(
+                primary_window_visible(&self.title),
+                "the completed ready frame must reveal the actual primary HWND"
+            );
+            let receipt = self
+                .observer
+                .latest()
+                .expect("ready frame published its receipt");
+            assert!(Arc::ptr_eq(
+                &receipt,
+                &cx.app
+                    .frame_realization_observer()
+                    .unwrap()
+                    .latest()
+                    .unwrap(),
+            ));
+            assert_eq!(receipt.compile_outcome(), &AppFrameCompileOutcome::Compiled);
+            assert_eq!(
+                receipt.surfaces().len(),
+                1,
+                "startup proof owns only the primary surface"
+            );
+            let primary = &receipt.surfaces()[0];
+            assert!(primary.text_realization().unwrap().outcome().is_complete());
+            assert!(primary.output_produced());
+            assert!(primary.submitted());
+            assert!(primary.presented_called());
+            assert_eq!(
+                state.painted_binding,
+                Some(state.binding.as_ref().unwrap().identity()),
+                "ready frame must paint the exact admitted image binding",
+            );
+            assert_first_visible_pixels(&self.title);
+            println!(
+                "app_frame_realization_startup_native: fullscreen={} pending_flushes={} attempt={} primary_visible=true primary_output=true submitted=true present_called=true",
+                self.fullscreen,
+                state.pending_flushes,
+                receipt.attempt_id().sequence(),
+            );
+            state.done = true;
+            cx.request_exit();
+        }
+    }
+
+    pub fn run(fullscreen: bool) {
+        let title = format!(
+            "Halcyon startup native proof {} fullscreen={fullscreen}",
+            std::process::id(),
+        );
+        let (config, observer) = AppConfig::new(&title)
+            .with_size(320.0, 180.0)
+            .with_fullscreen(fullscreen)
+            .with_frame_realization_observer();
+        let state = Arc::new(Mutex::new(StartupState::default()));
+        let screen = StartupScreen {
+            title,
+            state: state.clone(),
+            observer,
+            request: None,
+            node: None,
+            stub: ImageProbe::new(state.clone()),
+            fullscreen,
+        };
+        App::new(config).run(screen);
+        let state = state.lock().unwrap();
+        assert!(state.entered_hidden);
+        assert!(state.pending_flushes > 0);
+        assert!(
+            state.done,
+            "startup proof exited before visibility and frame evidence"
+        );
         println!(
-            "app_frame_realization_native: native execution skipped; pass --run-native to this executable"
+            "app_frame_realization_startup_native: PASS (HWND visibility and primary submit/present ordering)"
+        );
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let startup = args.iter().any(|arg| arg == "--run-startup-native");
+    let native = args.iter().any(|arg| arg == "--run-native");
+    assert!(
+        !(startup && native),
+        "choose one native proof mode per process"
+    );
+    if startup {
+        #[cfg(windows)]
+        startup_native_proof::run(args.iter().any(|arg| arg == "--fullscreen"));
+        #[cfg(not(windows))]
+        panic!("--run-startup-native requires Windows HWND visibility observation");
+        return;
+    }
+    if !native {
+        println!(
+            "app_frame_realization_native: native execution skipped; pass --run-native or --run-startup-native to this executable"
         );
         return;
     }

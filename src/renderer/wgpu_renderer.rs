@@ -2873,9 +2873,31 @@ impl WgpuRenderer {
     /// Submits the command buffer to the GPU queue and presents the surface texture.
     /// This replaces direct queue access — the renderer owns all GPU handle interactions.
     pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
+        self.submit_and_present_after(output, || {});
+    }
+
+    pub(crate) fn submit_and_present_startup(
+        &self,
+        output: MultiTargetRenderOutput,
+        reveal: impl FnOnce(),
+    ) {
+        self.submit_and_present_after(output, || {
+            self.device
+                .poll(wgpu::PollType::Wait)
+                .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
+            reveal();
+        });
+    }
+
+    fn submit_and_present_after(
+        &self,
+        output: MultiTargetRenderOutput,
+        before_present: impl FnOnce(),
+    ) {
         self.queue.submit(std::iter::once(output.command_buffer));
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
+        before_present();
         output.surface_output.present();
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_presentation();

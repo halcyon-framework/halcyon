@@ -469,3 +469,80 @@ is pending. Creation-attribute and obtained-extent tests establish the source
 contract, not observed native fullscreen timing or platform quality.
 
 RV1 source acceptance (Daedalus, 2026-10-10): the complete seven-file F1 candidate has been independently source-reviewed and accepted. The recorded four-test/check/build receipt remains its executor evidence. The F1 unstaged hold is released only for an isolated ordinary local commit; native observation, original-worktree integration and consumer adoption remain separate.
+
+# 16. Scoped First-Frame Visibility — Binding Addition (2026-10-14)
+
+**Author:** JC. **Authority:** JC's explicit instruction to show the trainer only
+when its first frame is ready, following the authorized native startup correction.
+Only this addition is binding; the document-wide Draft status remains unchanged.
+HAL-002/002A, HAL-042, HAL-082A, HAL-263 section 5.3 and HAL-361 retain their owners.
+
+Canonical `App::run` creates its primary native window hidden through the common
+creation-attributes path, with the configured fullscreen mode and obtained extent.
+Public `Window::new` and `Window::with_endpoint` retain visible windowed defaults.
+No second window, synthetic resize, repaired dimensions or delayed-show timer is
+introduced.
+
+`Screen::startup_ready(&self) -> Result<bool, String>` is a read-only declaration
+of required initial content, defaulting to `Ok(true)`. `Ok(false)` means pending;
+`Err` retains the producer's failure cause. Active Screen and mounted modal
+requirements are combined; a terminal failure is not hidden by another pending
+requirement. Producers retain their existing resource ownership, legal action/
+Update settlement and wake ingress. While hidden, App also settles lower mounted
+modal producers in the same ordinary Screen action phase; after reveal the
+existing top-modal settlement policy remains unchanged. Registration and a delivered binding result
+alone cannot certify that their required appearance is ready. The query performs
+no registration, semantic mutation, layout, paint or scheduling.
+
+Hidden startup admits the existing canonical frame body at `AboutToWait`, after
+platform event intake, for initial work, existing resource wakes and deferred
+layout continuation. Each admitted frame begins its existing ticker once and
+preserves phase order. Native `RedrawRequested` uses that same body after reveal.
+There is no second render pipeline or dependence on paint delivery to a hidden
+window. Renderer admission remains after scene assembly; received evidence affects
+only a later legal producer settlement and successor scene.
+
+App samples readiness before scene preparation. A ready startup attempt ensures
+the retained root produces a current scene without forcing another layout or
+painting a widget twice. Readiness grants no renderer or presentation authority.
+The same ready attempt must produce an actual primary-surface output. App retains
+that output until it leaves the frame critical section. Renderer then submits its
+commands and completes the submitted GPU work before App reveals the window; the
+retained surface texture is presented immediately afterward, with the native
+window already visible. A hidden-window Present followed by reveal is not the
+startup path: native visibility may affect swap-chain presentation. Optional
+HAL-361 observation is published after actual submission/presentation under its
+existing contract; it is not required for the gate. A secondary output, compile
+success or ticker completion cannot reveal the primary window. This guarantees
+prepared content and issued presentation, not physical display scanout.
+
+On Windows, transport disables DWM transitions for this first reveal, then waits
+for the submitted presentation through `DwmFlush` and restores the fresh window's
+default transition policy. This prevents show animation from inserting an empty
+fullscreen/intermediate client state despite a prepared frame. The transport
+operation owns no Scene, GPU handle, tree or input state. Other platforms retain
+their native show policy. Frame completion counters and agent notification follow
+the actual startup submission/presentation; optional observation still follows
+the frame critical section.
+
+A producer error, failed GPU/DWM completion or ready attempt with no primary output
+fails startup with a diagnostic through the existing fatal startup convention.
+It must not expose a placeholder or leave a hidden process waiting without work.
+This adds no surface/device recovery policy. Subsequent frames, input, fullscreen
+controls and ordinary shown-window scheduling retain their existing contracts.
+
+Required proof: hidden creation attributes; real queued Image admission followed
+by later Screen settlement; pending/ready/error aggregation; native windowed and
+fullscreen startup remaining hidden until a qualifying primary frame; and the
+existing complete-text and frame-observation contracts. Synthetic or headless
+proof does not establish observed native visibility.
+
+**Implementation proof (2026-10-14, 0.212.0-beta):** Eight `startup_` tests passed.
+The native `--run-startup-native` and `--run-startup-native --fullscreen` probes
+passed on Windows using the production visibility path, without probe-specific
+transition suppression. Both observed a hidden HWND through queued admission,
+later Screen settlement and the ready primary receipt, then sampled the expected
+four image colors before the next shown scene. `--run-native` also passed its
+existing complete/incomplete-text two-surface cases. These observations establish
+the tested first-visible client content and ordering; they do not measure display
+scanout or certify other platforms.
