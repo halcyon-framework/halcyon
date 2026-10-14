@@ -2020,6 +2020,50 @@ fn dispatch_session_input_to_app_root_with_reserved_action(
     {
         return false;
     }
+    if matches!(
+        input.event(),
+        FusedInputEvent::KeyDown {
+            key_code: crate::core::event::KeyCode::Escape,
+            ..
+        }
+    ) {
+        let active_capture = state.keyboard_mode
+            == crate::core::event::KeyboardAuthorityMode::Capture
+            && app.active_modal_input_root_node().is_none_or(|modal_root| {
+                state
+                    .focus_manager
+                    .focused()
+                    .is_some_and(|owner| tree.is_descendant_of_node(owner, modal_root))
+            });
+        let action = if active_capture {
+            Some(crate::runtime::actions::ActionId::RELEASE_CAPTURE)
+        } else if app.overlay_root.is_empty() {
+            Some(crate::runtime::actions::ActionId::EXIT_SCOPE)
+        } else {
+            None
+        };
+        let structural = action.is_some_and(|action| {
+            router.handle_engine_action(
+                tree,
+                action,
+                Some(app.active_input_root_node()),
+                state,
+                text_engine,
+                None,
+            )
+        });
+        if !structural {
+            app.handle_fused_input_modal_first(input.event(), tree);
+        }
+        // Escape has completed its structural and Screen/App path. Do not
+        // consult the widget again or deliver a second synthesized key.
+        if let FusedInputEvent::KeyDown { time, .. } = input.event() {
+            state.swallow_text_at = Some(*time);
+        }
+        prepare_session_input_for_app(tree, router, state, input);
+        input.finish_delivery(true);
+        return true;
+    }
     let consumed = app.handle_fused_input_modal_first(input.event(), tree);
     let current = prepare_session_input_for_app(tree, router, state, input);
     if consumed || !current {
@@ -10257,6 +10301,278 @@ mod app_root_overlay_input_tests {
         app_root.rebuild_active_view(&mut tree);
 
         (app_root, tree, event_router, domain_state)
+    }
+
+    struct RecordingInputScreen {
+        host: ScreenHost,
+        events: Rc<RefCell<Vec<FusedInputEvent>>>,
+    }
+
+    impl Screen for RecordingInputScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            cx.mount_child(Box::new(ScreenHost::new()));
+            &mut self.host
+        }
+
+        fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            self.events.borrow_mut().push(event.clone());
+            false
+        }
+    }
+
+    fn qualified_escape_input(
+        tree: &WidgetTree,
+        state: &mut InteractionDomainState,
+        modifiers: Modifiers,
+        repeat: bool,
+    ) -> crate::core::event::SessionQualifiedInput {
+        let mut fusion = InputFusion::new();
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            physical_raw_key(
+                KeyCode::Escape,
+                crate::core::event::PhysicalKeyCode::Escape,
+                modifiers,
+                repeat,
+                None,
+            ),
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            tree,
+            None,
+            &mut events,
+        );
+        fusion.flush_with_gesture_sessions(&mut events);
+        assert_eq!(events.len(), 1);
+        events.pop().unwrap()
+    }
+
+    #[test]
+    fn root_escape_delivers_original_screen_input_once() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(RecordingInputScreen {
+            host: ScreenHost::new(),
+            events: Rc::clone(&events),
+        }));
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        let modifiers = Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+
+        for (index, repeat) in [false, true].into_iter().enumerate() {
+            let input = qualified_escape_input(&tree, &mut state, modifiers, repeat);
+            let original_time = match input.event() {
+                FusedInputEvent::KeyDown { time, .. } => *time,
+                _ => panic!("Escape must normalize to KeyDown"),
+            };
+            assert!(dispatch_session_input_to_app_root(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &input,
+                &mut text,
+            ));
+            let recorded = events.borrow();
+            assert_eq!(recorded.len(), index + 1);
+            match &recorded[index] {
+                FusedInputEvent::KeyDown {
+                    window_id,
+                    time,
+                    key_code,
+                    physical_key,
+                    reservation,
+                    modifiers: delivered_modifiers,
+                    repeat: delivered_repeat,
+                } => {
+                    assert_eq!(*window_id, WindowId::PRIMARY);
+                    assert_eq!(*time, original_time);
+                    assert_eq!(*key_code, KeyCode::Escape);
+                    assert_eq!(*physical_key, crate::core::event::PhysicalKeyCode::Escape);
+                    assert_eq!(*reservation, None);
+                    assert_eq!(*delivered_modifiers, modifiers);
+                    assert_eq!(*delivered_repeat, repeat);
+                }
+                _ => panic!("Screen must receive the original Escape KeyDown"),
+            }
+            assert_eq!(state.swallow_text_at, Some(original_time));
+            assert!(state.focus_manager.focused().is_none());
+            assert!(!app.context.exit_requested());
+        }
+    }
+
+    #[test]
+    fn logical_capture_escape_releases_before_screen_and_global_shortcut() {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::prelude::TextField;
+
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let global_count = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let field_node = tree.add_child(
+            root,
+            Box::new(TextField::new().with_text("current edited text")),
+            None,
+            0,
+        );
+        let field_id = tree.widget_id_for_node(field_node).unwrap();
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(RecordingInputScreen {
+            host: ScreenHost::new(),
+            events: Rc::clone(&events),
+        }));
+        let handled = Rc::clone(&global_count);
+        app.bind_shortcut(Shortcut::key(KeyCode::Escape), move |_cx| {
+            handled.set(handled.get() + 1);
+            true
+        });
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        router.request_focus_for_widget(&mut tree, field_id, &mut state);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(root),
+            &mut state,
+            &mut text,
+            None,
+        ));
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+
+        let input = qualified_escape_input(&tree, &mut state, Modifiers::default(), false);
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &input,
+            &mut text,
+        ));
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(state.focus_manager.focused(), Some(field_id));
+        assert!(events.borrow().is_empty());
+        assert_eq!(global_count.get(), 0);
+        assert_eq!(
+            tree.node(field_node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<TextField>()
+                .unwrap()
+                .text(),
+            "current edited text",
+        );
+
+        let input = qualified_escape_input(&tree, &mut state, Modifiers::default(), false);
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &input,
+            &mut text,
+        ));
+        assert_eq!(events.borrow().len(), 1);
+        assert_eq!(global_count.get(), 1);
+        assert_eq!(state.focus_manager.focused(), Some(field_id));
+    }
+
+    #[test]
+    fn structural_scope_escape_is_consumed_before_screen_input() {
+        let count = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let scope = tree.add_child(root, Box::new(ScopeModalRoot::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(CountingScreen::new(Rc::clone(&count))));
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        router.push_focus_scope(scope, &mut state);
+        assert_eq!(state.focus_manager.active_scope(), Some(scope));
+
+        let input = qualified_escape_input(&tree, &mut state, Modifiers::default(), false);
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &input,
+            &mut text,
+        ));
+        assert_eq!(state.focus_manager.scope_depth(), 0);
+        assert_eq!(count.get(), 0);
+    }
+
+    #[test]
+    fn synchronized_modal_escape_dismisses_without_base_screen_delivery() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app.push_screen(Box::new(RecordingInputScreen {
+            host: ScreenHost::new(),
+            events: Rc::clone(&events),
+        }));
+        app.open_modal(Box::new(FocusableModalScreen::new(Rc::new(Cell::new(0)))));
+        app.rebuild_active_view(&mut tree);
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut text = FontManagerTextEngine::new();
+        router.sync_focus_scopes(&mut tree, &app.modal_mounted_nodes(), &mut state);
+        router.ensure_focus_within_active_scope(&mut tree, &mut state);
+        let modal_root = app.active_modal_input_root_node().unwrap();
+        assert_eq!(state.focus_manager.active_scope(), Some(modal_root));
+        assert!(tree.is_descendant_of_node(state.focus_manager.focused().unwrap(), modal_root));
+
+        let input = qualified_escape_input(&tree, &mut state, Modifiers::default(), false);
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &input,
+            &mut text,
+        ));
+        assert!(app.modals.is_empty());
+        assert!(app.overlay_root.is_empty());
+        assert!(events.borrow().is_empty());
+        app.rebuild_active_view(&mut tree);
+        router.sync_focus_scopes(&mut tree, &app.modal_mounted_nodes(), &mut state);
+        assert_eq!(state.focus_manager.scope_depth(), 0);
+    }
+
+    #[test]
+    fn modal_escape_preserves_parent_focus_before_dismissal() {
+        let activations = Rc::new(Cell::new(0));
+        let (mut app, mut tree, mut router, mut state) =
+            app_with_focused_base_activation(Rc::clone(&activations));
+        let parent_focus = state.focus_manager.focused();
+        assert!(parent_focus.is_some());
+        let mut text = FontManagerTextEngine::new();
+        let input = qualified_escape_input(&tree, &mut state, Modifiers::default(), false);
+
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &input,
+            &mut text,
+        ));
+        assert!(app.modals.is_empty());
+        assert!(app.overlay_root.is_empty());
+        assert_eq!(state.focus_manager.focused(), parent_focus);
+        assert_eq!(activations.get(), 0);
     }
 
     #[test]

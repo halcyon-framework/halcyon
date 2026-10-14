@@ -3644,48 +3644,6 @@ impl EventRouter {
             return true;
         }
 
-        // SPEC-HAL-260: Offer Escape to focused widget before clearing focus.
-        // Same pattern as offer_capture_escape (line 2170).
-        // If the widget handles Escape internally (e.g., PropertyEditor
-        // cancelling an active edit), don't clear focus.
-        {
-            use crate::core::widget::EventContext;
-            if let Some(focused_id) = domain_state.focus_manager.focused() {
-                if let Some(node_id) = tree.find_node_by_widget_id(focused_id) {
-                    let tree_ptr = tree as *mut WidgetTree;
-                    let clipboard_ptr = self.clipboard_ptr();
-                    if let Some(node) = tree.node_mut(node_id) {
-                        let escape_event = Event::Key(crate::core::event::KeyEvent {
-                            key_code: crate::core::event::KeyCode::Escape,
-
-                            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-                            is_down: true,
-                            is_repeat: false,
-                            modifiers: crate::core::event::Modifiers::default(),
-                            text: None,
-                        });
-                        let mut cx = EventContext::new(
-                            focused_id,
-                            tree_ptr,
-                            self.frame_time_ms,
-                            clipboard_ptr,
-                            None,
-                            None,
-                            false,
-                            false,
-                            domain_state.keyboard_mode,
-                        );
-                        if node
-                            .widget
-                            .handle_event(&mut cx, &escape_event, EventPhase::Target)
-                        {
-                            return true; // Widget consumed Escape — don't clear focus
-                        }
-                    }
-                }
-            }
-        }
-
         // SPEC-HAL-328 §6 / INV-KBD-MODE-5: Escape in Navigation at root
         // scope is a NO-OP. Focus does not change.
         false
