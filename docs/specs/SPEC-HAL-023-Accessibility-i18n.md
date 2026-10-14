@@ -117,10 +117,16 @@ the existing owners.
 
 ## 2. Explicit Context and Ownership
 
-Each App SHALL have one explicitly supplied localization context. Context is
-App-local, not a mutable process singleton or an implicit call to setlocale.
-Independent Apps may select different contexts. Immutable catalog and locale-data
-assets may be shared safely without sharing mutable language selection.
+Each App that opts into localization SHALL have one explicit App-owned context.
+Context is App-local, not a mutable process singleton or an implicit call to
+setlocale. Independent opted-in Apps may select different contexts. Immutable
+catalog and locale-data assets may be shared safely without sharing mutable
+language selection.
+
+Apps using ordinary literal text need not supply a locale, catalog or provider.
+They do not initialize localization backend/data or change their existing behavior
+merely because localization is available. No process/system locale is implicitly
+selected for them.
 
 The context distinguishes:
 
@@ -162,11 +168,23 @@ rounding is an explicit presentation choice, not mutation of the domain value.
 Date/time inputs retain their declared temporal meaning; a civil date and an
 instant are not silently interchanged by choosing a time zone.
 
-Resolved formatting uses the declared effective locale, locale-data revision,
-options and, where applicable, time zone. Unsupported argument types/options
-are explicit outcomes, not guesses. Localization does not translate user-authored
-values, imported source strings or key identity unless their product owner has
-separately declared that meaning.
+Each resolved message SHALL identify its actual message locale, including when
+message fallback is used. Language-dependent grammatical plural/ordinal selection
+follows that actual message language, not the independently selected regional
+number/date display locale or an untranslated requested locale. Non-language
+selectors retain their explicit typed meaning. Backend-defined numeric options,
+rounding and operand rules remain explicit; this contract does not replace them
+with its own plural algorithm.
+
+Regional number/date/time display uses the declared resolved formatting locale,
+locale-data revision, options and, where applicable, time zone. A backend limitation
+in separating message grammar from regional display MUST be reported rather than
+silently merging the choices. This is a requirement for the eventual backend
+assessment, not a claim that either candidate already implements it.
+
+Unsupported argument types/options are explicit outcomes, not guesses.
+Localization does not translate user-authored values, imported source strings or
+key identity unless their product owner has separately declared that meaning.
 
 Messages are data, not executable commands. They MUST NOT dispatch actions,
 evaluate arbitrary code, allocate domain identity or mutate App/widget state.
@@ -225,27 +243,40 @@ borrows may not be retained across frames. Any cache uses stable owned value
 keys under its existing bounded owner.
 
 The lifecycle distinguishes the latest requested context, pending preparation,
-and the currently admitted context:
+and the currently admitted context, if any. Already-prepared or embedded resources
+may be validated and published through the same lawful App owner without a worker,
+asynchronous job or extra scheduling.
 
 1. An explicit owner request identifies the App lifetime and a new request
    generation, desired settings and resource identities.
 2. Preparation constructs and validates a complete candidate without mutating
    App state, widgets, the tree, navigation, focus or Capture.
-3. Worker completion enters through the existing synchronized pending ingress.
-   The lawful update/deferred owner checks App lifetime, latest request generation
-   and candidate/resource identity.
-4. Only a ready, valid, still-current candidate may replace the admitted context
-   at the legal publication boundary. Outputs needed by affected consumers are
-   resolved before Layout observes them.
+3. When background preparation is used, completion enters through the existing
+   synchronized pending ingress. For either preparation path, the lawful App/
+   update/deferred owner checks App lifetime, latest request generation and
+   candidate/resource identity.
+4. Only a ready, valid, still-current candidate may establish the first context
+   or replace the admitted context at the legal publication boundary. Outputs
+   needed by affected consumers are resolved before Layout observes them.
 5. Rejected preparation terminates that request with an explicit outcome.
    Cancelled, superseded or obsolete completions cannot publish. App teardown
    retires the request; a reused identity cannot receive its completion.
 
-A newer request supersedes pending preparation, not the current coherent display.
-A failed request does not silently relabel the old admitted locale as the
-requested one. Until a replacement is ready, the old coherent context remains
-active. Retry/cancellation/pending-status presentation belongs to the existing
-application owner; no second scheduler or request framework is introduced.
+For a replacement, a newer request supersedes pending preparation, not the
+current coherent display. A failed request does not silently relabel the old
+admitted locale as the requested one. Until a replacement is ready, the old
+coherent context remains active.
+
+Before first admission, no old revision exists to retain. Initially required
+localized content is pending/unavailable until a valid context is ready and
+admitted. Readiness and explicit failure follow the existing startup/application
+owner and declared product policy. An empty successful catalog or default language
+MUST NOT be fabricated, and a failed request terminates with an explicit outcome
+rather than hanging in pending. This is a localization boundary, not a new
+visibility/readiness protocol.
+
+Retry/cancellation/pending-status presentation belongs to the existing application
+owner; no second scheduler or request framework is introduced.
 
 After lawful publication, the first admitted successor frame SHALL use
 consistent logical text, metrics, layout and scene inputs from that admitted
@@ -377,13 +408,16 @@ conclusion is implied by these links; no experiment or benchmark ran in this uni
 Implementation acceptance, if separately authorized, requires focused behavior
 through the normal public application/text/update path:
 
-1. Two App contexts use different locales while safely sharing immutable assets;
-   switching one does not change the other.
-2. Value-typed arguments, relevant plurals/selectors and explicit formatting
-   options produce correct results; declared fallback and each distinct error
-   remain observable without executing actions.
-3. Invalid catalog/data preparation and stale/superseded completion preserve the
-   prior coherent admitted revision; a valid current completion publishes once.
+1. Literal-text Apps retain existing behavior without localization backend/data;
+   two opted-in App contexts use different locales while safely sharing immutable
+   assets, and switching one does not change the other.
+2. Value-typed arguments, plurals/selectors and formatting options produce correct
+   results, including different message/regional locales and message fallback;
+   grammar follows the actual message language, and fallback/errors remain
+   observable without executing actions.
+3. Already-prepared resources admit without a mandatory worker; initial readiness/
+   failure is explicit, while invalid replacement preparation and stale completion
+   preserve the prior coherent revision. A valid current publication occurs once.
 4. Switching around a real editor preserves identity, draft, selection/caret/IME
    and input meaning without an inferred commit/cancel or restored Capture.
 5. The first admitted successor uses the exact resolved logical text and matching
