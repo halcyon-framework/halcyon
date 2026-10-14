@@ -28,6 +28,48 @@ Visual-policy amendment: §12 governs skin-selected focus/capture projection tog
 
 ---
 
+## Application interaction policy — adopted 2026-10-14
+
+JC's HAL-POINTER-DRIVEN-2026-10-14 mandate qualifies navigation and cue clauses
+below with one construction-time `UiInteractionPolicy`. `NavigationAndCapture`
+is the unchanged default. `PointerDriven` uses the same owners, domain lifecycle,
+input chain and immutable appearance publication; it is neither a third authority
+mode nor a skin choice. AppConfig and UiThreadConfig propagate the declaration
+to every existing domain construction before first input and paint. No runtime
+toggle, persistence or subtree policy is introduced. Constitutional ownership,
+deferred requests, frame phases and immutable snapshots remain unchanged.
+
+In PointerDriven, outside actual Capture, keyboard input does not reach focused
+UI controls or invoke automatic navigation/activation actions. Tab/ShiftTab,
+arrows, hjkl, Home/End/Page keys and i/Enter/Space cannot traverse, select,
+activate or enter Capture. Direct fallback, widget-first delivery, KeyUp and
+paired Text obey the same boundary. Original identity, modifiers and repeat
+remain unchanged. Existing explicit Screen/App commands retain their delivery
+and priorities; there is no focus-only keyboard consumer. Pointer hover, press,
+valid release activation, cancellation, focus and eligible editor Capture remain
+unchanged. Explicit owner-requested programmatic focus remains legal.
+
+Capture retains editing/IME, physical responses and Category-K recording.
+Unhandled Tab first performs existing interruption/release without changing
+committed content. PointerDriven then ends that operation once, retains the
+focused owner and omits traversal and auto-capture chaining; the default retains
+§3.7's existing chain. Category-K Tab remains reserved and never commits.
+Escape is not disabled: capture release, pointer cancellation, scope/modal
+unwind and residual original Screen/App delivery retain their once-only priority.
+Releasing Capture cannot also close Configuration.
+
+Framework appearance publishes distinct navigation-cue eligibility derived from
+policy alongside honest focus and capture facts. PointerDriven suppresses
+navigation focus/selection cues, including a noncaptured Button's first admitted
+press/release frame, without clearing semantic focus. Actual Capture retains its
+truthful visible cue/caret/recording prompt. Value selection, validation, hover
+and press remain distinct and visible. INV-FC-2 and navigation-only cue
+requirements below apply when navigation cues are eligible; INV-FC-3 still
+requires the active Capture cue. Appearance never decides input authority.
+Inactive/background domains, rebuilds, focus loss and modal suspension retain
+their existing lifecycle; policy restores neither focus nor Capture and creates
+no second state stack. No stale key or presentation state survives those owners.
+
 ## 1. The Two States
 
 A widget can be in one of four interaction states:
@@ -284,7 +326,7 @@ If the captured widget is destroyed while in Capture mode:
 
 ### 3.7 Tab During Capture (Auto-Capture Chain)
 
-When Tab is pressed in Capture mode:
+When Tab is pressed in Capture mode under NavigationAndCapture:
 
 1. Offer Tab to the captured widget. If the widget
    handles it (returns true), Tab is consumed. Done.
@@ -301,6 +343,9 @@ TextField A, presses Tab, and TextField B is immediately
 ready for editing — no `i` needed on each field.
 
 Shift+Tab follows the same pattern with focus_prev.
+
+Under PointerDriven, steps 1 and 2a still apply; the operation then ends without
+moving focus or entering Capture on a neighbor.
 
 The auto-capture chain ONLY fires when Tabbing FROM a
 captured widget. Tab in Navigation mode never auto-captures
@@ -878,7 +923,7 @@ Retained replacement and any existing culling/damage calculation MUST include ac
 
 ### 12.4 Visibility, enclosure and transition truth
 
-**INV-FC-2:** In Navigation mode, the current focused widget MUST have a visible focus indication wherever its accepted contract requires indication. A composite's current internal target MUST be identifiable while the composite holds framework focus.
+**INV-FC-2:** When navigation cues are eligible, the current Navigation-mode focused widget MUST have a visible focus indication wherever its accepted contract requires indication. A composite's current internal target MUST be identifiable while the composite holds framework focus. PointerDriven suppresses navigation cues without falsifying focus.
 
 **INV-FC-3:** In Capture mode, the current keyboard-capture owner MUST have a visible indication distinguishable from that same owner's focus-only state. A skin may choose admitted color, width, material, intensity or decoration differences; the distinction is no longer restricted to one color and width modulation.
 
@@ -997,7 +1042,7 @@ A helper or Draft renderer/style document is evidence of available code, not ado
 
 **INV-FC-CLIP-Z:** All projection obeys existing clip/scroll/surface/composition scope and admitted explicit Z; appearance owns none of them.
 
-**INV-FC-2:** Current Navigation-mode focus is visibly indicated as required by §12.4, including the current internal target of a focused composite.
+**INV-FC-2:** Eligible Navigation-mode focus is visibly indicated as required by §12.4, including the current internal target of a focused composite; application policy supplies eligibility independently of focus truth.
 
 **INV-FC-3:** Current keyboard capture is visibly distinguishable from focus-only state as required by §12.4, including through simultaneous states and permitted transitions.
 

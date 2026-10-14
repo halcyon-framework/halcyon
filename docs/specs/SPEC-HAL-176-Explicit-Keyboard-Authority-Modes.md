@@ -26,6 +26,17 @@
 
 ---
 
+## Application-policy qualification — adopted 2026-10-14
+
+The construction-time UiInteractionPolicy contract in SPEC-HAL-328 governs this
+document's navigation delivery, activation, Capture entry and Tab traversal
+clauses. NavigationAndCapture remains the unchanged default. PointerDriven
+disables automatic UI keyboard delivery outside actual Capture while preserving
+explicit Screen/App commands, pointer-started Capture and Capture key meanings.
+Unhandled Capture Tab releases and retains the focused owner without traversal
+or auto-capture chaining. Escape and domain lifecycle remain unchanged. There
+are still exactly two KeyboardAuthorityMode values: Navigation and Capture.
+
 ## 1. Problem Statement
 
 Most GUI systems conflate three distinct concerns:

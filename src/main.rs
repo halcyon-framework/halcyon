@@ -68,6 +68,7 @@ fn main() {
     ));
 
     let config = UiThreadConfig {
+        ui_interaction_policy: Default::default(),
         theme: Theme::light(),
         text_engine: Box::new(FontManagerTextEngine::new_with_system_ui()),
         initial_constraints,

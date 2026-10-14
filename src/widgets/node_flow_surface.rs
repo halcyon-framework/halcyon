@@ -748,7 +748,7 @@ impl Widget for NodeFlowSurface {
 
         let (border, width) = cx
             .theme
-            .control_border(cx.is_focused(), cx.has_capture(), false);
+            .control_border(cx.has_focus_cue(), cx.has_capture(), false);
         cx.scene
             .push_border_rect(rect, border, width, Z_SURFACE_BORDER, cx.scene_key);
     }

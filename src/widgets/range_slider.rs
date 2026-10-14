@@ -503,7 +503,7 @@ impl RangeSlider {
         let track_border = theme.colors.borders.default;
 
         // Coordinate track emphasis with the current handle focus stroke.
-        let focus_emphasis = if cx.is_focused() || cx.has_capture() {
+        let focus_emphasis = if cx.has_focus_cue() {
             1.0
         } else {
             0.0
@@ -608,10 +608,7 @@ impl RangeSlider {
                 None,
             );
 
-            if (cx.is_focused() || cx.has_capture())
-                && !self.disabled
-                && handle == active_or_focused
-            {
+            if cx.has_focus_cue() && !self.disabled && handle == active_or_focused {
                 let ring_radius =
                     theme.chrome_radius(ControlChromeCategory::TrackRange, thumb_radius, true);
                 self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
@@ -633,7 +630,7 @@ impl RangeSlider {
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
         // Coordinate bar emphasis with the current handle focus stroke.
-        let focus_emphasis = if cx.is_focused() || cx.has_capture() {
+        let focus_emphasis = if cx.has_focus_cue() {
             1.0
         } else {
             0.0
@@ -711,7 +708,7 @@ impl RangeSlider {
             cx.scene.push_rect(handle_rect, handle_color, 4, None);
         }
 
-        if (cx.is_focused() || cx.has_capture()) && !self.disabled {
+        if cx.has_focus_cue() && !self.disabled {
             let active_or_focused = match self.drag_mode {
                 Some(DragMode::Handle(h)) => h,
                 _ => self.focused_handle,

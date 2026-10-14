@@ -1208,7 +1208,7 @@ impl Widget for TextField {
                 ControlChromeState::Disabled
             } else if cx.has_capture() {
                 ControlChromeState::Captured
-            } else if cx.is_focused() {
+            } else if cx.has_focus_cue() {
                 ControlChromeState::Focused
             } else {
                 ControlChromeState::Idle
@@ -1232,7 +1232,7 @@ impl Widget for TextField {
             let bh = bb - by;
             let snapped = RectF::new(bx, by, bw, bh);
 
-            let edge_thick = if cx.is_focused() || cx.has_capture() {
+            let edge_thick = if cx.has_focus_cue() {
                 // Snap the focus-border width to a whole number of physical
                 // pixels so all four edges land on the pixel grid and rasterize
                 // crisply and evenly. A raw logical width is fractional in

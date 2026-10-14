@@ -186,6 +186,7 @@ pub struct FrameworkAppearanceFacts {
     pub(crate) window_active: bool,
     pub(crate) interaction_domain_active: bool,
     pub(crate) focused: bool,
+    pub(crate) navigation_cue_eligible: bool,
     pub(crate) keyboard_captured: bool,
     pub(crate) pointer_captured: bool,
     pub(crate) scroll_captured: bool,
@@ -209,6 +210,14 @@ impl FrameworkAppearanceFacts {
     }
     pub fn focused(&self) -> bool {
         self.focused
+    }
+
+    pub fn navigation_cue_eligible(&self) -> bool {
+        self.navigation_cue_eligible
+    }
+
+    pub fn focus_cue_visible(&self) -> bool {
+        self.keyboard_captured || (self.focused && self.navigation_cue_eligible)
     }
     pub fn keyboard_captured(&self) -> bool {
         self.keyboard_captured
@@ -238,6 +247,7 @@ impl FrameworkAppearanceFacts {
             window_active: true,
             interaction_domain_active: true,
             focused,
+            navigation_cue_eligible: true,
             keyboard_captured,
             pointer_captured,
             scroll_captured,
@@ -257,6 +267,7 @@ pub(crate) struct FrameworkAppearanceSnapshot {
     focus_domain: Option<FocusDomainId>,
     focused_owner: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
+    navigation_cue_eligible: bool,
     pointer_capture_owners: Vec<TreeWidgetId>,
     scroll_capture_owner: Option<TreeWidgetId>,
 }
@@ -294,6 +305,8 @@ impl FrameworkAppearanceSnapshot {
                 .focused()
                 .filter(|owner| live_owner(*owner)),
             keyboard_mode: state.keyboard_mode,
+            navigation_cue_eligible: state.ui_interaction_policy()
+                == crate::core::event::UiInteractionPolicy::NavigationAndCapture,
             pointer_capture_owners,
             scroll_capture_owner: state
                 .scroll_capture_owner
@@ -325,6 +338,7 @@ impl FrameworkAppearanceSnapshot {
             interaction_domain_active: self.active_interaction_domain
                 == Some(self.interaction_domain),
             focused,
+            navigation_cue_eligible: self.navigation_cue_eligible,
             keyboard_captured: focused && self.keyboard_mode == KeyboardAuthorityMode::Capture,
             pointer_captured: active && self.pointer_capture_owners.contains(&owner),
             scroll_captured: active && self.scroll_capture_owner == Some(owner),
@@ -1065,7 +1079,7 @@ fn resolve_values(
         .ok_or(missing(MissingAppearanceValue::FocusCue))?;
 
     // Property precedence chooses paint values only; no fact is collapsed or
-    // consumed. Framework focus always contributes its own final cue.
+    // consumed. Framework cue eligibility remains independent of focus truth.
     let (paint_case, paint) = if !request.input.button.enabled {
         (ButtonPaintCase::Disabled, values.disabled.as_ref())
     } else if request.input.button.pressed {
@@ -1108,7 +1122,7 @@ fn resolve_values(
             optional_absences.push(role);
         }
     }
-    if request.input.framework.focused {
+    if request.input.framework.focus_cue_visible() {
         composition.push(AppearanceLayer {
             role: AppearanceRole::FocusCue,
             primitive: AppearancePrimitive::Stroke(focus),

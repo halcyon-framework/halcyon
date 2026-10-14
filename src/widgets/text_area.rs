@@ -1709,7 +1709,7 @@ impl Widget for TextArea {
             ControlChromeState::Disabled
         } else if cx.has_capture() {
             ControlChromeState::Captured
-        } else if cx.is_focused() {
+        } else if cx.has_focus_cue() {
             ControlChromeState::Focused
         } else {
             ControlChromeState::Idle

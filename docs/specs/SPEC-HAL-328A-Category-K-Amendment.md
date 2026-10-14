@@ -17,6 +17,16 @@
 
 # 1. Purpose and Scope
 
+**Adopted application-policy qualification (2026-10-14):** SPEC-HAL-328's
+UiInteractionPolicy qualifies this document's focus-only cues and Tab traversal.
+The default NavigationAndCapture is unchanged. In PointerDriven, pointer entry
+still starts genuine Category-K Capture with its visible recording cue; Tab
+remains reserved, cancels without committing, releases Capture and retains the
+focused owner without traversal or neighbor auto-capture. Navigation-only cues
+require framework-published eligibility. Escape and physical key reservations
+retain their existing meaning. No binding, authority mode or capture owner is
+added.
+
 ## 1.1 What KeybindEditor is
 
 `KeybindEditor` is a standalone Halcyon widget that edits a single `Option<Shortcut>` value via one-stroke keyboard capture. When focused and entered into capture mode, the widget waits for one non-modifier key press, captures the key + currently-held modifier state as a `Shortcut`, fires the editor's `on_change` callback, and releases capture programmatically.

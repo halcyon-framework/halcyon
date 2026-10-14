@@ -782,6 +782,17 @@ impl<'a> PaintContext<'a> {
         self.is_focused() && self.keyboard_mode == KeyboardAuthorityMode::Capture
     }
 
+    /// Whether the current focus has an eligible navigation or actual Capture cue.
+    pub fn has_focus_cue(&self) -> bool {
+        self.appearance_facts()
+            .map_or_else(|| self.is_focused(), |facts| facts.focus_cue_visible())
+    }
+
+    pub fn navigation_cue_eligible(&self) -> bool {
+        self.appearance_facts()
+            .is_none_or(|facts| facts.navigation_cue_eligible())
+    }
+
     /// SPEC-HAL-328 §12: Framework-owned focus and capture indicator paint pass.
     ///
     /// Called from inside `paint_node` immediately after `widget.paint(...)`
@@ -815,6 +826,12 @@ impl<'a> PaintContext<'a> {
         visual_rect: crate::core::math::RectF,
     ) {
         if self.focused_widget != Some(widget_id) {
+            return;
+        }
+        if self
+            .appearance
+            .is_some_and(|snapshot| !snapshot.for_owner(widget_id).focus_cue_visible())
+        {
             return;
         }
         let Some(node_id) = self.tree.find_node_by_widget_id(widget_id) else {

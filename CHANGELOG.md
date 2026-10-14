@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Opt-in pointer-driven UI** — Added construction-time `UiInteractionPolicy` to App and UI-thread configuration. The default Navigation/Capture contract is unchanged. PointerDriven retains real pointer interaction, explicit Screen/App commands and editor/physical Capture while disabling focus-only keyboard UI delivery and navigation cues. Unhandled Capture Tab releases without traversing or capturing a neighbor; Escape retains its existing priority. Framework appearance publishes cue eligibility separately from honest focus/capture facts.
+
 - **First-frame startup visibility** — Canonical App startup keeps the primary native window hidden while the existing frame loop settles required Screen resources. The ready primary output is submitted and completed on the GPU before revealing the window and immediately presenting its retained texture. Windows suppresses DWM transitions only for that first reveal and restores them after composition. Added the read-only `Screen::startup_ready` declaration and hidden-startup settlement of lower modal producers; startup failure reports its cause instead of leaving a hidden process waiting. Resource admission, fullscreen sizing, ordinary public Window constructors and later frame scheduling retain their owners.
 
 - **Escape routing priority** — The shared native/UI-thread input path releases keyboard Capture and unwinds structural scopes before offering the original unhandled Escape to Screen/App handlers. Removed the obsolete synthetic focused-widget Escape consultation; configured modal dismissal keeps its existing owner. Root-scope Escape preserves focus, and physical Capture interruptions retain their existing settlement path.

@@ -176,6 +176,16 @@ impl Default for KeyboardAuthorityMode {
     }
 }
 
+/// Construction-time application policy, independent of keyboard authority mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiInteractionPolicy {
+    /// Existing keyboard navigation and explicit Capture behavior.
+    #[default]
+    NavigationAndCapture,
+    /// Pointer UI interaction; widget keyboard delivery requires actual Capture.
+    PointerDriven,
+}
+
 // ============================================================================
 // SPEC-HAL-009: Event Types
 // ============================================================================
@@ -3053,6 +3063,7 @@ pub enum ScrollIntent {
 /// INV-151-DOMAIN-ISOLATION: State does not leak between domains.
 /// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
 pub struct InteractionDomainState {
+    ui_interaction_policy: UiInteractionPolicy,
     /// Focus manager for this domain
     pub focus_manager: FocusManager,
     /// Legacy pointer capture (retained for compatibility)
@@ -3086,11 +3097,23 @@ pub struct InteractionDomainState {
 impl InteractionDomainState {
     /// Create a new interaction domain state with default values.
     pub fn new() -> Self {
-        Self::new_for_domain(InteractionDomainId::PRIMARY)
+        Self::with_ui_interaction_policy(UiInteractionPolicy::default())
     }
 
-    pub(crate) fn new_for_domain(interaction_domain_id: InteractionDomainId) -> Self {
+    pub fn with_ui_interaction_policy(policy: UiInteractionPolicy) -> Self {
+        Self::new_for_domain(InteractionDomainId::PRIMARY, policy)
+    }
+
+    pub fn ui_interaction_policy(&self) -> UiInteractionPolicy {
+        self.ui_interaction_policy
+    }
+
+    pub(crate) fn new_for_domain(
+        interaction_domain_id: InteractionDomainId,
+        ui_interaction_policy: UiInteractionPolicy,
+    ) -> Self {
         Self {
+            ui_interaction_policy,
             focus_manager: FocusManager::new_for_domain(interaction_domain_id),
             pointer_capture: PointerCapture::new(),
             pointer_capture_manager: PointerCaptureManager::new(),
@@ -3119,6 +3142,7 @@ impl Default for InteractionDomainState {
 /// INV-151-DOMAIN-RESOLVE: Every event MUST resolve to a domain before routing.
 /// INV-151-NO-DEFAULT-DOMAIN: Events without a valid domain are dropped.
 pub struct InteractionDomains {
+    ui_interaction_policy: UiInteractionPolicy,
     /// Maps WindowId to its primary interaction domain
     primary_by_window: HashMap<WindowId, InteractionDomainId>,
     /// Owns the actual domain state
@@ -3138,7 +3162,12 @@ pub(crate) struct PreparedInteractionDomainUnregistration {
 impl InteractionDomains {
     /// Create a new registry with primary window/domain pre-registered.
     pub fn new() -> Self {
+        Self::with_ui_interaction_policy(UiInteractionPolicy::default())
+    }
+
+    pub fn with_ui_interaction_policy(ui_interaction_policy: UiInteractionPolicy) -> Self {
         let mut domains = Self {
+            ui_interaction_policy,
             primary_by_window: HashMap::new(),
             state_by_domain: HashMap::new(),
             active_window: Some(WindowId::PRIMARY),
@@ -3151,7 +3180,10 @@ impl InteractionDomains {
             .insert(WindowId::PRIMARY, InteractionDomainId::PRIMARY);
         domains.state_by_domain.insert(
             InteractionDomainId::PRIMARY,
-            InteractionDomainState::new_for_domain(InteractionDomainId::PRIMARY),
+            InteractionDomainState::new_for_domain(
+                InteractionDomainId::PRIMARY,
+                ui_interaction_policy,
+            ),
         );
 
         domains
@@ -3214,8 +3246,10 @@ impl InteractionDomains {
         self.next_domain_id += 1;
 
         self.primary_by_window.insert(window_id, domain_id);
-        self.state_by_domain
-            .insert(domain_id, InteractionDomainState::new_for_domain(domain_id));
+        self.state_by_domain.insert(
+            domain_id,
+            InteractionDomainState::new_for_domain(domain_id, self.ui_interaction_policy),
+        );
 
         domain_id
     }

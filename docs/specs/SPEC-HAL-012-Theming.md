@@ -20,6 +20,13 @@
 
 ## 1. Purpose and authority
 
+**Adopted application-policy qualification (2026-10-14):** SPEC-HAL-328's
+UiInteractionPolicy supplies framework-owned navigation-cue eligibility
+independently of honest focus/capture facts. Appearance consumes that fact;
+PointerDriven omits navigation cues from the first admitted frame while actual
+Capture cues, value selection, errors, hover and press remain truthful. Skin
+configuration cannot select the interaction policy or change keyboard routing.
+
 Halcyon MUST support product-selected appearance for standard widgets and custom-painted components through one semantic contract:
 
 configuration → declared request/address → complete immutable resolved values → existing layout/text and paint consumers.

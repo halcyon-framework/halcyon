@@ -1,4 +1,5 @@
 pub use crate::core::app::*;
+pub use crate::core::event::UiInteractionPolicy;
 pub use crate::core::layout::*;
 pub use crate::core::scene::*;
 // Paint types for widget APIs (Color, RoundedCorners, etc.)

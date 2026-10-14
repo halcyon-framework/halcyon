@@ -4722,6 +4722,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
 /// Contains only Send-able configuration. The widget tree is built inside
 /// the UI thread via a builder closure, so widgets don't need to be Send.
 pub struct UiThreadConfig {
+    /// Application input policy installed before the first input and paint.
+    pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
     /// Theme for widget rendering
     pub theme: Theme,
     /// Text engine for layout/paint (must be Send)
@@ -4735,6 +4737,35 @@ pub struct UiThreadConfig {
     pub initial_screen: Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
     /// SPEC-HAL-266: Initial device pixel ratio from the OS window.
     pub initial_scale_factor: f32,
+}
+
+impl UiThreadConfig {
+    pub fn new(
+        theme: Theme,
+        text_engine: Box<dyn TextEngine + Send>,
+        initial_constraints: Constraints,
+    ) -> Self {
+        Self {
+            ui_interaction_policy: Default::default(),
+            theme,
+            text_engine,
+            initial_constraints,
+            initial_screen: None,
+            initial_scale_factor: 1.0,
+        }
+    }
+
+    pub fn with_ui_interaction_policy(
+        mut self,
+        policy: crate::core::event::UiInteractionPolicy,
+    ) -> Self {
+        self.ui_interaction_policy = policy;
+        self
+    }
+
+    pub(crate) fn interaction_domains(&self) -> InteractionDomains {
+        InteractionDomains::with_ui_interaction_policy(self.ui_interaction_policy)
+    }
 }
 
 /// SPEC-HAL-044/045: Spawn a UI thread that runs the engine loop.
@@ -4884,6 +4915,24 @@ fn dispatch_engine_action(
             }
             KeyboardAuthorityMode::Navigation => {
                 let action_id = binding_registry.lookup_key(*key_code, *physical_key, *modifiers);
+                if domain_state.ui_interaction_policy()
+                    == crate::core::event::UiInteractionPolicy::PointerDriven
+                    && action_id.is_some_and(|id| {
+                        matches!(
+                            id,
+                            crate::runtime::actions::ActionId::FOCUS_NEXT
+                                | crate::runtime::actions::ActionId::FOCUS_PREV
+                                | crate::runtime::actions::ActionId::FOCUS_LEFT
+                                | crate::runtime::actions::ActionId::FOCUS_RIGHT
+                                | crate::runtime::actions::ActionId::FOCUS_UP
+                                | crate::runtime::actions::ActionId::FOCUS_DOWN
+                                | crate::runtime::actions::ActionId::ACTIVATE
+                                | crate::runtime::actions::ActionId::ENTER_WIDGET
+                        )
+                    })
+                {
+                    return false;
+                }
                 match action_id {
                     // SPEC-HAL-328 §3.7: Spatial navigation (FOCUS_LEFT/
                     // RIGHT/UP/DOWN) is routed widget-first via
@@ -4993,6 +5042,8 @@ pub fn run_ui_loop<F>(
 {
     // Build widget tree inside the UI thread - widgets don't need to be Send
     let (mut widget_tree, root) = builder();
+    // SPEC-HAL-151: Interaction domains own per-window interaction state.
+    let mut interaction_domains = config.interaction_domains();
 
     let mut theme = config.theme.clone();
 
@@ -5012,8 +5063,6 @@ pub fn run_ui_loop<F>(
     let mut ticker = EngineTicker::new(Instant::now());
     let mut input_fusion = InputFusion::new();
     let mut event_router = EventRouter::new();
-    // SPEC-HAL-151: Interaction domains own per-window interaction state
-    let mut interaction_domains = InteractionDomains::new();
     // SPEC-HAL-046: High-frequency scheduler for animations/charts
     let mut scheduler = HighFreqScheduler::default_120hz();
     // SPEC-HAL-133: Scroll link coordinator for synchronized scrolling
@@ -8732,7 +8781,7 @@ mod app_menu_host_tests {
 }
 
 #[cfg(test)]
-mod app_root_overlay_input_tests {
+pub(crate) mod app_root_overlay_input_tests {
     use super::*;
     use crate::core::event::{
         CursorIcon, InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
@@ -9253,7 +9302,7 @@ mod app_root_overlay_input_tests {
         (app, tree, router, state, root, owner_id, trace)
     }
 
-    fn dispatch_physical_raw(
+    pub(crate) fn dispatch_physical_raw(
         app: &mut AppRoot,
         tree: &mut WidgetTree,
         router: &mut EventRouter,
@@ -10342,9 +10391,9 @@ mod app_root_overlay_input_tests {
         (app_root, tree, event_router, domain_state)
     }
 
-    struct RecordingInputScreen {
-        host: ScreenHost,
-        events: Rc<RefCell<Vec<FusedInputEvent>>>,
+    pub(crate) struct RecordingInputScreen {
+        pub(crate) host: ScreenHost,
+        pub(crate) events: Rc<RefCell<Vec<FusedInputEvent>>>,
     }
 
     impl Screen for RecordingInputScreen {
@@ -10959,6 +11008,8 @@ mod app_signal_tests {
 ///
 /// Allows customizing window title, windowed size, startup fullscreen, and theme.
 pub struct AppConfig {
+    /// Application input policy; keyboard navigation and Capture remain the default.
+    pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
     /// Immutable application faces admitted before the first Screen is measured.
     pub font_assets: Vec<crate::platform::font_manager::FontAsset>,
     /// Window title
@@ -10998,6 +11049,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             title: "Halcyon App".to_string(),
+            ui_interaction_policy: crate::core::event::UiInteractionPolicy::default(),
             font_assets: Vec::new(),
             width: 800.0,
             height: 600.0,
@@ -11018,6 +11070,18 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub(crate) fn interaction_domains(&self) -> InteractionDomains {
+        InteractionDomains::with_ui_interaction_policy(self.ui_interaction_policy)
+    }
+
+    pub fn with_ui_interaction_policy(
+        mut self,
+        policy: crate::core::event::UiInteractionPolicy,
+    ) -> Self {
+        self.ui_interaction_policy = policy;
+        self
+    }
+
     pub fn with_font_assets(
         mut self,
         assets: Vec<crate::platform::font_manager::FontAsset>,
@@ -13257,7 +13321,7 @@ impl App {
         #[cfg(all(target_os = "macos", debug_assertions))]
         let engine_conformance = self.config.relative_pointer_engine_conformance.take();
         // SPEC-HAL-151: Interaction domains own per-window interaction state
-        let mut interaction_domains = InteractionDomains::new();
+        let mut interaction_domains = self.config.interaction_domains();
         #[cfg(target_os = "macos")]
         {
             let platform =

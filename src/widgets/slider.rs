@@ -555,7 +555,7 @@ impl Slider {
     }
 
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
-        if self.state.disabled || !(cx.is_focused() || cx.has_capture()) {
+        if self.state.disabled || !cx.has_focus_cue() {
             return;
         }
         let captured = cx.has_capture();
@@ -665,7 +665,7 @@ impl Slider {
         self.cached_track_offset_x.set(track_x - rect.x);
 
         // Coordinate track emphasis with the complete control focus stroke.
-        let focus_emphasis = if cx.is_focused() || cx.has_capture() {
+        let focus_emphasis = if cx.has_focus_cue() {
             1.0
         } else {
             0.0
@@ -852,7 +852,7 @@ impl Slider {
             // emphasis combined into the existing hover_t-driven blend.
             let focus_emphasis = if cx.has_capture() {
                 1.0
-            } else if cx.is_focused() {
+            } else if cx.has_focus_cue() {
                 0.5
             } else {
                 0.0
@@ -918,7 +918,7 @@ impl Slider {
         // `push_radial_gauge` call — no new primitive.
         let focus_emphasis = if cx.has_capture() {
             1.0
-        } else if cx.is_focused() {
+        } else if cx.has_focus_cue() {
             0.5
         } else {
             0.0

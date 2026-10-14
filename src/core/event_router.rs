@@ -5956,6 +5956,20 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
+                if domain_state.ui_interaction_policy()
+                    == crate::core::event::UiInteractionPolicy::PointerDriven
+                    && domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation
+                    && key_code != KeyCode::Escape
+                {
+                    domain_state.swallow_text_at = Some(time);
+                    self.complete_remaining_phases(
+                        InputPipelinePhase::Routing,
+                        pointer_id,
+                        event_kind,
+                    );
+                    return;
+                }
+
                 // Framework-level hjkl→Arrows + i→Enter translation (Navigation mode only).
                 // In Capture mode keys pass through unchanged so 'h' etc. type the letter.
                 let translated_key =
@@ -6040,6 +6054,18 @@ impl EventRouter {
                                 crate::core::event::KeyboardAuthorityMode::Navigation;
                             let te = unsafe { &mut *text_engine_ptr.unwrap() };
                             self.notify_capture_leave(tree, domain_state, te);
+                        }
+                        if domain_state.ui_interaction_policy()
+                            == crate::core::event::UiInteractionPolicy::PointerDriven
+                        {
+                            self.continuous_frames_requested = true;
+                            domain_state.swallow_text_at = Some(time);
+                            self.complete_remaining_phases(
+                                InputPipelinePhase::Routing,
+                                pointer_id,
+                                event_kind,
+                            );
+                            return;
                         }
                     } else {
                         self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -6473,7 +6499,12 @@ impl EventRouter {
                     modifiers,
                     text: None,
                 };
-                self.route_key_event(tree, key_event, domain_state, animation.take());
+                if domain_state.ui_interaction_policy()
+                    != crate::core::event::UiInteractionPolicy::PointerDriven
+                    || domain_state.keyboard_mode == KeyboardAuthorityMode::Capture
+                {
+                    self.route_key_event(tree, key_event, domain_state, animation.take());
+                }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
@@ -6489,6 +6520,12 @@ impl EventRouter {
                 ..
             } => {
                 if domain_state.swallow_text_at.take() == Some(time) {
+                    return;
+                }
+                if domain_state.ui_interaction_policy()
+                    == crate::core::event::UiInteractionPolicy::PointerDriven
+                    && domain_state.keyboard_mode != KeyboardAuthorityMode::Capture
+                {
                     return;
                 }
                 // SPEC-HAL-176: TextInput is a one-shot Press event for

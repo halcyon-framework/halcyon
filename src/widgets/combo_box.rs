@@ -1092,7 +1092,7 @@ impl Widget for ComboBox {
         );
         let chrome_state = if self.in_capture {
             ControlChromeState::Captured
-        } else if cx.is_focused() {
+        } else if cx.has_focus_cue() {
             ControlChromeState::Focused
         } else {
             ControlChromeState::Idle
@@ -1124,7 +1124,7 @@ impl Widget for ComboBox {
         let bw = br - bx;
         let bh = bb - by;
         let snapped = RectF::new(bx, by, bw, bh);
-        let edge_thick = if self.in_capture || cx.is_focused() {
+        let edge_thick = if self.in_capture || cx.has_focus_cue() {
             (chrome.border_width * scale).round().max(1.0) / scale
         } else {
             one_px

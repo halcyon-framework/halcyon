@@ -608,7 +608,7 @@ impl Widget for SpinBox {
             ControlChromeState::Disabled
         } else if self.editing || cx.has_capture() {
             ControlChromeState::Captured
-        } else if cx.is_focused() || self.state.focused {
+        } else if cx.has_focus_cue() || (self.state.focused && cx.navigation_cue_eligible()) {
             ControlChromeState::Focused
         } else {
             ControlChromeState::Idle

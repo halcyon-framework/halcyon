@@ -481,13 +481,13 @@ impl Widget for KeybindEditor {
         // supplies the canonical (color, width) pair; the same 4 edge
         // primitives are painted in every state (no new geometry on focus).
         let (border_color, border_w_logical) =
-            t.control_border(cx.is_focused(), cx.has_capture(), false);
-        let edge_thick = if cx.is_focused() {
+            t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
+        let edge_thick = if cx.has_focus_cue() {
             border_w_logical
         } else {
             one_px
         };
-        let (top_color, bottom_color) = if cx.is_focused() {
+        let (top_color, bottom_color) = if cx.has_focus_cue() {
             (border_color, border_color)
         } else {
             (t.colors.borders.shadow, t.colors.borders.highlight)
