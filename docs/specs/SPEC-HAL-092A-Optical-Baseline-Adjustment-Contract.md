@@ -79,7 +79,7 @@ An **optical baseline adjustment** MAY be applied per platform backend.
 
 ### INV-TYPO-OPT-3 — No Per-Widget or Per-Font Heuristics
 
-Optical adjustment:
+Platform optical adjustment:
 - MUST NOT vary per widget
 - MUST NOT vary per font
 - MUST NOT be computed dynamically from glyph metrics
@@ -122,6 +122,24 @@ final_baseline_y = metric_baseline_y + optical_baseline_adjust_y
 
 
 ---
+
+### 5.1 Explicit Product Caption Placement
+
+On 2026-10-15 JC authorized configurable Button caption placement, with no
+product-specific hardcoded correction in Halcyon. This is an authored design
+input, separate from the uniform platform optical correction above.
+
+Button accepts a finite signed `text_offset_y` in logical pixels, defaulting to
+zero. Negative moves its caption up; positive moves it down. The value is added
+after the existing metric-based baseline and platform/theme correction. It
+applies equally to standalone and child-backed captions, without changing font
+metrics, shaping, layout size, surface, hit bounds, focus or Capture. Invalid
+non-finite input is rejected without replacing the previous value. Products
+own the declaration; Halcyon does not infer it from a font, caption or platform.
+
+Construction uses `with_text_offset_y`; update-time replacement uses
+`set_text_offset_y` and invalidates only the affected retained paint. Equal
+values are a no-op. Existing callers retain the zero-offset behavior.
 
 ## 6. Expected Magnitude
 

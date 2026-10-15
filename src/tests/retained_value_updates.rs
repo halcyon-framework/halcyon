@@ -8420,3 +8420,80 @@ fn label_layout_transition_overflow_keeps_authoritative_clip() {
         true,
     );
 }
+
+#[test]
+fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
+    use crate::core::text_engine::TextInputError;
+    use crate::prelude::{Button, Label};
+    for child_backed in [false, true] {
+        let mut f = ButtonAppearanceFixture::new();
+        if child_backed {
+            let child = f
+                .tree
+                .add_child(f.nodes[1], Box::new(Label::new("Run")), None, 0);
+            f.button_mut().child = Some(child);
+            f.button_mut().text = None;
+        }
+        let before = f.frame();
+        let original = ui_typography_texts(&before.scene_root)
+            .into_iter()
+            .find(|text| text.text == "Run")
+            .unwrap();
+        let owner = f.owner(1);
+        let rect = f.tree.get_rect(f.nodes[1]).unwrap();
+        let bounds = f.button().layout_bounds;
+        let layouts = f.layouts.get();
+        for offset in [-1.0, 2.0, 0.0] {
+            let _phase = UpdateAuthorityGuard::enter();
+            let mut cx = UpdateContext::new(None);
+            cx.begin_widget_update_for_owner(owner);
+            assert!(f.button_mut().set_text_offset_y(offset, &mut cx).unwrap());
+            assert_eq!(cx.take_widget_invalidations(), (true, false, false));
+            f.tree.mark_paint_dirty(f.nodes[1]);
+            drop(_phase);
+            let after = f.frame();
+            assert_focus_appearance_recomposition(&before, &after, &[1]);
+            let moved = ui_typography_texts(&after.scene_root)
+                .into_iter()
+                .find(|text| text.text == "Run")
+                .unwrap();
+            assert_eq!(moved.position.y, original.position.y + offset);
+            assert_eq!(moved.position.x, original.position.x);
+            assert_eq!(moved.binding, original.binding);
+            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), rect);
+            assert_eq!(f.button().layout_bounds, bounds);
+            assert_eq!(f.layouts.get(), layouts);
+            assert_eq!(f.owner(1), owner);
+            let _phase = UpdateAuthorityGuard::enter();
+            let mut cx = UpdateContext::new(None);
+            cx.begin_widget_update_for_owner(owner);
+            assert!(!f.button_mut().set_text_offset_y(offset, &mut cx).unwrap());
+            for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                assert_eq!(
+                    f.button_mut().set_text_offset_y(invalid, &mut cx),
+                    Err(TextInputError::PositionOverflow)
+                );
+            }
+            assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+            drop(_phase);
+            assert!(!f.frame().scene_built);
+        }
+        assert_eq!(f.clicks.get(), 0);
+    }
+    let mut f = ButtonAppearanceFixture::new();
+    let plain = f.frame();
+    let original = ui_typography_texts(&plain.scene_root)
+        .into_iter()
+        .find(|text| text.text == "Run")
+        .unwrap();
+    let mut shifted = ButtonAppearanceFixture::new();
+    shifted.tree.node_mut(shifted.nodes[1]).unwrap().widget =
+        Box::new(Button::with_text("Run").with_text_offset_y(-1.0).unwrap());
+    let first = shifted.frame();
+    let caption = ui_typography_texts(&first.scene_root)
+        .into_iter()
+        .find(|text| text.text == "Run")
+        .unwrap();
+    assert_eq!(caption.position.y, original.position.y - 1.0);
+    assert_eq!(shifted.button().layout_bounds, f.button().layout_bounds);
+}

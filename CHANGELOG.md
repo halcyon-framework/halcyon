@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Explicit Button caption placement** — Added an opt-in signed logical-pixel text offset for standalone and child-backed Buttons. The default is zero; update-time replacement invalidates only local retained paint and preserves layout, surface and input geometry. Product placement remains separate from the shared platform optical correction.
+
 - **Opt-in pointer-driven UI** — Added construction-time `UiInteractionPolicy` to App and UI-thread configuration. The default Navigation/Capture contract is unchanged. PointerDriven retains real pointer interaction, explicit Screen/App commands and editor/physical Capture while disabling focus-only keyboard UI delivery and navigation cues. Unhandled Capture Tab releases without traversing or capturing a neighbor; Escape retains its existing priority. Framework appearance publishes cue eligibility separately from honest focus/capture facts.
 
 - **First-frame startup visibility** — Canonical App startup keeps the primary native window hidden while the existing frame loop settles required Screen resources. The ready primary output is submitted and completed on the GPU before revealing the window and immediately presenting its retained texture. Windows suppresses DWM transitions only for that first reveal and restores them after composition. Added the read-only `Screen::startup_ready` declaration and hidden-startup settlement of lower modal producers; startup failure reports its cause instead of leaving a hidden process waiting. Resource admission, fullscreen sizing, ordinary public Window constructors and later frame scheduling retain their owners.

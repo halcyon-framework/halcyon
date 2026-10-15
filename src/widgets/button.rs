@@ -140,6 +140,7 @@ pub struct Button {
     /// access to a tree to mount a Label child.
     pub text: Option<String>,
     typography: Option<crate::core::paragraph::TextStyle>,
+    text_offset_y: f32,
     /// Explicit padding override. None = use theme geometry tokens.
     /// Set via `.with_padding()` for per-instance customization.
     pub padding: Option<Padding>,
@@ -185,6 +186,36 @@ pub struct Button {
 }
 
 impl Button {
+    /// Adds an explicit caption placement offset in logical pixels.
+    /// Negative moves text up; zero preserves the theme baseline. Layout and hit bounds are unchanged.
+    pub fn with_text_offset_y(
+        mut self,
+        offset: f32,
+    ) -> Result<Self, crate::core::text_engine::TextInputError> {
+        if !offset.is_finite() {
+            return Err(crate::core::text_engine::TextInputError::PositionOverflow);
+        }
+        self.text_offset_y = offset;
+        Ok(self)
+    }
+
+    /// Replaces caption placement during update without invalidating layout.
+    pub fn set_text_offset_y(
+        &mut self,
+        offset: f32,
+        cx: &mut UpdateContext,
+    ) -> Result<bool, crate::core::text_engine::TextInputError> {
+        if !offset.is_finite() {
+            return Err(crate::core::text_engine::TextInputError::PositionOverflow);
+        }
+        if self.text_offset_y == offset {
+            return Ok(false);
+        }
+        self.text_offset_y = offset;
+        cx.invalidate_paint();
+        Ok(true)
+    }
+
     pub fn with_typography(
         mut self,
         style: crate::core::paragraph::TextStyle,
@@ -222,6 +253,7 @@ impl Button {
             child: Some(child),
             text: None,
             typography: None,
+            text_offset_y: 0.0,
             // None = use theme.geometry.button.padding_x/padding_y
             padding: None,
             state: ButtonState::Normal,
@@ -252,6 +284,7 @@ impl Button {
             child: None,
             text: Some(text.into()),
             typography: None,
+            text_offset_y: 0.0,
             padding: None,
             state: ButtonState::Normal,
             pointer_activation: ButtonPointerActivation::default(),
@@ -799,7 +832,8 @@ impl Widget for Button {
                         metrics.ascent,
                         metrics.descent,
                         cx.theme.typography.baseline_offset,
-                    );
+                    )
+                    + self.text_offset_y;
                 let label_y = baseline_y - metrics.ascent;
                 cx.text_engine.draw(
                     &run,
