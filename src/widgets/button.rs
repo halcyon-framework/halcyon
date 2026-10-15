@@ -18,6 +18,7 @@ use crate::core::layout::{
 };
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex};
+use crate::core::paragraph::TextAlign;
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::theme::Theme;
@@ -141,6 +142,7 @@ pub struct Button {
     pub text: Option<String>,
     typography: Option<crate::core::paragraph::TextStyle>,
     text_offset_y: f32,
+    caption_alignment: TextAlign,
     /// Explicit padding override. None = use theme geometry tokens.
     /// Set via `.with_padding()` for per-instance customization.
     pub padding: Option<Padding>,
@@ -216,6 +218,21 @@ impl Button {
         Ok(true)
     }
 
+    pub fn with_caption_alignment(mut self, alignment: TextAlign) -> Self {
+        self.caption_alignment = alignment;
+        self
+    }
+
+    /// Replaces caption placement during update without changing layout or input geometry.
+    pub fn set_caption_alignment(&mut self, alignment: TextAlign, cx: &mut UpdateContext) -> bool {
+        if self.caption_alignment == alignment {
+            return false;
+        }
+        self.caption_alignment = alignment;
+        cx.invalidate_paint();
+        true
+    }
+
     pub fn with_typography(
         mut self,
         style: crate::core::paragraph::TextStyle,
@@ -254,6 +271,7 @@ impl Button {
             text: None,
             typography: None,
             text_offset_y: 0.0,
+            caption_alignment: TextAlign::Center,
             // None = use theme.geometry.button.padding_x/padding_y
             padding: None,
             state: ButtonState::Normal,
@@ -285,6 +303,7 @@ impl Button {
             text: Some(text.into()),
             typography: None,
             text_offset_y: 0.0,
+            caption_alignment: TextAlign::Center,
             padding: None,
             state: ButtonState::Normal,
             pointer_activation: ButtonPointerActivation::default(),
@@ -676,7 +695,7 @@ impl Widget for Button {
             let size = cx.layout_child(child_id, child_constraints);
 
             // Disable child Label painting — Button handles text rendering
-            // with centering. Mutates the restored widget through the tree.
+            // with explicit caption placement. Mutates the restored widget through the tree.
             if let Some(node) = cx.tree.node_mut(child_id) {
                 node.widget.set_paint_disabled(true);
             }
@@ -821,7 +840,14 @@ impl Widget for Button {
                     .text_engine
                     .shape_styled(&text, typography.as_ref(), font_size)
                     .expect("UI-TYPOGRAPHY-INPUT: Button paint input failed");
-                let label_x = rect.x + (rect.width - run.width) * 0.5;
+                let label_x = rect.x
+                    + match self.caption_alignment {
+                        TextAlign::Center => (rect.width - run.width) * 0.5,
+                        TextAlign::Left => appearance.metrics().padding.left,
+                        TextAlign::Right => {
+                            rect.width - appearance.metrics().padding.right - run.width
+                        }
+                    };
                 let metrics = cx
                     .text_engine
                     .metrics_styled(typography.as_ref(), font_size)

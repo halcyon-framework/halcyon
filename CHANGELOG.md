@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Button caption alignment** — Added explicit caption placement using the existing TextAlign enum, with Center unchanged by default. Left and Right use the admitted content padding; update-time changes invalidate only local paint and preserve layout, hit bounds and input behavior.
+
 - **Explicit Button caption placement** — Added an opt-in signed logical-pixel text offset for standalone and child-backed Buttons. The default is zero; update-time replacement invalidates only local retained paint and preserves layout, surface and input geometry. Product placement remains separate from the shared platform optical correction.
 
 - **Opt-in pointer-driven UI** — Added construction-time `UiInteractionPolicy` to App and UI-thread configuration. The default Navigation/Capture contract is unchanged. PointerDriven retains real pointer interaction, explicit Screen/App commands and editor/physical Capture while disabling focus-only keyboard UI delivery and navigation cues. Unhandled Capture Tab releases without traversing or capturing a neighbor; Escape retains its existing priority. Framework appearance publishes cue eligibility separately from honest focus/capture facts.

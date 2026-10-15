@@ -8423,6 +8423,7 @@ fn label_layout_transition_overflow_keeps_authoritative_clip() {
 
 #[test]
 fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
+    use crate::core::paragraph::TextAlign;
     use crate::core::text_engine::TextInputError;
     use crate::prelude::{Button, Label};
     for child_backed in [false, true] {
@@ -8434,6 +8435,14 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
             f.button_mut().child = Some(child);
             f.button_mut().text = None;
         }
+        let contract = crate::core::appearance::ButtonAppearanceContract::standard();
+        let values = button_product_values(
+            &contract,
+            crate::core::layout::Padding::new(3.0, 17.0, 7.0, 29.0),
+        );
+        f.button_mut()
+            .set_appearance(button_product_style(contract, values, 1).unwrap(), None)
+            .unwrap();
         let before = f.frame();
         let original = ui_typography_texts(&before.scene_root)
             .into_iter()
@@ -8478,6 +8487,40 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
             drop(_phase);
             assert!(!f.frame().scene_built);
         }
+        for alignment in [TextAlign::Left, TextAlign::Center] {
+            let _phase = UpdateAuthorityGuard::enter();
+            let mut cx = UpdateContext::new(None);
+            cx.begin_widget_update_for_owner(owner);
+            assert!(f.button_mut().set_caption_alignment(alignment, &mut cx));
+            assert_eq!(cx.take_widget_invalidations(), (true, false, false));
+            f.tree.mark_paint_dirty(f.nodes[1]);
+            drop(_phase);
+            let after = f.frame();
+            assert_focus_appearance_recomposition(&before, &after, &[1]);
+            let caption = ui_typography_texts(&after.scene_root)
+                .into_iter()
+                .find(|text| text.text == "Run")
+                .unwrap();
+            let expected_x = match alignment {
+                TextAlign::Left => f.tree.get_absolute_paint_rect(f.nodes[1]).unwrap().x + 29.0,
+                TextAlign::Center => original.position.x,
+                TextAlign::Right => unreachable!(),
+            };
+            assert_eq!(caption.position.x, expected_x);
+            assert_eq!(caption.position.y, original.position.y);
+            assert_eq!(caption.binding, original.binding);
+            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), rect);
+            assert_eq!(f.button().layout_bounds, bounds);
+            assert_eq!(f.layouts.get(), layouts);
+            assert_eq!(f.owner(1), owner);
+            let _phase = UpdateAuthorityGuard::enter();
+            let mut cx = UpdateContext::new(None);
+            cx.begin_widget_update_for_owner(owner);
+            assert!(!f.button_mut().set_caption_alignment(alignment, &mut cx));
+            assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+            drop(_phase);
+            assert!(!f.frame().scene_built);
+        }
         assert_eq!(f.clicks.get(), 0);
     }
     let mut f = ButtonAppearanceFixture::new();
@@ -8496,4 +8539,24 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
         .unwrap();
     assert_eq!(caption.position.y, original.position.y - 1.0);
     assert_eq!(shifted.button().layout_bounds, f.button().layout_bounds);
+    let mut start = ButtonAppearanceFixture::new();
+    start.tree.node_mut(start.nodes[1]).unwrap().widget = Box::new(
+        Button::with_text("Run")
+            .with_padding(11.0)
+            .with_caption_alignment(TextAlign::Left),
+    );
+    let first = start.frame();
+    let caption = ui_typography_texts(&first.scene_root)
+        .into_iter()
+        .find(|text| text.text == "Run")
+        .unwrap();
+    assert_eq!(
+        caption.position.x,
+        start
+            .tree
+            .get_absolute_paint_rect(start.nodes[1])
+            .unwrap()
+            .x
+            + 11.0,
+    );
 }
