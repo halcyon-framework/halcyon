@@ -37,6 +37,8 @@ pub enum RenderTargetError {
     UnregisterWhileAcquired { surface_id: SurfaceId },
     /// INV-RT-004: Cannot resize while target is acquired.
     ResizeWhileAcquired { surface_id: SurfaceId },
+    /// SPEC-HAL-024 E.5: the observed target extent has no configured output.
+    InactiveTarget { surface_id: SurfaceId },
     /// Headless targets have no surface and cannot be acquired for presentation.
     HeadlessCannotAcquire { surface_id: SurfaceId },
 }
@@ -67,6 +69,13 @@ impl std::fmt::Display for RenderTargetError {
                 write!(
                     f,
                     "Cannot acquire headless SurfaceId {:?}: no surface for presentation",
+                    surface_id
+                )
+            }
+            RenderTargetError::InactiveTarget { surface_id } => {
+                write!(
+                    f,
+                    "SurfaceId {:?} has no active configured extent",
                     surface_id
                 )
             }
@@ -168,6 +177,9 @@ pub(crate) struct RenderTargetEntry {
     /// This is the exact (width, height) last passed to Surface::configure().
     /// Updated ONLY in configure(). Uses Cell for interior mutability.
     pub(crate) configured_size_px: Cell<(u32, u32)>,
+    /// Current App-observed extent, including zero-area inactivity. This does not
+    /// overwrite the last nonzero GPU configuration or change compositor visibility.
+    observed_size_px: Cell<(u32, u32)>,
     /// INV-SCALE-001: Per-target scale factor (DPI scaling).
     /// Each target can have a different scale factor (multi-DPI monitors).
     /// Uses Cell for interior mutability.
@@ -180,6 +192,7 @@ impl RenderTargetEntry {
             kind: RenderTargetKind::Surface(bundle),
             acquired: Cell::new(false),
             configured_size_px: Cell::new(initial_size),
+            observed_size_px: Cell::new(initial_size),
             scale_factor: Cell::new(scale_factor),
         }
     }
@@ -189,6 +202,7 @@ impl RenderTargetEntry {
             kind: RenderTargetKind::Headless,
             acquired: Cell::new(false),
             configured_size_px: Cell::new(initial_size),
+            observed_size_px: Cell::new(initial_size),
             scale_factor: Cell::new(scale_factor),
         }
     }
@@ -346,11 +360,35 @@ impl RenderTargetRegistry {
         // INV-SCISSOR-001: Update authoritative configured size BEFORE calling configure.
         // This ensures the stored size always matches what Surface::configure() receives.
         entry.configured_size_px.set((config.width, config.height));
+        entry.observed_size_px.set((config.width, config.height));
 
         if let RenderTargetKind::Surface(bundle) = &entry.kind {
             bundle.configure(device, config);
         }
         Ok(())
+    }
+
+    pub(crate) fn observe_size_px(
+        &self,
+        id: SurfaceId,
+        size: (u32, u32),
+    ) -> Result<(), RenderTargetError> {
+        let entry = self
+            .targets
+            .get(&id)
+            .ok_or(RenderTargetError::NotRegistered { surface_id: id })?;
+        if entry.acquired.get() {
+            return Err(RenderTargetError::ResizeWhileAcquired { surface_id: id });
+        }
+        entry.observed_size_px.set(size);
+        Ok(())
+    }
+
+    pub(crate) fn has_active_extent(&self, id: SurfaceId) -> bool {
+        self.targets.get(&id).is_some_and(|entry| {
+            let size = entry.observed_size_px.get();
+            size.0 > 0 && size.1 > 0 && size == entry.configured_size_px.get()
+        })
     }
 
     /// INV-RT-005/006: Acquire a target for rendering.
@@ -376,6 +414,9 @@ impl RenderTargetRegistry {
         // INV-RT-006: Check for double-acquire
         if entry.acquired.get() {
             return Err(RenderTargetError::AlreadyAcquired { surface_id: id });
+        }
+        if !self.has_active_extent(id) {
+            return Err(RenderTargetError::InactiveTarget { surface_id: id });
         }
 
         // Mark as acquired

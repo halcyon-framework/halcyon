@@ -4565,6 +4565,9 @@ impl WgpuRenderer {
             .multi_targets
             .configured_size_px(surface_id)
             .ok_or(PixelCoverageError::TargetNotRegistered)?;
+        if !self.multi_targets.has_active_extent(surface_id) {
+            return Err(PixelCoverageError::InvalidPhysicalTargetExtent);
+        }
         let scale_factor = self
             .multi_targets
             .scale_factor(surface_id)
@@ -4574,6 +4577,13 @@ impl WgpuRenderer {
             PhysicalExtent::new(width, height),
             scale_factor,
         )
+    }
+
+    pub(crate) fn target_has_active_extent(
+        &self,
+        surface_id: crate::compositor::SurfaceId,
+    ) -> bool {
+        self.multi_targets.has_active_extent(surface_id)
     }
 
     // ========================================================================
@@ -5483,7 +5493,7 @@ impl WgpuRenderer {
 
         // Get current scale factor for this surface to check if it changed
         let current_sf = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
-        if (current_sf - sf).abs() < f32::EPSILON {
+        if current_sf == sf {
             return;
         }
 
@@ -5896,6 +5906,9 @@ impl WgpuRenderer {
         surface_id: crate::compositor::SurfaceId,
         physical_size: (u32, u32),
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        self.multi_targets
+            .observe_size_px(surface_id, physical_size)?;
+        self.current_preparation = None;
         if physical_size.0 == 0 || physical_size.1 == 0 {
             return Ok(());
         }
@@ -5978,6 +5991,26 @@ impl WgpuRenderer {
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
+        self.compile_multi_admitted(draw_plan, None)
+    }
+
+    /// SPEC-HAL-024 E.5: App-owned per-target geometry readiness, without changing
+    /// compositor registration/visibility or waiting for another target's output.
+    pub(crate) fn compile_multi_for_surfaces(
+        &mut self,
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
+        surfaces: &std::collections::HashSet<crate::compositor::SurfaceId>,
+    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
+    {
+        self.compile_multi_admitted(draw_plan, Some(surfaces))
+    }
+
+    fn compile_multi_admitted(
+        &mut self,
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
+        surfaces: Option<&std::collections::HashSet<crate::compositor::SurfaceId>>,
+    ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
+    {
         use crate::compositor::Contracted;
         use crate::renderer::compiled_draw_plan::{MultiTargetDrawPlan, SurfaceCompiledData};
         use crate::renderer::render_graph::{
@@ -5993,13 +6026,22 @@ impl WgpuRenderer {
 
         // SPEC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
         // No fixed upper bound - grows dynamically to any size until alloc fails.
-        let required_slots = draw_plan.surface_stack.len();
+        let output_surfaces: Vec<_> = draw_plan
+            .surface_stack
+            .iter()
+            .filter(|surface| surface.is_visible())
+            .filter(|surface| surfaces.is_none_or(|ids| ids.contains(&surface.id)))
+            .filter(|surface| {
+                self.multi_targets.configured_size_px(surface.id).is_none()
+                    || self.multi_targets.has_active_extent(surface.id)
+            })
+            .collect();
+        let required_slots = output_surfaces.len();
         self.ensure_globals_slab_capacity(required_slots);
         // SPEC-HAL-081B / INV-PATH-CLIPS: size each per-target clip slot to the
         // frame's largest clip count (1 fullscreen + that target's path clips) so
         // no target overruns its slot into the next. Grows on demand; never capped.
-        let frame_max_clips = draw_plan
-            .surface_stack
+        let frame_max_clips = output_surfaces
             .iter()
             .filter_map(|d| draw_plan.surface_data.get(&d.id))
             .map(|scene| 1 + scene.path_clips.len())
@@ -6026,7 +6068,7 @@ impl WgpuRenderer {
         let mut text_demands = HashMap::new();
         let mut gradient_preparations = HashMap::new();
         let mut gradient_params = HashMap::new();
-        for surface in draw_plan.surface_stack.iter() {
+        for surface in output_surfaces.iter().copied() {
             let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
             let demand = if let Some(scene) = draw_plan.surface_data.get(&surface.id) {
                 let (vertices, indices, params) =
@@ -6062,7 +6104,7 @@ impl WgpuRenderer {
         gradient_params.sort_unstable_by_key(|(hash, _)| *hash);
         let gradient_params_offsets = self.upload_gradient_params(&gradient_params);
         let mut protected = std::collections::HashSet::new();
-        for surface in draw_plan.surface_stack.iter() {
+        for surface in output_surfaces.iter().copied() {
             let scale = self.multi_targets.scale_factor(surface.id).unwrap_or(1.0);
             let rasterizations = text_demands.get_mut(&surface.id).unwrap().admit(
                 &mut self.text_engine,
@@ -6150,7 +6192,7 @@ impl WgpuRenderer {
         let mut global_text_quad_offset: u32 = 0;
         let mut global_path_draw_offset: usize = 0;
 
-        for surface_desc in draw_plan.surface_stack.iter() {
+        for surface_desc in output_surfaces.iter().copied() {
             let surface_id = surface_desc.id;
 
             // Debug-only: verify target is registered

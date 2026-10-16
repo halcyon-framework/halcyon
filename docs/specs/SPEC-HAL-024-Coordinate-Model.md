@@ -772,9 +772,14 @@ independent review. **Acceptance:** JC's direct continuation mandate records
 Daedalus's independent review and approval of signed draft
 `ec307c537b0a430875ee0bb769a6971dfe903387`, following initial draft `1259519c`.
 Only this App-scale contract and its narrow dependent clauses are adopted.
-**Implementation:** Pending; accepted architecture is not execution evidence.
+**Implementation:** Canonical `App::run` and per-target owners implemented;
+bounded Windows proof is recorded in E.7. Dedicated runtime remains at `S = 1`.
+Independent implementation review remains with Daedalus.
 
 ## Pre-Flight
+
+This Pre-Flight records the preceding authority-only reconciliation unit.
+The runtime unit and its executed proof are recorded separately in E.7.
 
 - Objective: reconcile accepted App-local UI Scale into its exact existing
   coordinate/App/target owners, then implement and verify that bounded contract.
@@ -834,7 +839,7 @@ Only this App-scale contract and its narrow dependent clauses are adopted.
 024 already owns coordinate conversion, DPI and input/paint equivalence. It is
 the contract's owner; 266 owns propagation, not application preference policy.
 No constitutional amendment is proposed. Any conflict must be resolved under
-002A before adoption; this draft cannot relax permanent law.
+002A before adoption; this scoped addition cannot relax permanent law.
 
 | Existing authority | Exact declared status and boundary |
 |---|---|
@@ -908,7 +913,7 @@ internal implementation is inferred from screenshots.
 
 ### E.3.1 Bounded public surface
 
-These are accepted API shapes to implement, not claims of already existing API:
+These are the accepted public API shapes; E.7 records implemented scope and proof:
 
 | Accepted surface | Bounded meaning |
 |---|---|
@@ -916,6 +921,13 @@ These are accepted API shapes to implement, not claims of already existing API:
 | `AppConfig.ui_scale: UiScale` | Initial App value, settled before first Screen build/layout. This field does not become a live mutable widget or process-global setting. |
 | `AppContext::request_ui_scale(UiScale) -> Result<UiScaleReceipt, UiScaleRejection>` | Explicit App-owned request. Receipt is `Queued { request_id }` or `Unchanged { admitted_revision }`; failure carries the reason. A callback may enqueue; it cannot apply scale inline. |
 | `AppContext::ui_scale_status(Option<SurfaceId>) -> UiScaleStatus` | Immutable readback of the latest queued request/outcome, admitted App value/revision, and the selected target's effective snapshot/output status. No IO, mutation, layout or GPU wait. |
+
+**Scoped runtime disposition:** canonical `App::run` owns scale admission. The
+dedicated `run_ui_loop` retains `S = 1`: a non-1 request returns
+`UnsupportedRuntime` without mutation; `1` is an unchanged no-op. Its existing
+scene/input transport has no admitted scale/revision handshake with independent
+target registration and Compile. HAL-044 remains Draft and does not authorize
+such a transport extension. No universal runtime support is claimed.
 
 One App-local pending slot is sufficient: a second request while occupied returns
 `PendingRequest` without replacing the first. A queued receipt has a checked
@@ -942,8 +954,9 @@ Halcyon performs no automatic global preference IO or OS synchronization.
 The checkpoint is an **App-owned Phase-2 substep**: after the complete old-basis
 InputFusion batch and its post-route Screen actions, with routing borrows ended,
 before affected rebuild/layout/scene work or the next new-basis input batch.
-Both App loops must obey this ordering. Existing widget-ID intent draining and
-`set_theme` are not this checkpoint; source currently has no scale equivalent.
+Every admitted scale change must obey this ordering; the dedicated loop rejects
+non-default requests under E.3.1. Existing widget-ID intent draining and
+`set_theme` are not this checkpoint.
 An action's synchronous execution only enqueues the explicit deferred request;
 the existing engine frame wake is its resumption trigger under 020D. A request
 arriving after the checkpoint waits for the next ordinary admitted frame.
@@ -1101,9 +1114,9 @@ state; failures discovered only after admission follow per-target output rules.
 For a genuinely zero-area/minimized target, record zero-area inactivity: do not
 divide to invent positive geometry, allocate zero-sized resources or call its
 old configured extent a current viewport. Preserve `S` and resume only on an
-admitted nonzero target snapshot. Source currently skips zero-size configuration
-and may retain an older registry extent; that is not proof of a complete existing
-suspension protocol. Lost/Outdated/Timeout or device/resource failure records
+admitted nonzero target snapshot. The E.1 source baseline skipped zero-size
+configuration and could retain an older registry extent; that was not proof of
+a complete suspension protocol. Lost/Outdated/Timeout or device/resource failure records
 unavailable output under the existing target owner, without promising recovery
 that source does not implement. A later valid snapshot/front may resume ordinary
 attempts. Existing fatal owner errors remain fatal; readback is not a recovery
@@ -1125,7 +1138,7 @@ Daedalus's independent review and JC's continuation mandate accept the following
 These decisions adopt only the named scope. All unrelated Draft/Proposed
 authority, including 363/364, retains its existing status.
 
-Future implementation acceptance is functional and bounded:
+Functional acceptance is bounded:
 
 - `S = 1` preserves current startup/window behavior; a non-default initial value
   is coherent in the first visible frame, with product dimensions unchanged.
@@ -1148,9 +1161,60 @@ Future implementation acceptance is functional and bounded:
 
 Use nearest existing owner tests and a compact native functional observation
 where required. No pixel-test families, unsupported-space enumeration or
-unrelated refactors. This authority record establishes no executed runtime proof.
-Continue the authorized implementation through existing owners and report each
-verified unit for independent review; surface a real owner/constitutional conflict
+unrelated refactors. Executed proof is limited to E.7; the acceptance list is not
+a claim of an exhaustively verified platform or target matrix. Report verified
+units for independent review; surface a real owner/constitutional conflict
 without substituting a weaker mechanism.
+
+## E.7 Scoped implementation and executed proof — 2026-10-16
+
+The runtime unit is based on authority reconciliation
+`d8504b5ce01de6046a836593cb7397bf60bb746a` and JC's explicit Daedalus disposition
+for the dedicated-loop boundary. Mandatory reading is retained; governing hashes
+were rebound before edits. Owners are `core/app` request/state/checkpoint and
+input ingress, `utils/coords` checked conversion, and the existing render-target
+registry/Compile/submission path. Package version is `0.216.0-beta`; no dependency,
+Trainer, asset, widget or native IME implementation was changed.
+
+Canonical App implements E.3's typed initial scale, one deferred request slot and
+request/admission/target readback. The existing input checkpoint closes the old
+batch, validates before mutation, retires affected pointer gestures, preserves
+keyboard Capture/editing, and invalidates retained paint and changed layout
+constraints. Existing effective-density consumers own text, Image/NinePatch,
+projection and clipping. No per-element scale multiplication was added.
+
+Observed zero target extent is distinct from the last configured GPU extent.
+Resize retires prepared plans; inactive targets have no Compile descriptor or
+acquisition. App geometry admission can exclude a deferred primary while prepared
+secondary targets continue in compositor order. This does not change base-surface
+visibility, promise cross-window Present atomicity, or add a global renderer gate.
+The dedicated loop accepts only the unchanged `1` no-op and rejects non-1 with
+`UnsupportedRuntime` without state mutation; its transport is not extended.
+
+Executed bounded verification on Windows:
+
+- `grip x "verify package halcyon check timeout 300" --output raw`: passed,
+  zero errors, 85 warnings reported.
+- `grip x "verify package halcyon test ui_scale_ timeout 240" --output raw`:
+  11 passed, zero failed. Includes real TextField/Capture/selection preservation,
+  SystemCancel and retained preview retirement, pre-mutation rejection, isolated
+  App state, exact conversion, inactive/deferred primary and secondary Compile.
+- `grip x "verify package halcyon test frame_realization_preserves_exact_multi_surface_compile_without_fabricating_output timeout 60" --output raw`:
+  one existing functional proof passed, zero failed.
+- Built `app_frame_realization_native` fixture, `--run-ui-scale-native`: passed
+  at actual `D = 1.5` on both targets. Initial `S = 1.25`, `E = 1.875`, revision
+  `0`; deferred `S = 1.6`, `E = 2.4`, revision `1`. Primary physical extent stayed
+  `(480, 270)`, secondary `(240, 150)`. Primary text refusal suppressed its output
+  while secondary submitted; the following primary attempt submitted successfully.
+  This observes submit/Present calls, not GPU completion or display scanout.
+
+The native fixture was launched directly because Grip's typed execution backend
+reported no accepted backend on this Windows host; Cargo checks/tests used Grip.
+Formatting used exact-file rustfmt with child traversal disabled after Grip's
+file formatter produced child-module output in the root-file preview. No new
+pixel-test family was added. Other OS execution, universal runtime support and
+native IME continuity are not certified by this proof. Daedalus retains independent
+implementation review; a dedicated-loop transport contract requires separate owner
+authority and is not adopted here.
 
 # **END OF SPEC-HAL-024**

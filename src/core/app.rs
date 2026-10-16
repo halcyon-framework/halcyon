@@ -1,4 +1,4 @@
-use crate::compositor::{Compositor, SceneKey};
+use crate::compositor::{Compositor, SceneKey, SurfaceId};
 use crate::core::appearance::FrameworkAppearanceSnapshot;
 use crate::core::event::{
     FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, WindowId,
@@ -70,6 +70,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
+
+mod ui_scale;
+use ui_scale::UiScaleState;
+pub use ui_scale::{
+    UiScale, UiScaleEffectiveSnapshot, UiScaleReceipt, UiScaleRejection, UiScaleRequestOutcome,
+    UiScaleRequestStatus, UiScaleStatus, UiScaleTargetFailure, UiScaleTargetOutput,
+    UiScaleTargetStatus, UiScaleValueError,
+};
 
 // ============================================================================
 // SPEC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
@@ -2070,6 +2078,66 @@ fn dispatch_session_input_to_app_root_with_reserved_action(
         input.finish_delivery(true);
     }
     consumed || !current
+}
+
+pub(crate) fn settle_ui_scale_for_frame(
+    context: &mut AppContext,
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    state: &mut crate::core::event::InteractionDomainState,
+    fusion: &mut InputFusion,
+    root: NodeId,
+    targets: &[(crate::compositor::SurfaceId, f32, (u32, u32))],
+    refresh_metrics: bool,
+) -> Result<Option<Vec<(crate::compositor::SurfaceId, f32, RectF)>>, UiScaleRejection> {
+    let pending = context.ui_scale.pending();
+    if pending.is_none() && !refresh_metrics {
+        return Ok(None);
+    }
+    let requested = pending.unwrap_or_else(|| context.ui_scale.admitted());
+    let mut prepared = Vec::with_capacity(targets.len());
+    for &(surface, density, (width, height)) in targets {
+        let metrics = crate::utils::coords::effective_scale_factor(density, requested.get())
+            .and_then(|scale| {
+                if width == 0 || height == 0 {
+                    Ok((scale, RectF::new(0.0, 0.0, 0.0, 0.0)))
+                } else {
+                    crate::utils::coords::checked_logical_viewport(width, height, scale)
+                        .map(|viewport| (scale, viewport))
+                }
+            });
+        let Ok((scale, viewport)) = metrics else {
+            let reason = UiScaleRejection::InvalidTargetMetrics { surface };
+            if pending.is_none() {
+                return Err(reason);
+            }
+            context.ui_scale.reject_pending(reason);
+            return Ok(None);
+        };
+        prepared.push((surface, scale, viewport));
+    }
+    // The caller has routed the complete old normalized batch and Screen actions.
+    router.cancel_active_relative_with_tree(
+        tree,
+        state,
+        RelativePointerCancellationReason::NormalizationChanged,
+        None,
+    );
+    fusion.discard_pending_relative_pointer();
+    if let Some((_, scale, viewport)) = prepared.first() {
+        let constraints = Constraints::loose(Size::new(viewport.width, viewport.height));
+        tree.observe_geometry_allocation(root, constraints, *scale);
+        router.retire_invalid_absolute_geometry(tree, state);
+        if tree
+            .node(root)
+            .is_some_and(|node| node.last_constraints != Some(constraints))
+        {
+            tree.mark_layout_dirty(root);
+        }
+    }
+    context.ui_scale.admit_pending();
+    tree.mark_subtree_paint_dirty(root);
+    Ok(Some(prepared))
 }
 
 fn geometry_effect_checkpoint(
@@ -6010,6 +6078,8 @@ pub struct ChildWindowPaintContext<'a> {
 /// SPEC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
 pub struct AppContext {
     pub theme: Theme,
+    ui_scale: UiScaleState,
+    ui_scale_runtime: bool,
     /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
     nav_queue: Vec<NavCommand>,
     /// SPEC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
@@ -6046,6 +6116,8 @@ impl AppContext {
     pub fn new(theme: Theme) -> Self {
         Self {
             theme,
+            ui_scale: UiScaleState::initial(UiScale::ONE),
+            ui_scale_runtime: false,
             nav_queue: Vec::new(),
             registry: ActionRegistry::new(),
             signals: SignalStore::new(),
@@ -6068,6 +6140,21 @@ impl AppContext {
     /// None unless configured with `AppConfig::with_frame_realization_observer`.
     pub fn frame_realization_observer(&self) -> Option<&AppFrameObserver> {
         self.frame_realization_observer.as_ref()
+    }
+
+    /// SPEC-HAL-024 E.3: queue scale for the post-input App checkpoint.
+    /// Non-default requests require canonical `App::run`; dedicated UI threads stay at 1.
+    pub fn request_ui_scale(&mut self, scale: UiScale) -> Result<UiScaleReceipt, UiScaleRejection> {
+        if !self.ui_scale_runtime && scale != UiScale::ONE {
+            return Err(UiScaleRejection::UnsupportedRuntime);
+        }
+        self.ui_scale.request(scale)
+    }
+
+    /// SPEC-HAL-024 E.3: read requested, admitted and selected target scale state.
+    /// `Submitted` reports submission, without promising synchronized scanout.
+    pub fn ui_scale_status(&self, surface: Option<SurfaceId>) -> UiScaleStatus {
+        self.ui_scale.status(surface)
     }
 
     /// Set a new theme at runtime. Triggers full tree rebuild next frame.
@@ -11010,6 +11097,8 @@ mod app_signal_tests {
 pub struct AppConfig {
     /// Application input policy; keyboard navigation and Capture remain the default.
     pub ui_interaction_policy: crate::core::event::UiInteractionPolicy,
+    /// App-local logical UI scale, independent of the OS device pixel ratio.
+    pub ui_scale: UiScale,
     /// Immutable application faces admitted before the first Screen is measured.
     pub font_assets: Vec<crate::platform::font_manager::FontAsset>,
     /// Window title
@@ -11050,6 +11139,7 @@ impl Default for AppConfig {
         Self {
             title: "Halcyon App".to_string(),
             ui_interaction_policy: crate::core::event::UiInteractionPolicy::default(),
+            ui_scale: UiScale::ONE,
             font_assets: Vec::new(),
             width: 800.0,
             height: 600.0,
@@ -11079,6 +11169,11 @@ impl AppConfig {
         policy: crate::core::event::UiInteractionPolicy,
     ) -> Self {
         self.ui_interaction_policy = policy;
+        self
+    }
+
+    pub fn with_ui_scale(mut self, scale: UiScale) -> Self {
+        self.ui_scale = scale;
         self
     }
 
@@ -11201,15 +11296,12 @@ impl AppConfig {
 }
 
 fn startup_viewport_rect(physical_size: winit::dpi::PhysicalSize<u32>, scale_factor: f32) -> RectF {
-    crate::utils::coords::physical_rect_to_logical(
-        RectF::new(
-            0.0,
-            0.0,
-            physical_size.width as f32,
-            physical_size.height as f32,
-        ),
-        crate::utils::coords::DpiScale::uniform(scale_factor),
+    crate::utils::coords::checked_logical_viewport(
+        physical_size.width,
+        physical_size.height,
+        scale_factor,
     )
+    .expect("initial App viewport cannot represent its UI scale")
 }
 
 #[cfg(test)]
@@ -13196,10 +13288,13 @@ impl App {
             parent_window_id: WindowId,
             surface_id: crate::compositor::SurfaceId,
             title: String,
+            platform_density: f32,
             scale_factor: f32,
+            physical_size: winit::dpi::PhysicalSize<u32>,
             edit_buffer: String,
             action_regions: Vec<ChildWindowActionRegion>,
             last_cursor_pos: Point,
+            physical_cursor_pos: Option<(f64, f64)>,
             hovered_action: Option<ChildWindowAction>,
             armed_action: Option<ChildWindowAction>,
         }
@@ -13225,10 +13320,16 @@ impl App {
             self.config.fullscreen,
             false,
         );
-        let mut scale_factor = window_obj.scale_factor;
+        let mut platform_density = window_obj.scale_factor;
+        let mut scale_factor = crate::utils::coords::effective_scale_factor(
+            platform_density,
+            self.config.ui_scale.get(),
+        )
+        .expect("initial App UI scale cannot be represented at platform density");
         let window = Arc::new(window_obj.winit_window);
 
         let physical_size = window.inner_size();
+        let mut primary_physical_size = physical_size;
         let viewport_rect = startup_viewport_rect(physical_size, scale_factor);
         let mut renderer = pollster::block_on(WgpuRenderer::new(
             window.clone(),
@@ -13271,6 +13372,8 @@ impl App {
         let mut gpu = renderer.gpu_resources();
         gpu.scale_factor = scale_factor;
         let mut app_context = AppContext::new(theme.clone());
+        app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
+        app_context.ui_scale_runtime = true;
         app_context.set_gpu_resources(gpu);
         app_context.frame_realization_observer = self.config.frame_realization_observer.take();
         let mut frame_attempts = AppFrameAttempts::new();
@@ -13498,6 +13601,13 @@ impl App {
                 scale_factor as f32,
             )
             .expect("SPEC-HAL-081B: Failed to register render target");
+        app_root.context.ui_scale.set_target(
+            base_surface_id,
+            platform_density,
+            (physical_size.width, physical_size.height),
+            scale_factor,
+            UiScaleTargetOutput::Pending,
+        );
         // SPEC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data).
         let mut prev_scene_keys: Option<Vec<SceneNodeKey>> = None;
 
@@ -13513,6 +13623,10 @@ impl App {
         // Resize event coalescing: store pending resize, process once per frame
         // This eliminates the 100-200+ resize events/second on Linux during resize
         let mut pending_resize: Option<winit::dpi::PhysicalSize<u32>> = None;
+        let mut pending_platform_density: Option<f32> = None;
+        let mut last_physical_cursor_pos: Option<(f64, f64)> = None;
+        let mut scale_geometry_pending = false;
+        let mut deferred_scale_input = Vec::new();
         let mut runtime_child_windows: HashMap<WinitWindowId, RuntimeChildWindow> = HashMap::new();
 
         // Linux resize burst pacing: cap frame rate to 60Hz during active resize
@@ -13599,7 +13713,11 @@ impl App {
                     }
                 }
 
-                let startup_frame = !primary_visible
+                let primary_inactive = {
+                    let size = pending_resize.unwrap_or(primary_physical_size);
+                    size.width == 0 || size.height == 0
+                };
+                let startup_frame = (!primary_visible || primary_inactive)
                     && matches!(&event, WinitEvent::AboutToWait)
                     && (pending_render || pending_resize.is_some());
                 let primary_redraw = primary_visible
@@ -13651,12 +13769,18 @@ impl App {
                         // Process coalesced resize events (once per frame)
                         // This reduces 100-200+ resize events/second to 1 per frame
                         if let Some(size) = pending_resize.take() {
+                            primary_physical_size = size;
                             let resize_frame_start = Instant::now();
 
                             // SPEC-HAL-081B: Resize via render target registry
                             let resize_target_start = Instant::now();
-                            let _ = renderer
-                                .resize_render_target(base_surface_id, (size.width, size.height));
+                            if let Err(error) = renderer
+                                .resize_render_target(base_surface_id, (size.width, size.height))
+                            {
+                                tracing::error!(%error, "primary target resize failed");
+                                app_root.context.ui_scale.set_output(base_surface_id,
+                                    UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
+                            }
                             let resize_target_us = resize_target_start.elapsed().as_micros();
 
                             // INV-RSZ-002: Use renderer.scale_factor() to ensure same scale
@@ -13686,12 +13810,12 @@ impl App {
 
                         }
 
-                        let physical_size = window.inner_size();
+                        let physical_size = primary_physical_size;
                         // INV-SCALE-001: Per-target scale factor from registry.
-                        let scale = renderer.scale_factor(base_surface_id);
+                        let mut scale = renderer.scale_factor(base_surface_id);
                         let logical_w = physical_size.width as f32 / scale;
                         let logical_h = physical_size.height as f32 / scale;
-                        let constraints =
+                        let mut constraints =
                             Constraints::loose(Size::new(logical_w, logical_h));
                         widget_tree.observe_geometry_allocation(
                             app_root.active_root_node(),
@@ -13761,6 +13885,16 @@ impl App {
                         interaction_domains.primary_state_mut().drag_drop.cleanup_if_faded();
 
                         // Process input fusion
+                        if !scale_geometry_pending {
+                            for raw in deferred_scale_input.drain(..) {
+                                let gate = EventRouter::relative_ingress_gate(interaction_domains.primary_state());
+                                input_fusion.process_raw_with_gesture_sessions(
+                                    raw, crate::core::event::InteractionDomainId::PRIMARY,
+                                    &mut interaction_domains.primary_state_mut().gesture_registry,
+                                    &widget_tree, gate.as_ref(), &mut fused_events,
+                                );
+                            }
+                        }
                         input_fusion.process_frame_with_gesture_sessions(
                             &frame_time,
                             &mut ticker,
@@ -13770,7 +13904,7 @@ impl App {
                         // SPEC-HAL-317 Phase 2: Drain agent actions
                         // INV-317-4: Actions processed during Phase 1
                         // alongside OS events. Same dispatch pipeline.
-                        if let Some(ref action_rx) = agent_action_rx {
+                        if !scale_geometry_pending && let Some(ref action_rx) = agent_action_rx {
                             while let Ok(action) = action_rx.try_recv() {
                                 // Focus is handled directly, not via FusedInputEvent
                                 if let crate::core::agent::AgentAction::Focus {
@@ -14020,7 +14154,7 @@ impl App {
                         }
 
                         // SPEC-HAL-318: Emit queued agent typing characters (frame-by-frame pacing)
-                        if !agent_typing_queue.is_empty() {
+                        if !scale_geometry_pending && !agent_typing_queue.is_empty() {
                             let count = agent_typing_chars_per_frame
                                 .min(agent_typing_queue.len());
                             let chars: String =
@@ -14433,6 +14567,104 @@ impl App {
                         }
                         app_root.flush_pending_actions_all(&mut widget_tree);
 
+                        let next_density = if scale_geometry_pending {
+                            platform_density
+                        } else {
+                            pending_platform_density.take().unwrap_or(platform_density)
+                        };
+                        let mut scale_targets = Vec::new();
+                        if app_root.context.ui_scale.pending().is_some() || next_density != platform_density {
+                            scale_targets.push((base_surface_id, next_density,
+                                (physical_size.width, physical_size.height)));
+                            scale_targets.extend(runtime_child_windows.values().map(|child| {
+                                let size = child.physical_size;
+                                (child.surface_id, child.platform_density, (size.width, size.height))
+                            }));
+                        }
+                        let prepared_scale = if scale_geometry_pending { Ok(None) } else { settle_ui_scale_for_frame(
+                            &mut app_root.context,
+                            &mut widget_tree,
+                            &mut event_router,
+                            interaction_domains.primary_state_mut(),
+                            &mut input_fusion,
+                            screen_host,
+                            &scale_targets,
+                            next_density != platform_density,
+                        ) };
+                        let prepared_scale = prepared_scale.and_then(|prepared| {
+                            if prepared.is_none() && next_density != platform_density {
+                                settle_ui_scale_for_frame(
+                                    &mut app_root.context, &mut widget_tree, &mut event_router,
+                                    interaction_domains.primary_state_mut(), &mut input_fusion,
+                                    screen_host, &scale_targets, true,
+                                )
+                            } else { Ok(prepared) }
+                        });
+                        let prepared_scale = match prepared_scale {
+                            Ok(prepared) => prepared,
+                            Err(reason) => {
+                                app_root.context.ui_scale.set_output(base_surface_id,
+                                    UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
+                                tracing::error!(?reason, "App platform metrics cannot represent admitted UI scale");
+                                elwt.exit();
+                                return;
+                            }
+                        };
+                        if let Some(prepared) = prepared_scale {
+                            scale_geometry_pending = true;
+                            platform_density = next_density;
+                            for ((surface, _, physical), (_, effective, bounds)) in
+                                scale_targets.iter().zip(prepared)
+                            {
+                                renderer.set_scale_factor(*surface, effective.into());
+                                compositor.set_surface_bounds(*surface, bounds);
+                                let output = if physical.0 == 0 || physical.1 == 0 {
+                                    UiScaleTargetOutput::Inactive
+                                } else {
+                                    UiScaleTargetOutput::Pending
+                                };
+                                app_root.context.ui_scale.set_output(*surface, output);
+                                if *surface == base_surface_id {
+                                    scale_factor = effective;
+                                    scale = effective;
+                                    constraints = Constraints::loose(Size::new(bounds.width, bounds.height));
+                                    compositor.set_viewport(bounds);
+                                } else if let Some(child) = runtime_child_windows.values_mut()
+                                    .find(|child| child.surface_id == *surface)
+                                {
+                                    child.scale_factor = effective;
+                                    if let Some((x, y)) = child.physical_cursor_pos {
+                                        child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(
+                                            x, y, effective.into(),
+                                        );
+                                    }
+                                    child.action_regions.clear();
+                                    child.hovered_action = None;
+                                    child.armed_action = None;
+                                    child.window.request_redraw();
+                                }
+                            }
+                            if let Some((x, y)) = last_physical_cursor_pos {
+                                last_pointer_pos = crate::utils::coords::physical_xy_to_logical_point(
+                                    x, y, scale_factor.into(),
+                                );
+                                last_cursor_pos = (last_pointer_pos.x, last_pointer_pos.y);
+                            }
+                            if let Some(mut gpu) = app_root.context.gpu_resources().cloned() {
+                                gpu.scale_factor = scale_factor;
+                                app_root.context.set_gpu_resources(gpu);
+                            }
+                            ticker.notify_reason(FrameReason::Forced);
+                        }
+
+                        if physical_size.width == 0 || physical_size.height == 0 {
+                            app_root.context.ui_scale.set_target(
+                                base_surface_id, platform_density,
+                                (physical_size.width, physical_size.height), scale_factor,
+                                UiScaleTargetOutput::Inactive,
+                            );
+                        }
+
                         for request in app_root.context.take_child_window_requests() {
                             let child_logical_size = winit::dpi::LogicalSize::new(
                                 request.width as f64,
@@ -14460,7 +14692,16 @@ impl App {
                             };
 
                             let child_winit_id = child_window.id();
-                            let child_scale_factor = child_window.scale_factor() as f32;
+                            let child_density = child_window.scale_factor() as f32;
+                            let child_scale_factor = match crate::utils::coords::effective_scale_factor(
+                                child_density, app_root.context.ui_scale.admitted().get(),
+                            ) {
+                                Ok(scale) => scale,
+                                Err(reason) => {
+                                    tracing::error!(?reason, "child target cannot represent admitted App UI scale");
+                                    continue;
+                                }
+                            };
                             let child_size = child_window.inner_size();
                             let child_viewport = RectF::new(
                                 0.0,
@@ -14482,6 +14723,11 @@ impl App {
                                 child_scale_factor,
                             ) {
                                 Ok(()) => {
+                                    app_root.context.ui_scale.set_target(
+                                        surface_id, child_density,
+                                        (child_size.width, child_size.height), child_scale_factor,
+                                        UiScaleTargetOutput::Pending,
+                                    );
                                     lifecycle.register_window(request.id);
                                     lifecycle.activate_window(request.id);
                                     runtime_child_windows.insert(
@@ -14492,10 +14738,13 @@ impl App {
                                             parent_window_id: request.parent,
                                             surface_id,
                                             title: request.title,
+                                            platform_density: child_density,
                                             scale_factor: child_scale_factor,
+                                            physical_size: child_size,
                                             edit_buffer: request.initial_value,
                                             action_regions: Vec::new(),
                                             last_cursor_pos: Point::zero(),
+                                            physical_cursor_pos: None,
                                             hovered_action: None,
                                             armed_action: None,
                                         },
@@ -14767,6 +15016,11 @@ impl App {
                         }
 
                         // Check throttling
+                        if app_root.context.ui_scale.pending().is_some() || scale_geometry_pending {
+                            ticker.notify_reason(FrameReason::Forced);
+                            animation_needed = true;
+                            pending_render = true;
+                        }
                         if ticker.should_throttle(frame_time.now) {
                             return;
                         }
@@ -15171,7 +15425,7 @@ impl App {
 
                         // SPEC-HAL-161: Production frame path must enforce the
                         // same no-signal-delivery critical section as run_single_frame().
-                        let startup_ready = if !primary_visible {
+                        let startup_ready = if !primary_visible && renderer.target_has_active_extent(base_surface_id) {
                             let ready = app_root.startup_ready().unwrap_or_else(|error| {
                                 panic!("SPEC-HAL-018 §16: startup readiness failed: {error}")
                             });
@@ -15191,9 +15445,9 @@ impl App {
                             ));
                         let _frame_critical_section = FrameCriticalSectionGuard::enter();
                         let mut tooltip_triggers = Vec::new();
-                        let custom_render_target = if widget_tree
-                            .has_custom_render_participants()
-                            || widget_tree.presentation_inbox.is_some()
+                        let custom_render_target = if renderer.target_has_active_extent(base_surface_id)
+                            && (widget_tree.has_custom_render_participants()
+                            || widget_tree.presentation_inbox.is_some())
                         {
                             Some(
                                 renderer
@@ -15244,34 +15498,59 @@ impl App {
                             }),
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
-                        if scene_outcome.needs_next_frame {
-                            if !primary_visible {
-                                pending_render = true;
+                        let primary_geometry_ready = !scene_outcome.needs_next_frame;
+                        if !primary_geometry_ready {
+                            pending_render = true;
+                            if !primary_visible || primary_inactive {
                                 if let Some(wake) = retained_scene_cache.image_wake.as_ref() {
                                     let _ = wake.send_event(());
                                 }
                             }
                             ticker.notify_reason(FrameReason::Animation);
                             animation_needed = true;
-                            drop(_frame_critical_section);
-                            if let Some(mut recorder) = frame_recorder {
-                                recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
-                                app_root.context.frame_realization_observer().unwrap()
-                                    .publish(recorder.finish());
+                            if renderer.target_has_active_extent(base_surface_id) {
+                                app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
                             }
-                            return;
+                            if runtime_child_windows.is_empty() {
+                                drop(_frame_critical_section);
+                                if let Some(mut recorder) = frame_recorder {
+                                    recorder.unavailable(AppFrameCompileOutcome::LayoutDeferred);
+                                    app_root.context.frame_realization_observer().unwrap()
+                                        .publish(recorder.finish());
+                                }
+                                return;
+                            }
                         }
 
                         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
-                        apply_deferred_focus_requests(
-                            &mut widget_tree,
-                            &mut event_router,
-                            interaction_domains.primary_state_mut(),
-                            renderer.text_engine_mut(),
+                        if primary_geometry_ready {
+                        scale_geometry_pending = false;
+                        app_root.context.ui_scale.set_target(
+                            base_surface_id, platform_density,
+                            (physical_size.width, physical_size.height), scale_factor,
+                            app_root.context.ui_scale.status(Some(base_surface_id)).target.unwrap().output,
                         );
+                        apply_deferred_focus_requests(
+                            &mut widget_tree, &mut event_router,
+                            interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
+                        );
+                        }
+                        for child in runtime_child_windows.values() {
+                            let size = child.physical_size;
+                            let output = if size.width == 0 || size.height == 0 {
+                                UiScaleTargetOutput::Inactive
+                            } else {
+                                app_root.context.ui_scale.status(Some(child.surface_id)).target
+                                    .map_or(UiScaleTargetOutput::Pending, |target| target.output)
+                            };
+                            app_root.context.ui_scale.set_target(
+                                child.surface_id, child.platform_density,
+                                (size.width, size.height), child.scale_factor, output,
+                            );
+                        }
 
                         // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
-                        {
+                        if primary_geometry_ready {
                             let tooltip_suppressed = should_suppress_tooltips(
                                 &widget_tree,
                                 keyboard_mode,
@@ -15302,19 +15581,33 @@ impl App {
                             animation_needed = true;
                         }
 
-                        let should_present = scene_outcome.visual_changed
+                        let should_present = (primary_geometry_ready && scene_outcome.visual_changed)
                             || !runtime_child_windows.is_empty();
                         if !should_present {
                             drain_requested_images_for_reused_scene(&mut renderer);
                         }
                         if should_present {
-                            let scene = scene_outcome
+                            if primary_geometry_ready && renderer.target_has_active_extent(base_surface_id) {
+                                app_root.context.ui_scale.set_output(base_surface_id,
+                                    UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
+                            }
+                            for child in runtime_child_windows.values() {
+                                let size = child.physical_size;
+                                if size.width > 0 && size.height > 0
+                                    && renderer.target_has_active_extent(child.surface_id)
+                                {
+                                    app_root.context.ui_scale.set_output(child.surface_id,
+                                        UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
+                                }
+                            }
+                            let scene = if primary_geometry_ready { Some(scene_outcome
                                 .scene
-                                .expect("presented frame must produce a scene");
+                                .expect("presented frame must produce a scene")) } else { None };
                         // ============================================================
                         // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
                         // Compute identity-based diff, then update the CPU-only scene cache.
                         // ============================================================
+                        if let Some(scene) = scene.as_ref() {
                         let (current_keys, delta) =
                             compute_scene_diff_for_cache(prev_scene_keys.as_ref(), &scene, &scene_cache);
 
@@ -15350,6 +15643,7 @@ impl App {
                         );
 
                         prev_scene_keys = Some(current_keys);
+                        }
 
                         // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scene to produce DrawPlan
                         // Multi-surface path via snapshot_multi() and build_multi()
@@ -15365,7 +15659,7 @@ impl App {
                         // All other surfaces receive SceneGraph::new() (empty, valid per INV-SCENE-005).
                         // ============================================================
                         let mut surface_scenes = std::collections::HashMap::new();
-                        let mut scene_slot = Some(scene);
+                        let mut scene_slot = scene;
                         for surface_desc in surface_stack.iter() {
                             let surface_scene = if surface_desc.id == base_surface_id {
                                 scene_slot
@@ -15387,7 +15681,7 @@ impl App {
                                 .map(|(child_winit_id, child_window)| {
                                     (
                                         *child_winit_id,
-                                        child_window.window.inner_size(),
+                                        child_window.physical_size,
                                         child_window.window_id,
                                         child_window.parent_window_id,
                                         child_window.title.clone(),
@@ -15471,15 +15765,25 @@ impl App {
                             },
                             fc,
                         );
+                        if primary_geometry_ready {
                         recycled_primary_scene = surface_scenes
                             .remove(&base_surface_id)
                             .map(SceneGraph::into_recycled_storage);
+                        }
                         let draw_plan_us = draw_plan_start.elapsed().as_micros();
                         resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
 
                         // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
                         let compile_start = Instant::now();
-                        match renderer.compile_multi(&draw_plan) {
+                        let compiled = if primary_geometry_ready {
+                            renderer.compile_multi(&draw_plan)
+                        } else {
+                            let surfaces = compositor.snapshot_multi().iter()
+                                .filter(|surface| surface.id != base_surface_id)
+                                .map(|surface| surface.id).collect();
+                            renderer.compile_multi_for_surfaces(&draw_plan, &surfaces)
+                        };
+                        match compiled {
                             Ok(Some(compiled)) => {
                                 if let Some(recorder) = &mut frame_recorder {
                                     recorder.compiled(&compiled);
@@ -15508,6 +15812,7 @@ impl App {
                                         continue;
                                     }
                                     renderer.submit_and_present(output);
+                                    app_root.context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
                                     if let Some(runtime) = &mut retained_scene_cache.presentation {
                                         runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
                                     }
@@ -15550,7 +15855,7 @@ impl App {
                         }
 
                         drop(_frame_critical_section);
-                        if !primary_visible && startup_ready {
+                        if !primary_visible && startup_ready && primary_geometry_ready {
                             let output = startup_primary_output.expect(
                                 "SPEC-HAL-018 §16: ready startup frame produced no primary output",
                             );
@@ -15559,6 +15864,7 @@ impl App {
                                 .submit_and_present_startup(output, || window.set_visible(true));
                             crate::platform::window::finish_startup_visibility(window.as_ref());
                             primary_visible = true;
+                            app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Submitted);
                             if let Some(runtime) = &mut retained_scene_cache.presentation {
                                 runtime.submitted(attempt_id, base_surface_id, renderer.frame_epoch());
                             }
@@ -15606,6 +15912,8 @@ impl App {
                         event: win_event,
                     } => {
                         if runtime_child_windows.contains_key(&window_id) {
+                            pending_render = true;
+                            ticker.notify_reason(FrameReason::Input);
                             let mut response =
                                 None::<crate::core::signal_bus::SignalPayload>;
 
@@ -15619,15 +15927,32 @@ impl App {
                                     ..
                                 } => {
                                     if let Some(child) = runtime_child_windows.get_mut(&window_id) {
-                                        child.scale_factor = new_scale_factor as f32;
+                                        child.platform_density = new_scale_factor as f32;
+                                        child.scale_factor = crate::utils::coords::effective_scale_factor(
+                                            child.platform_density,
+                                            app_root.context.ui_scale.admitted().get(),
+                                        ).expect("child DPI cannot represent admitted App UI scale");
+                                        if let Some((x, y)) = child.physical_cursor_pos {
+                                            child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(
+                                                x, y, child.scale_factor.into(),
+                                            );
+                                        }
                                         child.action_regions.clear();
                                         child.hovered_action = None;
                                         child.armed_action = None;
                                         child.window.set_cursor(crate::core::event::cursor_to_winit(
                                             crate::core::event::CursorIcon::Default,
                                         ));
-                                        renderer.set_scale_factor(child.surface_id, new_scale_factor);
+                                        renderer.set_scale_factor(child.surface_id, child.scale_factor.into());
                                         let size = child.window.inner_size();
+                                        child.physical_size = size;
+                                        if let Err(error) = renderer.resize_render_target(
+                                            child.surface_id, (size.width, size.height),
+                                        ) {
+                                            tracing::error!(%error, "child target DPI resize failed");
+                                            app_root.context.ui_scale.set_output(child.surface_id,
+                                                UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
+                                        }
                                         let logical_w = size.width as f32 / child.scale_factor;
                                         let logical_h = size.height as f32 / child.scale_factor;
                                         compositor.set_surface_bounds(
@@ -15643,10 +15968,15 @@ impl App {
                                         if let Some(child) =
                                             runtime_child_windows.get_mut(&window_id)
                                         {
-                                            let _ = renderer.resize_render_target(
+                                            child.physical_size = size;
+                                            if let Err(error) = renderer.resize_render_target(
                                                 child.surface_id,
                                                 (size.width, size.height),
-                                            );
+                                            ) {
+                                                tracing::error!(%error, "child target resize failed");
+                                                app_root.context.ui_scale.set_output(child.surface_id,
+                                                    UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::InvalidMetrics));
+                                            }
                                             let logical_w = size.width as f32 / child.scale_factor;
                                             let logical_h = size.height as f32 / child.scale_factor;
                                             child.action_regions.clear();
@@ -15662,6 +15992,23 @@ impl App {
                                             child.window.request_redraw();
                                             window.request_redraw();
                                         }
+                                    } else if let Some(child) = runtime_child_windows.get_mut(&window_id) {
+                                        child.physical_size = size;
+                                        if let Err(error) = renderer.resize_render_target(
+                                            child.surface_id, (size.width, size.height),
+                                        ) {
+                                            tracing::error!(%error, "child target suspension failed");
+                                        }
+                                        child.action_regions.clear();
+                                        child.hovered_action = None;
+                                        child.armed_action = None;
+                                        compositor.set_surface_bounds(child.surface_id, RectF::new(0.0, 0.0, 0.0, 0.0));
+                                        app_root.context.ui_scale.set_target(
+                                            child.surface_id, child.platform_density,
+                                            (size.width, size.height), child.scale_factor,
+                                            UiScaleTargetOutput::Inactive,
+                                        );
+                                        window.request_redraw();
                                     }
                                 }
                                 WinitWindowEvent::KeyboardInput { event: key_event, .. } => {
@@ -15702,9 +16049,9 @@ impl App {
                                 }
                                 WinitWindowEvent::CursorMoved { position, .. } => {
                                     if let Some(child) = runtime_child_windows.get_mut(&window_id) {
-                                        child.last_cursor_pos = Point::new(
-                                            position.x as f32 / child.scale_factor,
-                                            position.y as f32 / child.scale_factor,
+                                        child.physical_cursor_pos = Some((position.x, position.y));
+                                        child.last_cursor_pos = crate::utils::coords::physical_xy_to_logical_point(
+                                            position.x, position.y, child.scale_factor.into(),
                                         );
                                         let hovered_action = child
                                             .action_regions
@@ -15799,6 +16146,7 @@ impl App {
 
                             if let Some(payload) = response {
                                 if let Some(child) = runtime_child_windows.remove(&window_id) {
+                                        app_root.context.ui_scale.remove_target(child.surface_id);
                                     app_root.context.signal_bus.enqueue(
                                         crate::core::signal_bus::SignalEnvelope::window_to_window(
                                             child.window_id,
@@ -15862,27 +16210,7 @@ impl App {
                             ..
                         } = &win_event
                         {
-                            if EventRouter::relative_ingress_gate(interaction_domains.primary_state())
-                                .is_some()
-                            {
-                                event_router.cancel_active_relative_with_tree(
-                                    &mut widget_tree,
-                                    interaction_domains.primary_state_mut(),
-                                    RelativePointerCancellationReason::NormalizationChanged,
-                                    None,
-                                );
-                                input_fusion.discard_pending_relative_pointer();
-                            }
-                            scale_factor = *new_scale_factor as f32;
-                            widget_tree.observe_geometry_scale(
-                                app_root.active_root_node(),
-                                scale_factor,
-                            );
-                            renderer.set_scale_factor(base_surface_id, *new_scale_factor);
-                            if let Some(mut gpu) = app_root.context.gpu_resources().cloned() {
-                                gpu.scale_factor = scale_factor;
-                                app_root.context.set_gpu_resources(gpu);
-                            }
+                            pending_platform_density = Some(*new_scale_factor as f32);
                             pending_resize = Some(window.inner_size());
                             ticker.notify_reason(FrameReason::Forced);
                             window.request_redraw();
@@ -15911,6 +16239,7 @@ impl App {
 
                         // Handle cursor movement
                         if let WinitWindowEvent::CursorMoved { position, .. } = &win_event {
+                            last_physical_cursor_pos = Some((position.x, position.y));
                             resize_profiler::inc_mouse_move_event();
                             let new_pos = (
                                 position.x as f32 / scale_factor,
@@ -15924,6 +16253,12 @@ impl App {
                                 current_modifiers,
                             ) {
                                 if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                    if scale_geometry_pending || !deferred_scale_input.is_empty() {
+                                        deferred_scale_input.push(raw);
+                                        ticker.notify_reason(FrameReason::Input);
+                                        pending_render = true;
+                                        continue;
+                                    }
                                     let gate = EventRouter::relative_ingress_gate(
                                         interaction_domains.primary_state(),
                                     );
@@ -15969,6 +16304,12 @@ impl App {
                                             *reservation = Some(observed);
                                             window.request_redraw();
                                         }
+                                    }
+                                    if scale_geometry_pending || !deferred_scale_input.is_empty() {
+                                        deferred_scale_input.push(raw);
+                                        ticker.notify_reason(FrameReason::Input);
+                                        pending_render = true;
+                                        continue;
                                     }
                                     let gate = EventRouter::relative_ingress_gate(
                                         interaction_domains.primary_state(),

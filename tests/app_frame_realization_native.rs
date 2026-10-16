@@ -196,6 +196,7 @@ struct ProbeScreen {
     stage: u8,
     first: Option<Arc<AppFrameRealization>>,
     started: Instant,
+    scale_proof: bool,
 }
 
 impl Screen for ProbeScreen {
@@ -257,6 +258,38 @@ impl Screen for ProbeScreen {
         assert!(
             secondary.output_produced() && secondary.submitted() && secondary.presented_called()
         );
+        if self.scale_proof {
+            let expected = if self.stage == 0 { 1.25 } else { 1.6 };
+            for surface in [primary, secondary.surface_id()] {
+                let status = cx.app.ui_scale_status(Some(surface));
+                assert_eq!(status.admitted.get(), expected);
+                assert_eq!(status.admitted_revision, u64::from(self.stage > 0));
+                let effective = status.target.unwrap().effective.unwrap();
+                assert_eq!(effective.admitted_revision, status.admitted_revision);
+                assert_eq!(
+                    effective.effective_scale_factor,
+                    effective.platform_density * expected
+                );
+                assert!(effective.physical_size.0 > 0 && effective.physical_size.1 > 0);
+                println!(
+                    "ui_scale_native: stage={} surface={surface:?} D={} P={:?} S={} E={} revision={}",
+                    self.stage,
+                    effective.platform_density,
+                    effective.physical_size,
+                    expected,
+                    effective.effective_scale_factor,
+                    effective.admitted_revision
+                );
+            }
+            if self.stage == 0 {
+                let next = halcyon::core::app::UiScale::try_from(1.6).unwrap();
+                assert!(matches!(
+                    cx.app.request_ui_scale(next),
+                    Ok(halcyon::core::app::UiScaleReceipt::Queued { .. })
+                ));
+                assert_eq!(cx.app.ui_scale_status(None).admitted.get(), 1.25);
+            }
+        }
         if self.stage == 1 {
             assert!(matches!(main.text_realization().unwrap().outcome(),
                 TextRealizationOutcome::Unavailable(failure) if failure.reason == TextRealizationFailureReason::MissingGlyph));
@@ -631,7 +664,8 @@ mod startup_native_proof {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let startup = args.iter().any(|arg| arg == "--run-startup-native");
-    let native = args.iter().any(|arg| arg == "--run-native");
+    let scale_proof = args.iter().any(|arg| arg == "--run-ui-scale-native");
+    let native = scale_proof || args.iter().any(|arg| arg == "--run-native");
     assert!(
         !(startup && native),
         "choose one native proof mode per process"
@@ -649,9 +683,12 @@ fn main() {
         );
         return;
     }
-    let (config, observer) = AppConfig::new("Frame realization public API proof")
+    let (mut config, observer) = AppConfig::new("Frame realization public API proof")
         .with_size(320.0, 180.0)
         .with_frame_realization_observer();
+    if scale_proof {
+        config.ui_scale = halcyon::core::app::UiScale::try_from(1.25).unwrap();
+    }
     assert!(observer.latest().is_none());
     let state = Arc::new(Mutex::new(ProbeState::default()));
     let screen = ProbeScreen {
@@ -662,6 +699,7 @@ fn main() {
         stage: 0,
         first: None,
         started: Instant::now(),
+        scale_proof,
     };
     App::new(config).run(screen);
     assert!(

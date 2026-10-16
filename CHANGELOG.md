@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **App-local UI scale** — Canonical `App::run` accepts a typed initial scale and deferred App-owned runtime requests, defaulting to 1.0 independently of platform DPI. Per-target effective density feeds the existing geometry, text, Image/NinePatch and clip owners once; scale settlement preserves editing and keyboard Capture while retiring affected pointer gestures. Readback separates request admission, effective target metrics and output submission. Inactive or deferred primary output does not block prepared child targets. The dedicated UI-thread transport remains at 1.0 and explicitly rejects non-default requests. Native IME support and product element sizing are unchanged. The 0.216.0-beta zero-major minor adds `AppConfig.ui_scale`.
+
 - **Button caption alignment** — Added explicit caption placement using the existing TextAlign enum, with Center unchanged by default. Left and Right use the admitted content padding; update-time changes invalidate only local paint and preserve layout, hit bounds and input behavior.
 
 - **Explicit Button caption placement** — Added an opt-in signed logical-pixel text offset for standalone and child-backed Buttons. The default is zero; update-time replacement invalidates only local retained paint and preserves layout, surface and input geometry. Product placement remains separate from the shared platform optical correction.

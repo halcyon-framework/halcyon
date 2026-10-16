@@ -1144,6 +1144,99 @@ fn frame_realization_preserves_exact_multi_surface_compile_without_fabricating_o
 }
 
 #[test]
+fn ui_scale_inactive_and_deferred_primary_preserve_secondary_compile() {
+    let (mut renderer, mut compositor, primary) =
+        setup().expect("UI scale target proof requires GPU");
+    let secondary = add_text_realization_surface(&mut renderer, &mut compositor, 1);
+    renderer.resize_render_target(primary, (0, HEIGHT)).unwrap();
+    compositor.set_surface_bounds(primary, RectF::new(0.0, 0.0, 0.0, 0.0));
+    assert!(
+        compositor
+            .snapshot_multi()
+            .get(primary)
+            .unwrap()
+            .is_visible()
+    );
+    assert!(!renderer.target_has_active_extent(primary));
+    assert!(renderer.custom_render_target_snapshot(primary).is_err());
+    let scenes = || {
+        HashMap::from([
+            (primary, text_realization_scene("A")),
+            (secondary, text_realization_scene("B")),
+        ])
+    };
+    let inactive = compile_text_realization_scenes(&mut renderer, &compositor, scenes());
+    assert_eq!(
+        inactive
+            .target_descriptors
+            .iter()
+            .map(|target| target.surface_id)
+            .collect::<Vec<_>>(),
+        vec![secondary]
+    );
+    assert!(inactive.text_realization(primary).is_none());
+    assert!(
+        inactive
+            .text_realization(secondary)
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+
+    renderer
+        .resize_render_target(primary, (WIDTH, HEIGHT))
+        .unwrap();
+    compositor.set_surface_bounds(primary, RectF::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32));
+    assert!(
+        renderer.render_multi(inactive).is_empty(),
+        "resize retires prior preparation"
+    );
+    assert!(renderer.target_has_active_extent(primary));
+    let plan = DrawPlanBuilder::new().build_multi(
+        &scenes(),
+        compositor.snapshot_multi(),
+        &mut MeshCache::new(),
+        |_| 1.0,
+        0,
+    );
+    let deferred = renderer
+        .compile_multi_for_surfaces(&plan, &std::collections::HashSet::from([secondary]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        deferred
+            .target_descriptors
+            .iter()
+            .map(|target| target.surface_id)
+            .collect::<Vec<_>>(),
+        vec![secondary]
+    );
+    assert!(
+        compositor
+            .snapshot_multi()
+            .get(primary)
+            .unwrap()
+            .is_visible()
+    );
+    let resumed = renderer.compile_multi(&plan).unwrap().unwrap();
+    assert_eq!(resumed.target_descriptors.len(), 2);
+    assert!(
+        resumed
+            .text_realization(primary)
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+    assert!(
+        resumed
+            .text_realization(secondary)
+            .unwrap()
+            .outcome()
+            .is_complete()
+    );
+}
+
+#[test]
 fn complete_text_realization_preserves_pixels_across_growth_and_later_surface_pressure() {
     let (mut renderer, mut compositor, first) = setup().expect("SPEC-HAL-360 GPU required");
     renderer.set_text_atlas_limits_for_test(64, 512);

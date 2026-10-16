@@ -8,6 +8,59 @@
 
 use crate::core::math::{Point, RectF};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScaleConversionError {
+    InvalidPlatformScale,
+    InvalidUiScale,
+    InvalidEffectiveScale,
+    InactiveTarget,
+    InvalidLogicalExtent,
+}
+
+/// Compose the admitted App and platform factors once at their boundary.
+pub(crate) fn effective_scale_factor(
+    platform_scale: f32,
+    ui_scale: f32,
+) -> Result<f32, ScaleConversionError> {
+    if !platform_scale.is_finite() || platform_scale <= 0.0 {
+        return Err(ScaleConversionError::InvalidPlatformScale);
+    }
+    if !ui_scale.is_finite() || ui_scale <= 0.0 {
+        return Err(ScaleConversionError::InvalidUiScale);
+    }
+    let effective_scale = platform_scale * ui_scale;
+    if !effective_scale.is_finite() || effective_scale <= 0.0 {
+        return Err(ScaleConversionError::InvalidEffectiveScale);
+    }
+    Ok(effective_scale)
+}
+
+/// Normalize the obtained physical client extent without rounding logical edges.
+pub(crate) fn checked_logical_viewport(
+    width: u32,
+    height: u32,
+    effective_scale: f32,
+) -> Result<RectF, ScaleConversionError> {
+    if width == 0 || height == 0 {
+        return Err(ScaleConversionError::InactiveTarget);
+    }
+    if !effective_scale.is_finite() || effective_scale <= 0.0 {
+        return Err(ScaleConversionError::InvalidEffectiveScale);
+    }
+    let viewport = physical_rect_to_logical(
+        RectF::new(0.0, 0.0, width as f32, height as f32),
+        DpiScale::uniform(effective_scale),
+    );
+    if !viewport.width.is_finite()
+        || !viewport.height.is_finite()
+        || viewport.width <= 0.0
+        || viewport.height <= 0.0
+    {
+        return Err(ScaleConversionError::InvalidLogicalExtent);
+    }
+    Ok(viewport)
+}
+
 /// DPI scale factors for converting between logical and physical coordinates.
 ///
 /// The scale factors represent the ratio of physical pixels to logical pixels:
@@ -94,7 +147,7 @@ pub fn physical_point_to_logical(point: Point, dpi: DpiScale) -> Point {
 ///
 /// # Arguments
 /// - `x`, `y`: Physical coordinates (e.g., from winit `PhysicalPosition`)
-/// - `scale_factor`: The window's DPI scale factor
+/// - `scale_factor`: The admitted target physical/logical ratio
 ///
 /// # Returns
 /// A `Point` in absolute logical coordinates, suitable for `hit_test` and event routing.
@@ -107,6 +160,77 @@ pub fn physical_xy_to_logical_point(x: f64, y: f64, scale_factor: f64) -> Point 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_scale_composes_once_and_pointer_conversion_inverts_output() {
+        let effective_scale = effective_scale_factor(1.25, 1.6).unwrap();
+        assert_eq!(effective_scale, 2.0);
+        let logical = Point::new(24.0, 36.0);
+        let physical = logical_point_to_physical(logical, DpiScale::uniform(effective_scale));
+        assert_eq!(physical, Point::new(48.0, 72.0));
+        assert_eq!(
+            physical_xy_to_logical_point(
+                physical.x.into(),
+                physical.y.into(),
+                effective_scale.into(),
+            ),
+            logical
+        );
+    }
+
+    #[test]
+    fn ui_scale_default_preserves_platform_viewport() {
+        let effective_scale = effective_scale_factor(1.5, 1.0).unwrap();
+        assert_eq!(effective_scale, 1.5);
+        assert_eq!(
+            checked_logical_viewport(1200, 900, effective_scale).unwrap(),
+            physical_rect_to_logical(RectF::new(0.0, 0.0, 1200.0, 900.0), DpiScale::uniform(1.5),)
+        );
+    }
+
+    #[test]
+    fn ui_scale_viewport_keeps_fractional_extent() {
+        let effective_scale = effective_scale_factor(1.25, 1.5).unwrap();
+        let viewport = checked_logical_viewport(1001, 713, effective_scale).unwrap();
+        assert_eq!(
+            viewport,
+            RectF::new(0.0, 0.0, 1001.0 / 1.875, 713.0 / 1.875)
+        );
+        assert_ne!(viewport.width.fract(), 0.0);
+        assert_ne!(viewport.height.fract(), 0.0);
+    }
+
+    #[test]
+    fn ui_scale_rejects_invalid_factors_and_unrepresentable_extents() {
+        assert_eq!(
+            effective_scale_factor(0.0, 1.0),
+            Err(ScaleConversionError::InvalidPlatformScale)
+        );
+        assert_eq!(
+            effective_scale_factor(1.0, f32::NAN),
+            Err(ScaleConversionError::InvalidUiScale)
+        );
+        assert_eq!(
+            effective_scale_factor(f32::MAX, 2.0),
+            Err(ScaleConversionError::InvalidEffectiveScale)
+        );
+        assert_eq!(
+            effective_scale_factor(f32::MIN_POSITIVE, f32::MIN_POSITIVE),
+            Err(ScaleConversionError::InvalidEffectiveScale)
+        );
+        assert_eq!(
+            checked_logical_viewport(0, 600, 1.0),
+            Err(ScaleConversionError::InactiveTarget)
+        );
+        assert_eq!(
+            checked_logical_viewport(800, 600, f32::INFINITY),
+            Err(ScaleConversionError::InvalidEffectiveScale)
+        );
+        assert_eq!(
+            checked_logical_viewport(800, 600, f32::from_bits(1)),
+            Err(ScaleConversionError::InvalidLogicalExtent)
+        );
+    }
 
     #[test]
     fn test_dpi_scale_uniform() {
