@@ -16,11 +16,12 @@
 **Enforced by:** Claude Code, Halcyon Core
 **Scope:** Layout → Paint → Scene → Renderer → Events → Hit-Test
 
-> **App-local UI Scale — Draft for review (2026-10-16):** Layer E is an
-> inactive proposal under JC's specification-only assignment. It does not change
-> the Stable/Complete status of the existing coordinate contract, adopt the
-> separate 363/364 proposals, or authorize runtime implementation. Constitution
-> SPEC-HAL-002 outranks every clause of this document.
+> **App-local UI Scale — Accepted / Binding (2026-10-16):** JC's direct mandate
+> records Daedalus's independent acceptance of draft `ec307c53` and authorizes
+> scoped reconciliation and implementation. Layer E and the expressly reconciled
+> coordinate clauses below are binding; implementation proof remains pending.
+> The pre-existing coordinate implementation status does not certify UI Scale.
+> Separate 363/364 proposals remain inactive. Constitution SPEC-HAL-002 is supreme.
 
 This SPEC defines the **only allowed coordinate model** for Halcyon.
 It overrides and replaces all older definitions.
@@ -123,7 +124,8 @@ recompute layout or choose a logical transform.
 * apply clip rects
 * paint children
 * produce scissor rects
-* use scale_factor
+* derive platform/App scale or perform device conversion; the existing 266
+  read-only paint-time target projection remains its narrowly admitted exception
 * read window size directly
 * read DPI or physical resolution
 * do “+ padding” in global/screen space
@@ -207,7 +209,7 @@ If rect clips but text doesn’t → it violates this SPEC.
 
 1. **Physical (raw winit)**
 2. **Logical**
-   (`/ scale_factor`)
+   (`/ E`, with `E = D × S` under Layer E; `S = 1.0` preserves DPI-only behavior)
 3. **Absolute logical**
 4. **Local logical = absolute − widget_abs**
 
@@ -265,6 +267,11 @@ Renderer must not:
 
 Renderer = pure translation layer.
 
+For an App-owned target, `scale_factor` is the admitted effective physical/logical
+ratio `E`, not an instruction to multiply by App scale again. Raw platform `D`
+remains separate transport metadata. Layer E owns App admission/readback;
+266/266A retain target projection/resource authority.
+
 **363/364 scoped amendment:** Renderer-invented logical transforms are forbidden. Mechanical
 execution of an upstream-certified SPEC-HAL-364 transform is permitted only
 under its admitted profile; coordinate bases, clip classes, mapping order and
@@ -313,8 +320,8 @@ Layer A always overrides ambiguities.
 Allowed conversions:
 
 ```
-physical → logical (platform layer only)
-logical → physical (renderer only)
+physical → logical (platform boundary, using admitted E once)
+logical → physical (renderer, using the same target E once)
 relative logical → absolute logical (paint + hit-test only)
 absolute logical → local logical (event routing only)
 ```
@@ -426,6 +433,10 @@ Renderer converts:
 
 Only renderer may use scale_factor.
 
+Here and in TextBounds below, the target `scale_factor` is `E = D × S` for
+App-owned targets. Existing explicitly configured non-App targets supply their
+admitted physical/logical ratio directly; they do not acquire an OS dependency.
+
 ### **5.2 Clip → Scissor**
 
 `SceneNode::Clip` → push scissor rectangle
@@ -483,7 +494,7 @@ presentation projection never changes these hit-test conversions or regions.
 Platform converts:
 
 ```
-logical = physical / scale_factor
+logical = physical / E
 ```
 
 ### **7.2 Logical → Local**
@@ -500,11 +511,15 @@ Widgets must never see absolute or physical coordinates.
 
 ### **8.1 Core NEVER sees DPI**
 
-Core is purely logical.
+Layout, widgets and canonical core geometry remain purely logical. The App-owned
+boundary admits platform density `D` and App scale `S`, composes `E = D × S`, and
+derives logical root constraints from obtained physical extent `/ E`. This grants
+neither LayoutContext nor widgets DPI/App-scale interpretation authority.
 
 ### **8.2 Renderer ONLY uses scale_factor**
 
-Renderer converts logical → physical.
+Renderer converts logical → physical using the admitted target ratio `E`.
+No second per-element or scene-wide App multiplier is permitted.
 
 ---
 
@@ -624,7 +639,7 @@ This is what the OS / windowing system and GPU surfaces operate in.
 - Origin: top-left of window surface
 - Units: physical pixels (device pixels)
 - Usage: scissor rects, glyph rasterization, GPU operations, winit events
-- Conversion: `physical = logical * scale_factor`
+- Conversion: `physical = logical * E`; for App-owned targets `E = D × S`
 
 ### **5. NDC (Normalized Device Coordinates)**
 
@@ -679,6 +694,11 @@ are in **Physical** coordinates.
 **Consumers:** `WidgetTree::hit_test(x, y)` and widget pointer handlers must assume
 all incoming coordinates are **Absolute Logical**. No ad-hoc `/scale_factor` math
 is allowed outside of `utils::coords`.
+
+The App supplies the admitted effective ratio `E` to this boundary. Raw OS scale
+`D` is retained separately; the adapter neither discovers App preferences nor
+divides by `D` and then repeats device conversion with `E`. Layer E's ordered
+batch settlement and final geometry publication govern a runtime basis change.
 
 ---
 
@@ -743,32 +763,35 @@ See: SPEC-HAL-131A Section L.3 (INV-SA-GEOM-1)
 
 ---
 
-# LAYER E — App-local UI Scale proposal (not active)
+# LAYER E — App-local UI Scale (accepted scoped addition)
 
-**Author:** JC. **Status:** Draft for JC/Daedalus review, 2026-10-16.
+**Author:** JC. **Status:** Accepted / Binding, 2026-10-16.
 **Assignment:** Halcyon Actual.
 JC owns final authority; Daedalus owns design/specification decisions and
-independent review. This section records proposed details, not their acceptance.
-**Review revision:** specification-only follow-up to signed draft
-`1259519c45e07ac9be8e077c1091ba3f0565c229`; the four questions below are proposed
-contracts, not a runtime authorization or adoption of `E = D × S`.
+independent review. **Acceptance:** JC's direct continuation mandate records
+Daedalus's independent review and approval of signed draft
+`ec307c537b0a430875ee0bb769a6971dfe903387`, following initial draft `1259519c`.
+Only this App-scale contract and its narrow dependent clauses are adopted.
+**Implementation:** Pending; accepted architecture is not execution evidence.
 
 ## Pre-Flight
 
-- Objective: specify App-local UI Scale in the existing coordinate/DPI owner;
-  stop at a reviewable documentation draft.
+- Objective: reconcile accepted App-local UI Scale into its exact existing
+  coordinate/App/target owners, then implement and verify that bounded contract.
 - Mandatory startup and authority entry chain completed: full AGENTS,
   PRE-FLIGHT, ENGINEERING, PROJECT-ENTRY, Constitution/002A previously read;
   all six SHA-256 values verified unchanged for this assignment. Conditional
   DESIGN-INTELLIGENCE read fully as advisory material.
 - Governing authority and status: supreme Foundational 002, Permanent 002A,
-  Stable 024 and the status-bound owners in E.1; JC's direct mandate permits
-  this draft, not adoption or runtime behavior.
-- Authority change, if any: none active; E.2–E.6 propose a scoped extension.
+  Stable 024 and the status-bound owners in E.1; JC's direct mandate records
+  scoped Daedalus acceptance and authorizes implementation.
+- Authority change, if any: accepted Layer E, exact 024 coordinate clauses,
+  scoped 018 App entry and 266/266A effective-density semantics only.
 - Target layer and existing state verified: `master`,
-  `1259519c45e07ac9be8e077c1091ba3f0565c229`, `0.215.0-beta`;
+  `ec307c537b0a430875ee0bb769a6971dfe903387`, `0.215.0-beta`;
   empty index, no tracked worktree changes, unrelated untracked `.codex/`.
-- Owned mechanisms and files: documentation in this file only.
+- Owned mechanisms and files: this authority unit owns 024/018/266/266A only;
+  implementation follows through existing App/input/target/retained owners.
 - Named invariants: logical-only layout; traversal-owned placement/clips;
   exactly-once conversion; coherent per-target metrics; retained identity.
 - Forbidden behavior: constitutional weakening, widget DPI math, a second
@@ -777,20 +800,20 @@ contracts, not a runtime authorization or adoption of `E = D × S`.
   configuration, coordinate, target, text, image, input and retained owners.
 - Relevant external or dependent boundaries: product sizing/persistence remain
   product-owned; no Trainer, asset or consumer adoption.
-- Test ownership and placement: N/A for runtime tests; this unit changes no
-  executable behavior. E.6 records compact future functional acceptance.
+- Test ownership and placement: authority unit uses document checks; following
+  implementation uses nearest existing functional owners under E.6.
 - Exact runnable verification commands and expected proof:
   from the repository root, `git diff --check -- docs/specs/SPEC-HAL-024-Coordinate-Model.md`
   must report no errors; review the complete owned diff and resolve its links
   and source references against the inspected baseline.
-- Output or artifact completeness boundary: complete inactive proposal,
-  evidence, compatibility limits and explicit review decisions in one file.
-- SemVer and changelog impact: N/A; inactive documentation proposal changes no
-  delivered capability or supported runtime surface.
+- Output or artifact completeness boundary: reconciled binding clauses with
+  implementation status distinct from accepted design and recorded proof.
+- SemVer and changelog impact: no runtime release from the authority-only commit;
+  implementation must update the affected package/lock/changelog for the API.
 - Git, history-rewrite, destructive, and external effects: one local signed
   documentation commit under standing authorization; no push, branch/worktree,
   history rewrite, deletion, installation or writer activation.
-- Out of scope: implementation, native proof, pixel-test families, new widget
+- Out of scope: unrequested UI/IME, pixel-test families, new widget
   interactions, density adoption and unrelated SPEC rewrites.
 
 ## Halcyon Pre-Flight
@@ -798,7 +821,8 @@ contracts, not a runtime authorization or adoption of `E = D × S`.
 - Governing SPEC and read status: Constitution/002A and 024 fully read;
   relevant status-bound clauses in E.1 inspected.
 - Widget policy or N/A: N/A; no widget behavior changes in this unit.
-- Interaction added and policy authority: none; proposed App setting only.
+- Interaction added and policy authority: explicit App scale setting only;
+  widget interaction and native IME remain unchanged.
 - Applicable FORBID rules: 002 permanent prohibitions; 024 widget coordinate
   prohibitions; 266 no DPR in layout; 354 no stale fragment/fresh-world rebuild.
 - Existing framework mechanism inspected: existing owners listed in E.1.
@@ -808,7 +832,7 @@ contracts, not a runtime authorization or adoption of `E = D × S`.
 ## E.1 Existing authority and source evidence
 
 024 already owns coordinate conversion, DPI and input/paint equivalence. It is
-the proposal's owner; 266 owns propagation, not application preference policy.
+the contract's owner; 266 owns propagation, not application preference policy.
 No constitutional amendment is proposed. Any conflict must be resolved under
 002A before adoption; this draft cannot relax permanent law.
 
@@ -849,11 +873,11 @@ Source anchors below are bound to the baseline above, not permanent line IDs:
 | `src/renderer/custom_render_prepare.rs:39–72`; `src/core/widget_tree.rs:906–948`; `src/plot/mod.rs:2329–2452` | Custom preparation reports publication/binding, not aggregate asynchronous readiness. Async resource/front generations remain participant-owned. |
 | `src/renderer/wgpu_renderer.rs:5894–5902,7194–7257`; `src/core/app.rs:15498–15517`; `src/core/event/mod.rs:2732–2795` | Zero-size target configuration is skipped; acquisition/text failures can skip one output; outputs submit independently. RawInputEvent has no preedit/composition lifecycle variants. |
 
-## E.2 Direction and proposed scale meaning
+## E.2 Accepted scale meaning
 
 **JC-approved direction:** platform DPI and App-local user-selected UI Scale are
 independent; UI Scale defaults to `1.0`. Product element sizing remains separate.
-**Proposed details below require JC/Daedalus acceptance.**
+The following details are accepted by the scoped decision above.
 
 For one App and one target, let `D` be the accepted platform density, `S` the
 App's uniform dimensionless UI Scale, `E = D × S` the effective physical pixels
@@ -882,11 +906,11 @@ internal implementation is inferred from screenshots.
 
 ## E.3 Configuration, change and persistence
 
-### E.3.1 Smallest proposed public surface
+### E.3.1 Bounded public surface
 
-These are proposed API shapes, not existing Rust declarations or method names:
+These are accepted API shapes to implement, not claims of already existing API:
 
-| Proposed surface | Bounded meaning |
+| Accepted surface | Bounded meaning |
 |---|---|
 | `UiScale::try_from(f32) -> Result<UiScale, UiScaleValueError>` | Opaque finite positive scalar; default `1.0`. Nonfinite/nonpositive raw values return a typed value error before configuration/request mutation. |
 | `AppConfig.ui_scale: UiScale` | Initial App value, settled before first Screen build/layout. This field does not become a live mutable widget or process-global setting. |
@@ -899,7 +923,7 @@ App-local request identity; its terminal outcome is exactly one `Admitted` or
 `Rejected(reason)`. After settlement the slot is free; retain only the latest
 bounded outcome. Equal value with no pending request returns `Unchanged` without
 a scale revision, invalidation or gesture cancellation. No separate job queue,
-callback service or scheduler is proposed.
+callback service or scheduler is admitted.
 
 Readback distinguishes **requested** (queued value/receipt), **admitted** (the
 App value accepted at E.3.2, with revision) and **effective** (one target's
@@ -913,7 +937,7 @@ The product owns preference loading/saving, storage key/schema and explicit
 save/apply policy. Persist selected `S`, never `D`, `E` or a pending receipt.
 Halcyon performs no automatic global preference IO or OS synchronization.
 
-### E.3.2 Proposed settlement and rejection
+### E.3.2 Settlement and rejection
 
 The checkpoint is an **App-owned Phase-2 substep**: after the complete old-basis
 InputFusion batch and its post-route Screen actions, with routing borrows ended,
@@ -983,7 +1007,7 @@ scale cannot synthesize that lifecycle.
 
 The current audited canonical native path supplies committed text input but no
 preedit/composition lifecycle vocabulary; 176 explicitly excludes IME. This
-proposal therefore guarantees only lawful existing text/editor and selection
+contract therefore guarantees only lawful existing text/editor and selection
 continuity, without synthetic commit/cancel. It neither implements native IME
 nor certifies preservation of an active native composition, candidate window or
 IME session. Do not disable IME, fabricate composition state, or treat keyboard
@@ -1003,7 +1027,7 @@ offscreen target. This does not activate 151's deferred per-window widget trees.
 Windows/macOS/Unix/WASM must share the same contract; source parity alone is not
 observed target acceptance.
 
-### E.5.1 Atomicity is per target, not simultaneous presentation
+### E.5.1 Per-target atomicity
 
 App scalar admission is one CPU-state transition. For each target, the effective
 revision and final logical geometry/hit/clip/retained sidecars are published as
@@ -1039,7 +1063,7 @@ for current SurfaceId/metrics/resource generations; otherwise it cannot be
 published as the successor front. The producer's existing Update/wake policy
 drives later ordinary attempts: Plot consumes completion during Update and
 reports pending work through `needs_update`. No new polling loop or second
-scheduler is proposed.
+scheduler is admitted.
 
 Preserve actual owner admission: complete text is required by 360; every sampled
 Image/NinePatch binding must be current under 263/263B/R-019. For an ordinary
@@ -1047,7 +1071,7 @@ custom participant lacking a compatible front, 266A §6 permits omission or a
 separately authorized placeholder; scale does not promote it to a required front
 or invent an implicit replacement. If an admitted consumer explicitly requires
 that producer's front, its owner must provide the readiness evidence; absent
-evidence cannot count as Ready. This proposal supplies no universal new
+evidence cannot count as Ready. This contract supplies no universal new
 required-resource API and does not silently adopt proposed 363/364 completion.
 
 Pending readiness withholds only the output that actually requires it. Preserve
@@ -1084,21 +1108,22 @@ unavailable output under the existing target owner, without promising recovery
 that source does not implement. A later valid snapshot/front may resume ordinary
 attempts. Existing fatal owner errors remain fatal; readback is not a recovery
 promise. No scale-specific recovery engine, silent retry loop or cross-target
-compensation is proposed.
+compensation is admitted.
 
-## E.6 Review decisions and compact functional acceptance
+## E.6 Accepted decisions and compact functional acceptance
 
-JC/Daedalus must decide before implementation:
+Daedalus's independent review and JC's continuation mandate accept the following:
 
-| Decision retained by JC/Daedalus | One recommended option and rationale |
+| Scoped accepted decision | Rationale and boundary |
 |---|---|
-| Public API and overload policy | Adopt E.3.1's typed initial value, App request/readback and one pending slot with explicit PendingRequest rejection. It supplies correlation/observability without a general settings job system; proposed spellings may be revised. |
+| Public API and overload policy | E.3.1's typed initial value, App request/readback and one pending slot with explicit PendingRequest rejection supply correlation/observability without a general settings job system. |
 | Settlement/rejection | Adopt E.3.2's single App-owned Phase-2 checkpoint and pre-mutation rejection. Batch closure preserves normalization and once-only effects without repurposing widget intents or inventing an event scheduler. |
 | Target atomicity/readiness | Adopt E.5's per-target coherent basis and independently admitted outputs. It matches binding 266A/360 and async owner limits; cross-window atomic presentation is outside this proposal. |
 | IME capability | Limit acceptance to the audited existing text/editor path; exclude certified native IME continuity until separate owner/proof admission. This avoids turning scaling into new IME implementation. |
-| Scale policy and integration | Retain proposed `E = D × S` and mathematical/resource bounds without an invented fixed numeric interval. On acceptance, reconcile only 024 A§9/B§§5,7,8/C normalization, the scoped 018 App entry, and 266/266A target-density wording. No unrelated Draft or 363/364 adoption. |
+| Scale policy and integration | Use `E = D × S` and mathematical/resource bounds without an invented fixed numeric interval. Reconcile only 024 A§9/B§§5,7,8/C normalization, the scoped 018 App entry, and 266/266A target-density wording. No unrelated Draft or 363/364 adoption. |
 
-These recommendations close the draft's choices; none is an adopted decision.
+These decisions adopt only the named scope. All unrelated Draft/Proposed
+authority, including 363/364, retains its existing status.
 
 Future implementation acceptance is functional and bounded:
 
@@ -1123,7 +1148,9 @@ Future implementation acceptance is functional and bounded:
 
 Use nearest existing owner tests and a compact native functional observation
 where required. No pixel-test families, unsupported-space enumeration or
-unrelated refactors. This draft records no executed runtime acceptance.
-Stop for Daedalus review; implementation needs a separate accepted instruction.
+unrelated refactors. This authority record establishes no executed runtime proof.
+Continue the authorized implementation through existing owners and report each
+verified unit for independent review; surface a real owner/constitutional conflict
+without substituting a weaker mechanism.
 
 # **END OF SPEC-HAL-024**

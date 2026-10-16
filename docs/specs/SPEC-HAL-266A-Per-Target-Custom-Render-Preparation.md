@@ -20,6 +20,14 @@
 **Observation extension:** SPEC-HAL-361 (Adopted / Binding; canonical App attempt identity in the existing metrics boundary, with immutable results observed after rendering)
 **Runtime scope:** Canonical `App::run` path
 
+**Scoped App-density amendment — Accepted / Binding (2026-10-16):** JC's mandate
+records Daedalus acceptance of HAL-024 Layer E (`ec307c53`). In this contract,
+`DPR`/`scale_factor` means the admitted target physical/logical ratio: `E = D × S`
+for an App-owned target, or its explicitly supplied admitted ratio otherwise.
+Raw OS density and App preference remain outside participant authority.
+Implementation proof for App UI Scale is pending; proposed 363/364 text remains
+inactive and all unrelated owner boundaries are unchanged.
+
 This amendment is adopted and binding. It defines the target-metrics boundary
 implemented by Halcyon's canonical `App::run` path, with Plot as its proving
 custom-render participant.
@@ -88,7 +96,7 @@ SurfaceId
 final logical rect
 final logical viewport
 target logical extent
-current positive finite DPR
+current positive finite effective ratio E (existing DPR field)
 target physical extent
 physical render extent
 physical composition coverage, or Inactive when no target pixel is covered
@@ -96,6 +104,12 @@ physical composition coverage, or Inactive when no target pixel is covered
 
 The snapshot is derived from the same per-surface renderer state used by that
 target's `SceneBuilder`, compile, scissor conversion, and execution.
+
+HAL-024 E.3 owns App revision/admission and effective readback. The target snapshot
+must correspond to that admitted basis; participants receive the final ratio and
+physical extents, not a separate App multiplier. Equal effective metrics retain
+existing cache reuse; a changed App revision is not permission for resource churn
+when its actual target dependencies are unchanged.
 
 ### 3.3 Physical Render Extent and Composition Coverage
 
@@ -223,7 +237,7 @@ identity, geometry, tint, or UVs change, ordinary paint invalidation is still
 required.
 
 The metrics snapshot remains immutable through callback, retained paint,
-compile, and execute. A platform scale change admitted after the snapshot takes
+compile, and execute. A platform/App scale change admitted after the snapshot takes
 effect in the next application frame and invalidates affected target-specific
 custom resources there. Runtime child-window modal scenes are not additional
 WidgetTree targets and are not swept by this callback.

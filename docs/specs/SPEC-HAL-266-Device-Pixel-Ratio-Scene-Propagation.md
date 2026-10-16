@@ -5,6 +5,10 @@
 **Author:** JC
 **Status:** Active
 **Amended by:** SPEC-HAL-266A (Adopted / Binding)
+**Scoped App-density amendment:** Accepted / Binding, 2026-10-16, under JC's
+mandate recording Daedalus acceptance of HAL-024 Layer E (`ec307c53`). Only the
+App-owned effective-ratio semantics below are added; implementation proof is
+pending. No unrelated Draft or proposed 363/364 authority is adopted.
 **Depends on:**
 
 * **SPEC-HAL-002** (Constitution & Architectural Invariants)
@@ -50,16 +54,25 @@ The DPR is available **before** scene build (from Window/renderer) and **after**
 
 ### 2.1 Origin
 
-DPR originates from the OS via `winit::Window::scale_factor()`. This is already captured in `platform::Window::scale_factor` at window creation and updated via `ScaleFactorChanged` events.
+DPI input `D` originates from the OS via `winit::Window::scale_factor()`, captured
+by `platform::Window` at creation and `ScaleFactorChanged` intake. It remains raw
+platform metadata, separate from App-local typed UI Scale `S` (default `1.0`).
 
-Per SPEC-HAL-002 Pillar F (Sovereignty), the OS value is an **advisory input**. Halcyon accepts it into engine state but is not obligated to use it verbatim. The engine-owned DPR is the value stored in `MultiTargets` per surface.
+Per SPEC-HAL-002 Pillar F, the OS value is advisory. HAL-024 Layer E's App owner
+admits `S` and composes effective ratio `E = D × S` exactly once. The engine-owned
+target density stored in `MultiTargets` is `E`. Existing `DPR`/`scale_factor`
+spellings in this propagation/paint contract denote that physical/logical ratio,
+not permission to read preferences or multiply by `S` again. Explicit non-App
+targets retain their supplied admitted ratio and need no OS query.
 
 ### 2.2 Propagation Path
 
 ```
-Window::scale_factor (platform origin)
+Window::scale_factor D + admitted App UiScale S
     ↓ (event intake, Phase 1)
-MultiTargets::set_scale_factor (renderer per-surface storage)
+App boundary admission (Phase 2), compose E once
+    ↓
+MultiTargets::set_scale_factor E (renderer per-surface storage)
     ↓ (read at scene build start, Phase 5)
 SceneBuilder::scale_factor (immutable for duration of scene build)
     ↓ (exposed to widgets via PaintSink)
@@ -151,7 +164,10 @@ These are not part of this SPEC's scope. This SPEC only establishes the propagat
 
 **INV-DPR-003: Per-Surface Authority**
 
-In multi-window configurations, each surface has its own DPR. The SceneBuilder's `scale_factor` reflects the **target surface** for the current paint pass. Widgets MUST NOT assume a global DPR.
+Each surface has its own effective ratio. App-owned targets combine that App's
+admitted `S` with their own `D`; independent Apps may differ. SceneBuilder's
+`scale_factor` reflects the target surface for the current paint pass. Widgets
+MUST NOT assume a global density or access App/platform scale from layout.
 
 *Rationale:* SPEC-HAL-082 (Multi-Window Architecture). Monitors may have different DPRs.
 

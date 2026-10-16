@@ -452,7 +452,7 @@ cursor and scale handling retain their existing owners.
 
 Initial renderer target dimensions use the obtained physical `window.inner_size()`.
 The compositor, base surface and navigation viewport use that same obtained
-extent normalized once with the actual window scale through
+extent normalized once with the admitted effective target ratio under §17 through
 `physical_rect_to_logical` and `DpiScale::uniform`. Requested config dimensions
 must not substitute for the obtained startup viewport. Subsequent resize and
 scale events keep the existing projection/layout pipeline and single-root
@@ -546,3 +546,31 @@ four image colors before the next shown scene. `--run-native` also passed its
 existing complete/incomplete-text two-surface cases. These observations establish
 the tested first-visible client content and ordering; they do not measure display
 scanout or certify other platforms.
+
+# 17. App-local UI Scale — Accepted Scoped Addition (2026-10-16)
+
+**Author:** JC. **Status:** Accepted / Binding; implementation proof pending.
+JC's direct continuation mandate records Daedalus's independent acceptance of
+HAL-024 Layer E at `ec307c537b0a430875ee0bb769a6971dfe903387` and authorizes its
+reconciliation and implementation. This addition does not adopt the rest of
+HAL-018's Draft scope, any new UI/IME behavior, or the proposed 363/364 package.
+Constitution/002A remain supreme.
+
+[HAL-024 Layer E](SPEC-HAL-024-Coordinate-Model.md) owns the complete bounded
+scale contract. AppConfig supplies typed initial `UiScale`, default `1.0`, before
+first Screen build/layout. `with_size` remains a requested OS-logical window size;
+App scale does not change fullscreen/window creation semantics. Use obtained
+physical extent and `E = D × S` once for the initial canonical viewport.
+
+AppContext owns explicit runtime request and immutable requested/admitted/
+effective readback. One pending slot, typed rejection, the post-old-batch Phase-2
+checkpoint and no-op equality follow HAL-024 E.3. Requests do not remount Screens,
+move focus, reset editing/keyboard Capture, or invent native IME support. Existing
+128/362 cancellation retains its exact owner and ordering.
+
+Each target uses its own coherent effective ratio/geometry/resource snapshot;
+266/266A and 360 retain per-target preparation/output admission. No cross-target
+atomic Present or global renderer gate is added. Existing §16 required-content
+readiness and qualifying primary output still govern initial reveal. Admission
+of an App value, target readiness, successful submission and observed display
+remain distinct; implementation must report only the evidence it actually has.
