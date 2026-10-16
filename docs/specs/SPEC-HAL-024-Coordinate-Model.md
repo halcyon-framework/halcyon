@@ -775,10 +775,12 @@ Only this App-scale contract and its narrow dependent clauses are adopted.
 **Implementation:** Canonical `App::run` and per-target owners implemented;
 bounded Windows proof is recorded in E.7. Dedicated runtime remains at `S = 1`.
 Independent implementation review remains with Daedalus.
-**Owner hold, 2026-10-16:** zero-area target output eligibility in the committed
-implementation lacks HAL-081B's required explicit reopening. Proposed
-[HAL-368](SPEC-HAL-368-Zero-Area-Target-Output-Eligibility.md) is inactive;
-this Layer does not override HAL-081B's closure or INV-P2-007.
+**Superseding owner disposition, 2026-10-16:** HAL-081B INV-P2-007 requires base
+presence and Visible state, not successful GPU output at a zero physical extent.
+Keep the base registered and Visible; transport actual `P = 0` as inactive through
+the existing target eligibility/Compile boundary. No reopening is required for
+this case. [HAL-368](SPEC-HAL-368-Zero-Area-Target-Output-Eligibility.md) is withdrawn;
+HAL-081B and its invariant text remain unchanged.
 
 ## Pre-Flight
 
@@ -1172,13 +1174,22 @@ without substituting a weaker mechanism.
 
 ## E.7 Scoped implementation and executed proof — 2026-10-16
 
-**Owner disposition correction:** the implementation evidence below does not
-establish authority for the zero-area exception. HAL-081B lines 11–16 require a
-new explicit reopening; INV-P2-007 still requires base presence and visibility.
-The zero-area-dependent path in `5a2d832d` remains present in source but is held
-from further mutation/adoption pending Proposed HAL-368 acceptance. Independent
-typed scale/positive-extent settlement evidence remains separate. Earlier green
-zero-area checks are not authority acceptance; no HAL-081B clause is changed here.
+**Superseding owner disposition:** Daedalus's subsequent plain-text decision
+withdraws the earlier reopening instruction and zero-area hold. INV-P2-007 is
+preserved by retaining base registration, identity, presence and Visible state;
+zero output at an unusable physical extent does not violate it. No new contract
+or reinterpretation of unrelated HAL-081B invariants is adopted here.
+
+Current source transports OS resize `P` from App's coalesced size to
+`WgpuRenderer::resize_render_target`, then `RenderTargetRegistry::observe_size_px`.
+The last configured extent remains separate. Ordered Compile eligibility removes
+the inactive target before positive-size assertions, preparation and acquisition;
+other valid child targets remain independently eligible. The exact seam exists
+in `src/core/app.rs:13771–13778,14660–14665`,
+`src/renderer/render_target.rs:371–391` and
+`src/renderer/wgpu_renderer.rs:5909–5913,6029–6038,7236–7253` at runtime commit
+`5a2d832d`. No second transport or renderer architecture is required for canonical
+App. This finding does not extend the dedicated loop's scale capability.
 
 The runtime unit is based on authority reconciliation
 `d8504b5ce01de6046a836593cb7397bf60bb746a` and JC's explicit Daedalus disposition
