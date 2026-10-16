@@ -16,6 +16,12 @@
 **Enforced by:** Claude Code, Halcyon Core
 **Scope:** Layout → Paint → Scene → Renderer → Events → Hit-Test
 
+> **App-local UI Scale — Draft for review (2026-10-16):** Layer E is an
+> inactive proposal under JC's specification-only assignment. It does not change
+> the Stable/Complete status of the existing coordinate contract, adopt the
+> separate 363/364 proposals, or authorize runtime implementation. Constitution
+> SPEC-HAL-002 outranks every clause of this document.
+
 This SPEC defines the **only allowed coordinate model** for Halcyon.
 It overrides and replaces all older definitions.
 
@@ -736,5 +742,258 @@ Reordering is forbidden. See SPEC-HAL-131A Section L.4.
 See: SPEC-HAL-131A Section L.3 (INV-SA-GEOM-1)
 
 ---
+
+# LAYER E — App-local UI Scale proposal (not active)
+
+**Author:** JC. **Status:** Draft for JC/Daedalus review, 2026-10-16.
+**Assignment:** Halcyon Actual.
+JC owns final authority; Daedalus owns design/specification decisions and
+independent review. This section records proposed details, not their acceptance.
+
+## Pre-Flight
+
+- Objective: specify App-local UI Scale in the existing coordinate/DPI owner;
+  stop at a reviewable documentation draft.
+- Mandatory startup and authority entry chain completed: full AGENTS,
+  PRE-FLIGHT, ENGINEERING, PROJECT-ENTRY, Constitution/002A previously read;
+  all six SHA-256 values verified unchanged for this assignment. Conditional
+  DESIGN-INTELLIGENCE read fully as advisory material.
+- Governing authority and status: supreme Foundational 002, Permanent 002A,
+  Stable 024 and the status-bound owners in E.1; JC's direct mandate permits
+  this draft, not adoption or runtime behavior.
+- Authority change, if any: none active; E.2–E.6 propose a scoped extension.
+- Target layer and existing state verified: `master`,
+  `9de8c867d7072f10fa52d811e30a022bfc3feaf7`, `0.215.0-beta`;
+  empty index, no tracked worktree changes, unrelated untracked `.codex/`.
+- Owned mechanisms and files: documentation in this file only.
+- Named invariants: logical-only layout; traversal-owned placement/clips;
+  exactly-once conversion; coherent per-target metrics; retained identity.
+- Forbidden behavior: constitutional weakening, widget DPI math, a second
+  scaling/rendering engine, implicit input/editor commits or competing SPECs.
+- Existing mechanisms inspected and reuse decision: E.1 records the existing
+  configuration, coordinate, target, text, image, input and retained owners.
+- Relevant external or dependent boundaries: product sizing/persistence remain
+  product-owned; no Trainer, asset or consumer adoption.
+- Test ownership and placement: N/A for runtime tests; this unit changes no
+  executable behavior. E.6 records compact future functional acceptance.
+- Exact runnable verification commands and expected proof:
+  from the repository root, `git diff --check -- docs/specs/SPEC-HAL-024-Coordinate-Model.md`
+  must report no errors; review the complete owned diff and resolve its links
+  and source references against the inspected baseline.
+- Output or artifact completeness boundary: complete inactive proposal,
+  evidence, compatibility limits and explicit review decisions in one file.
+- SemVer and changelog impact: N/A; inactive documentation proposal changes no
+  delivered capability or supported runtime surface.
+- Git, history-rewrite, destructive, and external effects: one local signed
+  documentation commit under standing authorization; no push, branch/worktree,
+  history rewrite, deletion, installation or writer activation.
+- Out of scope: implementation, native proof, pixel-test families, new widget
+  interactions, density adoption and unrelated SPEC rewrites.
+
+## Halcyon Pre-Flight
+
+- Governing SPEC and read status: Constitution/002A and 024 fully read;
+  relevant status-bound clauses in E.1 inspected.
+- Widget policy or N/A: N/A; no widget behavior changes in this unit.
+- Interaction added and policy authority: none; proposed App setting only.
+- Applicable FORBID rules: 002 permanent prohibitions; 024 widget coordinate
+  prohibitions; 266 no DPR in layout; 354 no stale fragment/fresh-world rebuild.
+- Existing framework mechanism inspected: existing owners listed in E.1.
+- Reinvention risk: extend those boundaries; no parallel scale engine or SPEC.
+- Demo/example compliance: no demo, asset, UI or runtime edits/launches.
+
+## E.1 Existing authority and source evidence
+
+024 already owns coordinate conversion, DPI and input/paint equivalence. It is
+the proposal's owner; 266 owns propagation, not application preference policy.
+No constitutional amendment is proposed. Any conflict must be resolved under
+002A before adoption; this draft cannot relax permanent law.
+
+| Existing authority | Exact declared status and boundary |
+|---|---|
+| [002](SPEC-HAL-002-Constitution-and-Architectural-Invariants.md), [002A](SPEC-HAL-002A-Constitution-Amendment-Guidelines.md) | Foundational; Permanent Appendix. Sovereignty, IDs, phases and deferred mutation are supreme. |
+| This 024; [026](SPEC-HAL-026-Dirty-Flag-Layout-Invalidation.md) | Stable / Implementation Complete; Final, extended by 354. Logical geometry and lawful reflow. |
+| [018](SPEC-HAL-018-App-Framework.md) §§15–16 | Document-wide Draft; only the scoped startup fullscreen/first-frame additions are binding. Obtained physical extent and first-visible-frame ordering remain binding. |
+| [266](SPEC-HAL-266-Device-Pixel-Ratio-Scene-Propagation.md), [266A](SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md) §§3–6 | Active, amended by Adopted / Binding 266A. Immutable target density/metrics; no DPR in layout. Their proposed 363/364 clauses remain inactive. |
+| [048](SPEC-HAL-048-Text-Layout-Engine.md) scoped typography contract | Body status Implemented; scoped 2026-10-10 acceptance retains its own proof/review history. Shared logical shaping/measurement and complete text realization, not font-size multiplication in widgets. |
+| [012](SPEC-HAL-012-Theming.md), [R-019](SPEC-R-019-Nine-Patch-and-Border-Image-Rendering.md), [263](SPEC-HAL-263-Image-Pipeline-and-Texture-Resource-Architecture.md) | 012 Adopted / Binding, not whole-contract implemented; R-019 Adopted / Binding, Implemented; 263 Implemented, amended by binding 263A/263B. Appearance, logical NinePatch destinations and Image resource owners remain separate. |
+| [128](SPEC-HAL-128-Pointer-Capture-and-Gesture-Arbitration.md) geometry-dependent cancellation; [362](SPEC-HAL-362-Relative-Locked-Pointer-Motion-and-Cursor-Restoration.md) §8.2 | Implemented; Adopted / Binding. Changed geometry/normalization can require terminal cancellation. |
+| [151](SPEC-HAL-151-Multi-Window-Focus-and-Interaction-Domains.md), [176](SPEC-HAL-176-Explicit-Keyboard-Authority-Modes.md), [354](SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md) §§2–3 | IMPLEMENTED (engine-level); Design / Binding; Binding. Window-domain isolation, keyboard authority and exact retained dependencies. |
+
+[004](SPEC-HAL-004-WGPU-Winit-Integration.md),
+[008](SPEC-HAL-008-Layout-Engine.md) and
+[104](SPEC-HAL-104-Pixel-Stable-Text-Metrics-and-Glyph-Quad-Normalization.md)
+declare Draft; [091](SPEC-HAL-091-Adaptive-Density-Modes.md) and the general
+[092](SPEC-HAL-092-Unified-Typography-Rules.md) declare PROPOSED. Their descriptive
+text or implementation references do not adopt their remaining scope.
+
+Source anchors below are bound to the baseline above, not permanent line IDs:
+
+| Actual owner | Verified implementation boundary |
+|---|---|
+| `src/utils/coords.rs:20–105`; `src/platform/window.rs:367–460` | Existing multiply/divide helpers; OS pointer/pixel-wheel conversion uses window DPI. Helpers do not validate factors. Line-wheel units are distinct. |
+| `src/core/app.rs:11010–11046,11203–11214,13219–13240` | AppConfig has no UI Scale; requested window dimensions are OS logical units. Startup normalizes obtained physical extent before Screen construction. |
+| `src/renderer/render_target.rs:161–194,430–442`; `src/renderer/wgpu_renderer.rs:5477–5517,6265–6293` | Per-target physical extent and scale; existing density invalidation and geometry/path projection. |
+| `src/renderer/text_realization.rs:147–225,258–282`; `src/renderer/wgpu_renderer.rs:6974–6999` | Target-specific shaping/rasterization and physical text origin, with primitive clip retained. |
+| `src/core/paint.rs:989–1018,1141–1219`; `src/renderer/batcher.rs:1412–1450` | Normalized source splits, logical NinePatch borders, ordinary Image lowering and shared clip/scroll state. |
+| `src/renderer/render_graph/executor.rs:57–79`; `src/renderer/pixel_coverage.rs:87–164` | Existing target-metrics coverage/scissor conversion and finite/extent rejection. |
+| `src/core/app.rs:3137–3202,3671–3688,4216–4269,7310–7476` | Clean-layout reuse; retained scale dependency invalidates paint, not layout; Screen rebuild removes mounted nodes. |
+| `src/core/widget_tree.rs:405–427,2387–2422,2790–2911`; `src/core/event_router.rs:4679–4716` | Geometry-basis observation, hit geometry/clips and existing SystemCancel owner. |
+| `src/core/app.rs:13651–13698,15613–15666,15860–15888`; `src/core/input_fusion.rs:922–1047` | Resize/DPI settlement, child-target isolation and relative-normalization cancellation. |
+| `src/platform/window.rs:467–627`; `src/core/event_router.rs:3051–3083,3213–3247` | Keyboard/text ingress and keyboard Capture lifecycle. Audited native event conversion has no explicit winit IME arm; full native composition preservation is not established. |
+
+## E.2 Direction and proposed scale meaning
+
+**JC-approved direction:** platform DPI and App-local user-selected UI Scale are
+independent; UI Scale defaults to `1.0`. Product element sizing remains separate.
+**Proposed details below require JC/Daedalus acceptance.**
+
+For one App and one target, let `D` be the accepted platform density, `S` the
+App's uniform dimensionless UI Scale, `E = D × S` the effective physical pixels
+per canonical logical unit, and `P` the obtained physical client extent.
+These are boundary quantities, not new coordinate spaces:
+
+- logical target extent = `P / E`;
+- physical output = canonical absolute logical geometry × `E`;
+- incoming physical positions and pixel deltas = physical value / `E`;
+- event-local position = normalized absolute logical position − canonical
+  widget absolute position, under the existing router.
+
+Each conversion occurs once at its existing boundary through the canonical
+coordinate owners. Do not first divide input by `D` and then treat it as raw
+physical input, or multiply scene geometry by `S` before a renderer already
+using `E`. Semantic line-wheel steps and keyboard/text values are not lengths.
+No rounded logical intermediate may become a second geometry authority.
+
+Changing `S` does not request a different physical window size, alter OS DPI,
+rewrite AppConfig's requested OS-logical window size, or change fullscreen mode.
+At `S = 1.0` the existing behavior is preserved. Trainer action bars and
+unit/party/raid frames keep product-owned logical sizes and optional local size
+choices. Do not rewrite/multiply those stored element settings by `S`, apply
+them globally, infer them from OS DPI, or adopt density modes. No Blizzard
+internal implementation is inferred from screenshots.
+
+## E.3 Configuration, change and persistence
+
+App owns `S`; each App starts independently at `1.0` unless its assembly supplies
+an explicitly selected value. Validate and settle the initial value before the
+first Screen build/layout and the binding first-frame visibility gate. The
+product owns loading/saving the preference, storage key/schema and explicit
+save/apply policy. Halcyon performs no automatic global preference IO or OS
+preference synchronization; persistence stores `S`, never `D` or `E`.
+
+A runtime change is an explicit App command, settled by the existing lawful
+Update/deferred mutation owner before affected input/layout/scene work. Never
+apply it inside widget callbacks holding tree borrows, Layout, Paint or Compile.
+Finish already admitted input under its captured normalization basis before
+activation; discard pending coalesced motion through the existing cancellation
+owner when retiring that basis. Do not rescale or replay an old logical event
+under the new basis.
+Refresh retained cursor/hover coordinates from physical provenance, rather than
+reinterpreting an old logical point under the new factor. Equal `S` is a no-op.
+
+Publish one coherent target snapshot for the successor frame. Recompute logical
+allocation when `P / E` changes, then final geometry, hit regions, clips and
+viewports before use. Refresh scale-dependent retained fragments, text/raster
+preparation and target resources under 026/354/266A even if allocation is equal;
+paint dirtiness alone cannot authorize stale layout or hit geometry. Preserve
+widget/mount IDs; do not use Screen rebuild, navigation, a fresh tree or a repair
+frame as a scale mechanism. A hidden startup cannot reveal mixed-scale content.
+
+## E.4 Geometry, text, images and interaction compatibility
+
+Layout/text style inputs remain logical and do not read `D`, `S` or `E`.
+Measurement, wrapping, selection/caret geometry and paint consume the existing
+shared logical text result. Rasterization and existing physical snapping use
+the same target `E` as geometry, paths, Image, text bounds and scissor conversion.
+No per-widget DPI workaround, new renderer, glyph-quad scaling shortcut or
+duplicate rounding policy is admitted.
+
+Image UVs/source texels, identity and binding lifetime remain unchanged.
+NinePatch retains normalized source splits, logical destination borders and its
+existing small-destination compression; lower its logical cells once through
+the ordinary Image path. App scale does not modify texture metadata, invent
+intrinsic sizing/padding, or multiply destination borders a second time.
+
+Scale alone does not change focus, keyboard authority mode, editor value,
+selection/caret indices, undo history, modal/Screen lifetime or navigation.
+Preserve actual keyboard Capture without synthetic leave/re-enter, commit,
+cancel or focus-loss events. Pointer capture remains governed by 128: ordinary
+capture must not be retargeted; geometry-dependent sessions retire with the
+existing SystemCancel before new-basis input or the first affected scene.
+Relative-pointer normalization changes retain 362's forced cancellation and
+pending-motion disposal. Blanket preservation of all Capture is forbidden.
+Actual unrelated focus loss/unmount retains its existing teardown authority;
+scale cannot synthesize that lifecycle.
+
+For an actually supported IME composition path, scale must preserve preedit,
+selection and composition ownership without commit/cancel/restart; only its
+projected caret/candidate placement changes through the same conversion.
+This is a proposed compatibility obligation, not a claim of current native IME
+support. 176 excludes IME; E.1's ingress evidence does not prove it. Resolution
+of that owner/proof gap is required before claiming IME parity or implementing
+new IME behavior under this contract.
+
+## E.5 Targets, resize and failure bounds
+
+No process-global `S` or primary-window DPI may supply another App/target.
+All supported targets of one App use that App's `S` with their own `D` and `P`;
+independent Apps may choose different values. Native and offscreen targets use
+their existing admitted target metrics; no OS query is fabricated for an
+offscreen target. This does not activate 151's deferred per-window widget trees.
+Windows/macOS/Unix/WASM must share the same contract; source parity alone is not
+observed target acceptance.
+
+Resize changes `P`; accepted DPI change changes `D`; neither changes persisted
+`S`. Settle combined changes through existing coalesced resize/DPI and lifecycle
+owners, with one immutable target snapshot for preparation/paint/Compile/execute.
+266A custom resources consume that target's effective ratio and physical extent,
+never a global scalar. Apply existing geometry/normalization cancellation rules
+also when a different `D`/`S` pair yields equal `E` but invalidates a watched basis.
+
+Require finite `S > 0`, finite positive representable `E`, finite representable
+logical extents and existing physical/resource limits before activation. Reject
+NaN, infinity, zero/negative scale, arithmetic overflow and unrepresentable or
+unsupported target extents explicitly in release as well as debug builds. No
+clamping, silent `1.0` substitution or partially activated target set. Invalid
+startup configuration fails before reveal; a rejected runtime request keeps the
+prior coherent state and reports rejection. A minimized/zero-area target follows
+its existing suspended lifecycle; division/validation cannot invent a viewport.
+Resource loss retains existing unavailable/failure semantics, without mixed-scale
+submission or a new recovery engine.
+
+## E.6 Review decisions and compact functional acceptance
+
+JC/Daedalus must decide before implementation:
+
+1. Accept or revise the proposed `E = D × S` boundary contract and the exact
+   scoped wording changes to 024 A§9/B§§5,7,8/C normalization, 018's App entry,
+   and 266/266A's target-density meaning. No unrelated Draft or 363/364 adoption.
+2. Approve the public configuration/request/readback and rejection API, legal
+   settlement checkpoint and whether a fixed minimum/maximum `S` is required
+   beyond E.5's mathematical/resource bounds. No arbitrary numeric range is
+   presented as existing authority.
+3. Resolve supported native IME continuity evidence and target-specific proof
+   boundaries. Missing IME support is not permission to build it in this unit.
+
+Future implementation acceptance is functional and bounded:
+
+- `S = 1` preserves current startup/window behavior; a non-default initial value
+  is coherent in the first visible frame, with product dimensions unchanged.
+- At a fractional `D` and non-default `S`, one representative retained view
+  keeps geometry/text/Image/NinePatch, nested clip/scroll and pointer hit/local
+  coordinates consistent; text remains measured/rasterized through its owner.
+- Runtime change preserves focus/keyboard Capture/editor identity and data,
+  uses required gesture cancellation, and has no stale first-successor geometry,
+  hit sidecars or target resources; equal requests cause no extra invalidation.
+- Resize/DPI changes preserve `S`; two Apps and distinct admitted targets prove
+  isolation and coherent per-target conversion without claiming deferred trees.
+- Invalid supplied scale/extent is rejected without mutation or hidden repair;
+  any claimed native IME/target continuity has explicit observed proof.
+
+Use nearest existing owner tests and a compact native functional observation
+where required. No pixel-test families, unsupported-space enumeration or
+unrelated refactors. This draft records no executed runtime acceptance.
+Stop for Daedalus review; implementation needs a separate accepted instruction.
 
 # **END OF SPEC-HAL-024**
