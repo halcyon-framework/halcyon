@@ -17,7 +17,8 @@ use crate::core::overlay_root::DismissPolicy;
 use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{
-    EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast,
+    EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, UpdateContext, Widget,
+    WidgetDowncast,
 };
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::dialog::DialogHandle;
@@ -43,6 +44,17 @@ pub struct DialogButton {
     pub is_cancel: bool,
 }
 
+struct DialogBody {
+    text: String,
+    update: Option<Box<dyn FnMut(f32) -> Option<String>>>,
+}
+
+impl DialogBody {
+    fn new(text: String) -> Self {
+        Self { text, update: None }
+    }
+}
+
 // ============================================================================
 // Layer + geometry constants
 // ============================================================================
@@ -66,6 +78,7 @@ const BUTTON_PADDING_X: f32 = 12.0;
 struct DialogWidget {
     id: WidgetInternalId,
     config: Rc<DialogConfig>,
+    body: Rc<RefCell<DialogBody>>,
     pressed_index: Rc<Cell<Option<usize>>>,
     panel_rect_shared: Rc<Cell<RectF>>,
     hover_index: Cell<Option<usize>>,
@@ -80,12 +93,14 @@ struct DialogWidget {
 impl DialogWidget {
     fn new(
         config: Rc<DialogConfig>,
+        body: Rc<RefCell<DialogBody>>,
         pressed_index: Rc<Cell<Option<usize>>>,
         panel_rect_shared: Rc<Cell<RectF>>,
     ) -> Self {
         Self {
             id: WidgetInternalId::new(),
             config,
+            body,
             pressed_index,
             panel_rect_shared,
             hover_index: Cell::new(None),
@@ -159,6 +174,22 @@ impl WidgetDowncast for DialogWidget {
 }
 
 impl Widget for DialogWidget {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
+        let mut body = self.body.borrow_mut();
+        let Some(update) = body.update.as_mut() else {
+            return;
+        };
+        let Some(next) = update(dt) else { return };
+        if next != body.text {
+            body.text = next;
+            cx.invalidate_layout();
+        }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.body.borrow().update.is_some()
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -171,7 +202,7 @@ impl Widget for DialogWidget {
 
         // Word-wrap body text
         let mut body_lines = Vec::new();
-        for paragraph in self.config.body.split('\n') {
+        for paragraph in self.body.borrow().text.split('\n') {
             if paragraph.trim().is_empty() {
                 body_lines.push(String::new());
                 continue;
@@ -625,6 +656,7 @@ impl Widget for DialogWidget {
 
 pub struct Dialog {
     config: Rc<DialogConfig>,
+    body: Rc<RefCell<DialogBody>>,
     handle: DialogHandle,
     needs_rebuild: bool,
     placeholder: Label,
@@ -634,14 +666,32 @@ pub struct Dialog {
 
 impl Dialog {
     pub fn new(config: DialogConfig, handle: DialogHandle) -> Self {
+        let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
         Self {
             config: Rc::new(config),
+            body,
             handle,
             needs_rebuild: true,
             placeholder: Label::new(""),
             pressed_index: Rc::new(Cell::new(None)),
             panel_rect: Rc::new(Cell::new(RectF::zero())),
         }
+    }
+
+    /// Attach a live body producer for this dialog's mounted lifetime.
+    ///
+    /// Runs only in the widget update phase with the engine's frame delta in
+    /// seconds. `None` retains the current body; identical text does no work.
+    /// Changed text invalidates wrapping and panel/button geometry through the
+    /// normal layout phase without rebuilding the modal or changing its buttons,
+    /// dismissal policy, focus, Capture or pending button activation.
+    ///
+    /// Attaching a producer opts into engine-paced update ticks while mounted;
+    /// it does not request animation or repaint on unchanged ticks. Without a
+    /// producer, the body remains the static `DialogConfig::body`.
+    pub fn with_body_update(self, update: impl FnMut(f32) -> Option<String> + 'static) -> Self {
+        self.body.borrow_mut().update = Some(Box::new(update));
+        self
     }
 }
 
@@ -655,6 +705,7 @@ impl Screen for Dialog {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let widget = DialogWidget::new(
             self.config.clone(),
+            self.body.clone(),
             self.pressed_index.clone(),
             self.panel_rect.clone(),
         );
@@ -782,7 +833,9 @@ mod tests {
             dismiss_on_escape: true,
             dismiss_on_outside_click: true,
         });
-        let mut widget = DialogWidget::new(config, Rc::clone(&pressed), panel_rect);
+        let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
+        let mut widget = DialogWidget::new(config, body, Rc::clone(&pressed), panel_rect);
+        assert!(!widget.needs_update());
         let mut tree = WidgetTree::new();
         let widget_id = TreeWidgetId(1);
 
@@ -869,7 +922,8 @@ mod tests {
             dismiss_on_escape: true,
             dismiss_on_outside_click: true,
         });
-        let widget = DialogWidget::new(config, pressed, Rc::clone(&panel_rect_shared));
+        let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
+        let widget = DialogWidget::new(config, body, pressed, Rc::clone(&panel_rect_shared));
         widget
             .panel_rect
             .set(RectF::new(220.0, 180.0, 360.0, 120.0));
@@ -915,5 +969,213 @@ mod tests {
         );
         assert_eq!(overlay_hit_regions.len(), 1);
         assert_eq!(overlay_hit_regions[0].owner_abs_rect, owner_rect);
+    }
+
+    #[test]
+    fn dialog_dynamic_body_updates_retained_modal_without_rebuilding_or_retargeting() {
+        use crate::core::app::{AppContext, AppRoot, RetainedSceneTestHarness};
+        use crate::core::event::{InteractionDomains, PointerDevice, PointerId, WindowId};
+        use crate::core::event_router::EventRouter;
+        use crate::core::scene::SceneNode;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::screen_host::ScreenHost;
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        fn mounted(tree: &WidgetTree, node: NodeId) -> &DialogWidget {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<DialogWidget>()
+                .unwrap()
+        }
+
+        fn button_center(tree: &WidgetTree, node: NodeId) -> Point {
+            let rect = mounted(tree, node).button_rects.borrow()[1];
+            let owner = tree.get_absolute_paint_rect(node).unwrap();
+            Point::new(
+                owner.x + rect.x + rect.width * 0.5,
+                owner.y + rect.y + rect.height * 0.5,
+            )
+        }
+
+        let pending = Rc::new(RefCell::new(None::<String>));
+        let ticks = Rc::new(Cell::new(0));
+        let handle = DialogHandle::new();
+        let dialog = Dialog::new(
+            DialogConfig {
+                title: "Confirm".into(),
+                body: "Remaining: 10".into(),
+                buttons: vec![
+                    DialogButton {
+                        label: "Cancel".into(),
+                        key: "cancel".into(),
+                        is_default: false,
+                        is_cancel: true,
+                    },
+                    DialogButton {
+                        label: "Keep".into(),
+                        key: "keep".into(),
+                        is_default: true,
+                        is_cancel: false,
+                    },
+                ],
+                dismiss_on_escape: true,
+                dismiss_on_outside_click: false,
+            },
+            handle.clone(),
+        )
+        .with_body_update({
+            let pending = pending.clone();
+            let ticks = ticks.clone();
+            move |dt| {
+                assert!(crate::core::rect_authority::is_update_authority_active());
+                assert_eq!(dt, 0.0); // The retained harness supplies a deterministic zero delta.
+                ticks.set(ticks.get() + 1);
+                pending.borrow_mut().take()
+            }
+        });
+        let theme = Theme::dark();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+        {
+            let mut cx = ScreenContext {
+                app: &mut app.context,
+                screens: &mut app.screens,
+                modals: &mut app.modals,
+                tree: Some(&mut tree),
+            };
+            cx.nav_open_modal(Box::new(dialog));
+        }
+        app.process_nav_queue();
+        app.rebuild_active_view(&mut tree);
+        let modal = app.active_modal_input_root_node().unwrap();
+        let owner = tree.widget_id_for_node(modal).unwrap();
+        let internal_id = mounted(&tree, modal).id();
+        let overlay = app.overlay_root.top_id();
+        let structure = tree.structure_generation();
+        let mut harness = RetainedSceneTestHarness::new();
+        let constraints = Constraints::tight(Size::new(800.0, 600.0));
+        let mut text = FontManagerTextEngine::new();
+        let icons = crate::core::icon::IconRegistry::new(&[]);
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+
+        assert!(tree.any_widget_needs_update());
+        assert!(!tree.any_widget_needs_animation());
+        assert!(
+            harness
+                .frame(&mut tree, root, constraints, &theme, &mut text, &icons)
+                .scene_built
+        );
+        assert_eq!(ticks.get(), 1);
+        let initial_panel = mounted(&tree, modal).panel_rect.get();
+        {
+            let state = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
+            state.focus_manager.rebuild_focus_chain(&tree, modal);
+            router.request_focus_with_text_engine(&mut tree, owner, state, Some(&mut text));
+        }
+        let press = button_center(&tree, modal);
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: press,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            Some(modal),
+            &mut text,
+            None,
+            domains.resolve_window_mut(WindowId::PRIMARY).unwrap(),
+            &mut bindings,
+        );
+        harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert_eq!(mounted(&tree, modal).active_press_index.get(), Some(1));
+        let old_fragment = harness.local_fragment(owner).unwrap();
+
+        let next = "Remaining: 9\nAdditional details".to_string();
+        *pending.borrow_mut() = Some(next.clone());
+        let changed = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(changed.scene_built && changed.visual_changed);
+        assert!(mounted(&tree, modal).panel_rect.get().height > initial_panel.height);
+        assert_eq!(mounted(&tree, modal).config.body, "Remaining: 10");
+        assert_eq!(
+            *mounted(&tree, modal).body_lines.borrow(),
+            ["Remaining: 9", "Additional details"]
+        );
+        let new_fragment = harness.local_fragment(owner).unwrap();
+        assert!(!Arc::ptr_eq(&old_fragment, &new_fragment));
+        for expected in ["Remaining: 9", "Additional details"] {
+            assert!(
+                new_fragment
+                    .iter()
+                    .any(|node| { matches!(node, SceneNode::Text(text) if text.text == expected) })
+            );
+        }
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(app.active_modal_input_root_node(), Some(modal));
+        assert_eq!(app.overlay_root.top_id(), overlay);
+        assert_eq!(tree.structure_generation(), structure);
+        assert_eq!(mounted(&tree, modal).id(), internal_id);
+        assert_eq!(mounted(&tree, modal).active_press_index.get(), Some(1));
+        assert_eq!(mounted(&tree, modal).focused_button_index.get(), Some(1));
+        assert_eq!(mounted(&tree, modal).pressed_index.get(), None);
+        let state = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
+        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(state.pointer_capture.captured_widget, Some(owner));
+        assert_eq!(
+            state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(owner)
+        );
+        assert!(handle.is_open());
+
+        for unchanged in [Some(next), None] {
+            *pending.borrow_mut() = unchanged;
+            let before_ticks = ticks.get();
+            let clean = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+            assert_eq!(ticks.get(), before_ticks + 1);
+            assert!(!clean.scene_built && !clean.visual_changed);
+            assert!(!clean.needs_next_frame);
+            assert!(tree.any_widget_needs_update());
+            assert!(Arc::ptr_eq(
+                &new_fragment,
+                &harness.local_fragment(owner).unwrap()
+            ));
+        }
+
+        let release = button_center(&tree, modal);
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: release,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+            Some(modal),
+            &mut text,
+            None,
+            domains.resolve_window_mut(WindowId::PRIMARY).unwrap(),
+            &mut bindings,
+        );
+        assert_eq!(mounted(&tree, modal).pressed_index.get(), Some(1));
+        app.flush_pending_actions_all(&mut tree);
+        app.process_nav_queue();
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(handle.pressed_key().as_deref(), Some("keep"));
+        assert!(!handle.is_open());
+        assert!(tree.node(modal).is_none());
+        assert!(app.overlay_root.top_id().is_none());
+        assert!(!tree.any_widget_needs_update());
     }
 }
