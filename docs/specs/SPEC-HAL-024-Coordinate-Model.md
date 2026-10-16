@@ -775,6 +775,10 @@ Only this App-scale contract and its narrow dependent clauses are adopted.
 **Implementation:** Canonical `App::run` and per-target owners implemented;
 bounded Windows proof is recorded in E.7. Dedicated runtime remains at `S = 1`.
 Independent implementation review remains with Daedalus.
+**Owner hold, 2026-10-16:** zero-area target output eligibility in the committed
+implementation lacks HAL-081B's required explicit reopening. Proposed
+[HAL-368](SPEC-HAL-368-Zero-Area-Target-Output-Eligibility.md) is inactive;
+this Layer does not override HAL-081B's closure or INV-P2-007.
 
 ## Pre-Flight
 
@@ -1167,6 +1171,14 @@ units for independent review; surface a real owner/constitutional conflict
 without substituting a weaker mechanism.
 
 ## E.7 Scoped implementation and executed proof — 2026-10-16
+
+**Owner disposition correction:** the implementation evidence below does not
+establish authority for the zero-area exception. HAL-081B lines 11–16 require a
+new explicit reopening; INV-P2-007 still requires base presence and visibility.
+The zero-area-dependent path in `5a2d832d` remains present in source but is held
+from further mutation/adoption pending Proposed HAL-368 acceptance. Independent
+typed scale/positive-extent settlement evidence remains separate. Earlier green
+zero-area checks are not authority acceptance; no HAL-081B clause is changed here.
 
 The runtime unit is based on authority reconciliation
 `d8504b5ce01de6046a836593cb7397bf60bb746a` and JC's explicit Daedalus disposition
