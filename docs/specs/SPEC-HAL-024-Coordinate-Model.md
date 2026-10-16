@@ -779,7 +779,8 @@ Independent implementation review remains with Daedalus.
 presence and Visible state, not successful GPU output at a zero physical extent.
 Keep the base registered and Visible; transport actual `P = 0` as inactive through
 the existing target eligibility/Compile boundary. No reopening is required for
-this case. [HAL-368](SPEC-HAL-368-Zero-Area-Target-Output-Eligibility.md) is withdrawn;
+this case. [HAL-368](SPEC-HAL-368-Zero-Area-Target-Output-Eligibility.md) remains
+Proposed/inactive under the subsequent owner review, with no reopening recommended.
 HAL-081B and its invariant text remain unchanged.
 
 ## Pre-Flight
