@@ -749,6 +749,9 @@ See: SPEC-HAL-131A Section L.3 (INV-SA-GEOM-1)
 **Assignment:** Halcyon Actual.
 JC owns final authority; Daedalus owns design/specification decisions and
 independent review. This section records proposed details, not their acceptance.
+**Review revision:** specification-only follow-up to signed draft
+`1259519c45e07ac9be8e077c1091ba3f0565c229`; the four questions below are proposed
+contracts, not a runtime authorization or adoption of `E = D × S`.
 
 ## Pre-Flight
 
@@ -763,7 +766,7 @@ independent review. This section records proposed details, not their acceptance.
   this draft, not adoption or runtime behavior.
 - Authority change, if any: none active; E.2–E.6 propose a scoped extension.
 - Target layer and existing state verified: `master`,
-  `9de8c867d7072f10fa52d811e30a022bfc3feaf7`, `0.215.0-beta`;
+  `1259519c45e07ac9be8e077c1091ba3f0565c229`, `0.215.0-beta`;
   empty index, no tracked worktree changes, unrelated untracked `.codex/`.
 - Owned mechanisms and files: documentation in this file only.
 - Named invariants: logical-only layout; traversal-owned placement/clips;
@@ -819,6 +822,7 @@ No constitutional amendment is proposed. Any conflict must be resolved under
 | [012](SPEC-HAL-012-Theming.md), [R-019](SPEC-R-019-Nine-Patch-and-Border-Image-Rendering.md), [263](SPEC-HAL-263-Image-Pipeline-and-Texture-Resource-Architecture.md) | 012 Adopted / Binding, not whole-contract implemented; R-019 Adopted / Binding, Implemented; 263 Implemented, amended by binding 263A/263B. Appearance, logical NinePatch destinations and Image resource owners remain separate. |
 | [128](SPEC-HAL-128-Pointer-Capture-and-Gesture-Arbitration.md) geometry-dependent cancellation; [362](SPEC-HAL-362-Relative-Locked-Pointer-Motion-and-Cursor-Restoration.md) §8.2 | Implemented; Adopted / Binding. Changed geometry/normalization can require terminal cancellation. |
 | [151](SPEC-HAL-151-Multi-Window-Focus-and-Interaction-Domains.md), [176](SPEC-HAL-176-Explicit-Keyboard-Authority-Modes.md), [354](SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md) §§2–3 | IMPLEMENTED (engine-level); Design / Binding; Binding. Window-domain isolation, keyboard authority and exact retained dependencies. |
+| [020D](SPEC-HAL-020D-Action-Execution-and-Scope-Lifecycle.md) §§B,C,F; [360](SPEC-HAL-360-Complete-Text-Realization.md) §§2,4 | Design / Binding; Adopted / Binding. Explicit App action owner/outcome; complete text admission per surface, without cross-surface atomic presentation. |
 
 [004](SPEC-HAL-004-WGPU-Winit-Integration.md),
 [008](SPEC-HAL-008-Layout-Engine.md) and
@@ -841,6 +845,9 @@ Source anchors below are bound to the baseline above, not permanent line IDs:
 | `src/core/widget_tree.rs:405–427,2387–2422,2790–2911`; `src/core/event_router.rs:4679–4716` | Geometry-basis observation, hit geometry/clips and existing SystemCancel owner. |
 | `src/core/app.rs:13651–13698,15613–15666,15860–15888`; `src/core/input_fusion.rs:922–1047` | Resize/DPI settlement, child-target isolation and relative-normalization cancellation. |
 | `src/platform/window.rs:467–627`; `src/core/event_router.rs:3051–3083,3213–3247` | Keyboard/text ingress and keyboard Capture lifecycle. Audited native event conversion has no explicit winit IME arm; full native composition preservation is not established. |
+| `src/core/app.rs:1443–1469,6011–6043,6073–6082,6131–6144,14427–14434,14770–14790`; `src/core/input_fusion.rs:74–135,649–667` | App flags/navigation and widget-owned intent drain are distinct. No App-scale request/result checkpoint exists. Fusion stores already-logical absolute motion without a scale epoch; relative disposal is not an absolute-input rebaser. |
+| `src/renderer/custom_render_prepare.rs:39–72`; `src/core/widget_tree.rs:906–948`; `src/plot/mod.rs:2329–2452` | Custom preparation reports publication/binding, not aggregate asynchronous readiness. Async resource/front generations remain participant-owned. |
+| `src/renderer/wgpu_renderer.rs:5894–5902,7194–7257`; `src/core/app.rs:15498–15517`; `src/core/event/mod.rs:2732–2795` | Zero-size target configuration is skipped; acquisition/text failures can skip one output; outputs submit independently. RawInputEvent has no preedit/composition lifecycle variants. |
 
 ## E.2 Direction and proposed scale meaning
 
@@ -875,30 +882,78 @@ internal implementation is inferred from screenshots.
 
 ## E.3 Configuration, change and persistence
 
-App owns `S`; each App starts independently at `1.0` unless its assembly supplies
-an explicitly selected value. Validate and settle the initial value before the
-first Screen build/layout and the binding first-frame visibility gate. The
-product owns loading/saving the preference, storage key/schema and explicit
-save/apply policy. Halcyon performs no automatic global preference IO or OS
-preference synchronization; persistence stores `S`, never `D` or `E`.
+### E.3.1 Smallest proposed public surface
 
-A runtime change is an explicit App command, settled by the existing lawful
-Update/deferred mutation owner before affected input/layout/scene work. Never
-apply it inside widget callbacks holding tree borrows, Layout, Paint or Compile.
-Finish already admitted input under its captured normalization basis before
-activation; discard pending coalesced motion through the existing cancellation
-owner when retiring that basis. Do not rescale or replay an old logical event
-under the new basis.
-Refresh retained cursor/hover coordinates from physical provenance, rather than
-reinterpreting an old logical point under the new factor. Equal `S` is a no-op.
+These are proposed API shapes, not existing Rust declarations or method names:
 
-Publish one coherent target snapshot for the successor frame. Recompute logical
-allocation when `P / E` changes, then final geometry, hit regions, clips and
-viewports before use. Refresh scale-dependent retained fragments, text/raster
-preparation and target resources under 026/354/266A even if allocation is equal;
-paint dirtiness alone cannot authorize stale layout or hit geometry. Preserve
-widget/mount IDs; do not use Screen rebuild, navigation, a fresh tree or a repair
-frame as a scale mechanism. A hidden startup cannot reveal mixed-scale content.
+| Proposed surface | Bounded meaning |
+|---|---|
+| `UiScale::try_from(f32) -> Result<UiScale, UiScaleValueError>` | Opaque finite positive scalar; default `1.0`. Nonfinite/nonpositive raw values return a typed value error before configuration/request mutation. |
+| `AppConfig.ui_scale: UiScale` | Initial App value, settled before first Screen build/layout. This field does not become a live mutable widget or process-global setting. |
+| `AppContext::request_ui_scale(UiScale) -> Result<UiScaleReceipt, UiScaleRejection>` | Explicit App-owned request. Receipt is `Queued { request_id }` or `Unchanged { admitted_revision }`; failure carries the reason. A callback may enqueue; it cannot apply scale inline. |
+| `AppContext::ui_scale_status(Option<SurfaceId>) -> UiScaleStatus` | Immutable readback of the latest queued request/outcome, admitted App value/revision, and the selected target's effective snapshot/output status. No IO, mutation, layout or GPU wait. |
+
+One App-local pending slot is sufficient: a second request while occupied returns
+`PendingRequest` without replacing the first. A queued receipt has a checked
+App-local request identity; its terminal outcome is exactly one `Admitted` or
+`Rejected(reason)`. After settlement the slot is free; retain only the latest
+bounded outcome. Equal value with no pending request returns `Unchanged` without
+a scale revision, invalidation or gesture cancellation. No separate job queue,
+callback service or scheduler is proposed.
+
+Readback distinguishes **requested** (queued value/receipt), **admitted** (the
+App value accepted at E.3.2, with revision) and **effective** (one target's
+published canonical snapshot: App revision, SurfaceId, target-metrics identity,
+`D`, `P`, `E`). An admitted request can have targets still pending/unavailable.
+Effective metrics do not certify resource readiness, submission or visible
+pixels; report those outcomes separately under E.5. Missing/retired targets
+produce an explicit target-unavailable result, never a primary-target default.
+
+The product owns preference loading/saving, storage key/schema and explicit
+save/apply policy. Persist selected `S`, never `D`, `E` or a pending receipt.
+Halcyon performs no automatic global preference IO or OS synchronization.
+
+### E.3.2 Proposed settlement and rejection
+
+The checkpoint is an **App-owned Phase-2 substep**: after the complete old-basis
+InputFusion batch and its post-route Screen actions, with routing borrows ended,
+before affected rebuild/layout/scene work or the next new-basis input batch.
+Both App loops must obey this ordering. Existing widget-ID intent draining and
+`set_theme` are not this checkpoint; source currently has no scale equivalent.
+An action's synchronous execution only enqueues the explicit deferred request;
+the existing engine frame wake is its resumption trigger under 020D. A request
+arriving after the checkpoint waits for the next ordinary admitted frame.
+
+Before any scale-caused mutation, validate the candidate and current admitted
+target metrics. Inactive/retired targets supply no fabricated usable extent;
+their next active snapshot must validate before effective publication.
+Typed reasons distinguish nonfinite/nonpositive input,
+`PendingRequest`, nonrepresentable effective/logical metrics and unavailable or
+unsupported required target metrics. Include the affected target where relevant.
+Constructor/immediate rejection returns its reason; deferred rejection appears
+on the same receipt's readback. There is no silent drop, clamp or `1.0` fallback.
+Rejection leaves the admitted value/revision, effective snapshots, retained
+state and Capture untouched by the scale request. Independent OS/lifecycle
+events retain their own authority; rejection cannot undo a real resize/loss.
+
+For a valid change, consume the pending request once, perform required 128/362
+cancellation before any affected pending commit, and admit one App revision.
+All already-normalized old-basis events must finish routing under the old basis;
+do not discard button/key edges, renormalize logical values or replay them.
+Close the existing Fusion batch before admission; relative pending motion is
+disposed by its cancellation owner. This does not pretend that current Fusion
+can reproject arbitrary pending absolute motion. Retain physical cursor
+provenance at ingress for subsequent normalization; an old logical point is not
+physical provenance. DPI/resize is sampled before this checkpoint; a later
+change belongs to the next target snapshot.
+
+Recompute allocation when `P / E` changes, then final geometry, hit regions,
+clips and viewports. Refresh scale-dependent retained/text/target dependencies
+under 026/354/266A even when allocation is equal. Publish effective geometry
+before accepting coordinate input under its new basis; deferred layout cannot
+route that input through stale bounds. This is an App/input ordering obligation,
+not a GPU-readiness gate or second event scheduler. Preserve widget/mount IDs;
+Screen rebuild/navigation, a fresh tree and a repair frame are not scale tools.
 
 ## E.4 Geometry, text, images and interaction compatibility
 
@@ -926,13 +981,17 @@ pending-motion disposal. Blanket preservation of all Capture is forbidden.
 Actual unrelated focus loss/unmount retains its existing teardown authority;
 scale cannot synthesize that lifecycle.
 
-For an actually supported IME composition path, scale must preserve preedit,
-selection and composition ownership without commit/cancel/restart; only its
-projected caret/candidate placement changes through the same conversion.
-This is a proposed compatibility obligation, not a claim of current native IME
-support. 176 excludes IME; E.1's ingress evidence does not prove it. Resolution
-of that owner/proof gap is required before claiming IME parity or implementing
-new IME behavior under this contract.
+The current audited canonical native path supplies committed text input but no
+preedit/composition lifecycle vocabulary; 176 explicitly excludes IME. This
+proposal therefore guarantees only lawful existing text/editor and selection
+continuity, without synthetic commit/cancel. It neither implements native IME
+nor certifies preservation of an active native composition, candidate window or
+IME session. Do not disable IME, fabricate composition state, or treat keyboard
+Capture as proof of IME capability. A consumer requiring certified native IME
+continuity needs a separate accepted owner/proof decision; this scale contract
+must not advertise that capability. If such a path is separately admitted, its
+owner must preserve preedit/selection/session identity and project placement
+through the same coordinate boundary without scale-triggered commit/cancel.
 
 ## E.5 Targets, resize and failure bounds
 
@@ -944,37 +1003,102 @@ offscreen target. This does not activate 151's deferred per-window widget trees.
 Windows/macOS/Unix/WASM must share the same contract; source parity alone is not
 observed target acceptance.
 
+### E.5.1 Atomicity is per target, not simultaneous presentation
+
+App scalar admission is one CPU-state transition. For each target, the effective
+revision and final logical geometry/hit/clip/retained sidecars are published as
+one canonical basis; preparation, paint, text Compile, Image/NinePatch lowering
+and Execute must consume that basis and compatible target/resource generations.
+No new-scale geometry may sample an incompatible old-scale custom front, glyph
+preparation, clip or retained fragment. Effective readback names the basis; an
+output result names the attempt actually submitted, pending or unavailable.
+
+The **first successor output for a target** is its first actual successful
+submission after admission, not the next attempted frame. It must be wholly
+coherent for that target's then-current admitted scale/metrics. An unavailable
+target may retain old OS-displayed pixels without producing a fresh output;
+those pixels do not become canonical input geometry or an effective-scale
+receipt. No bounded presentation latency or scanout synchronization is claimed.
+
+Targets are independently eligible under binding 360 §4 and 266A. One may submit
+while another is pending, lost or unavailable; a shared Compile/device failure
+may still abort the entire attempt. There is no all-window readiness
+barrier, cross-window atomic GPU Present, rollback of another target's submitted
+output, or fabricated global renderer gate. A post-admission resource/acquisition
+failure is a target output failure, not retroactive rejection of an already
+admitted App request. Keep the admitted `S`; report the target reason, withdraw
+incompatible output and use its existing recovery/wake owner. Never silently
+revert `S` or resubmit a fresh output using the prior scale revision.
+
+### E.5.2 Asynchronous resources and required readiness
+
+266A custom preparation currently returns publication/binding evidence, not a
+general asynchronous-ready transaction. Participant owners retain their pending
+work, completion generations and target keys. A late completion is usable only
+for current SurfaceId/metrics/resource generations; otherwise it cannot be
+published as the successor front. The producer's existing Update/wake policy
+drives later ordinary attempts: Plot consumes completion during Update and
+reports pending work through `needs_update`. No new polling loop or second
+scheduler is proposed.
+
+Preserve actual owner admission: complete text is required by 360; every sampled
+Image/NinePatch binding must be current under 263/263B/R-019. For an ordinary
+custom participant lacking a compatible front, 266A §6 permits omission or a
+separately authorized placeholder; scale does not promote it to a required front
+or invent an implicit replacement. If an admitted consumer explicitly requires
+that producer's front, its owner must provide the readiness evidence; absent
+evidence cannot count as Ready. This proposal supplies no universal new
+required-resource API and does not silently adopt proposed 363/364 completion.
+
+Pending readiness withholds only the output that actually requires it. Preserve
+018 §16's stricter initial primary reveal gate: required producers and an actual
+qualifying primary output, GPU completion, reveal and presentation; secondary
+success cannot satisfy it. Runtime target readiness does not turn that startup
+gate into a global all-surface transaction.
+
+### E.5.3 Resize, loss and bounded failure
+
 Resize changes `P`; accepted DPI change changes `D`; neither changes persisted
-`S`. Settle combined changes through existing coalesced resize/DPI and lifecycle
-owners, with one immutable target snapshot for preparation/paint/Compile/execute.
-266A custom resources consume that target's effective ratio and physical extent,
-never a global scalar. Apply existing geometry/normalization cancellation rules
-also when a different `D`/`S` pair yields equal `E` but invalidates a watched basis.
+`S`. Snapshot coalesced changes at the App boundary. A later change cannot mutate
+an in-flight snapshot; the next attempt uses the newer target metrics and
+invalidates incompatible preparation. Target destruction retires its identity;
+new targets derive the currently admitted `S`, not a retired target's receipt.
+Apply 128/362 cancellation when their watched basis/normalization changes, even
+if a different `D`/`S` pair produces equal `E`.
 
 Require finite `S > 0`, finite positive representable `E`, finite representable
 logical extents and existing physical/resource limits before activation. Reject
 NaN, infinity, zero/negative scale, arithmetic overflow and unrepresentable or
-unsupported target extents explicitly in release as well as debug builds. No
-clamping, silent `1.0` substitution or partially activated target set. Invalid
-startup configuration fails before reveal; a rejected runtime request keeps the
-prior coherent state and reports rejection. A minimized/zero-area target follows
-its existing suspended lifecycle; division/validation cannot invent a viewport.
-Resource loss retains existing unavailable/failure semantics, without mixed-scale
-submission or a new recovery engine.
+unsupported target extents explicitly in release as well as debug builds.
+An invalid initial configuration fails before reveal; 018 retains its fatal
+startup conventions. E.3.2's runtime rejection preserves the prior admitted
+state; failures discovered only after admission follow per-target output rules.
+
+For a genuinely zero-area/minimized target, record zero-area inactivity: do not
+divide to invent positive geometry, allocate zero-sized resources or call its
+old configured extent a current viewport. Preserve `S` and resume only on an
+admitted nonzero target snapshot. Source currently skips zero-size configuration
+and may retain an older registry extent; that is not proof of a complete existing
+suspension protocol. Lost/Outdated/Timeout or device/resource failure records
+unavailable output under the existing target owner, without promising recovery
+that source does not implement. A later valid snapshot/front may resume ordinary
+attempts. Existing fatal owner errors remain fatal; readback is not a recovery
+promise. No scale-specific recovery engine, silent retry loop or cross-target
+compensation is proposed.
 
 ## E.6 Review decisions and compact functional acceptance
 
 JC/Daedalus must decide before implementation:
 
-1. Accept or revise the proposed `E = D × S` boundary contract and the exact
-   scoped wording changes to 024 A§9/B§§5,7,8/C normalization, 018's App entry,
-   and 266/266A's target-density meaning. No unrelated Draft or 363/364 adoption.
-2. Approve the public configuration/request/readback and rejection API, legal
-   settlement checkpoint and whether a fixed minimum/maximum `S` is required
-   beyond E.5's mathematical/resource bounds. No arbitrary numeric range is
-   presented as existing authority.
-3. Resolve supported native IME continuity evidence and target-specific proof
-   boundaries. Missing IME support is not permission to build it in this unit.
+| Decision retained by JC/Daedalus | One recommended option and rationale |
+|---|---|
+| Public API and overload policy | Adopt E.3.1's typed initial value, App request/readback and one pending slot with explicit PendingRequest rejection. It supplies correlation/observability without a general settings job system; proposed spellings may be revised. |
+| Settlement/rejection | Adopt E.3.2's single App-owned Phase-2 checkpoint and pre-mutation rejection. Batch closure preserves normalization and once-only effects without repurposing widget intents or inventing an event scheduler. |
+| Target atomicity/readiness | Adopt E.5's per-target coherent basis and independently admitted outputs. It matches binding 266A/360 and async owner limits; cross-window atomic presentation is outside this proposal. |
+| IME capability | Limit acceptance to the audited existing text/editor path; exclude certified native IME continuity until separate owner/proof admission. This avoids turning scaling into new IME implementation. |
+| Scale policy and integration | Retain proposed `E = D × S` and mathematical/resource bounds without an invented fixed numeric interval. On acceptance, reconcile only 024 A§9/B§§5,7,8/C normalization, the scoped 018 App entry, and 266/266A target-density wording. No unrelated Draft or 363/364 adoption. |
+
+These recommendations close the draft's choices; none is an adopted decision.
 
 Future implementation acceptance is functional and bounded:
 
@@ -985,11 +1109,17 @@ Future implementation acceptance is functional and bounded:
   coordinates consistent; text remains measured/rasterized through its owner.
 - Runtime change preserves focus/keyboard Capture/editor identity and data,
   uses required gesture cancellation, and has no stale first-successor geometry,
-  hit sidecars or target resources; equal requests cause no extra invalidation.
-- Resize/DPI changes preserve `S`; two Apps and distinct admitted targets prove
-  isolation and coherent per-target conversion without claiming deferred trees.
-- Invalid supplied scale/extent is rejected without mutation or hidden repair;
-  any claimed native IME/target continuity has explicit observed proof.
+  hit sidecars or target resources. Readback distinguishes Queued, Admitted,
+  Rejected and per-target output outcomes; equal requests cause no invalidation.
+- One pending-request conflict and one invalid-metrics request prove typed
+  rejection with unchanged admitted state, no Capture interruption and one
+  terminal receipt. Close an old-basis coalesced batch without replaying edges.
+- Two targets, one async front/acquisition refusal, a resize/DPI race and a
+  zero-area/resume prove per-target coherence, stale-completion exclusion and
+  independent outputs. Two Apps prove isolated `S`; no simultaneous-Present,
+  deferred-tree or general suspension capability is inferred.
+- Existing editor/selection proof includes no synthetic commit/cancel; the
+  native IME capability exclusion and initial primary reveal remain explicit.
 
 Use nearest existing owner tests and a compact native functional observation
 where required. No pixel-test families, unsupported-space enumeration or
