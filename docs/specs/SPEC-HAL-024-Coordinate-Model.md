@@ -1240,4 +1240,33 @@ native IME continuity are not certified by this proof. Daedalus retains independ
 implementation review; a dedicated-loop transport contract requires separate owner
 authority and is not adopted here.
 
+### E.7.1 Native primary inactivity and restoration — 2026-10-16
+
+The existing `tests/app_frame_realization_native.rs` scale mode now extends its
+positive-target proof with actual Windows primary minimize/restore. It observes
+App's physical metrics and HAL-361 receipts; it does not inject zero metrics or
+infer them from the minimized flag. Runtime source remains at `5a2d832d`.
+
+`grip x "verify package halcyon test app_frame_realization_native timeout 240" --output raw`
+passed and built the fixture; its zero matched ordinary tests are build evidence
+only. Direct invocation of that built fixture with `--run-ui-scale-native` passed:
+
+| Observed attempt | Primary physical extent | Primary output | Positive child | App scale / admitted revision | Primary metrics revision |
+|---|---|---|---|---|---|
+| 5, inactive | `(0, 0)` | No text result/output/submit/Present call | `(240, 150)`, Complete and submitted | `1.6 / 1` | `5` |
+| 7, restored | `(480, 270)` | Complete and submitted | `(240, 150)`, Complete and submitted | `1.6 / 1` | `6` |
+
+The same primary SurfaceId and compositor receipt order survive the transition.
+The inactive primary has no new custom-preparation attempt; restored output
+matches a fresh preparation attempt and newer metrics revision. Restored targets
+report `D = 1.5`, `E = 2.4`; inactive metrics are checked against each target's
+own `D × 1.6`. The existing
+`--run-native` default-scale mode also passed its three ordinary output/refusal/
+success cases. These are actual canonical App submit/Present calls, without a
+GPU-completion or display-scanout claim.
+
+This follow-up changes only the existing proof fixture and this evidence record;
+no production API/behavior, package version, compositor invariant, transport,
+dedicated-loop capability or pixel-test family is changed.
+
 # **END OF SPEC-HAL-024**

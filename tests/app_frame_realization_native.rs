@@ -1,4 +1,4 @@
-//! Native public-API proofs. Run with --run-native or --run-startup-native.
+//! Native public-API proofs: --run-native, --run-ui-scale-native or --run-startup-native.
 //! The normal test suite builds it without opening OS windows.
 
 use halcyon::compositor::SurfaceId;
@@ -22,6 +22,8 @@ use halcyon::renderer::{
 use halcyon::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+const PROBE_TITLE: &str = "Frame realization public API proof";
 
 #[derive(Default)]
 struct ProbeState {
@@ -197,6 +199,8 @@ struct ProbeScreen {
     first: Option<Arc<AppFrameRealization>>,
     started: Instant,
     scale_proof: bool,
+    #[cfg(windows)]
+    inactive: Option<(AppFrameAttemptId, u64)>,
 }
 
 impl Screen for ProbeScreen {
@@ -240,8 +244,6 @@ impl Screen for ProbeScreen {
         }
         let mut state = self.state.lock().unwrap();
         let (attempt, primary, candidate) = state.prepared.expect("preparation evidence");
-        assert_eq!(receipt.attempt_id(), attempt);
-        assert_eq!(candidate, self.stage);
         let main = receipt.surface(primary).unwrap();
         let secondary = receipt
             .surfaces()
@@ -258,6 +260,94 @@ impl Screen for ProbeScreen {
         assert!(
             secondary.output_produced() && secondary.submitted() && secondary.presented_called()
         );
+        #[cfg(windows)]
+        if self.scale_proof && self.stage == 3 {
+            use halcyon::core::app::UiScaleTargetOutput;
+            let primary_status = cx.app.ui_scale_status(Some(primary));
+            let target = primary_status.target.unwrap();
+            if target.output != UiScaleTargetOutput::Inactive {
+                return;
+            }
+            let effective = target.effective.unwrap();
+            assert!(effective.physical_size.0 == 0 || effective.physical_size.1 == 0);
+            assert_eq!(primary_status.admitted.get(), 1.6);
+            assert_eq!(primary_status.admitted_revision, 1);
+            assert_eq!(effective.admitted_revision, 1);
+            assert_eq!(
+                effective.effective_scale_factor,
+                effective.platform_density * 1.6
+            );
+            assert!(main.text_realization().is_none());
+            assert!(!main.output_produced() && !main.submitted() && !main.presented_called());
+            assert!(receipt.attempt_id().sequence() > attempt.sequence());
+            let child = cx.app.ui_scale_status(Some(secondary.surface_id()));
+            let child_target = child.target.unwrap();
+            let child_metrics = child_target.effective.unwrap();
+            assert_eq!(child.admitted.get(), 1.6);
+            assert_eq!(child.admitted_revision, 1);
+            assert_eq!(child_metrics.admitted_revision, 1);
+            assert_eq!(
+                child_metrics.effective_scale_factor,
+                child_metrics.platform_density * 1.6
+            );
+            assert!(child_metrics.physical_size.0 > 0 && child_metrics.physical_size.1 > 0);
+            assert_eq!(child_target.output, UiScaleTargetOutput::Submitted);
+            let first = self.first.as_ref().unwrap();
+            assert_eq!(
+                receipt
+                    .surfaces()
+                    .iter()
+                    .map(|surface| surface.surface_id())
+                    .collect::<Vec<_>>(),
+                first
+                    .surfaces()
+                    .iter()
+                    .map(|surface| surface.surface_id())
+                    .collect::<Vec<_>>(),
+            );
+            println!(
+                "ui_scale_native: inactive attempt={} primary={primary:?} P={:?} metrics_revision={} secondary={:?} P={:?} primary_output=false secondary_submitted=true S=1.6 revision=1",
+                receipt.attempt_id().sequence(),
+                effective.physical_size,
+                effective.metrics_revision,
+                secondary.surface_id(),
+                child_metrics.physical_size,
+            );
+            self.inactive = Some((receipt.attempt_id(), effective.metrics_revision));
+            self.stage = 4;
+            state.requested = self.stage;
+            cx.tree
+                .as_deref_mut()
+                .unwrap()
+                .mark_paint_dirty(self.node.unwrap());
+            drop(state);
+            startup_native_proof::set_primary_minimized(PROBE_TITLE, false);
+            return;
+        }
+        #[cfg(windows)]
+        if self.scale_proof && self.stage == 4 {
+            let target = cx.app.ui_scale_status(Some(primary)).target.unwrap();
+            let effective = target.effective.unwrap();
+            if effective.physical_size.0 == 0 || effective.physical_size.1 == 0 || !main.submitted()
+            {
+                return;
+            }
+            let (inactive_attempt, inactive_metrics) = self.inactive.unwrap();
+            assert!(receipt.attempt_id().sequence() > inactive_attempt.sequence());
+            assert!(effective.metrics_revision > inactive_metrics);
+            assert_eq!(
+                self.first.as_ref().unwrap().surfaces()[0].surface_id(),
+                primary
+            );
+            println!(
+                "ui_scale_native: restored attempt={} primary={primary:?} P={:?} metrics_revision={} primary_submitted=true secondary_submitted=true",
+                receipt.attempt_id().sequence(),
+                effective.physical_size,
+                effective.metrics_revision,
+            );
+        }
+        assert_eq!(receipt.attempt_id(), attempt);
+        assert_eq!(candidate, self.stage);
         if self.scale_proof {
             let expected = if self.stage == 0 { 1.25 } else { 1.6 };
             for surface in [primary, secondary.surface_id()] {
@@ -311,7 +401,14 @@ impl Screen for ProbeScreen {
             attempt.sequence(),
             main.output_produced()
         );
-        if self.stage == 2 {
+        #[cfg(windows)]
+        if self.scale_proof && self.stage == 2 {
+            self.stage = 3;
+            drop(state);
+            startup_native_proof::set_primary_minimized(PROBE_TITLE, true);
+            return;
+        }
+        if self.stage >= 2 {
             state.done = true;
             cx.request_exit();
         } else {
@@ -338,6 +435,8 @@ mod startup_native_proof {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn ShowWindow(window: *mut c_void, command: i32) -> i32;
+        fn IsIconic(window: *mut c_void) -> i32;
         fn IsWindowVisible(window: *mut c_void) -> i32;
         fn GetClientRect(window: *mut c_void, rect: *mut ClientRect) -> i32;
         fn GetDC(window: *mut c_void) -> *mut c_void;
@@ -373,6 +472,16 @@ mod startup_native_proof {
     fn primary_window_visible(title: &str) -> bool {
         let window = primary_window(title);
         unsafe { IsWindowVisible(window) != 0 }
+    }
+
+    pub(super) fn set_primary_minimized(title: &str, minimized: bool) {
+        const SW_MINIMIZE: i32 = 6;
+        const SW_RESTORE: i32 = 9;
+        let window = primary_window(title);
+        unsafe {
+            ShowWindow(window, if minimized { SW_MINIMIZE } else { SW_RESTORE });
+        }
+        assert_eq!(unsafe { IsIconic(window) != 0 }, minimized);
     }
 
     fn assert_first_visible_pixels(title: &str) {
@@ -683,7 +792,7 @@ fn main() {
         );
         return;
     }
-    let (mut config, observer) = AppConfig::new("Frame realization public API proof")
+    let (mut config, observer) = AppConfig::new(PROBE_TITLE)
         .with_size(320.0, 180.0)
         .with_frame_realization_observer();
     if scale_proof {
@@ -700,6 +809,8 @@ fn main() {
         first: None,
         started: Instant::now(),
         scale_proof,
+        #[cfg(windows)]
+        inactive: None,
     };
     App::new(config).run(screen);
     assert!(
