@@ -1710,6 +1710,102 @@ pub struct TooltipRenderState {
     pub content: crate::model::tooltip::TooltipPayload,
 }
 
+#[derive(Clone, Copy)]
+enum TooltipSceneInput<'a> {
+    Explicit(Option<&'a TooltipRenderState>),
+    Managed {
+        visible_target: Option<&'a crate::model::tooltip::TooltipTrigger>,
+        pointer: Point,
+        viewport: RectF,
+    },
+}
+
+impl TooltipSceneInput<'_> {
+    fn resolve(
+        self,
+        triggers: &[crate::model::tooltip::TooltipTrigger],
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+    ) -> Option<TooltipRenderState> {
+        let (visible_target, pointer, viewport) = match self {
+            Self::Explicit(explicit) => return explicit.cloned(),
+            Self::Managed {
+                visible_target,
+                pointer,
+                viewport,
+            } => (visible_target, pointer, viewport),
+        };
+        let target = visible_target?;
+        let current = triggers
+            .iter()
+            .find(|trigger| trigger.trigger_rect.contains(pointer))?;
+        // Preserve the manager's widget+region dwell identity. Paint only derives
+        // current output; a changed region settles at the next legal Update.
+        if current.widget_id != target.widget_id || current.trigger_rect != target.trigger_rect {
+            return None;
+        }
+        let crate::model::tooltip::TooltipPayload::Text(text) = &current.content;
+        let run = text_engine.shape(text, theme.typography.font_size);
+        let size = Size::new(
+            run.width + crate::widgets::tooltip_surface::TOOLTIP_PADDING_X * 2.0,
+            run.height + crate::widgets::tooltip_surface::TOOLTIP_PADDING_Y * 2.0,
+        );
+        Some(TooltipRenderState {
+            anchor: crate::model::tooltip::compute_tooltip_anchor(
+                current.trigger_rect,
+                size,
+                viewport,
+                theme.tooltip.gap,
+                current.placement,
+            ),
+            content: current.content.clone(),
+        })
+    }
+}
+
+fn advance_tooltip_manager(
+    manager: &mut crate::model::tooltip::TooltipManager,
+    pointer: Point,
+    dt: f32,
+    frame_time_ms: u64,
+    suppressed: bool,
+) -> Option<crate::model::tooltip::TooltipTrigger> {
+    if suppressed {
+        manager.suppress_interaction();
+    } else {
+        manager.tick(dt, frame_time_ms);
+        manager.update_from_pointer(pointer.x, pointer.y, frame_time_ms);
+    }
+    manager
+        .is_visible()
+        .then(|| manager.hover_target_snapshot())
+        .flatten()
+}
+
+fn publish_tooltip_triggers(
+    manager: &mut crate::model::tooltip::TooltipManager,
+    triggers: Vec<crate::model::tooltip::TooltipTrigger>,
+    pointer: Point,
+) -> bool {
+    let previous = manager.hover_target_snapshot();
+    // A completed empty snapshot retires the last declaration. This publication
+    // is consumed by the manager at the next pre-layout checkpoint.
+    *manager.triggers_mut() = triggers;
+    match (
+        previous.as_ref(),
+        manager.find_trigger_at(pointer.x, pointer.y),
+    ) {
+        (None, None) => false,
+        (Some(previous), Some(current)) => {
+            previous.widget_id != current.widget_id
+                || previous.trigger_rect != current.trigger_rect
+                || previous.content != current.content
+                || previous.placement != current.placement
+        }
+        _ => true,
+    }
+}
+
 fn should_suppress_tooltips(
     widget_tree: &WidgetTree,
     keyboard_mode: KeyboardAuthorityMode,
@@ -1771,7 +1867,7 @@ pub fn build_scene(
         active_drag,
         any_pointer_captured,
         tooltip_triggers,
-        tooltip_render,
+        TooltipSceneInput::Explicit(tooltip_render),
         focused_widget,
         keyboard_mode,
         None,
@@ -1844,7 +1940,7 @@ pub fn build_scene_with_appearance(
         active_drag,
         any_pointer_captured,
         tooltip_triggers,
-        tooltip_render,
+        TooltipSceneInput::Explicit(tooltip_render),
         None,
         KeyboardAuthorityMode::Navigation,
         Some((domains, window)),
@@ -2258,7 +2354,7 @@ pub fn build_scene_with_gesture_sessions(
         None,
         false,
         tooltip_triggers,
-        tooltip_render,
+        TooltipSceneInput::Explicit(tooltip_render),
         None,
         KeyboardAuthorityMode::Navigation,
         None,
@@ -2296,7 +2392,7 @@ fn build_scene_reusing(
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     any_pointer_captured: bool,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
-    tooltip_render: Option<&TooltipRenderState>,
+    tooltip_render: TooltipSceneInput<'_>,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: crate::core::event::KeyboardAuthorityMode,
     appearance_source: Option<(&InteractionDomains, WindowId)>,
@@ -2871,7 +2967,7 @@ impl RetainedSceneTestHarness {
             None,
             false,
             &mut tooltip_triggers,
-            None,
+            TooltipSceneInput::Explicit(None),
             None,
             KeyboardAuthorityMode::Navigation,
             None,
@@ -2904,6 +3000,43 @@ impl RetainedSceneTestHarness {
         }
     }
 
+    pub(crate) fn frame_with_tooltips(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        manager: &mut crate::model::tooltip::TooltipManager,
+        pointer: Point,
+        dt: f32,
+    ) -> (RetainedSceneTestFrame, bool) {
+        self.frame_time_ms += (dt * 1000.0) as u64;
+        let target = advance_tooltip_manager(manager, pointer, dt, self.frame_time_ms, false);
+        let frame = self.frame_with_scene_inputs(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            None,
+            None,
+            TooltipSceneInput::Managed {
+                visible_target: target.as_ref(),
+                pointer,
+                viewport: RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
+            },
+        );
+        let pending = if frame.needs_next_frame {
+            false
+        } else {
+            publish_tooltip_triggers(manager, frame.tooltip_triggers.clone(), pointer)
+        };
+        (frame, pending || manager.needs_tick())
+    }
+
     fn frame_with_optional_custom_render_target(
         &mut self,
         widget_tree: &mut WidgetTree,
@@ -2914,6 +3047,31 @@ impl RetainedSceneTestHarness {
         icon_registry: &crate::core::icon::IconRegistry,
         custom_render_target: Option<CustomRenderTargetSnapshot>,
         appearance_source: Option<(&InteractionDomains, WindowId)>,
+    ) -> RetainedSceneTestFrame {
+        self.frame_with_scene_inputs(
+            widget_tree,
+            root,
+            constraints,
+            theme,
+            text_engine,
+            icon_registry,
+            custom_render_target,
+            appearance_source,
+            TooltipSceneInput::Explicit(None),
+        )
+    }
+
+    fn frame_with_scene_inputs(
+        &mut self,
+        widget_tree: &mut WidgetTree,
+        root: NodeId,
+        constraints: Constraints,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        icon_registry: &crate::core::icon::IconRegistry,
+        custom_render_target: Option<CustomRenderTargetSnapshot>,
+        appearance_source: Option<(&InteractionDomains, WindowId)>,
+        tooltip_render: TooltipSceneInput<'_>,
     ) -> RetainedSceneTestFrame {
         test_begin_frame_layout_tracking();
         let mut tooltip_triggers = Vec::new();
@@ -2939,7 +3097,7 @@ impl RetainedSceneTestHarness {
             None,
             false,
             &mut tooltip_triggers,
-            None,
+            tooltip_render,
             None,
             KeyboardAuthorityMode::Navigation,
             appearance_source,
@@ -4293,7 +4451,7 @@ fn paint_tree_reusing(
     scale_factor: f32,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
-    tooltip_render: Option<&TooltipRenderState>,
+    tooltip_render: TooltipSceneInput<'_>,
     focused_widget: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
     appearance: Option<&FrameworkAppearanceSnapshot>,
@@ -4349,32 +4507,33 @@ fn paint_tree_reusing(
         .interpolated_rects
         .clone_from(interpolated_rects);
 
-    let transient_state = RetainedTransientState {
-        drag: active_drag.map(|drag| RetainedDragState {
-            source_widget: drag.source_widget,
-            display_x_bits: drag.display_pos.x.to_bits(),
-            display_y_bits: drag.display_pos.y.to_bits(),
-            width_bits: drag.source_size.width.to_bits(),
-            height_bits: drag.source_size.height.to_bits(),
-            alpha_bits: drag.ghost_alpha.to_bits(),
-        }),
-        tooltip: tooltip_render.cloned(),
-    };
-    let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
-    retained_cache.transient_state = Some(transient_state);
+    let drag_state = active_drag.map(|drag| RetainedDragState {
+        source_widget: drag.source_widget,
+        display_x_bits: drag.display_pos.x.to_bits(),
+        display_y_bits: drag.display_pos.y.to_bits(),
+        width_bits: drag.source_size.width.to_bits(),
+        height_bits: drag.source_size.height.to_bits(),
+        alpha_bits: drag.ghost_alpha.to_bits(),
+    });
 
     let root_widget_id = tree.node(root).map(|node| node.id);
     let root_is_clean = tree.node(root).is_some_and(|node| !node.dirty_composition);
-    if !force_scene && !transient_changed && root_is_clean {
+    if !force_scene && root_is_clean {
         if let Some(root_scene) =
             root_widget_id.and_then(|widget_id| retained_cache.entries.get(&widget_id))
         {
-            tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
-            return RetainedPaintOutcome {
-                scene: None,
-                overlay_hit_regions: root_scene.overlay_hit_regions.clone(),
-                visual_changed: false,
+            let transient_state = RetainedTransientState {
+                drag: drag_state,
+                tooltip: tooltip_render.resolve(&root_scene.tooltip_triggers, theme, text_engine),
             };
+            if retained_cache.transient_state.as_ref() == Some(&transient_state) {
+                tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
+                return RetainedPaintOutcome {
+                    scene: None,
+                    overlay_hit_regions: root_scene.overlay_hit_regions.clone(),
+                    visual_changed: false,
+                };
+            }
         }
     }
 
@@ -4430,6 +4589,13 @@ fn paint_tree_reusing(
         None => root_scene,
     };
     tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
+    let tooltip_render = tooltip_render.resolve(tooltip_triggers, theme, text_engine);
+    let transient_state = RetainedTransientState {
+        drag: drag_state,
+        tooltip: tooltip_render.clone(),
+    };
+    let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
+    retained_cache.transient_state = Some(transient_state);
     let mut overlay_hit_regions = root_scene.overlay_hit_regions;
     let mut scene_builder = recycled_scene.take().map_or_else(
         || SceneBuilder::with_scale_factor(scale_factor),
@@ -4474,7 +4640,7 @@ fn paint_tree_reusing(
             }
         }
 
-        if let Some(tooltip) = tooltip_render {
+        if let Some(tooltip) = tooltip_render.as_ref() {
             crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
                 &mut cx,
                 tooltip.anchor,
@@ -5849,38 +6015,17 @@ pub fn run_ui_loop<F>(
             any_pointer_captured,
             active_drag_present,
         );
-        // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene so paint can render the tooltip.
-        if tooltip_suppressed {
-            tooltip_manager.suppress_interaction();
-        } else {
-            tooltip_manager.tick(frame_dt, frame_time_ms);
-        }
-        let tooltip_render = if !tooltip_suppressed && tooltip_manager.is_visible() {
-            if let (Some(content), Some(trigger_rect)) = (
-                tooltip_manager.content().cloned(),
-                tooltip_manager.trigger_rect(),
-            ) {
-                let text = match &content {
-                    crate::model::tooltip::TooltipPayload::Text(s) => s.as_str(),
-                };
-                let run = text_engine.as_mut().shape(text, theme.typography.font_size);
-                let tooltip_w = run.width + 16.0;
-                let tooltip_h = run.height + 8.0;
-                let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
-                let anchor = crate::model::tooltip::compute_tooltip_anchor(
-                    trigger_rect,
-                    Size::new(tooltip_w, tooltip_h),
-                    viewport,
-                    theme.tooltip.gap,
-                    tooltip_manager.placement(),
-                );
-                tooltip_manager.set_anchor(anchor);
-                Some(TooltipRenderState { anchor, content })
-            } else {
-                None
-            }
-        } else {
-            None
+        let visible_tooltip_target = advance_tooltip_manager(
+            &mut tooltip_manager,
+            last_pointer_pos,
+            frame_dt,
+            frame_time_ms,
+            tooltip_suppressed,
+        );
+        let tooltip_render = TooltipSceneInput::Managed {
+            visible_target: visible_tooltip_target.as_ref(),
+            pointer: last_pointer_pos,
+            viewport: RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
         };
 
         let mut tooltip_triggers = Vec::new();
@@ -5906,7 +6051,7 @@ pub fn run_ui_loop<F>(
             active_drag,
             any_pointer_captured,
             &mut tooltip_triggers,
-            tooltip_render.as_ref(),
+            tooltip_render,
             focused_widget,
             keyboard_mode,
             None,
@@ -5940,36 +6085,9 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // SPEC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
-        // Only replace triggers when new ones were collected (widgets painted).
-        // Paint-skip optimization (SPEC-HAL-035) may skip clean widgets, leaving
-        // tooltip_triggers empty even though valid triggers exist from a prior frame.
-        // Stale triggers are safe: if layout hasn't changed, positions are valid.
-        // When the tree rebuilds (screen push, widget mutation), all widgets repaint
-        // and triggers are fully refreshed.
-        {
-            let tooltip_suppressed = should_suppress_tooltips(
-                &widget_tree,
-                keyboard_mode,
-                any_pointer_captured,
-                active_drag_present,
-            );
-            if tooltip_suppressed {
-                tooltip_manager.suppress_interaction();
-            } else {
-                if !tooltip_triggers.is_empty() {
-                    *tooltip_manager.triggers_mut() = tooltip_triggers;
-                }
-                tooltip_manager.update_from_pointer(
-                    last_pointer_pos.x,
-                    last_pointer_pos.y,
-                    frame_time_ms,
-                );
-            }
-        }
-
-        // SPEC-HAL-226A: Request continuous frames while tooltip timer is running
-        if tooltip_manager.needs_tick() {
+        let tooltip_hover_pending =
+            publish_tooltip_triggers(&mut tooltip_manager, tooltip_triggers, last_pointer_pos);
+        if !tooltip_suppressed && (tooltip_hover_pending || tooltip_manager.needs_tick()) {
             ticker.notify_reason(FrameReason::Timer);
         }
 
@@ -15389,38 +15507,21 @@ impl App {
                             active_drag_present,
                         );
 
-                        // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene.
-                        if tooltip_suppressed {
-                            tooltip_manager.suppress_interaction();
-                        } else {
-                            tooltip_manager.tick(frame_dt, frame_time_ms);
+                        let visible_tooltip_target = advance_tooltip_manager(
+                            &mut tooltip_manager,
+                            last_pointer_pos,
+                            frame_dt,
+                            frame_time_ms,
+                            tooltip_suppressed,
+                        );
+                        if tooltip_manager.needs_tick() {
+                            ticker.notify_reason(FrameReason::Timer);
+                            animation_needed = true;
                         }
-                        let tooltip_render = if !tooltip_suppressed && tooltip_manager.is_visible() {
-                            if let (Some(content), Some(trigger_rect)) = (
-                                tooltip_manager.content().cloned(),
-                                tooltip_manager.trigger_rect(),
-                            ) {
-                                let text = match &content {
-                                    crate::model::tooltip::TooltipPayload::Text(s) => s.as_str(),
-                                };
-                                let run = renderer.text_engine_mut().shape(text, theme.typography.font_size);
-                                let tooltip_w = run.width + 16.0;
-                                let tooltip_h = run.height + 8.0;
-                                let viewport = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
-                                let anchor = crate::model::tooltip::compute_tooltip_anchor(
-                                    trigger_rect,
-                                    Size::new(tooltip_w, tooltip_h),
-                                    viewport,
-                                    theme.tooltip.gap,
-                                    tooltip_manager.placement(),
-                                );
-                                tooltip_manager.set_anchor(anchor);
-                                Some(TooltipRenderState { anchor, content })
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
+                        let tooltip_render = TooltipSceneInput::Managed {
+                            visible_target: visible_tooltip_target.as_ref(),
+                            pointer: last_pointer_pos,
+                            viewport: RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height),
                         };
 
                         // SPEC-HAL-161: Production frame path must enforce the
@@ -15483,7 +15584,7 @@ impl App {
                             active_drag,
                             any_pointer_captured,
                             &mut tooltip_triggers,
-                            tooltip_render.as_ref(),
+                            tooltip_render,
                             focused_widget,
                             keyboard_mode,
                             None,
@@ -15549,25 +15650,13 @@ impl App {
                             );
                         }
 
-                        // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
                         if primary_geometry_ready {
-                            let tooltip_suppressed = should_suppress_tooltips(
-                                &widget_tree,
-                                keyboard_mode,
-                                any_pointer_captured,
-                                active_drag_present,
+                            let tooltip_hover_pending = publish_tooltip_triggers(
+                                &mut tooltip_manager, tooltip_triggers, last_pointer_pos,
                             );
-                            if tooltip_suppressed {
-                                tooltip_manager.suppress_interaction();
-                            } else {
-                                if !tooltip_triggers.is_empty() {
-                                    *tooltip_manager.triggers_mut() = tooltip_triggers;
-                                }
-                                tooltip_manager.update_from_pointer(
-                                    last_pointer_pos.x,
-                                    last_pointer_pos.y,
-                                    frame_time_ms,
-                                );
+                            if !tooltip_suppressed && (tooltip_hover_pending || tooltip_manager.needs_tick()) {
+                                ticker.notify_reason(FrameReason::Timer);
+                                animation_needed = true;
                             }
                         }
 

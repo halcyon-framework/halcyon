@@ -358,6 +358,15 @@ impl TooltipManager {
         self.hover_target.as_ref().map(|t| t.trigger_rect)
     }
 
+    pub(crate) fn hover_target_snapshot(&self) -> Option<TooltipTrigger> {
+        self.hover_target.as_ref().map(|target| TooltipTrigger {
+            widget_id: target.widget_id,
+            trigger_rect: target.trigger_rect,
+            content: target.content.clone(),
+            placement: target.placement,
+        })
+    }
+
     pub fn placement(&self) -> TooltipPlacement {
         self.hover_target
             .as_ref()
@@ -393,7 +402,7 @@ impl TooltipManager {
     }
 
     /// Update hover state from pointer position against registered triggers.
-    /// Called after paint_tree to match pointer against current frame's triggers.
+    /// Consumes the latest published trigger snapshot at the lifecycle checkpoint.
     pub fn update_from_pointer(&mut self, pointer_x: f32, pointer_y: f32, frame_time_ms: u64) {
         if let Some(trigger) = self
             .triggers
