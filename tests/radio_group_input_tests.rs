@@ -9,9 +9,10 @@ use halcyon::core::event::{
 };
 use halcyon::core::event_router::EventRouter;
 use halcyon::core::layout::Constraints;
-use halcyon::core::math::RectF;
+use halcyon::core::math::{RectF, Size};
 use halcyon::core::rect_authority::PaintAuthorityGuard;
 use halcyon::core::scene::SceneBuilder;
+use halcyon::core::text_engine::TextEngine;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::{OverlayHitRegion, WidgetDirty, WidgetTree};
@@ -19,7 +20,7 @@ use halcyon::model::form_binder::FormBinder;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::TreeWidgetId;
 use halcyon::widgets::radio_group::{RadioGroupEvent, RadioId};
-use halcyon::widgets::radio_group_widget::RadioGroup;
+use halcyon::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -64,8 +65,8 @@ fn make_key_down(key_code: KeyCode) -> Event {
     })
 }
 
-/// Run layout on a group to initialize member_height for hit testing.
-/// Returns (member_height, rect).
+/// Run layout for the unlabeled-group fixtures.
+/// Returns the indicator height and the actual allocated rect.
 fn run_layout(group: &mut RadioGroup) -> (f32, RectF) {
     let mut tree = WidgetTree::new();
     let theme = Theme::dark();
@@ -78,11 +79,391 @@ fn run_layout(group: &mut RadioGroup) -> (f32, RectF) {
         max_height: 200.0,
     };
     let mut layout_cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
-    group.layout(&mut layout_cx, constraints, &[]);
+    let size = group.layout(&mut layout_cx, constraints, &[]).size;
 
     let member_height = theme.geometry.checkbox.size;
-    let rect = RectF::new(0.0, 0.0, 100.0, member_height * 3.0);
+    let rect = RectF::new(0.0, 0.0, size.width, size.height);
     (member_height, rect)
+}
+
+#[test]
+fn radio_group_input_hover_preserves_semantics_and_emission() {
+    let mut group = RadioGroup::with_labeled_options(
+        RadioGroupId(1),
+        &[(RadioId(1), "Short"), (RadioId(2), "Longer option")],
+    );
+    let theme = Theme::dark();
+    let mut text = FontManagerTextEngine::new();
+    let font_size = theme.typography.font_size;
+    let (label_width, text_height) = text.measure("Short", font_size);
+    let row_height = theme
+        .geometry
+        .checkbox
+        .size
+        .max(text_height)
+        .max(text.font_metrics(font_size).line_height);
+    let content_width =
+        theme.geometry.checkbox.size + theme.geometry.checkbox.label_gap + label_width;
+    let mut tree = WidgetTree::new();
+    let size = group
+        .layout(
+            &mut LayoutContext::new(&mut tree, &mut text, &theme),
+            Constraints::tight(Size::new(400.0, 200.0)),
+            &[],
+        )
+        .size;
+    let rect = RectF::new(31.0, 47.0, size.width, size.height);
+    group.set_selected(Some(RadioId(2)));
+    group.on_semantic_event(RadioGroupEvent::FocusGain(RadioId(2)));
+    group.on_semantic_event(RadioGroupEvent::Press(RadioId(2)));
+    let semantic = group.state().clone();
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let observed = changes.clone();
+    group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
+    let mut binder = FormBinder::new();
+    group.set_binding("choice", binder.writer());
+    let mut app = AppContext::new(theme);
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    let screen = ScreenContext {
+        app: &mut app,
+        screens: &mut screens,
+        modals: &mut modals,
+        tree: None,
+    };
+    for (x, y, changed) in [
+        (1.0, row_height / 2.0, true),
+        (content_width - 1.0, row_height / 2.0, false),
+        (1.0, row_height + 0.5, false),
+        (1.0, row_height + 2.0, true),
+        (content_width + 1.0, row_height / 2.0, true),
+        (-1.0, -1.0, false),
+        (1.0, row_height / 2.0, true),
+    ] {
+        let event = Event::Pointer(PointerEvent {
+            id: PointerId::MOUSE,
+            global_pos: (rect.x + x, rect.y + y),
+            local_pos: (rect.x + x, rect.y + y),
+            kind: PointerEventKind::Move,
+            button: None,
+            modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
+        });
+        assert!(
+            !group.handle_event(&event, rect),
+            "hover observation must remain unconsumed"
+        );
+        assert_eq!(group.needs_update(), changed);
+        let _update = halcyon::core::rect_authority::UpdateAuthorityGuard::enter();
+        let mut cx = halcyon::core::widget::UpdateContext::new(None);
+        group.update(0.0, &mut cx);
+        assert!(!group.needs_update());
+        assert_eq!(group.state(), &semantic);
+        assert!(changes.borrow().is_empty());
+        binder.bind(&screen, |binding| {
+            assert_eq!(binding.selection("choice").take(), None)
+        });
+    }
+    group.set_disabled(true);
+    assert!(group.needs_update());
+    {
+        let _update = halcyon::core::rect_authority::UpdateAuthorityGuard::enter();
+        let mut cx = halcyon::core::widget::UpdateContext::new(None);
+        group.update(0.0, &mut cx);
+    }
+    assert!(!group.needs_update());
+    let event = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (rect.x + 1.0, rect.y + 1.0),
+        local_pos: (rect.x + 1.0, rect.y + 1.0),
+        kind: PointerEventKind::Move,
+        button: None,
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    });
+    assert!(!group.handle_event(&event, rect));
+    assert!(!group.needs_update());
+    let mut disabled_semantic = semantic;
+    disabled_semantic.disabled = true;
+    assert_eq!(group.state(), &disabled_semantic);
+    assert!(changes.borrow().is_empty());
+    binder.bind(&screen, |binding| {
+        assert_eq!(binding.selection("choice").take(), None)
+    });
+}
+
+#[test]
+fn radio_group_input_short_label_ignores_stretched_row_whitespace() {
+    let mut group = RadioGroup::with_labeled_options(
+        RadioGroupId(1),
+        &[
+            (RadioId(1), "Short"),
+            (RadioId(2), "A substantially longer label"),
+        ],
+    );
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let observed = changes.clone();
+    group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
+    let mut binder = FormBinder::new();
+    group.set_binding("choice", binder.writer());
+    let theme = Theme::dark();
+    let mut text = FontManagerTextEngine::new();
+    let indicator = theme.geometry.checkbox.size;
+    let gap = theme.geometry.checkbox.label_gap;
+    let font_size = theme.typography.font_size;
+    let (short_text_width, text_height) = text.measure("Short", font_size);
+    let short_width = indicator + gap + short_text_width;
+    let long_width = indicator + gap + text.measure("A substantially longer label", font_size).0;
+    let row_height = indicator
+        .max(text_height)
+        .max(text.font_metrics(font_size).line_height);
+    assert!(long_width > short_width && long_width < 400.0);
+    let mut tree = WidgetTree::new();
+    let size = group
+        .layout(
+            &mut LayoutContext::new(&mut tree, &mut text, &theme),
+            Constraints::tight(Size::new(400.0, 300.0)),
+            &[],
+        )
+        .size;
+    let rect = RectF::new(31.0, 47.0, size.width, size.height);
+    let mut app = AppContext::new(theme);
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    let screen = ScreenContext {
+        app: &mut app,
+        screens: &mut screens,
+        modals: &mut modals,
+        tree: None,
+    };
+    let before = group.state().clone();
+    for (x, y) in [
+        (short_width, row_height / 2.0),
+        ((short_width + long_width) / 2.0, row_height / 2.0),
+        (long_width + 1.0, row_height / 2.0),
+        (size.width, row_height / 2.0),
+        (-1.0, row_height / 2.0),
+        (1.0, -1.0),
+        (1.0, row_height + 1.0 + row_height),
+    ] {
+        let event = Event::Pointer(PointerEvent {
+            id: PointerId::MOUSE,
+            global_pos: (rect.x + x, rect.y + y),
+            local_pos: (rect.x + x, rect.y + y),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
+        });
+        assert!(!group.handle_event(&event, rect));
+        assert_eq!(group.state(), &before);
+    }
+    assert!(changes.borrow().is_empty());
+    binder.bind(&screen, |binding| {
+        assert_eq!(binding.selection("choice").take(), None)
+    });
+
+    let label_x = indicator + gap + short_text_width / 2.0;
+    let down = Event::Pointer(PointerEvent {
+        id: PointerId::MOUSE,
+        global_pos: (rect.x + label_x, rect.y + row_height / 2.0),
+        local_pos: (rect.x + label_x, rect.y + row_height / 2.0),
+        kind: PointerEventKind::Down,
+        button: Some(PointerButton::Primary),
+        modifiers: Modifiers::default(),
+        pointer_type: PointerType::Mouse,
+    });
+    assert!(!group.handle_event(&down, RectF::new(rect.x, rect.y, indicator, rect.height)));
+    assert!(!group.handle_event(
+        &down,
+        RectF::new(rect.x, rect.y, rect.width, row_height / 4.0)
+    ));
+    assert_eq!(group.state(), &before);
+    assert!(group.handle_event(&down, rect));
+    assert_eq!(group.selected(), Some(RadioId(1)));
+    assert_eq!(group.state().focused, Some(RadioId(1)));
+    assert_eq!(group.state().active, Some(RadioId(1)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(1))]);
+    binder.bind(&screen, |binding| {
+        assert_eq!(binding.selection("choice").take(), Some(Some(1)))
+    });
+    assert!(group.handle_event(&down, rect));
+    assert!(group.handle_event(&make_pointer_up(-10.0), rect));
+    assert_eq!(group.state().active, None);
+    assert_eq!(group.selected(), Some(RadioId(1)));
+    assert_eq!(*changes.borrow(), vec![Some(RadioId(1))]);
+    binder.bind(&screen, |binding| {
+        assert_eq!(binding.selection("choice").take(), None)
+    });
+}
+
+#[test]
+fn radio_group_input_widget_metric_rows_gaps_and_clipped_bounds() {
+    let mut group = RadioGroup::with_labeled_options(
+        RadioGroupId(2),
+        &[(RadioId(1), ""), (RadioId(2), "Last row")],
+    );
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let observed = changes.clone();
+    group.set_on_selection_changed(move |_, selected| observed.borrow_mut().push(selected));
+    let mut binder = FormBinder::new();
+    group.set_binding("choice", binder.writer());
+    let mut theme = Theme::dark();
+    theme.typography.font_size = 32.0;
+    let mut text = FontManagerTextEngine::new();
+    let indicator = theme.geometry.checkbox.size;
+    let height = indicator
+        .max(text.measure("", theme.typography.font_size).1)
+        .max(text.font_metrics(theme.typography.font_size).line_height);
+    assert!(height > indicator);
+    let mut tree = WidgetTree::new();
+    let size = group
+        .layout(
+            &mut LayoutContext::new(&mut tree, &mut text, &theme),
+            Constraints::unbounded(),
+            &[],
+        )
+        .size;
+    assert_eq!(size.height, height + 1.0 + height);
+    let mut app = AppContext::new(theme.clone());
+    let mut screens = ScreenStack::new();
+    let mut modals = ModalStack::new();
+    let screen = ScreenContext {
+        app: &mut app,
+        screens: &mut screens,
+        modals: &mut modals,
+        tree: None,
+    };
+    let mut cx = EventContext::new(
+        TreeWidgetId(1),
+        &mut tree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    for (y, id) in [(height + 0.5, RadioId(1)), (height + 1.0, RadioId(2))] {
+        assert!(Widget::handle_event(
+            &mut group,
+            &mut cx,
+            &make_pointer_down(y),
+            EventPhase::Target
+        ));
+        assert_eq!(group.selected(), Some(id));
+        assert_eq!(group.state().active, Some(id));
+        binder.bind(&screen, |binding| {
+            assert_eq!(binding.selection("choice").take(), Some(Some(id.0)))
+        });
+        assert!(Widget::handle_event(
+            &mut group,
+            &mut cx,
+            &make_pointer_up(-10.0),
+            EventPhase::Target
+        ));
+        assert_eq!(group.state().active, None);
+        binder.bind(&screen, |binding| {
+            assert_eq!(binding.selection("choice").take(), None)
+        });
+    }
+    let before = group.state().clone();
+    for (x, y) in [
+        (0.0, size.height),
+        (0.0, -1.0),
+        (-1.0, height / 2.0),
+        (indicator + theme.geometry.checkbox.label_gap, height / 2.0),
+        (size.width, height + 1.0),
+    ] {
+        let event = Event::Pointer(PointerEvent {
+            id: PointerId::MOUSE,
+            global_pos: (x, y),
+            local_pos: (x, y),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
+        });
+        assert!(!Widget::handle_event(
+            &mut group,
+            &mut cx,
+            &event,
+            EventPhase::Target
+        ));
+        assert_eq!(group.state(), &before);
+    }
+    drop(cx);
+    theme.typography.font_size = 48.0;
+    let taller = indicator
+        .max(text.measure("", theme.typography.font_size).1)
+        .max(text.font_metrics(theme.typography.font_size).line_height);
+    assert!(taller > height + 1.0);
+    let clipped = group
+        .layout(
+            &mut LayoutContext::new(&mut tree, &mut text, &theme),
+            Constraints::tight(Size::new(indicator / 2.0, taller + 0.5)),
+            &[],
+        )
+        .size;
+    let mut cx = EventContext::new(
+        TreeWidgetId(1),
+        &mut tree,
+        0,
+        std::ptr::null_mut(),
+        None,
+        None,
+        false,
+        false,
+        KeyboardAuthorityMode::Navigation,
+    );
+    // The old second-row origin is now inside the newly measured first row.
+    assert!(Widget::handle_event(
+        &mut group,
+        &mut cx,
+        &make_pointer_down(height + 1.0),
+        EventPhase::Target
+    ));
+    assert_eq!(group.selected(), Some(RadioId(1)));
+    binder.bind(&screen, |binding| {
+        assert_eq!(binding.selection("choice").take(), Some(Some(1)))
+    });
+    assert!(Widget::handle_event(
+        &mut group,
+        &mut cx,
+        &make_pointer_up(-10.0),
+        EventPhase::Target
+    ));
+    let before = group.state().clone();
+    for (x, y) in [
+        (0.0, clipped.height),
+        (0.0, taller + 1.0),
+        (clipped.width, taller / 2.0),
+    ] {
+        let event = Event::Pointer(PointerEvent {
+            id: PointerId::MOUSE,
+            global_pos: (x, y),
+            local_pos: (x, y),
+            kind: PointerEventKind::Down,
+            button: Some(PointerButton::Primary),
+            modifiers: Modifiers::default(),
+            pointer_type: PointerType::Mouse,
+        });
+        assert!(!Widget::handle_event(
+            &mut group,
+            &mut cx,
+            &event,
+            EventPhase::Target
+        ));
+        assert_eq!(group.state(), &before);
+    }
+    assert_eq!(
+        *changes.borrow(),
+        vec![Some(RadioId(1)), Some(RadioId(2)), Some(RadioId(1))]
+    );
+    binder.bind(&screen, |binding| {
+        assert_eq!(binding.selection("choice").take(), None)
+    });
 }
 
 // ============================================================================

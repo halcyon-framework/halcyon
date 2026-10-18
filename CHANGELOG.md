@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **RadioGroup row geometry and mouse-over** — Each row measures its owned label and font metrics during Layout, and reuses those row bounds for Paint and both pointer paths. Stretched blank space no longer selects a shorter option. Mouse-over immediately uses the keyboard-target border highlight on the eligible row without changing semantic focus or Capture, with local paint invalidation only when hover changes. Selection, keyboard focus, row-gap ownership, primary mouse-Down selection and release cancellation are preserved.
+
 - **Radio ownership and presentation phases** — RadioGroup stores member IDs and owned label values instead of embedded RadioButton widgets. Radio focus and standalone hover transitions publish frame-stable values during Update, retire exact terminal/cancelled handles, and invalidate only changed local paint. Existing public APIs, input semantics, geometry and paint primitives remain unchanged.
 
 - **Current tooltip projection** — App-managed tooltips resolve content and placement from the completed frame's current trigger declarations before retained scene reuse and overlay emission. Moved or removed regions stop emitting old tooltip output; empty declarations retire the last trigger. Hover timing stays at the pre-layout owner, with existing frame demand for pending hover settlement. Explicit tooltip anchors and widget consumers are unchanged.
