@@ -51,6 +51,7 @@ use std::path::Path;
 // ============================================================================
 
 /// Scan all .rs files under a directory, returning (relative_path, content) pairs.
+/// Returned relative paths use "/" separators for guard classification.
 fn scan_rs_files(dir: &str) -> Vec<(String, String)> {
     let mut results = Vec::new();
     collect_rs_files(Path::new(dir), &mut results);
@@ -71,8 +72,35 @@ fn collect_rs_files(dir: &Path, results: &mut Vec<(String, String)>) {
         } else if path.extension().map_or(false, |ext| ext == "rs") {
             let content = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("Failed to read {:?}: {}", path, e));
-            results.push((path.display().to_string(), content));
+            results.push((
+                path.display()
+                    .to_string()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+                content,
+            ));
         }
+    }
+}
+
+#[test]
+fn source_scan_paths_match_existing_guard_scopes() {
+    let files = scan_rs_files("src");
+    for path in [
+        "src/tests/navigation_projection_boundary_guard.rs",
+        "src/compositor/mod.rs",
+        "src/core/frame_projection_binding_registry.rs",
+        "src/core/app.rs",
+    ] {
+        let (_, content) = files
+            .iter()
+            .find(|(scanned_path, _)| scanned_path == path)
+            .unwrap_or_else(|| panic!("Missing scanned source path: {path}"));
+        let expected = fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("Failed to read {path}: {error}"));
+        assert_eq!(
+            content, &expected,
+            "Scanned source content differs for {path}"
+        );
     }
 }
 
