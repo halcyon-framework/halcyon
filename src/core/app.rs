@@ -2825,6 +2825,10 @@ impl RetainedSceneTestHarness {
         self.frame_time_ms = (now_secs * 1000.0) as u64;
     }
 
+    pub(crate) fn animation_context(&mut self) -> crate::core::animation::AnimationContext<'_> {
+        self.transition_layer.animation_context()
+    }
+
     pub(crate) fn interpolated_rect(&self, widget_id: TreeWidgetId) -> Option<RectF> {
         let _guard = crate::core::rect_authority::TransitionAuthorityGuard::enter();
         compute_interpolated_visual_rects(

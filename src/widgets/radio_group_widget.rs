@@ -1,20 +1,21 @@
 // SPEC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
 // SPEC-HAL-208: Integrated label support — labels are owned per row, not external siblings.
-// Owns RadioGroupState, wires RadioButton members to the reducer.
+// Owns RadioGroupState and projects member values through the reducer.
 
-use std::cell::Cell;
-
-use crate::core::animation::{Animation, Easing, TransitionHandle};
+use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
 use crate::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind, PointerType,
+    Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+    PointerType,
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::radio_button::RadioButton;
+use crate::widgets::radio_button::{paint_radio_button, project_radio_button};
 use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, reduce_radio_group};
 
 const OPTION_GAP: f32 = 1.0;
@@ -30,11 +31,11 @@ pub struct RadioGroupId(pub u32);
 /// RadioGroup widget shell.
 ///
 /// Owns the RadioGroupState and a list of member IDs.
-/// RadioButtons are pure projections — they never own state.
+/// Members are ordinary values, not embedded Widget instances.
 /// All semantic events are dispatched to `reduce_radio_group`.
 ///
 /// SPEC-HAL-208: Each row is a single labeled control. Labels are owned
-/// by the RadioButton projections, not by external sibling widgets.
+/// by this group, not by external sibling widgets.
 ///
 /// Stage 4: Emits action via callback on selection delta only.
 pub struct RadioGroup {
@@ -42,7 +43,7 @@ pub struct RadioGroup {
     group_id: RadioGroupId,
     state: RadioGroupState,
     members: Vec<RadioId>,
-    buttons: Vec<RadioButton>,
+    labels: Vec<Option<String>>,
     /// Cached member row stride from layout (for hit testing).
     member_height: f32,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
@@ -54,8 +55,9 @@ pub struct RadioGroup {
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
-    focus_t: Cell<f32>,
-    focus_anim: Cell<Option<TransitionHandle>>,
+    focus_t: f32,
+    focus_target: f32,
+    focus_anim: Option<TransitionHandle>,
 }
 
 impl RadioGroup {
@@ -66,44 +68,45 @@ impl RadioGroup {
 
     /// Create a new RadioGroup with explicit group ID (no labels).
     pub fn with_id(group_id: RadioGroupId, members: &[RadioId]) -> Self {
-        let buttons = members.iter().map(|&id| RadioButton::new(id)).collect();
         Self {
             internal_id: WidgetInternalId::new(),
             group_id,
             state: RadioGroupState::default(),
             members: members.to_vec(),
-            buttons,
+            labels: vec![None; members.len()],
             member_height: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
+            focus_t: 0.0,
+            focus_target: 0.0,
+            focus_anim: None,
         }
     }
 
     /// SPEC-HAL-208: Create a RadioGroup with labeled options.
     ///
     /// Each option is a (RadioId, label) pair. Labels are owned by the
-    /// individual RadioButton projections — not external widgets.
+    /// group — not external widgets.
     pub fn with_labeled_options(group_id: RadioGroupId, options: &[(RadioId, &str)]) -> Self {
         let members: Vec<RadioId> = options.iter().map(|(id, _)| *id).collect();
-        let buttons: Vec<RadioButton> = options
+        let labels = options
             .iter()
-            .map(|(id, label)| RadioButton::with_label(*id, *label))
+            .map(|(_, label)| Some((*label).to_owned()))
             .collect();
         Self {
             internal_id: WidgetInternalId::new(),
             group_id,
             state: RadioGroupState::default(),
             members,
-            buttons,
+            labels,
             member_height: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
+            focus_t: 0.0,
+            focus_target: 0.0,
+            focus_anim: None,
         }
     }
 
@@ -224,8 +227,7 @@ impl RadioGroup {
 
     /// Handle pointer events.
     fn handle_pointer(&mut self, event: &PointerEvent, rect: RectF) -> bool {
-        if event.pointer_type == PointerType::Mouse
-            && event.button != Some(PointerButton::Primary)
+        if event.pointer_type == PointerType::Mouse && event.button != Some(PointerButton::Primary)
         {
             return false;
         }
@@ -342,6 +344,23 @@ impl RadioGroup {
             Some(self.members[next_index])
         }
     }
+
+    fn animate_focus(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
+        if let Some(previous) = self.focus_anim.take() {
+            cx.cancel_animation(previous);
+        }
+        self.focus_target = target;
+        self.focus_anim = cx.start_animation(Animation {
+            from: self.focus_t,
+            to: target,
+            duration: 0.08,
+            easing,
+        });
+        if self.focus_anim.is_none() && self.focus_t != target {
+            self.focus_t = target;
+            cx.invalidate_paint();
+        }
+    }
 }
 
 impl Default for RadioGroup {
@@ -375,8 +394,8 @@ impl Widget for RadioGroup {
         let label_gap = cx.theme.geometry.checkbox.label_gap;
         let font_size = cx.theme.typography.font_size;
         let mut max_content_w = indicator_size; // minimum: just the indicator
-        for button in &self.buttons {
-            if let Some(label) = button.label() {
+        for label in &self.labels {
+            if let Some(label) = label {
                 let (text_w, _) = cx.text_engine.measure(label, font_size);
                 let content_w = indicator_size + label_gap + text_w;
                 if content_w > max_content_w {
@@ -403,25 +422,21 @@ impl Widget for RadioGroup {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        {
-            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.focus_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.focus_t.set(value);
-                } else {
-                    self.focus_anim.set(None);
-                }
-            }
-        }
-
-        // Paint each RadioButton using shared group state
+        // Project member values without allocating widget identity or lifecycle.
         let option_height = cx.theme.geometry.checkbox.size;
         let member_height = option_height + OPTION_GAP;
 
-        for (i, button) in self.buttons.iter().enumerate() {
+        for (i, (&id, label)) in self.members.iter().zip(&self.labels).enumerate() {
             let y = rect.y + (i as f32) * member_height;
             let button_rect = RectF::new(rect.x, y, rect.width, option_height);
-            button.paint_with_group(cx, button_rect, &self.state);
+            paint_radio_button(
+                cx,
+                button_rect,
+                label.as_deref(),
+                &project_radio_button(id, &self.state),
+                0.0,
+                0.0,
+            );
         }
 
         // Focus ring on the radio circle, not the full row.
@@ -437,7 +452,7 @@ impl Widget for RadioGroup {
                     circle_size,
                     circle_size,
                 );
-                cx.paint_focus_ring(circle_rect, self.focus_t.get(), circle_size / 2.0);
+                cx.paint_focus_ring(circle_rect, self.focus_t, circle_size / 2.0);
             }
         }
     }
@@ -599,18 +614,7 @@ impl Widget for RadioGroup {
         if let Some(id) = target {
             self.on_semantic_event(RadioGroupEvent::FocusGain(id));
         }
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
-            duration: 0.08,
-            easing: Easing::EaseOut,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(1.0);
-            self.focus_anim.set(None);
-        }
+        self.animate_focus(cx, 1.0, Easing::EaseOut);
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
@@ -618,18 +622,51 @@ impl Widget for RadioGroup {
         if let Some(focused) = self.state.focused {
             self.on_semantic_event(RadioGroupEvent::FocusLoss(focused));
         }
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
-            duration: 0.08,
-            easing: Easing::EaseIn,
+        self.animate_focus(cx, 0.0, Easing::EaseIn);
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        let Some(handle) = self.focus_anim else {
+            return;
         };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(0.0);
-            self.focus_anim.set(None);
+        let value = match cx.sample_animation::<f32>(handle) {
+            Some(AnimationSample::Active(value)) => value,
+            Some(AnimationSample::Completed(value)) => {
+                self.focus_anim = None;
+                value
+            }
+            Some(AnimationSample::Cancelled) => {
+                self.focus_anim = None;
+                self.focus_t
+            }
+            Some(AnimationSample::Missing) | None => {
+                self.focus_anim = None;
+                self.focus_target
+            }
+            Some(AnimationSample::TypeMismatch) => {
+                panic!("RadioGroup presentation handle must contain f32");
+            }
+        };
+        if self.focus_t != value {
+            self.focus_t = value;
+            cx.invalidate_paint();
         }
+    }
+
+    fn needs_update(&self) -> bool {
+        self.focus_anim.is_some()
+    }
+
+    fn on_mount(&mut self) {
+        self.focus_t = 0.0;
+        self.focus_target = 0.0;
+        self.focus_anim = None;
+    }
+
+    fn on_unmount(&mut self) {
+        self.focus_t = 0.0;
+        self.focus_target = 0.0;
+        self.focus_anim = None;
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -648,5 +685,244 @@ impl Widget for RadioGroup {
 
     fn debug_type_name(&self) -> &'static str {
         "RadioGroup"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::animation::{AnimationContext, Timeline};
+    use crate::core::rect_authority::UpdateAuthorityGuard;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::widgets::radio_button::tests::{radio_event, radio_paint};
+
+    fn update(group: &mut RadioGroup, timeline: Option<&mut Timeline>) -> (bool, bool, bool) {
+        let _update = UpdateAuthorityGuard::enter();
+        let mut cx = UpdateContext::new(timeline.map(AnimationContext::new));
+        group.update(0.0, &mut cx);
+        cx.take_widget_invalidations()
+    }
+
+    #[test]
+    fn radio_focus_update_publishes_samples_and_paint_is_read_only() {
+        let mut group =
+            RadioGroup::with_labeled_options(RadioGroupId(1), &[(RadioId(1), "Choice")]);
+        group.set_selected(Some(RadioId(1)));
+        let mut timeline = Timeline::new();
+        timeline.update(0.0).unwrap();
+        group.on_focus(&mut radio_event(Some(&mut timeline)));
+        let handle = group.focus_anim.unwrap();
+        assert!(group.needs_update());
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Active(0.0));
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (false, false, false)
+        );
+
+        timeline.update(0.04).unwrap();
+        let AnimationSample::Active(value) = timeline.sample::<f32>(handle) else {
+            panic!()
+        };
+        assert!(value > 0.0 && value < 1.0);
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (true, false, false)
+        );
+        assert_eq!(group.focus_t, value);
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (false, false, false)
+        );
+
+        timeline.update(0.06).unwrap();
+        let semantic = group.state().clone();
+        let identity = group.id();
+        for _ in 0..2 {
+            radio_paint(&timeline, &Theme::default(), |cx| {
+                group.paint(cx, RectF::new(0.0, 0.0, 100.0, 24.0), &[]);
+            });
+            assert_eq!(group.focus_t, value);
+            assert_eq!(group.focus_anim, Some(handle));
+            assert_eq!(group.state(), &semantic);
+            assert_eq!(group.id(), identity);
+        }
+
+        group.on_blur(&mut radio_event(Some(&mut timeline)));
+        let replacement = group.focus_anim.unwrap();
+        assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Cancelled);
+        assert_ne!(replacement, handle);
+        assert_eq!(
+            timeline.sample::<f32>(replacement),
+            AnimationSample::Active(value)
+        );
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (false, false, false)
+        );
+        timeline.update(0.15).unwrap();
+        assert_eq!(
+            timeline.sample::<f32>(replacement),
+            AnimationSample::Completed(0.0)
+        );
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (true, false, false)
+        );
+        assert_eq!(group.focus_t, 0.0);
+        assert!(!group.needs_update());
+        assert_eq!(group.selected(), Some(RadioId(1)));
+        assert_eq!(group.state().focused, None);
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (false, false, false)
+        );
+    }
+
+    #[test]
+    fn radio_focus_cancel_missing_and_unavailable_capability_settle_explicitly() {
+        let mut group = RadioGroup::new(&[RadioId(1)]);
+        group.set_selected(Some(RadioId(1)));
+        let mut timeline = Timeline::new();
+        timeline.update(0.0).unwrap();
+        group.on_focus(&mut radio_event(Some(&mut timeline)));
+        timeline.update(0.04).unwrap();
+        update(&mut group, Some(&mut timeline));
+        let value = group.focus_t;
+        timeline.cancel(group.focus_anim.unwrap());
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (false, false, false)
+        );
+        assert_eq!(group.focus_t, value);
+        assert!(!group.needs_update());
+
+        group.on_focus(&mut radio_event(Some(&mut timeline)));
+        let missed = group.focus_anim.unwrap();
+        timeline.update(0.13).unwrap();
+        timeline.update(0.14).unwrap();
+        assert_eq!(timeline.sample::<f32>(missed), AnimationSample::Missing);
+        assert_eq!(
+            update(&mut group, Some(&mut timeline)),
+            (true, false, false)
+        );
+        assert_eq!(group.focus_t, 1.0);
+        assert!(!group.needs_update());
+
+        group.on_blur(&mut radio_event(Some(&mut timeline)));
+        assert_eq!(update(&mut group, None), (true, false, false));
+        assert_eq!(group.focus_t, 0.0);
+        assert!(!group.needs_update());
+        group.on_focus(&mut radio_event(None));
+        assert_eq!(group.focus_t, 1.0);
+        assert!(!group.needs_update());
+        let semantic = group.state().clone();
+        group.on_unmount();
+        assert_eq!(
+            (group.focus_t, group.focus_target, group.focus_anim),
+            (0.0, 0.0, None)
+        );
+        group.on_mount();
+        assert_eq!(group.state(), &semantic);
+        assert!(!group.needs_update());
+    }
+
+    #[test]
+    fn radio_group_owns_labels_and_preserves_measurement_stride_and_emission() {
+        use crate::core::app::{AppContext, ModalStack, ScreenContext, ScreenStack};
+        use crate::model::form_binder::FormBinder;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let ids = [RadioId(3), RadioId(1)];
+        let mut owned = String::from("Owned choice");
+        let mut group =
+            RadioGroup::with_labeled_options(RadioGroupId(4), &[(ids[0], &owned), (ids[1], "")]);
+        owned.clear();
+        assert_eq!(group.members(), &ids);
+        assert_eq!(
+            group.labels,
+            [Some("Owned choice".to_owned()), Some(String::new())]
+        );
+        let mut unlabeled = RadioGroup::new(&ids);
+        assert_eq!(unlabeled.labels, [None, None]);
+        let mut empty_label = RadioGroup::with_labeled_options(RadioGroupId(4), &[(ids[0], "")]);
+        let theme = Theme::default();
+        let mut tree = WidgetTree::new();
+        let mut text = FontManagerTextEngine::new();
+        let mut cx = LayoutContext::new(&mut tree, &mut text, &theme);
+        let size = group.layout(&mut cx, Constraints::unbounded(), &[]).size;
+        let no_label = unlabeled
+            .layout(&mut cx, Constraints::unbounded(), &[])
+            .size;
+        let empty = empty_label
+            .layout(&mut cx, Constraints::unbounded(), &[])
+            .size;
+        let indicator = theme.geometry.checkbox.size;
+        assert!(size.width.is_finite() && size.width > no_label.width);
+        assert_eq!(size.height, indicator * 2.0 + OPTION_GAP);
+        assert_eq!(group.member_height, indicator + OPTION_GAP);
+        assert_eq!(no_label.width, indicator);
+        assert_eq!(empty.width, indicator + theme.geometry.checkbox.label_gap);
+        assert_eq!(
+            group.hit_test_member(
+                indicator + OPTION_GAP,
+                RectF::new(0.0, 0.0, size.width, size.height)
+            ),
+            Some(ids[1])
+        );
+
+        let changes = Rc::new(Cell::new(0));
+        let observed = changes.clone();
+        group.set_on_selection_changed(move |_, _| observed.set(observed.get() + 1));
+        let mut binder = FormBinder::new();
+        group.set_binding("choice", binder.writer());
+        group.on_semantic_event(RadioGroupEvent::Select(ids[1]));
+        group.on_semantic_event(RadioGroupEvent::FocusGain(ids[0]));
+        let mut app = AppContext::new(theme.clone());
+        let mut screens = ScreenStack::new();
+        let mut modals = ModalStack::new();
+        let screen = ScreenContext {
+            app: &mut app,
+            screens: &mut screens,
+            modals: &mut modals,
+            tree: None,
+        };
+        binder.bind(&screen, |binding| {
+            assert_eq!(binding.selection("choice").take(), Some(Some(ids[1].0)))
+        });
+        let snapshot = group.state().clone();
+        let nodes = radio_paint(&Timeline::new(), &theme, |cx| {
+            group.paint(cx, RectF::new(0.0, 0.0, size.width, size.height), &[])
+        });
+        assert_eq!(group.state(), &snapshot);
+        assert_eq!(changes.get(), 1);
+        binder.bind(&screen, |binding| {
+            assert_eq!(binding.selection("choice").take(), None)
+        });
+        let labels: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                crate::core::scene::SceneNode::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&"Owned choice"));
+        let focus = nodes
+            .iter()
+            .find_map(|node| match node {
+                crate::core::scene::SceneNode::BorderRect(border)
+                    if border.z_index == crate::core::paint::LAYER_FOCUS =>
+                {
+                    Some(border)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            focus.border_color.a, 1.0,
+            "member fallback remains fully opaque independently of group progress"
+        );
     }
 }

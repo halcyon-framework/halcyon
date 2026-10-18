@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Radio ownership and presentation phases** — RadioGroup stores member IDs and owned label values instead of embedded RadioButton widgets. Radio focus and standalone hover transitions publish frame-stable values during Update, retire exact terminal/cancelled handles, and invalidate only changed local paint. Existing public APIs, input semantics, geometry and paint primitives remain unchanged.
+
 - **Current tooltip projection** — App-managed tooltips resolve content and placement from the completed frame's current trigger declarations before retained scene reuse and overlay emission. Moved or removed regions stop emitting old tooltip output; empty declarations retire the last trigger. Hover timing stays at the pre-layout owner, with existing frame demand for pending hover settlement. Explicit tooltip anchors and widget consumers are unchanged.
 
 - **Live Dialog body** — Added `Dialog::with_body_update` for an opt-in body producer driven by the mounted widget's existing Update phase and engine delta. Changed text refreshes wrapping, panel and button geometry through ordinary layout without rebuilding the modal or replacing its buttons, focus or capture. Unchanged results retain the current scene; static dialogs keep their existing behavior. The additive public method increments Halcyon to 0.217.0-beta.

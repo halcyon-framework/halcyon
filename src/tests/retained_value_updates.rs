@@ -4626,6 +4626,174 @@ fn retained_scene_repaints_only_the_dirty_widget_and_recomposes_its_ancestors() 
 }
 
 #[test]
+fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_frames() {
+    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::core::scene::SceneNode;
+    use crate::core::widget::EventContext;
+    use crate::widgets::radio_button::RadioButton;
+    use crate::widgets::radio_group::RadioId;
+    use crate::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
+
+    fn composition(frame: &crate::core::app::RetainedSceneTestFrame) -> Arc<[SceneNode]> {
+        let SceneNode::RetainedFragment(root) = &frame.scene_root[0] else {
+            panic!()
+        };
+        root.children.clone()
+    }
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(TypographyLayout {
+            id: WidgetInternalId::new(),
+        }),
+        None,
+        0,
+    );
+    let group = tree.add_child(
+        root,
+        Box::new(RadioGroup::with_labeled_options(
+            RadioGroupId(1),
+            &[(RadioId(1), "First"), (RadioId(2), "Second")],
+        )),
+        None,
+        0,
+    );
+    let button = tree.add_child(
+        root,
+        Box::new(RadioButton::with_label(RadioId(3), "Standalone")),
+        None,
+        0,
+    );
+    let sibling_paints = Rc::new(Cell::new(0));
+    let sibling = tree.add_child(
+        root,
+        Box::new(LayoutProbe::with_counts(
+            Rc::new(Cell::new(0)),
+            sibling_paints.clone(),
+        )),
+        None,
+        0,
+    );
+    let nodes = [root, group, button, sibling];
+    let owners = nodes.map(|node| tree.node(node).unwrap().id);
+    let geometry = |tree: &WidgetTree| {
+        nodes.map(|node_id| {
+            let node = tree.node(node_id).unwrap();
+            (
+                node.id,
+                node.widget.id(),
+                tree.get_rect(node_id).unwrap(),
+                node.layout_epoch,
+            )
+        })
+    };
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut domains = InteractionDomains::new();
+    let mut router = EventRouter::new();
+    let theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let frame = |tree: &mut WidgetTree,
+                 harness: &mut RetainedSceneTestHarness,
+                 text: &mut FontManagerTextEngine,
+                 domains: &InteractionDomains| {
+        harness.frame_with_appearance(
+            tree,
+            root,
+            Constraints::tight(Size::new(320.0, 280.0)),
+            &theme,
+            text,
+            &icons,
+            domains,
+            WindowId::PRIMARY,
+        )
+    };
+    let local = |harness: &RetainedSceneTestHarness, index: usize| {
+        harness.local_fragment(owners[index]).unwrap()
+    };
+
+    harness.advance_transition_time(0.0);
+    assert!(frame(&mut tree, &mut harness, &mut text, &domains).scene_built);
+    let geometry_before = geometry(&tree);
+    let root_local = local(&harness, 0);
+    let sibling_local = local(&harness, 3);
+    {
+        let mut cx = EventContext::new(
+            owners[1],
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            None,
+            Some(harness.animation_context()),
+            false,
+            false,
+            KeyboardAuthorityMode::Navigation,
+        );
+        tree.node_mut(group).unwrap().widget.on_focus(&mut cx);
+    }
+    domains
+        .primary_state_mut()
+        .focus_manager
+        .set_focus(Some(owners[1]));
+    let entered = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(entered.scene_built);
+    let group_before = local(&harness, 1);
+    let standalone_before = local(&harness, 2);
+    let entered_composition = composition(&entered);
+    assert!(tree.node(group).unwrap().widget.needs_update());
+
+    harness.advance_transition_time(0.04);
+    let changed = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(changed.scene_built && changed.visual_changed);
+    assert!(!Arc::ptr_eq(&group_before, &local(&harness, 1)));
+    assert!(!Arc::ptr_eq(&entered_composition, &composition(&changed)));
+    assert!(Arc::ptr_eq(&standalone_before, &local(&harness, 2)));
+    assert!(Arc::ptr_eq(&root_local, &local(&harness, 0)));
+    assert!(Arc::ptr_eq(&sibling_local, &local(&harness, 3)));
+    assert_eq!(geometry(&tree), geometry_before);
+
+    harness.advance_transition_time(0.08);
+    assert!(frame(&mut tree, &mut harness, &mut text, &domains).visual_changed);
+    assert!(!tree.node(group).unwrap().widget.needs_update());
+    harness.advance_transition_time(0.09);
+    let settled = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(!settled.scene_built && !settled.visual_changed);
+    let settled_group = local(&harness, 1);
+
+    harness.advance_transition_time(0.10);
+    router.update_hover(
+        &mut tree,
+        Some(owners[2]),
+        Some(harness.animation_context()),
+        domains.primary_state_mut(),
+    );
+    let hovered = frame(&mut tree, &mut harness, &mut text, &domains);
+    let hovered_composition = composition(&hovered);
+    let button_before = local(&harness, 2);
+    assert!(tree.node(button).unwrap().widget.needs_update());
+    harness.advance_transition_time(0.14);
+    let changed = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(changed.scene_built && changed.visual_changed);
+    assert!(!Arc::ptr_eq(&button_before, &local(&harness, 2)));
+    assert!(!Arc::ptr_eq(&hovered_composition, &composition(&changed)));
+    assert!(Arc::ptr_eq(&settled_group, &local(&harness, 1)));
+    assert!(Arc::ptr_eq(&sibling_local, &local(&harness, 3)));
+    assert!(Arc::ptr_eq(&root_local, &local(&harness, 0)));
+    assert_eq!(geometry(&tree), geometry_before);
+    harness.advance_transition_time(0.18);
+    assert!(frame(&mut tree, &mut harness, &mut text, &domains).visual_changed);
+    assert!(!tree.node(button).unwrap().widget.needs_update());
+    let terminal_button = local(&harness, 2);
+    harness.advance_transition_time(0.20);
+    let settled = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(!settled.scene_built && !settled.visual_changed);
+    assert!(Arc::ptr_eq(&terminal_button, &local(&harness, 2)));
+    assert_eq!(geometry(&tree), geometry_before);
+    assert_eq!(sibling_paints.get(), 1);
+}
+
+#[test]
 fn unchanged_retained_frame_skips_scene_assembly_and_cache_is_bounded_by_tree_topology() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(LayoutProbe::new(Rc::new(Cell::new(0)))), None, 0);
