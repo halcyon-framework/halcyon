@@ -886,6 +886,17 @@ impl Widget for SpinBox {
             return false;
         }
 
+        if let Event::Pointer(pe) = event {
+            if self.pressed_region.is_none()
+                && pe.local_pos.1 >= 0.0
+                && pe.local_pos.1 < self.layout_bounds.height
+                && pe.local_pos.0 < self.layout_bounds.width
+                && self.hit_region(pe.local_pos.0) == Some(HitRegion::Value)
+            {
+                cx.request_cursor(crate::core::event::CursorIcon::Text);
+            }
+        }
+
         // If editing, intercept Enter (commit) / Escape (cancel) before any other dispatch.
         if self.editing {
             if let Event::Key(ke) = event {

@@ -159,6 +159,9 @@ pub struct TagInput {
     chip_rects: Cell<Vec<ChipRect>>,
     /// Inline text field — used for all modes when captured.
     inline_input: TextField,
+    inline_span: Option<(f32, f32)>,
+    inline_cursor_rect: Option<RectF>,
+    inline_layout_dirty: bool,
     /// Ghost completion suffix from highlighted item (visual only).
     ghost_completion: Option<String>,
     /// Validation error state (border turns red).
@@ -209,6 +212,9 @@ impl TagInput {
             scrollbar_v: ScrollbarV::new(),
             chip_rects: Cell::new(Vec::new()),
             inline_input: Self::make_inline_input(),
+            inline_span: None,
+            inline_cursor_rect: None,
+            inline_layout_dirty: true,
             ghost_completion: None,
             validation_error: false,
             chip_flash: None,
@@ -330,6 +336,7 @@ impl TagInput {
 
     /// Refilter popup items based on inline input text.
     fn refilter_from_input(&mut self) {
+        self.inline_layout_dirty = true;
         let query = self.inline_input.text().to_lowercase();
         self.filtered_ids = if query.is_empty() {
             self.items.iter().map(|i| i.id).collect()
@@ -433,6 +440,7 @@ impl TagInput {
     }
 
     fn revert(&mut self) {
+        self.inline_layout_dirty = true;
         self.working_set = self.committed_set.clone();
         self.working_order = self.committed_order.clone();
     }
@@ -446,6 +454,7 @@ impl TagInput {
     }
 
     fn fire_on_change(&mut self) {
+        self.inline_layout_dirty = true;
         if let Some(ref mut cb) = self.on_change {
             cb(&self.committed_order);
         }
@@ -469,12 +478,14 @@ impl TagInput {
     }
 
     fn close_popup_commit(&mut self) {
+        self.inline_layout_dirty = true;
         // Toggle/create already committed immediately — nothing extra to commit
         self.popup_open = false;
         self.ghost_completion = None;
     }
 
     fn close_popup_revert(&mut self) {
+        self.inline_layout_dirty = true;
         // Toggle/create already committed immediately — nothing to revert
         self.popup_open = false;
         self.ghost_completion = None;
@@ -763,6 +774,54 @@ impl Widget for TagInput {
             self.affordance_width = cx.theme.geometry.combo_box.affordance_width;
         }
 
+        let selection = if self.popup_open {
+            &self.working_order
+        } else {
+            &self.committed_order
+        };
+        let placeholder = selection.is_empty()
+            && !self.in_capture
+            && self.tag_creation_mode == TagCreationMode::SelectOnly;
+        let show_inline = self.in_capture
+            || self.tag_creation_mode != TagCreationMode::SelectOnly
+            || !self.inline_input.text().is_empty();
+        self.inline_span = None;
+        self.inline_cursor_rect = None;
+        if self.display_mode == TagDisplayMode::Chips && !placeholder && show_inline {
+            let ms = &cx.theme.geometry.tag_input;
+            let padding = cx.theme.geometry.text_field.padding_x;
+            let right = (self.last_layout_width - self.affordance_width).max(0.0);
+            let max_x = right - padding;
+            let mut chip_x = padding;
+            let mut chip_end = 0.0;
+            let mut count = 0;
+            for entry in selection {
+                let label = self.label_for_entry(entry);
+                let width = cx
+                    .text_engine
+                    .shape(&label, cx.theme.typography.font_size)
+                    .width
+                    + ms.chip_padding_x * 2.0
+                    + ms.chip_close_size;
+                if chip_x + width > max_x && count > 0 {
+                    break;
+                }
+                chip_end = chip_x + width;
+                chip_x = chip_end + ms.chip_gap;
+                count += 1;
+            }
+            let start = if count == 0 { 0.0 } else { chip_x - padding };
+            self.inline_span = Some((start, (max_x - start).max(60.0)));
+            let cursor_start = start.max(chip_end).max(0.0);
+            self.inline_cursor_rect = Some(RectF::new(
+                cursor_start,
+                0.0,
+                (right - cursor_start).max(0.0),
+                self.control_height,
+            ));
+        }
+        self.inline_layout_dirty = false;
+
         // Always layout inline_input
         let inline_constraints = Constraints {
             min_width: 0.0,
@@ -1020,13 +1079,11 @@ impl Widget for TagInput {
                         // TextField adds its own padding_x internally.
                         // chip_x already includes text_padding, so subtract it
                         // to avoid double-padding.
-                        let tf_start = if chip_rects_out.is_empty() {
-                            rect.x // no chips — let TextField handle full padding
-                        } else {
-                            chip_x - text_padding // chips present — strip pre-applied padding
-                        };
-                        let input_rect =
-                            RectF::new(tf_start, rect.y, (max_x - tf_start).max(60.0), rect.height);
+                        let (start, width) = self
+                            .inline_span
+                            .expect("inline editor geometry requires Layout");
+                        let tf_start = rect.x + start;
+                        let input_rect = RectF::new(tf_start, rect.y, width, rect.height);
                         self.inline_input.paint(cx, input_rect, &[]);
 
                         // Ghost completion (muted suffix after typed text)
@@ -1617,6 +1674,19 @@ impl Widget for TagInput {
             return false;
         }
 
+        if self.policy == TagInputPolicy::Full {
+            if let Event::Pointer(pe) = event {
+                if self.inline_cursor_rect.is_some_and(|rect| {
+                    pe.local_pos.0 >= rect.x
+                        && pe.local_pos.0 < rect.right()
+                        && pe.local_pos.1 >= rect.y
+                        && pe.local_pos.1 < rect.bottom()
+                }) {
+                    cx.request_cursor(crate::core::event::CursorIcon::Text);
+                }
+            }
+        }
+
         // ── Captured: all keyboard input routed here ──
         if self.in_capture {
             match event {
@@ -2026,6 +2096,16 @@ impl Widget for TagInput {
         self.in_capture || self.inline_input.needs_animation() || self.chip_flash.is_some()
     }
 
+    fn needs_update(&self) -> bool {
+        self.inline_layout_dirty
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut crate::core::widget::UpdateContext) {
+        if self.inline_layout_dirty {
+            cx.invalidate_layout();
+        }
+    }
+
     fn wants_scroll(&self) -> bool {
         self.popup_open
     }
@@ -2035,6 +2115,7 @@ impl Widget for TagInput {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.inline_layout_dirty = true;
         self.in_capture = true;
         self.inline_input.on_capture_enter(_cx);
         if self.tag_creation_mode != TagCreationMode::FreeFormOnly {
@@ -2043,6 +2124,7 @@ impl Widget for TagInput {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.inline_layout_dirty = true;
         self.in_capture = false;
         self.inline_input.on_capture_leave(_cx);
         if self.popup_open {

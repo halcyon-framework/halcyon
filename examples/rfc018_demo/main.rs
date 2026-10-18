@@ -11,7 +11,7 @@
 
 mod screens;
 
-use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
+use halcyon::core::app::{UiThreadConfig, spawn_ui_thread_with_cursor_output};
 use halcyon::core::event::{Modifiers, WindowId};
 use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -80,7 +80,7 @@ fn main() {
     };
 
     // Spawn UI thread with ScreenHost as root
-    let _ui_thread = spawn_ui_thread(
+    let (_ui_thread, mut cursor_output) = spawn_ui_thread_with_cursor_output(
         config,
         || {
             let mut widget_tree = WidgetTree::new();
@@ -99,6 +99,7 @@ fn main() {
     event_loop
         .run(move |event, elwt| {
             elwt.set_control_flow(ControlFlow::Poll);
+            cursor_output.apply_to_window(window.as_ref(), false);
 
             match event {
                 WinitEvent::WindowEvent {
@@ -276,6 +277,7 @@ fn main() {
                 WinitEvent::AboutToWait => {
                     window.request_redraw();
                 }
+                WinitEvent::LoopExiting => cursor_output.restore_window(window.as_ref()),
                 _ => {}
             }
         })

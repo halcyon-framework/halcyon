@@ -2056,6 +2056,15 @@ impl Widget for TextArea {
                     }
                 }
 
+                if self.config.is_enabled
+                    && !self.config.is_read_only
+                    && self
+                        .text_viewport()
+                        .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
+                {
+                    cx.request_cursor(crate::core::event::CursorIcon::Text);
+                }
+
                 let _text_viewport = self.text_viewport();
                 // Hit-test uses target_offset for pointer → content mapping.
                 // Target (logical) position is used because clicking should select

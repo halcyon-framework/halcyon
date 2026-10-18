@@ -71,7 +71,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+mod cursor_output;
 mod ui_scale;
+pub use cursor_output::UiThreadCursorOutput;
 use ui_scale::UiScaleState;
 pub use ui_scale::{
     UiScale, UiScaleEffectiveSnapshot, UiScaleReceipt, UiScaleRejection, UiScaleRequestOutcome,
@@ -190,12 +192,34 @@ fn frame_critical_section_exit() {
     IN_FRAME_CRITICAL_SECTION.with(|c| c.set(false));
 }
 
-fn apply_event_router_cursor(
+fn apply_window_cursor(
     window: &winit::window::Window,
     event_router: &mut EventRouter,
     apply_default: bool,
     relative_locked: bool,
 ) {
+    apply_event_router_cursor(
+        event_router,
+        apply_default,
+        relative_locked,
+        |visible, icon| {
+            if let Some(visible) = visible {
+                window.set_cursor_visible(visible);
+            }
+            if let Some(icon) = icon {
+                window.set_cursor(crate::core::event::cursor_to_winit(icon));
+            }
+        },
+    );
+}
+
+fn apply_event_router_cursor(
+    event_router: &mut EventRouter,
+    apply_default: bool,
+    relative_locked: bool,
+    mut apply: impl FnMut(Option<bool>, Option<crate::core::event::CursorIcon>),
+) {
+    use crate::core::event::CursorIcon;
     let explicit_request = event_router.take_requested_cursor();
 
     if relative_locked {
@@ -204,21 +228,47 @@ fn apply_event_router_cursor(
         return;
     }
 
-    if let Some(crate::core::event::CursorIcon::Hidden) = explicit_request {
+    if let Some(CursorIcon::Hidden) = explicit_request {
         if !event_router.cursor_hidden_sticky {
-            window.set_cursor_visible(false);
+            apply(Some(false), None);
             event_router.cursor_hidden_sticky = true;
         }
     } else if let Some(cursor) = explicit_request {
-        if event_router.cursor_hidden_sticky {
-            window.set_cursor_visible(true);
-            event_router.cursor_hidden_sticky = false;
-        }
-        window.set_cursor(crate::core::event::cursor_to_winit(cursor));
+        let visible = event_router.cursor_hidden_sticky.then_some(true);
+        event_router.cursor_hidden_sticky = false;
+        apply(visible, Some(cursor));
     } else if apply_default && !event_router.cursor_hidden_sticky {
-        window.set_cursor(crate::core::event::cursor_to_winit(
-            crate::core::event::CursorIcon::Default,
-        ));
+        apply(None, Some(CursorIcon::Default));
+    }
+}
+
+fn cursor_default_event(event: &FusedInputEvent, pointer_captured: bool) -> bool {
+    // Scroll routes to its scroll owner; derivative drags route to Capture.
+    // Neither establishes a new unclaimed hover position.
+    event.window_id() == WindowId::PRIMARY
+        && match event {
+            FusedInputEvent::PointerMove { .. } | FusedInputEvent::PointerUp { .. } => true,
+            // A further button press stays with Capture and does not replace its cursor.
+            FusedInputEvent::PointerDown { .. } => !pointer_captured,
+            _ => false,
+        }
+}
+
+fn publish_ui_cursor(
+    output: Option<&cursor_output::CursorOutputSender>,
+    event_router: &mut EventRouter,
+    apply_default: bool,
+    relative_locked: bool,
+) {
+    if let Some(output) = output {
+        apply_event_router_cursor(
+            event_router,
+            apply_default,
+            relative_locked,
+            |visible, icon| {
+                output.publish(visible, icon);
+            },
+        );
     }
 }
 
@@ -5034,6 +5084,27 @@ where
     })
 }
 
+/// Spawn the dedicated UI loop with ordered native cursor feedback.
+///
+/// The host must drain the returned output on its native event-loop thread,
+/// independently of rendering, and restore it before window destruction.
+/// Existing scene and input channel contracts are unchanged.
+pub fn spawn_ui_thread_with_cursor_output<F>(
+    config: UiThreadConfig,
+    builder: F,
+    input_rx: Receiver<RawInputEvent>,
+    scene_swapchain: Arc<SceneSwapchain>,
+) -> (std::thread::JoinHandle<()>, UiThreadCursorOutput)
+where
+    F: FnOnce() -> (WidgetTree, NodeId) + Send + 'static,
+{
+    let (sender, output) = cursor_output::channel();
+    let thread = std::thread::spawn(move || {
+        run_ui_loop_with_cursor_output(config, builder, input_rx, scene_swapchain, Some(sender));
+    });
+    (thread, output)
+}
+
 /// Apply layout-produced focus/capture requests through the existing interaction owner.
 /// The immutable appearance publication observes them on the next frame.
 pub(crate) fn apply_deferred_focus_requests(
@@ -5278,6 +5349,18 @@ pub fn run_ui_loop<F>(
 ) where
     F: FnOnce() -> (WidgetTree, NodeId),
 {
+    run_ui_loop_with_cursor_output(config, builder, input_rx, scene_swapchain, None);
+}
+
+fn run_ui_loop_with_cursor_output<F>(
+    config: UiThreadConfig,
+    builder: F,
+    input_rx: Receiver<RawInputEvent>,
+    scene_swapchain: Arc<SceneSwapchain>,
+    cursor_output: Option<cursor_output::CursorOutputSender>,
+) where
+    F: FnOnce() -> (WidgetTree, NodeId),
+{
     // Build widget tree inside the UI thread - widgets don't need to be Send
     let (mut widget_tree, root) = builder();
     // SPEC-HAL-151: Interaction domains own per-window interaction state.
@@ -5440,6 +5523,11 @@ pub fn run_ui_loop<F>(
                         None,
                     );
                     input_fusion.discard_pending_relative_pointer();
+                    event_router.cancel_all_pointer_sessions_with_tree(
+                        &mut widget_tree,
+                        crate::core::event::CancellationReason::SystemCancel,
+                        interaction_domains.primary_state_mut(),
+                    );
                     tracing::info!("UI thread: input channel disconnected, exiting");
                     return;
                 }
@@ -5540,7 +5628,11 @@ pub fn run_ui_loop<F>(
             .cleanup_if_faded();
 
         // 5. Process input fusion (flush coalesced events)
-        input_fusion.process_frame_with_gesture_sessions(&frame_time, &mut ticker, &mut fused_events);
+        input_fusion.process_frame_with_gesture_sessions(
+            &frame_time,
+            &mut ticker,
+            &mut fused_events,
+        );
 
         // 6. Route fused events through AppRoot then widgets.
         //    Active overlays bypass base-screen input before widget-tree routing.
@@ -5550,7 +5642,15 @@ pub fn run_ui_loop<F>(
         // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
+        let mut default_cursor_event = false;
         for qualified in fused_events.drain(..) {
+            publish_ui_cursor(
+                cursor_output.as_ref(),
+                &mut event_router,
+                default_cursor_event,
+                EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+            );
+            default_cursor_event = false;
             let _delivery = SessionInputDelivery(&qualified);
             let event = qualified.event().clone();
             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
@@ -5684,6 +5784,10 @@ pub fn run_ui_loop<F>(
             ) {
                 continue;
             }
+            default_cursor_event = cursor_default_event(
+                &event,
+                domain_state.pointer_capture_manager.is_any_captured(),
+            );
             if matches!(
                 &event,
                 FusedInputEvent::KeyDown {
@@ -5826,6 +5930,12 @@ pub fn run_ui_loop<F>(
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
+        publish_ui_cursor(
+            cursor_output.as_ref(),
+            &mut event_router,
+            default_cursor_event,
+            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+        );
 
         // Apply bound control writes in the same post-route phase as the native
         // application loop before retained screen state is updated or rebuilt.
@@ -5929,6 +6039,12 @@ pub fn run_ui_loop<F>(
             let gate = EventRouter::relative_ingress_gate(domain_state);
             input_fusion.reconcile_relative_ingress(gate.as_ref());
         }
+        publish_ui_cursor(
+            cursor_output.as_ref(),
+            &mut event_router,
+            false,
+            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+        );
         // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
         if !removed_node_ids.is_empty() {
@@ -6069,6 +6185,12 @@ pub fn run_ui_loop<F>(
                 fusion: &mut input_fusion,
             }),
         );
+        publish_ui_cursor(
+            cursor_output.as_ref(),
+            &mut event_router,
+            false,
+            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+        );
         if scene_outcome.needs_next_frame {
             ticker.notify_reason(FrameReason::Animation);
             continue;
@@ -6083,6 +6205,12 @@ pub fn run_ui_loop<F>(
             &mut event_router,
             interaction_domains.primary_state_mut(),
             text_engine.as_mut(),
+        );
+        publish_ui_cursor(
+            cursor_output.as_ref(),
+            &mut event_router,
+            false,
+            EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
         );
         // Deferred focus or layout-owned scroll changes may need another frame.
         if widget_tree.any_widget_needs_update() || widget_tree.any_scroll_needs_animation() {
@@ -14312,6 +14440,14 @@ impl App {
                         // Route events through AppRoot first
                         let mut default_cursor_event = false;
                         for qualified in fused_events.drain(..) {
+                            // Settle the preceding admitted event even if it took an early exit.
+                            apply_window_cursor(
+                                window.as_ref(),
+                                &mut event_router,
+                                default_cursor_event,
+                                EventRouter::relative_ingress_gate(interaction_domains.primary_state()).is_some(),
+                            );
+                            default_cursor_event = false;
                             let _delivery = SessionInputDelivery(&qualified);
                             let event = qualified.event().clone();
                             // SPEC-HAL-226A: Track pointer position for tooltip hover detection
@@ -14323,16 +14459,6 @@ impl App {
                                 }
                                 _ => {}
                             }
-                            default_cursor_event = matches!(
-                                &event,
-                                FusedInputEvent::PointerMove { .. }
-                                    | FusedInputEvent::PointerDown { .. }
-                                    | FusedInputEvent::PointerUp { .. }
-                                    | FusedInputEvent::DragStart { .. }
-                                    | FusedInputEvent::DragUpdate { .. }
-                                    | FusedInputEvent::DragEnd { .. }
-                                    | FusedInputEvent::Scroll { .. }
-                            );
                             // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
                             if matches!(&event, FusedInputEvent::PointerDown { .. }) {
                                 tooltip_manager.pointer_down();
@@ -14462,6 +14588,12 @@ impl App {
                             ) {
                                 continue;
                             }
+                            default_cursor_event = cursor_default_event(
+                                &event,
+                                domain_state.pointer_capture_manager.is_captured(
+                                    crate::core::event::PointerId::MOUSE,
+                                ),
+                            );
                             if matches!(
                                 &event,
                                 FusedInputEvent::KeyDown {
@@ -14937,7 +15069,7 @@ impl App {
                         // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
                         // SPEC-HAL-268: Sticky cursor-hidden state — Hidden persists across
                         // events that don't explicitly request a cursor.
-                        apply_event_router_cursor(
+                        apply_window_cursor(
                             window.as_ref(),
                             &mut event_router,
                             default_cursor_event,
@@ -15106,7 +15238,7 @@ impl App {
                         // SPEC-HAL-356: Rebuild lifecycle can destroy the active cursor
                         // owner after the routed-event cursor pass. Apply that restoration
                         // immediately instead of waiting for another input event.
-                        apply_event_router_cursor(
+                        apply_window_cursor(
                             window.as_ref(),
                             &mut event_router,
                             false,
@@ -16702,5 +16834,1163 @@ pub(crate) mod hal_pass_probe {
                 );
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod cursor_application_tests {
+    use super::*;
+    use crate::core::event::{
+        CursorIcon, Event, EventPhase, InteractionDomainId, KeyCode, KeyState, Modifiers,
+        PhysicalKeyCode, PointerButton, PointerDevice, PointerEventKind, PointerId, RawButtonState,
+        RawInputEvent, UiInteractionPolicy,
+    };
+    use crate::core::paint::TrackDisplayStyle;
+    use crate::core::widget::{EventContext, Widget, WidgetDowncast};
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::utils::id::WidgetInternalId;
+    use crate::widgets::combo_box::ComboBox;
+    use crate::widgets::screen_host::ScreenHost;
+    use crate::widgets::slider::{Slider, ValueFieldSide};
+    use crate::widgets::spin_box::SpinBox;
+    use crate::widgets::tag_input::{
+        TagCreationMode, TagDisplayMode, TagInput, TagInputPolicy, TagItem,
+    };
+    use crate::widgets::text_area::{TextArea, TextAreaConfig};
+    use crate::widgets::text_edit::TextEdit;
+    use crate::widgets::text_field::{TextField, TextFieldConfig};
+    use std::time::Instant;
+
+    struct Fixture {
+        tree: WidgetTree,
+        root: NodeId,
+        app: AppRoot,
+        router: EventRouter,
+        domains: InteractionDomains,
+        fusion: InputFusion,
+        text: FontManagerTextEngine,
+        retained: RetainedSceneTestHarness,
+        icon: CursorIcon,
+        visible: bool,
+        output: Vec<(Option<bool>, Option<CursorIcon>)>,
+        cursor_sender: Option<cursor_output::CursorOutputSender>,
+    }
+    impl Fixture {
+        fn new(widget: Box<dyn Widget>, policy: UiInteractionPolicy) -> Self {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(widget, None, 0);
+            Self::from_tree(tree, root, policy)
+        }
+        fn from_tree(tree: WidgetTree, root: NodeId, policy: UiInteractionPolicy) -> Self {
+            let mut this = Self {
+                tree,
+                root,
+                app: AppRoot::new(AppContext::new(Theme::dark()), root),
+                router: EventRouter::new(),
+                domains: AppConfig::default()
+                    .with_ui_interaction_policy(policy)
+                    .interaction_domains(),
+                fusion: InputFusion::new(),
+                text: FontManagerTextEngine::new(),
+                retained: RetainedSceneTestHarness::new(),
+                icon: CursorIcon::Default,
+                visible: true,
+                output: Vec::new(),
+                cursor_sender: None,
+            };
+            this.frame();
+            this
+        }
+        fn frame(&mut self) {
+            self.retained.frame_with_appearance(
+                &mut self.tree,
+                self.root,
+                Constraints::loose(Size::new(300.0, 120.0)),
+                &Theme::dark(),
+                &mut self.text,
+                &crate::core::icon::IconRegistry::new(&[]),
+                &self.domains,
+                WindowId::PRIMARY,
+            );
+        }
+        fn settle(&mut self, default: bool, relative: bool) {
+            if let Some(sender) = &self.cursor_sender {
+                publish_ui_cursor(Some(sender), &mut self.router, default, relative);
+                return;
+            }
+            apply_event_router_cursor(&mut self.router, default, relative, |visible, icon| {
+                self.output.push((visible, icon));
+                if let Some(value) = visible {
+                    self.visible = value;
+                }
+                if let Some(value) = icon {
+                    self.icon = value;
+                }
+            });
+        }
+        fn batch(&mut self, raw: Vec<RawInputEvent>) -> usize {
+            let mut inputs = Vec::new();
+            for raw in raw {
+                self.fusion.process_raw_with_gesture_sessions(
+                    raw,
+                    InteractionDomainId::PRIMARY,
+                    &mut self.domains.primary_state_mut().gesture_registry,
+                    &self.tree,
+                    None,
+                    &mut inputs,
+                );
+            }
+            self.fusion.flush_with_gesture_sessions(&mut inputs);
+            let count = inputs.len();
+            let mut default = false;
+            self.router.reset_cursor_request();
+            for input in inputs {
+                self.settle(
+                    default,
+                    EventRouter::relative_ingress_gate(self.domains.primary_state()).is_some(),
+                );
+                default = false;
+                if !self.domains.should_route_event(input.event()) {
+                    continue;
+                }
+                let Some(state) = self.domains.resolve_window_mut(input.event().window_id()) else {
+                    continue;
+                };
+                if !prepare_session_input_for_app(&mut self.tree, &mut self.router, state, &input) {
+                    continue;
+                }
+                default = cursor_default_event(
+                    input.event(),
+                    state.pointer_capture_manager.is_captured(PointerId::MOUSE),
+                );
+                if dispatch_session_input_to_app_root(
+                    &mut self.app,
+                    &mut self.tree,
+                    &mut self.router,
+                    state,
+                    &input,
+                    &mut self.text,
+                ) {
+                    continue;
+                }
+                if dispatch_engine_action(
+                    input.event(),
+                    &mut self.app.context.registry.binding_registry,
+                    &mut self.router,
+                    &mut self.tree,
+                    self.root,
+                    state,
+                    &mut self.text,
+                    None,
+                ) {
+                    continue;
+                }
+                self.router.route_session_input_event(
+                    &mut self.tree,
+                    input,
+                    Some(self.root),
+                    &mut self.text,
+                    None,
+                    state,
+                    &mut self.app.context.registry.binding_registry,
+                );
+            }
+            self.settle(
+                default,
+                EventRouter::relative_ingress_gate(self.domains.primary_state()).is_some(),
+            );
+            count
+        }
+        fn hover(&mut self, point: Point, expected: CursorIcon) {
+            self.batch(vec![moved(point)]);
+            assert_eq!(self.icon, expected, "pointer at {point:?}");
+        }
+        fn rect(&self) -> RectF {
+            self.tree.get_absolute_paint_rect(self.root).unwrap()
+        }
+        fn assert_no_capture(&self) {
+            let state = self.domains.primary_state();
+            assert_eq!(state.focus_manager.focused(), None);
+            assert_eq!(
+                state.keyboard_mode,
+                crate::core::event::KeyboardAuthorityMode::Navigation
+            );
+            assert!(!state.pointer_capture_manager.is_captured(PointerId::MOUSE));
+        }
+    }
+    fn moved(position: Point) -> RawInputEvent {
+        RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            device: PointerDevice::Mouse,
+            position,
+            delta: (1.0, 0.0),
+        }
+    }
+    fn key(state: KeyState) -> RawInputEvent {
+        RawInputEvent::Key {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: KeyCode::Shift,
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation: None,
+            state,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        }
+    }
+    fn button(position: Point, button: PointerButton, state: RawButtonState) -> RawInputEvent {
+        RawInputEvent::PointerButton {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            device: PointerDevice::Mouse,
+            button,
+            state,
+            position,
+        }
+    }
+    struct ConsumeOutside {
+        host: ScreenHost,
+        consumed: Rc<Cell<usize>>,
+    }
+    impl Screen for ConsumeOutside {
+        fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            &mut self.host
+        }
+        fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            if matches!(event, FusedInputEvent::PointerMove { pos, .. } if pos.x > 300.0) {
+                self.consumed.set(self.consumed.get() + 1);
+                true
+            } else {
+                false
+            }
+        }
+    }
+    #[test]
+    fn cursor_host_settles_real_fusion_batches_and_app_consumed_pointer_exits() {
+        for policy in [
+            UiInteractionPolicy::NavigationAndCapture,
+            UiInteractionPolicy::PointerDriven,
+        ] {
+            for consume in [false, true] {
+                let mut f = Fixture::new(Box::new(TextField::new().with_text("kept")), policy);
+                let consumed = Rc::new(Cell::new(0));
+                if consume {
+                    f.app.push_screen(Box::new(ConsumeOutside {
+                        host: ScreenHost::new(),
+                        consumed: Rc::clone(&consumed),
+                    }));
+                }
+                assert!(
+                    f.batch(vec![
+                        moved(Point::new(20.0, 10.0)),
+                        key(KeyState::Down),
+                        moved(Point::new(400.0, 10.0)),
+                        key(KeyState::Up)
+                    ]) >= 4
+                );
+                assert!(
+                    f.output
+                        .iter()
+                        .any(|(_, icon)| *icon == Some(CursorIcon::Text))
+                );
+                assert_eq!(f.icon, CursorIcon::Default);
+                assert_eq!(consumed.get(), usize::from(consume));
+                f.output.clear();
+                f.batch(vec![
+                    moved(Point::new(20.0, 10.0)),
+                    key(KeyState::Down),
+                    key(KeyState::Up),
+                ]);
+                assert_eq!(f.icon, CursorIcon::Text);
+                assert!(
+                    !f.output
+                        .iter()
+                        .any(|(_, icon)| *icon == Some(CursorIcon::Default))
+                );
+                f.output.clear();
+                f.batch(vec![
+                    RawInputEvent::PointerWheel {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        device: PointerDevice::Mouse,
+                        delta: crate::core::event::WheelDelta::Pixels(0.0, -1.0),
+                        position: Point::new(20.0, 10.0),
+                    },
+                    key(KeyState::Down),
+                    key(KeyState::Up),
+                ]);
+                assert_eq!(f.icon, CursorIcon::Text);
+                assert!(f.output.is_empty());
+                f.output.clear();
+                f.batch(vec![key(KeyState::Down), key(KeyState::Up)]);
+                assert!(f.output.is_empty());
+                f.assert_no_capture();
+                assert_eq!(
+                    f.tree
+                        .node(f.root)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<TextField>()
+                        .unwrap()
+                        .text(),
+                    "kept"
+                );
+            }
+        }
+    }
+    #[test]
+    fn cursor_editable_text_owners_exclude_disabled_read_only_and_scrollbar_gutters() {
+        for policy in [
+            UiInteractionPolicy::NavigationAndCapture,
+            UiInteractionPolicy::PointerDriven,
+        ] {
+            for (enabled, read_only) in [(true, false), (true, true), (false, false)] {
+                let mut field = TextField::new().with_text("kept");
+                field.set_config_for_test(TextFieldConfig {
+                    is_enabled: enabled,
+                    is_read_only: read_only,
+                    ..Default::default()
+                });
+                let mut f = Fixture::new(Box::new(field), policy);
+                let expected = if enabled && !read_only {
+                    CursorIcon::Text
+                } else {
+                    CursorIcon::Default
+                };
+                f.hover(Point::new(20.0, 10.0), expected);
+                f.hover(Point::new(400.0, 10.0), CursorIcon::Default);
+                f.assert_no_capture();
+                let mut area = TextArea::new()
+                    .with_text("long line of text ".repeat(100))
+                    .with_fixed_height(120.0);
+                area.set_config_for_test(TextAreaConfig {
+                    is_enabled: enabled,
+                    is_read_only: read_only,
+                    fixed_height: Some(120.0),
+                    ..Default::default()
+                });
+                let mut f = Fixture::new(Box::new(area), policy);
+                let viewport = f
+                    .tree
+                    .node(f.root)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TextArea>()
+                    .unwrap()
+                    .debug_text_viewport_for_test();
+                f.hover(Point::new(viewport.x + 2.0, viewport.y + 2.0), expected);
+                f.hover(Point::new(299.0, 110.0), CursorIcon::Default);
+                f.hover(Point::new(400.0, 10.0), CursorIcon::Default);
+                f.assert_no_capture();
+            }
+            let mut f = Fixture::new(Box::new(TextEdit::with_text("editor")), policy);
+            f.hover(Point::new(20.0, 10.0), CursorIcon::Text);
+            f.hover(Point::new(400.0, 10.0), CursorIcon::Default);
+            f.assert_no_capture();
+        }
+    }
+    #[test]
+    fn slider_value_field_first_click_selects_all_and_later_click_places_caret() {
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::scene::{SceneNode, TextNode};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        fn collect(
+            nodes: &[SceneNode],
+            height: f32,
+            fields: &mut Vec<RectF>,
+            texts: &mut Vec<TextNode>,
+        ) {
+            for node in nodes {
+                match node {
+                    SceneNode::RetainedFragment(fragment) => {
+                        collect(&fragment.children, height, fields, texts)
+                    }
+                    SceneNode::Clip(clip) => collect(&clip.children, height, fields, texts),
+                    SceneNode::Rect(rect) if rect.z_index == 3 && rect.rect.height == height => {
+                        fields.push(rect.rect)
+                    }
+                    SceneNode::Text(text) => texts.push(text.clone()),
+                    _ => {}
+                }
+            }
+        }
+
+        for policy in [
+            UiInteractionPolicy::NavigationAndCapture,
+            UiInteractionPolicy::PointerDriven,
+        ] {
+            for style in [
+                TrackDisplayStyle::Track,
+                TrackDisplayStyle::Bar,
+                TrackDisplayStyle::Pill,
+                TrackDisplayStyle::Radial,
+            ] {
+                for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
+                    for insertion_prefix in [None, Some(""), Some("42")] {
+                        let changes = Rc::new(Cell::new(0));
+                        let changed = Rc::clone(&changes);
+                        let slider = Slider::new(0.0, 1000.0)
+                            .with_value(42.0)
+                            .with_value_display()
+                            .with_label("Level")
+                            .with_value_field_side(side)
+                            .with_display_style(style)
+                            .on_value_changed(move |_| changed.set(changed.get() + 1));
+                        let mut f = Fixture::new(Box::new(slider), policy);
+                        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+                        let mut fields = Vec::new();
+                        let mut texts = Vec::new();
+                        collect(
+                            &f.retained.local_fragment(owner).unwrap(),
+                            f.rect().height,
+                            &mut fields,
+                            &mut texts,
+                        );
+                        assert_eq!(fields.len(), 1);
+                        let field = fields[0];
+                        let font_size = Theme::dark().typography.font_size;
+                        let text_width = f.text.measure("42.0", font_size).0;
+                        let point = Point::new(field.x + 1.0, field.y + field.height * 0.5);
+                        f.batch(vec![
+                            button(point, PointerButton::Primary, RawButtonState::Pressed),
+                            button(point, PointerButton::Primary, RawButtonState::Released),
+                        ]);
+                        assert_eq!(
+                            f.domains.primary_state().focus_manager.focused(),
+                            Some(owner)
+                        );
+                        assert_eq!(
+                            f.domains.primary_state().keyboard_mode,
+                            KeyboardAuthorityMode::Capture
+                        );
+                        assert!(
+                            !f.domains
+                                .primary_state()
+                                .pointer_capture_manager
+                                .is_captured(PointerId::MOUSE)
+                        );
+                        let slider = f
+                            .tree
+                            .node(f.root)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<Slider>()
+                            .unwrap();
+                        assert_eq!(slider.value(), 42.0);
+                        assert!(!slider.state().active);
+                        assert_eq!(changes.get(), 0);
+                        f.frame();
+                        fields.clear();
+                        texts.clear();
+                        collect(
+                            &f.retained.local_fragment(owner).unwrap(),
+                            f.rect().height,
+                            &mut fields,
+                            &mut texts,
+                        );
+                        let text = texts
+                            .iter()
+                            .find(|text| text.text == "42.0")
+                            .expect("editable value glyphs");
+                        assert_eq!(
+                            text.backgrounds.len(),
+                            2,
+                            "first click must retain selection and caret"
+                        );
+                        let selection = &text.backgrounds[0];
+                        assert!(selection.x_offset.abs() < 0.001);
+                        assert!((selection.width - text_width).abs() < 0.5);
+                        assert!(selection.height > 0.0);
+                        let caret = &text.backgrounds[1];
+                        assert_eq!(caret.width, Theme::dark().typography.caret_thickness);
+                        assert!(caret.height > 0.0);
+                        if let Some(prefix) = insertion_prefix {
+                            let caret_x = field.x
+                                + (field.width - text_width) * 0.5
+                                + f.text.measure(prefix, font_size).0;
+                            let point = Point::new(caret_x + 0.1, point.y);
+                            f.batch(vec![
+                                button(point, PointerButton::Primary, RawButtonState::Pressed),
+                                button(point, PointerButton::Primary, RawButtonState::Released),
+                            ]);
+                            f.frame();
+                            fields.clear();
+                            texts.clear();
+                            collect(
+                                &f.retained.local_fragment(owner).unwrap(),
+                                f.rect().height,
+                                &mut fields,
+                                &mut texts,
+                            );
+                            let text = texts.iter().find(|text| text.text == "42.0").unwrap();
+                            assert_eq!(text.backgrounds.len(), 1);
+                            let caret = &text.backgrounds[0];
+                            assert_eq!(caret.width, Theme::dark().typography.caret_thickness);
+                            assert!(
+                                (text.position.x + caret.x_offset - caret_x).abs() < 0.5,
+                                "{style:?}/{side:?}/{policy:?}: wrong subsequent-click caret"
+                            );
+                        }
+                        f.batch(vec![RawInputEvent::TextInput {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            text: "7".into(),
+                            modifiers: Modifiers::default(),
+                        }]);
+                        assert_eq!(changes.get(), 0, "typing remains pending until commit");
+                        f.batch(vec![RawInputEvent::Key {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            key_code: KeyCode::Enter,
+                            physical_key: PhysicalKeyCode::Unknown,
+                            reservation: None,
+                            state: KeyState::Down,
+                            repeat: false,
+                            modifiers: Modifiers::default(),
+                        }]);
+                        let slider = f
+                            .tree
+                            .node(f.root)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<Slider>()
+                            .unwrap();
+                        let expected = match insertion_prefix {
+                            None => 7.0,
+                            Some("") => 742.0,
+                            Some("42") => 427.0,
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(slider.value(), expected);
+                        assert_eq!(changes.get(), 1);
+                        assert_eq!(f.tree.widget_id_for_node(f.root), Some(owner));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_compound_inputs_exclude_affordances_buttons_track_labels_and_disabled_fields() {
+        let policy = UiInteractionPolicy::PointerDriven;
+        for enabled in [true, false] {
+            let mut combo = ComboBox::simple(vec!["First".into(), "Second".into()]);
+            combo.set_text_input_enabled(enabled);
+            combo.set_loading(true);
+            let mut f = Fixture::new(Box::new(combo), policy);
+            f.hover(
+                Point::new(20.0, 10.0),
+                if enabled {
+                    CursorIcon::Text
+                } else {
+                    CursorIcon::Default
+                },
+            );
+            f.hover(Point::new(299.0, 10.0), CursorIcon::Default);
+            f.hover(
+                Point::new(
+                    300.0 - Theme::dark().geometry.combo_box.affordance_width,
+                    10.0,
+                ),
+                CursorIcon::Default,
+            );
+            f.assert_no_capture();
+            let mut spin = SpinBox::new().with_label("label");
+            spin.set_disabled(!enabled);
+            let mut f = Fixture::new(Box::new(spin), policy);
+            let geom = Theme::dark().geometry.spin_box;
+            f.hover(
+                Point::new(geom.button_width + 5.0, 10.0),
+                if enabled {
+                    CursorIcon::Text
+                } else {
+                    CursorIcon::Default
+                },
+            );
+            f.hover(Point::new(1.0, 10.0), CursorIcon::Default);
+            f.hover(Point::new(f.rect().width - 1.0, 10.0), CursorIcon::Default);
+            f.assert_no_capture();
+            for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
+                for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
+                    let mut slider = Slider::new(0.0, 100.0)
+                        .with_value(42.0)
+                        .with_value_display()
+                        .with_value_field_side(side)
+                        .with_display_style(style);
+                    slider.set_disabled(!enabled);
+                    let mut f = Fixture::new(Box::new(slider), policy);
+                    let x = if side == ValueFieldSide::Left {
+                        10.0
+                    } else {
+                        f.rect().width - 10.0
+                    };
+                    f.hover(
+                        Point::new(x, f.rect().height * 0.5),
+                        if enabled {
+                            CursorIcon::Text
+                        } else {
+                            CursorIcon::Default
+                        },
+                    );
+                    let track_x = if side == ValueFieldSide::Left {
+                        f.rect().width - 5.0
+                    } else {
+                        5.0
+                    };
+                    f.hover(
+                        Point::new(track_x, f.rect().height * 0.5),
+                        CursorIcon::Default,
+                    );
+                    f.assert_no_capture();
+                    assert_eq!(
+                        f.tree
+                            .node(f.root)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<Slider>()
+                            .unwrap()
+                            .value(),
+                        42.0
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn cursor_tag_inline_geometry_refreshes_through_layout_and_reuses_settled_retained_output() {
+        let item = |label: &str| TagItem {
+            id: 1,
+            label: label.into(),
+            group: None,
+            enabled: true,
+        };
+        for policy in [
+            TagInputPolicy::Full,
+            TagInputPolicy::ToggleOnly,
+            TagInputPolicy::ReadOnly,
+            TagInputPolicy::Locked,
+        ] {
+            let tag = TagInput::new()
+                .with_items(vec![item("A")])
+                .with_selection(&[1])
+                .with_policy(policy)
+                .with_tag_creation(TagCreationMode::Hybrid);
+            let mut f = Fixture::new(Box::new(tag), UiInteractionPolicy::PointerDriven);
+            f.hover(
+                Point::new(200.0, 10.0),
+                if policy == TagInputPolicy::Full {
+                    CursorIcon::Text
+                } else {
+                    CursorIcon::Default
+                },
+            );
+            f.hover(Point::new(10.0, 10.0), CursorIcon::Default);
+            f.hover(Point::new(299.0, 10.0), CursorIcon::Default);
+            f.hover(
+                Point::new(
+                    300.0 - Theme::dark().geometry.combo_box.affordance_width,
+                    10.0,
+                ),
+                CursorIcon::Default,
+            );
+            f.assert_no_capture();
+            f.frame();
+            let owner = f.tree.widget_id_for_node(f.root).unwrap();
+            let before = f.retained.local_fragment(owner).unwrap();
+            f.hover(Point::new(298.0, 10.0), CursorIcon::Default);
+            f.frame();
+            assert!(Arc::ptr_eq(
+                &before,
+                &f.retained.local_fragment(owner).unwrap()
+            ));
+            if policy == TagInputPolicy::Full {
+                f.tree
+                    .node_mut(f.root)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<TagInput>()
+                    .unwrap()
+                    .set_items(vec![item("A considerably longer chip")]);
+                f.frame();
+                assert!(!Arc::ptr_eq(
+                    &before,
+                    &f.retained.local_fragment(owner).unwrap()
+                ));
+                f.hover(Point::new(80.0, 10.0), CursorIcon::Default);
+                f.hover(Point::new(250.0, 10.0), CursorIcon::Text);
+                f.frame();
+                let settled = f.retained.local_fragment(owner).unwrap();
+                f.frame();
+                assert!(Arc::ptr_eq(
+                    &settled,
+                    &f.retained.local_fragment(owner).unwrap()
+                ));
+            }
+        }
+        for display in [TagDisplayMode::CountBadge, TagDisplayMode::Summary] {
+            let tag = TagInput::new()
+                .with_tag_creation(TagCreationMode::Hybrid)
+                .with_display_mode(display);
+            let mut f = Fixture::new(Box::new(tag), UiInteractionPolicy::PointerDriven);
+            f.hover(Point::new(200.0, 10.0), CursorIcon::Default);
+        }
+    }
+    #[test]
+    fn cursor_tag_stretched_inline_preserves_allocated_text_baseline() {
+        use crate::core::layout::Alignment;
+        use crate::core::scene::SceneNode;
+        use crate::widgets::flex::Flex;
+        fn collect(nodes: &[SceneNode], glyphs: &mut Vec<(String, f32)>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) if text.text == "A" || text.text == "query" => {
+                        glyphs.push((text.text.clone(), text.position.y))
+                    }
+                    SceneNode::RetainedFragment(fragment) => collect(&fragment.children, glyphs),
+                    SceneNode::Clip(clip) => collect(&clip.children, glyphs),
+                    _ => {}
+                }
+            }
+        }
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::row().with_align_items(Alignment::Stretch)),
+            None,
+            0,
+        );
+        let tag = tree.add_child(
+            root,
+            Box::new(
+                TagInput::new()
+                    .with_items(vec![TagItem {
+                        id: 1,
+                        label: "A".into(),
+                        group: None,
+                        enabled: true,
+                    }])
+                    .with_selection(&[1])
+                    .with_tag_creation(TagCreationMode::Hybrid),
+            ),
+            None,
+            0,
+        );
+        tree.add_child(
+            root,
+            Box::new(TextArea::new().with_fixed_height(80.0)),
+            None,
+            1,
+        );
+        tree.set_flex(
+            tag,
+            crate::core::layout::FlexParams {
+                grow: 0.0,
+                shrink: 0.0,
+                basis: 200.0,
+            },
+        );
+        let mut f = Fixture::from_tree(tree, root, UiInteractionPolicy::PointerDriven);
+        let rect = f.tree.get_absolute_paint_rect(tag).unwrap();
+        assert_eq!(rect.height, f.rect().height);
+        assert!(rect.height > Theme::dark().geometry.text_field.height);
+        assert!(
+            rect.width.is_finite() && rect.width > 80.0,
+            "Tag allocation: {rect:?}"
+        );
+        let point = Point::new(rect.x + 70.0, rect.y + 10.0);
+        f.batch(vec![
+            button(point, PointerButton::Primary, RawButtonState::Pressed),
+            button(point, PointerButton::Primary, RawButtonState::Released),
+            RawInputEvent::TextInput {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                text: "query".into(),
+                modifiers: Modifiers::default(),
+            },
+        ]);
+        assert_eq!(
+            f.domains.primary_state().focus_manager.focused(),
+            f.tree.widget_id_for_node(tag),
+            "Tag focus after routed edit entry; rect={rect:?}"
+        );
+        assert_eq!(
+            f.domains.primary_state().keyboard_mode,
+            crate::core::event::KeyboardAuthorityMode::Capture
+        );
+        f.frame();
+        let owner = f.tree.widget_id_for_node(tag).unwrap();
+        let mut glyphs = Vec::new();
+        collect(&f.retained.local_fragment(owner).unwrap(), &mut glyphs);
+        let chip_y = glyphs.iter().find(|(s, _)| s == "A").expect("chip glyph").1;
+        let inline_y = glyphs
+            .iter()
+            .find(|(s, _)| s == "query")
+            .expect("inline glyph")
+            .1;
+        assert!(
+            (chip_y - inline_y).abs() <= 0.001,
+            "chip={chip_y}, editor={inline_y}"
+        );
+    }
+
+    struct HideOnCapture {
+        id: WidgetInternalId,
+    }
+    impl WidgetDowncast for HideOnCapture {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    impl Widget for HideOnCapture {
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> crate::core::layout::LayoutResult {
+            crate::core::layout::LayoutResult::fit(Size::new(300.0, 120.0))
+        }
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+        fn handle_event(
+            &mut self,
+            cx: &mut EventContext,
+            event: &Event,
+            phase: EventPhase,
+        ) -> bool {
+            if phase == EventPhase::Target
+                && matches!(event, Event::Pointer(pe) if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Secondary))
+            {
+                cx.capture_pointer(PointerButton::Secondary);
+                cx.request_cursor(CursorIcon::Hidden);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    #[test]
+    fn dedicated_cursor_real_ui_thread_orders_batches_resize_hidden_and_shutdown() {
+        use crate::widgets::split_pane::SplitPane;
+        use std::sync::mpsc;
+        use winit::window::CursorIcon as NativeCursor;
+
+        fn receive_until(
+            output: &mut UiThreadCursorOutput,
+            events: &mut Vec<(Option<bool>, Option<NativeCursor>)>,
+            ready: impl Fn(&[(Option<bool>, Option<NativeCursor>)]) -> bool,
+        ) {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                output.drain_with(false, |visible, icon| events.push((visible, icon)));
+                if ready(events) {
+                    return;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "cursor output timeout: {events:?}"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        let (input_tx, input_rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (start_tx, start_rx) = mpsc::channel();
+        let config = UiThreadConfig::new(
+            Theme::dark(),
+            Box::new(FontManagerTextEngine::new()),
+            Constraints::loose(Size::new(300.0, 120.0)),
+        )
+        .with_ui_interaction_policy(UiInteractionPolicy::PointerDriven);
+        let (worker, mut output) = spawn_ui_thread_with_cursor_output(
+            config,
+            move || {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(
+                    Box::new(SplitPane::horizontal(NodeId(0), NodeId(0))),
+                    None,
+                    0,
+                );
+                let leading = tree.add_child(root, Box::new(TextField::new()), None, 0);
+                let trailing = tree.add_child(
+                    root,
+                    Box::new(HideOnCapture {
+                        id: WidgetInternalId::new(),
+                    }),
+                    None,
+                    1,
+                );
+                let split = tree
+                    .node_mut(root)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<SplitPane>()
+                    .unwrap();
+                split.leading = leading;
+                split.trailing = trailing;
+                let fixture = Fixture::from_tree(tree, root, UiInteractionPolicy::PointerDriven);
+                let rect = fixture.tree.get_rect(leading).unwrap();
+                ready_tx
+                    .send(Point::new(rect.x + rect.width + 1.0, 10.0))
+                    .unwrap();
+                start_rx.recv().unwrap();
+                (fixture.tree, root)
+            },
+            input_rx,
+            SceneSwapchain::new(),
+        );
+        let handle = ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let text = Point::new(10.0, 10.0);
+        let outside = Point::new(400.0, 10.0);
+        let hide = Point::new(290.0, 10.0);
+        // Queue the entire sequence before the real loop can drain its first batch.
+        // The second Hidden publication witnesses all preceding routed transitions.
+        for event in [
+            moved(text),
+            key(KeyState::Down),
+            moved(outside),
+            key(KeyState::Up),
+            moved(text),
+            key(KeyState::Down),
+            key(KeyState::Up),
+            button(handle, PointerButton::Primary, RawButtonState::Pressed),
+            moved(Point::new(250.0, 10.0)),
+            key(KeyState::Down),
+            button(handle, PointerButton::Secondary, RawButtonState::Pressed),
+            key(KeyState::Up),
+            button(text, PointerButton::Primary, RawButtonState::Released),
+            button(text, PointerButton::Secondary, RawButtonState::Released),
+            moved(text),
+            button(hide, PointerButton::Secondary, RawButtonState::Pressed),
+            key(KeyState::Down),
+            key(KeyState::Up),
+            moved(Point::new(289.0, 10.0)),
+            button(outside, PointerButton::Secondary, RawButtonState::Released),
+            // Keep this a new single press, not the double-click policy path.
+            button(
+                Point::new(280.0, 10.0),
+                PointerButton::Secondary,
+                RawButtonState::Pressed,
+            ),
+        ] {
+            input_tx.send(event).unwrap();
+        }
+        start_tx.send(()).unwrap();
+        let mut events = Vec::new();
+        receive_until(&mut output, &mut events, |events| {
+            events
+                .iter()
+                .filter(|(visible, _)| *visible == Some(false))
+                .count()
+                == 2
+        });
+        let icons: Vec<_> = events.iter().filter_map(|(_, icon)| *icon).collect();
+        assert_eq!(
+            &icons[..3],
+            [
+                NativeCursor::Text,
+                NativeCursor::Default,
+                NativeCursor::Text
+            ]
+        );
+        let resize = icons
+            .iter()
+            .position(|icon| *icon == NativeCursor::ColResize)
+            .expect("actual SplitPane resize output");
+        let text_after_resize = icons[resize..]
+            .iter()
+            .position(|icon| *icon == NativeCursor::Text)
+            .map(|index| resize + index)
+            .expect("text after release");
+        assert!(
+            icons[resize..text_after_resize]
+                .iter()
+                .all(|icon| *icon == NativeCursor::ColResize),
+            "{events:?}"
+        );
+        let first_hidden = events
+            .iter()
+            .position(|(visible, _)| *visible == Some(false))
+            .unwrap();
+        assert_eq!(
+            &events[first_hidden..],
+            [
+                (Some(false), None),
+                (Some(true), Some(NativeCursor::Default)),
+                (Some(false), None),
+            ],
+            "keyboard and captured motion must preserve Hidden until release"
+        );
+        // Input disconnection retires actual pointer capture and drops the producer.
+        drop(input_tx);
+        worker.join().expect("dedicated UI thread panicked");
+        events.clear();
+        output.drain_with(false, |visible, icon| events.push((visible, icon)));
+        assert_eq!(events, [(Some(true), Some(NativeCursor::Default))]);
+        events.clear();
+        output.drain_with(false, |visible, icon| events.push((visible, icon)));
+        assert!(
+            events.is_empty(),
+            "closed output must not restore repeatedly"
+        );
+    }
+
+    #[test]
+    fn dedicated_cursor_destroyed_capture_owner_restores_native_output() {
+        use std::sync::mpsc;
+        use winit::window::CursorIcon as NativeCursor;
+        let (sender, mut output) = cursor_output::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (remove_tx, remove_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut fixture = Fixture::new(
+                Box::new(HideOnCapture {
+                    id: WidgetInternalId::new(),
+                }),
+                UiInteractionPolicy::PointerDriven,
+            );
+            fixture.cursor_sender = Some(sender);
+            fixture.batch(vec![button(
+                Point::new(10.0, 10.0),
+                PointerButton::Secondary,
+                RawButtonState::Pressed,
+            )]);
+            ready_tx.send(()).unwrap();
+            remove_rx.recv().unwrap();
+            fixture.tree.remove_node(fixture.root);
+            let removed = fixture.tree.drain_pending_removals();
+            fixture
+                .router
+                .on_widgets_destroyed(&removed, fixture.domains.primary_state_mut());
+            fixture.settle(false, false);
+            assert!(
+                !fixture
+                    .domains
+                    .primary_state()
+                    .pointer_capture_manager
+                    .is_captured(PointerId::MOUSE)
+            );
+            ready_tx.send(()).unwrap();
+            finish_rx.recv().unwrap();
+        });
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut events = Vec::new();
+        output.drain_with(false, |visible, icon| events.push((visible, icon)));
+        assert_eq!(events, [(Some(false), None)]);
+        remove_tx.send(()).unwrap();
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        events.clear();
+        output.drain_with(false, |visible, icon| events.push((visible, icon)));
+        assert_eq!(events, [(Some(true), Some(NativeCursor::Default))]);
+        finish_tx.send(()).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn cursor_host_preserves_hidden_restoration_relative_lease_and_resize_producers() {
+        let mut f = Fixture::new(
+            Box::new(HideOnCapture {
+                id: WidgetInternalId::new(),
+            }),
+            UiInteractionPolicy::PointerDriven,
+        );
+        f.batch(vec![button(
+            Point::new(10.0, 10.0),
+            PointerButton::Secondary,
+            RawButtonState::Pressed,
+        )]);
+        assert!(!f.visible && f.router.cursor_hidden_sticky);
+        f.output.clear();
+        f.batch(vec![
+            moved(Point::new(400.0, 10.0)),
+            key(KeyState::Down),
+            key(KeyState::Up),
+        ]);
+        assert!(f.output.is_empty() && !f.visible);
+        f.router.cancel_all_pointer_sessions(
+            crate::core::event::CancellationReason::SystemCancel,
+            f.domains.primary_state_mut(),
+        );
+        f.router.reset_cursor_request();
+        f.settle(false, false);
+        assert!(f.visible && !f.router.cursor_hidden_sticky);
+        assert_eq!(f.icon, CursorIcon::Default);
+        f.output.clear();
+        f.settle(true, true);
+        assert!(f.output.is_empty());
+
+        use crate::widgets::split_pane::SplitPane;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(SplitPane::horizontal(NodeId(0), NodeId(0))),
+            None,
+            0,
+        );
+        let leading = tree.add_child(root, Box::new(TextField::new()), None, 0);
+        let trailing = tree.add_child(root, Box::new(TextField::new()), None, 1);
+        let split = tree
+            .node_mut(root)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<SplitPane>()
+            .unwrap();
+        split.leading = leading;
+        split.trailing = trailing;
+        let mut f = Fixture::from_tree(tree, root, UiInteractionPolicy::PointerDriven);
+        let leading_rect = f.tree.get_rect(leading).unwrap();
+        let handle = Point::new(leading_rect.x + leading_rect.width + 1.0, 10.0);
+        f.hover(handle, CursorIcon::ColResize);
+        f.batch(vec![
+            button(handle, PointerButton::Primary, RawButtonState::Pressed),
+            moved(Point::new(250.0, 10.0)),
+            key(KeyState::Down),
+            button(handle, PointerButton::Secondary, RawButtonState::Pressed),
+            key(KeyState::Up),
+        ]);
+        assert_eq!(f.icon, CursorIcon::ColResize);
+        assert_eq!(
+            f.domains
+                .primary_state()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            f.tree.widget_id_for_node(root),
+        );
+        f.batch(vec![button(
+            Point::new(250.0, 10.0),
+            PointerButton::Primary,
+            RawButtonState::Released,
+        )]);
+        assert_eq!(f.icon, CursorIcon::Text);
+        assert!(
+            !f.domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_captured(PointerId::MOUSE)
+        );
+        assert!(f.fusion.button_state().secondary);
+        f.batch(vec![button(
+            Point::new(250.0, 10.0),
+            PointerButton::Secondary,
+            RawButtonState::Released,
+        )]);
+        f.hover(Point::new(400.0, 10.0), CursorIcon::Default);
     }
 }

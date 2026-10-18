@@ -31,6 +31,7 @@ struct Presentation {
     texts: Vec<RectF>,
     value_fields: Vec<RectF>,
     dial: Option<RectF>,
+    track: Option<RectF>,
     indicator: Option<(RectF, f32)>,
     indicator_z: Option<ZIndex>,
 }
@@ -76,6 +77,9 @@ fn collect_presentation(
             }
             SceneNode::Rect(field) if field.z_index == 3 && field.color == field_color => {
                 presentation.value_fields.push(field.rect);
+            }
+            SceneNode::Rect(track) if track.z_index == 2 && track.color == field_color => {
+                presentation.track = Some(track.rect);
             }
             SceneNode::RadialGauge(dial) => {
                 presentation.dial = Some(dial.rect);
@@ -150,6 +154,15 @@ fn slider_scene_case(
     focus: Option<KeyboardAuthorityMode>,
     case: SceneCase,
 ) -> (Presentation, RectF) {
+    slider_scene_case_scaled(theme, focus, case, 1.0)
+}
+
+fn slider_scene_case_scaled(
+    theme: &Theme,
+    focus: Option<KeyboardAuthorityMode>,
+    case: SceneCase,
+    scale: f32,
+) -> (Presentation, RectF) {
     let mut tree = WidgetTree::new();
     let frame_width = if case.style == TrackDisplayStyle::Radial && !case.label && !case.value_field
     {
@@ -198,7 +211,7 @@ fn slider_scene_case(
         &mut TransitionLayer::new(),
         &mut ActiveLayoutTransitions::new(),
         None,
-        1.0,
+        scale,
         None,
         None,
         false,
@@ -461,6 +474,23 @@ fn slider_focus_appearance_indicator_local_visibility_and_capture_survive_parent
                             let indicator = focused.indicator.unwrap();
                             for presentation in [&focused, &captured] {
                                 let cue = &presentation.cues[0];
+                                if style == TrackDisplayStyle::Track {
+                                    assert!((cue.rect.width - cue.rect.height).abs() < 0.001);
+                                    assert!(
+                                        (cue.rect.x + cue.rect.width * 0.5
+                                            - indicator.0.x
+                                            - indicator.0.width * 0.5)
+                                            .abs()
+                                            < 0.001
+                                    );
+                                    assert!(
+                                        (cue.rect.y + cue.rect.height * 0.5
+                                            - indicator.0.y
+                                            - indicator.0.height * 0.5)
+                                            .abs()
+                                            < 0.001
+                                    );
+                                }
                                 assert!(!cue.clips.is_empty());
                                 assert!(
                                     encloses(rect, cue.rect),
@@ -523,6 +553,53 @@ fn slider_focus_appearance_indicator_local_visibility_and_capture_survive_parent
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn slider_track_endpoint_cues_remain_complete_at_fractional_density() {
+    for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
+        for mode in [
+            KeyboardAuthorityMode::Navigation,
+            KeyboardAuthorityMode::Capture,
+        ] {
+            let mut endpoint_cues = Vec::new();
+            for value in [0.0, 100.0] {
+                let (presentation, bounds) = slider_scene_case_scaled(
+                    &Theme::light(),
+                    Some(mode),
+                    SceneCase {
+                        style: TrackDisplayStyle::Track,
+                        side,
+                        value,
+                        label: true,
+                        value_field: true,
+                    },
+                    1.5,
+                );
+                let cue = &presentation.cues[0];
+                let thumb = presentation.indicator.unwrap().0;
+                let track = presentation.track.unwrap();
+                if value == 0.0 {
+                    assert!((thumb.x - track.x).abs() < 0.001);
+                    assert!(cue.rect.x < track.x);
+                } else {
+                    assert!((thumb.right() - track.right()).abs() < 0.001);
+                    assert!(cue.rect.right() > track.right());
+                }
+                assert!(cue.rect.x >= bounds.x && cue.rect.right() <= bounds.right());
+                assert!((cue.rect.width - cue.rect.height).abs() < 0.001);
+                assert!(
+                    (cue.rect.x + cue.rect.width * 0.5 - thumb.x - thumb.width * 0.5).abs() < 0.001
+                );
+                assert!(
+                    (cue.rect.y + cue.rect.height * 0.5 - thumb.y - thumb.height * 0.5).abs()
+                        < 0.001
+                );
+                endpoint_cues.push((cue.rect.width, cue.rect.height, cue.radius, thumb.width));
+            }
+            assert_eq!(endpoint_cues[0], endpoint_cues[1]);
         }
     }
 }

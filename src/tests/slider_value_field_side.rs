@@ -24,6 +24,7 @@ struct Geometry {
     body: Option<RectF>,
     field: Option<RectF>,
     label: Option<RectF>,
+    thumb: Option<RectF>,
 }
 
 fn collect_geometry(
@@ -53,6 +54,9 @@ fn collect_geometry(
                 text_engine,
             ),
             SceneNode::RadialGauge(gauge) => geometry.body = Some(gauge.rect),
+            SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
+                geometry.thumb = Some(thumb.rect)
+            }
             SceneNode::Rect(rect) if rect.color == field_color => {
                 if rect.z_index == 3 && rect.rect.height == bounds.height {
                     assert!(geometry.field.replace(rect.rect).is_none());
@@ -240,8 +244,33 @@ fn assert_inside(inner: RectF, outer: RectF) {
 }
 
 fn assert_placement(geometry: &Geometry, bounds: RectF, side: ValueFieldSide, gap: f32) {
-    let body = geometry.body.unwrap();
+    let painted_body = geometry.body.unwrap();
     let field = geometry.field.unwrap();
+    let body = if geometry.thumb.is_some() {
+        let slot_left = match side {
+            ValueFieldSide::Left => field.x + field.width + gap,
+            ValueFieldSide::Right => bounds.x,
+        };
+        let slot_right = geometry.label.map_or_else(
+            || match side {
+                ValueFieldSide::Left => bounds.x + bounds.width,
+                ValueFieldSide::Right => field.x - gap,
+            },
+            |label| label.x - gap,
+        );
+        let left_clearance = painted_body.x - slot_left;
+        let right_clearance = slot_right - painted_body.x - painted_body.width;
+        assert!(left_clearance > 0.0 && right_clearance > 0.0);
+        assert!((left_clearance - right_clearance).abs() <= 1.0);
+        RectF::new(
+            slot_left,
+            painted_body.y,
+            slot_right - slot_left,
+            painted_body.height,
+        )
+    } else {
+        painted_body
+    };
     assert!(
         body.intersection(&field).is_none(),
         "body {body:?} overlaps field {field:?}"
@@ -453,16 +482,14 @@ fn radial_value_field_hit_region_enters_the_existing_editor() {
             let mut fixture = Fixture::new(TrackDisplayStyle::Radial, side, true, true);
             let (geometry, _) = fixture.scene(&theme, TrackDisplayStyle::Radial);
             let field = geometry.field.unwrap();
-            let x = field.x + field.width * 0.5;
+            let x = field.x + field.width - 1.0;
             let y = field.y + field.height * 0.5;
             let single = fixture.pointer(PointerEventKind::Down, x, y, false);
             assert!(single.handled);
             assert_eq!(single.pointer, None);
-            assert!(!single.keyboard);
+            assert!(single.keyboard);
             assert_eq!(fixture.value(), 42.0);
-            let double = fixture.pointer(PointerEventKind::DoubleClick, x, y, false);
-            assert!(double.handled && double.keyboard);
-            assert_eq!(double.pointer, None);
+            assert!(fixture.pointer(PointerEventKind::Up, x, y, false).handled);
             let text = fixture.event(
                 Event::Text(TextInputEvent {
                     text: "73".into(),
@@ -488,6 +515,75 @@ fn radial_value_field_hit_region_enters_the_existing_editor() {
             );
             assert!(commit.handled);
             assert_eq!(fixture.value(), 73.0);
+        }
+    }
+}
+
+#[test]
+fn slider_label_edges_keep_logical_hits_when_the_track_origin_is_snapped() {
+    for style in [
+        TrackDisplayStyle::Track,
+        TrackDisplayStyle::Bar,
+        TrackDisplayStyle::Pill,
+        TrackDisplayStyle::Radial,
+    ] {
+        for edge in [0.01, -0.01] {
+            let mut fixture = Fixture::new(style, ValueFieldSide::Left, true, true);
+            let (geometry, _) = fixture.scene(&Theme::light(), style);
+            let label = geometry.label.unwrap();
+            let x = if edge > 0.0 {
+                label.x + edge
+            } else {
+                label.right() + edge
+            };
+            let down = fixture.pointer(
+                PointerEventKind::Down,
+                x,
+                label.y + label.height * 0.5,
+                false,
+            );
+            assert!(down.handled);
+            assert_eq!(down.pointer, None, "{style:?}: label edge starts a drag");
+            assert!(!down.keyboard);
+            assert_eq!(fixture.value(), 42.0, "{style:?}: label edge changes value");
+        }
+    }
+}
+
+#[test]
+fn slider_track_thumb_centers_map_to_exact_endpoints_with_cue_clearance() {
+    for side in [ValueFieldSide::Left, ValueFieldSide::Right] {
+        for value in [0.0, 100.0] {
+            let mut fixture = Fixture::new(TrackDisplayStyle::Track, side, true, true);
+            fixture
+                .tree
+                .node_mut(fixture.root)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Slider>()
+                .unwrap()
+                .set_value(value);
+            let (geometry, _) = fixture.scene(&Theme::light(), TrackDisplayStyle::Track);
+            let thumb = geometry.thumb.unwrap();
+            let track = geometry.body.unwrap();
+            if value == 0.0 {
+                assert!((thumb.x - track.x).abs() < 0.001);
+            } else {
+                assert!((thumb.right() - track.right()).abs() < 0.001);
+            }
+            let down = fixture.pointer(
+                PointerEventKind::Down,
+                thumb.x + thumb.width * 0.5,
+                thumb.y + thumb.height * 0.5,
+                false,
+            );
+            assert!(down.handled && down.pointer == Some(PointerButton::Primary));
+            assert_eq!(
+                fixture.value(),
+                value,
+                "{side:?}: endpoint moved on its thumb"
+            );
         }
     }
 }

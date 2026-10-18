@@ -1184,6 +1184,10 @@ impl Widget for TextField {
 
         let height = padding_y * 2.0 + line_height;
         let width = constraints.max_width;
+        // Embedded editors can receive their first click before their first Paint.
+        if width.is_finite() {
+            self.cached_paint_rect_width.set(width);
+        }
 
         // SPEC-HAL-141: Compute scroll visibility in layout phase (not paint).
         // This ensures scroll_x is set before paint reads it.
@@ -1554,6 +1558,18 @@ impl Widget for TextField {
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
+        }
+
+        if !self.embedded && self.config.is_enabled && !self.config.is_read_only {
+            if let Event::Pointer(pe) = event {
+                if cx.widget_global_rect().is_some_and(|rect| {
+                    RectF::new(0.0, 0.0, rect.width, rect.height).contains(
+                        crate::core::math::Point::new(pe.local_pos.0, pe.local_pos.1),
+                    )
+                }) {
+                    cx.request_cursor(crate::core::event::CursorIcon::Text);
+                }
+            }
         }
 
         // Reset caret to visible on any user activity (event phase, not paint phase)

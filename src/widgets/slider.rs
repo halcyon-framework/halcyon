@@ -554,6 +554,23 @@ impl Slider {
         }
     }
 
+    fn focus_cue_width(cx: &PaintContext, captured: bool) -> f32 {
+        let chrome = cx.theme.control_chrome(
+            ControlChromeCategory::TrackRange,
+            if captured {
+                ControlChromeState::Captured
+            } else {
+                ControlChromeState::Focused
+            },
+            ControlValidationState::Neutral,
+        );
+        if captured && chrome.focus_width == cx.theme.focus_ring.focused_width {
+            chrome.focus_width + cx.one_px()
+        } else {
+            chrome.focus_width
+        }
+    }
+
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
         if self.state.disabled || !cx.has_focus_cue() {
             return;
@@ -568,11 +585,7 @@ impl Slider {
             },
             ControlValidationState::Neutral,
         );
-        let width = if captured && chrome.focus_width == cx.theme.focus_ring.focused_width {
-            chrome.focus_width + cx.one_px()
-        } else {
-            chrome.focus_width
-        };
+        let width = Self::focus_cue_width(cx, captured);
         // Keep the Track cue separate from the thumb fill.
         let gap = if self.display_style == TrackDisplayStyle::Track {
             2.0 * cx.one_px()
@@ -580,8 +593,18 @@ impl Slider {
             0.0
         };
         let outset = width + gap;
-        let Some(cue_rect) = target.expand(outset).intersection(&bounds) else {
-            return;
+        let expanded = target.expand(outset);
+        let cue_rect = if expanded.left() >= bounds.left()
+            && expanded.right() <= bounds.right()
+            && expanded.top() >= bounds.top()
+            && expanded.bottom() <= bounds.bottom()
+        {
+            expanded
+        } else {
+            let Some(clipped) = expanded.intersection(&bounds) else {
+                return;
+            };
+            clipped
         };
         let radius = match self.display_style {
             TrackDisplayStyle::Track => target.height * 0.5,
@@ -652,24 +675,34 @@ impl Slider {
             rect.x
         };
 
-        let bx = snap_to_physical(track_x, scale);
+        let slot_left = snap_to_physical(track_x, scale);
         let by = snap_to_physical(track_y, scale);
-        let br = snap_to_physical(track_x + actual_track_w, scale);
+        let slot_right = snap_to_physical(track_x + actual_track_w, scale);
         let bb = snap_to_physical(track_y + track_thickness, scale);
+        let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
+        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
+        let thumb_diameter_snapped =
+            snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale)
+                - thumb_y_snapped;
+        // Keep the cue outside the visible track, with the blue thumb touching
+        // each visible endpoint. Label/value placement retains the outer slot.
+        let cue_outset =
+            Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px;
+        let inset = ((cue_outset / one_px).ceil() * one_px)
+            .min(((slot_right - slot_left - thumb_diameter_snapped) * 0.5).max(0.0));
+        let bx = slot_left + inset;
+        let br = slot_right - inset;
         let bw = br - bx;
         let bh = bb - by;
         let snapped_track = RectF::new(bx, by, bw, bh);
 
         // Cache the actual rendered track width and offset for handle_event pointer mapping.
         self.cached_paint_width.set(bw);
-        self.cached_track_offset_x.set(track_x - rect.x);
+        self.cached_track_offset_x.set(bx - rect.x);
+        self.cached_thumb_snapped.set(thumb_diameter_snapped);
 
         // Coordinate track emphasis with the complete control focus stroke.
-        let focus_emphasis = if cx.has_focus_cue() {
-            1.0
-        } else {
-            0.0
-        };
+        let focus_emphasis = if cx.has_focus_cue() { 1.0 } else { 0.0 };
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
@@ -697,15 +730,7 @@ impl Slider {
 
         // Thumb (raised — circular, snapped position)
         let t = self.thumb_render_t.get();
-        let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
-        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        // Snap thumb diameter using rect.y as a stable reference (independent of thumb_x).
-        let thumb_diameter_snapped =
-            snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale)
-                - thumb_y_snapped;
-        self.cached_thumb_snapped.set(thumb_diameter_snapped);
-        // Thumb position — use actual rendered track width
-        let thumb_travel = bw - thumb_diameter_snapped;
+        let thumb_travel = (bw - thumb_diameter_snapped).max(0.0);
         let thumb_x = bx + thumb_travel * t;
         let thumb_x_snapped = snap_to_physical(thumb_x, scale);
 
@@ -989,26 +1014,12 @@ impl Slider {
         // Explicit cache rebuild so paint sees fresh data + correct
         // ascent/descent even before the framework re-layouts.
         // Same pattern as SpinBox enter_edit_mode.
-        {
-            let max_text = self.max_value_text();
-            let text_w = 60.0_f32; // approximate; layout will correct
-            let field_width = (text_w).max(0.0);
-            let _ = max_text;
-            self.value_field.rebuild_layout_cache(
-                field_width,
-                self.cached_font_size,
-                cx.text_engine(),
-            );
-        }
-        // SPEC-HAL-176 / SPEC-HAL-328 §3: an embedded TextField placed into
-        // edit mode requires the domain to transition to Capture so its
-        // caret renders (TextField paint gates caret on `cx.has_capture()`)
-        // and keyboard input reaches it (TextField's Key/Text arms gate on
-        // `cx.keyboard_mode == Capture`). Without this request, the user
-        // sees selection but no caret, typing does nothing, and a second
-        // click is required — which TextField responds to by requesting
-        // capture itself (text_field.rs:1204) but at the cost of collapsing
-        // the selection. Match SpinBox enter_edit_mode (spin_box.rs:366).
+        let text_width = (self.cached_value_field_rect.get().width
+            - 2.0 * self.cached_text_field_padding_x)
+            .max(0.0);
+        self.value_field
+            .rebuild_layout_cache(text_width, self.cached_font_size, cx.text_engine());
+        // The existing Slider owner requests Capture for the editor's caret and keys.
         cx.request_keyboard_capture();
         // The embedded TextField is owned (not in the tree), so set_text() marked
         // its layout cache stale but the framework's traversal won't reach it.
@@ -1016,6 +1027,23 @@ impl Slider {
         // via the existing `if self.value_editing { self.value_field.layout(...) }`
         // branch.
         cx.invalidate_layout();
+    }
+
+    fn forward_value_event(
+        &mut self,
+        cx: &mut EventContext,
+        event: &Event,
+        phase: EventPhase,
+    ) -> bool {
+        if let Event::Pointer(pointer) = event {
+            let field = self.cached_value_field_rect.get();
+            let mut local = pointer.clone();
+            local.local_pos = (pointer.local_pos.0 - field.x, pointer.local_pos.1 - field.y);
+            self.value_field
+                .handle_event(cx, &Event::Pointer(local), phase)
+        } else {
+            self.value_field.handle_event(cx, event, phase)
+        }
     }
 
     /// Commit value edit: parse, clamp, update value.
@@ -1123,10 +1151,8 @@ impl Widget for Slider {
                 let value_field_width = text_w + padding_x * 2.0;
                 self.cached_part_width += geom.label_gap + value_field_width;
                 total_width += geom.label_gap + value_field_width;
-                if self.value_editing {
-                    let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
-                    self.value_field.layout(cx, tf_constraints, &[]);
-                }
+                let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
+                self.value_field.layout(cx, tf_constraints, &[]);
             }
             let width = total_width.min(constraints.max_width);
             let height = height.clamp(constraints.min_height, constraints.max_height);
@@ -1173,10 +1199,8 @@ impl Widget for Slider {
             let value_field_width = text_w + padding_x * 2.0;
             self.cached_part_width += geom.label_gap + value_field_width;
             total_width += geom.label_gap + value_field_width;
-            if self.value_editing {
-                let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
-                self.value_field.layout(cx, tf_constraints, &[]);
-            }
+            let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
+            self.value_field.layout(cx, tf_constraints, &[]);
         }
 
         let width = total_width.min(constraints.max_width);
@@ -1235,6 +1259,25 @@ impl Widget for Slider {
             return false;
         }
 
+        if let Event::Pointer(pe) = event {
+            if self.show_value
+                && !self.state.active
+                && RectF::new(
+                    0.0,
+                    0.0,
+                    self.layout_bounds.get().width,
+                    self.layout_bounds.get().height,
+                )
+                .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
+                && self
+                    .cached_value_field_rect
+                    .get()
+                    .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
+            {
+                cx.request_cursor(crate::core::event::CursorIcon::Text);
+            }
+        }
+
         // If editing the value field, intercept Enter/Escape and forward all other
         // events to the TextField. If TextField handles, return; otherwise fall
         // through to normal slider handling (e.g. click on track cancels edit).
@@ -1261,9 +1304,12 @@ impl Widget for Slider {
             if let Event::Pointer(pe) = event {
                 let (local_x, local_y) = pe.local_pos;
                 let vr = self.cached_value_field_rect.get();
-                if vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)) {
+                if (vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)))
+                    || (cx.has_pointer_capture()
+                        && matches!(pe.kind, PointerEventKind::Move | PointerEventKind::Up))
+                {
                     // Click inside value field → forward to TextField
-                    if self.value_field.handle_event(cx, event, phase) {
+                    if self.forward_value_event(cx, event, phase) {
                         return true;
                     }
                 } else if pe.kind == PointerEventKind::Down
@@ -1279,7 +1325,7 @@ impl Widget for Slider {
             } else {
                 // Non-pointer events (Key not handled above, Text, etc.)
                 // → forward to value_field
-                if self.value_field.handle_event(cx, event, phase) {
+                if self.forward_value_event(cx, event, phase) {
                     return true;
                 }
             }
@@ -1295,19 +1341,6 @@ impl Widget for Slider {
                     && local_y >= 0.0
                     && local_y <= bounds.height;
 
-                // Double-click on value field → enter edit mode.
-                if pe.kind == PointerEventKind::DoubleClick
-                    && self.show_value
-                    && pe.button == Some(PointerButton::Primary)
-                {
-                    let vr = self.cached_value_field_rect.get();
-                    if vr.contains(Point::new(local_x, local_y)) {
-                        self.on_semantic_event(SliderEvent::FocusGain);
-                        self.enter_value_edit(cx);
-                        return true;
-                    }
-                }
-
                 match pe.kind {
                     PointerEventKind::Down
                     | PointerEventKind::DoubleClick
@@ -1316,13 +1349,12 @@ impl Widget for Slider {
                             return false;
                         }
                         if inside {
-                            // Guard: single click on value field does NOT move the slider.
-                            // Double-click on value field is handled above (enter_value_edit).
-                            // Single click on the value field just focuses.
                             if self.show_value {
                                 let vr = self.cached_value_field_rect.get();
                                 if vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)) {
                                     self.on_semantic_event(SliderEvent::FocusGain);
+                                    self.enter_value_edit(cx);
+                                    // Entry keeps select-all; later presses place the caret.
                                     return true;
                                 }
                             }
@@ -1331,11 +1363,18 @@ impl Widget for Slider {
                                 TrackDisplayStyle::Radial => self.cached_track_length,
                                 _ => (bounds.width - self.cached_part_width).max(0.0),
                             };
+                            let logical_track_offset = if self.show_value
+                                && self.value_field_side == ValueFieldSide::Left
+                            {
+                                self.cached_part_width
+                                    - self
+                                        .cached_label_rect
+                                        .map_or(0.0, |label| label.x + label.width)
+                            } else {
+                                0.0
+                            };
                             if self
-                                .label_rect(
-                                    self.cached_track_offset_x.get() + track_width,
-                                    bounds.height,
-                                )
+                                .label_rect(logical_track_offset + track_width, bounds.height)
                                 .is_some_and(|rect| rect.contains(Point::new(local_x, local_y)))
                             {
                                 self.on_semantic_event(SliderEvent::FocusGain);

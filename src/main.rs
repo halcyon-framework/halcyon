@@ -6,7 +6,7 @@
 //
 // SPEC-HAL-045: Scene handoff via triple-buffer swapchain (SceneSwapchain)
 
-use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
+use halcyon::core::app::{UiThreadConfig, spawn_ui_thread_with_cursor_output};
 use halcyon::core::event::{Modifiers, WindowId};
 use halcyon::core::scene::SceneSwapchain;
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -84,7 +84,7 @@ fn main() {
     // SPEC-HAL-018 Stage 11: Builder now creates ScreenHost as root.
     // The actual UI content is built by MainScreen via rebuild_active_view().
     // ========================================================================
-    let _ui_thread = spawn_ui_thread(
+    let (_ui_thread, mut cursor_output) = spawn_ui_thread_with_cursor_output(
         config,
         || {
             // SPEC-HAL-018 Stage 11: Create ScreenHost as the tree root.
@@ -109,6 +109,8 @@ fn main() {
     event_loop
         .run(move |event, elwt| {
             elwt.set_control_flow(ControlFlow::Poll); // Use Poll for responsiveness
+            // This host has no RelativeLocked backend; ordinary cursor output is live.
+            cursor_output.apply_to_window(window.as_ref(), false);
 
             match event {
                 WinitEvent::WindowEvent {
@@ -305,6 +307,7 @@ fn main() {
                     // Request redraw if we might have new frames
                     window.request_redraw();
                 }
+                WinitEvent::LoopExiting => cursor_output.restore_window(window.as_ref()),
                 _ => {}
             }
         })

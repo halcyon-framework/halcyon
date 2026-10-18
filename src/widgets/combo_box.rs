@@ -1617,6 +1617,18 @@ impl Widget for ComboBox {
             return false;
         }
 
+        if self.text_input_enabled {
+            if let Event::Pointer(pe) = event {
+                if pe.local_pos.0 >= 0.0
+                    && pe.local_pos.0 < self.last_layout_width.get() - self.affordance_width
+                    && pe.local_pos.1 >= 0.0
+                    && pe.local_pos.1 < self.control_height
+                {
+                    cx.request_cursor(crate::core::event::CursorIcon::Text);
+                }
+            }
+        }
+
         match event {
             Event::Key(ke)
                 if ke.is_down
