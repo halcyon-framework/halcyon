@@ -8728,3 +8728,122 @@ fn button_appearance_text_offset_preserves_geometry_and_retained_siblings() {
             + 11.0,
     );
 }
+
+// Contract: default controls share a text-row reserve and contain glyphs (JC,012,092§8A).
+// Risk/gap: existing Button tests miss child-backed/default-field parity and a theme font larger
+// than its configured line. Minimum proof: equal natural heights and unclipped text in real Layout.
+#[test]
+fn button_default_row_matches_fields_and_contains_theme_font() {
+    use crate::widgets::{
+        button::Button, combo_box::ComboBox, label::Label, spin_box::SpinBox, text_field::TextField,
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(TypographyLayout {
+            id: WidgetInternalId::new(),
+        }),
+        None,
+        0,
+    );
+    let standalone = tree.add_child(root, Box::new(Button::with_text("Run")), None, 0);
+    let child_button = tree.add_child(root, Box::new(Button::with_text("")), None, 0);
+    let label = tree.add_child(child_button, Box::new(Label::new("Apply")), None, 0);
+    let button = tree
+        .node_mut(child_button)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<Button>()
+        .unwrap();
+    button.child = Some(label);
+    button.text = None;
+    let field = tree.add_child(root, Box::new(TextField::new().with_text("Field")), None, 0);
+    let mut combo = ComboBox::simple(vec!["Choice".into()]);
+    combo.set_input_text("Choice".into());
+    let combo = tree.add_child(root, Box::new(combo), None, 0);
+    let spin = tree.add_child(root, Box::new(SpinBox::new().with_value(75)), None, 0);
+    let controls = [standalone, child_button, field, combo, spin];
+    let mut theme = Theme::default();
+    let mut text = FontManagerTextEngine::new();
+    let mut harness = RetainedSceneTestHarness::new();
+    let domains = crate::core::event::InteractionDomains::new();
+    for font in [theme.typography.font_size, theme.typography.font_size * 2.0] {
+        theme.typography.font_size = font;
+        tree.mark_subtree_dirty(root); // Same theme-change invalidation used by App.
+        let frame = harness.frame_with_appearance(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(640.0, 420.0)),
+            &theme,
+            &mut text,
+            &IconRegistry::new(&[]),
+            &domains,
+            crate::core::event::WindowId::PRIMARY,
+        );
+        let heights = controls.map(|node| tree.get_rect(node).unwrap().height);
+        assert!(
+            heights
+                .iter()
+                .all(|height| (height - heights[0]).abs() < 0.001)
+        );
+        let texts = ui_typography_texts(&frame.scene_root);
+        for (node, caption) in controls
+            .iter()
+            .zip(["Run", "Apply", "Field", "Choice", "75"])
+        {
+            let rect = tree.get_rect(*node).unwrap();
+            let output = texts.iter().find(|value| value.text == caption).unwrap();
+            let metrics = crate::core::text_engine::TextEngine::font_metrics(&mut text, font);
+            assert!(output.position.y >= rect.y + theme.geometry.text_field.padding_y - 0.001);
+            assert!(
+                output.position.y + metrics.ascent + metrics.descent
+                    <= rect.bottom() - theme.geometry.text_field.padding_y + 0.001
+            );
+        }
+        println!("ROW CONTRACT font={font}: natural heights={heights:?}");
+    }
+}
+
+// Contract: equivalent appearance metrics preserve Layout; explicit padding retains priority (012/354).
+// Risk/gap: existing standalone proofs miss default child captions during style replacement.
+// Minimum proof: identical metrics keep natural height/layout; changed padding changes the box model.
+#[test]
+fn button_default_row_preserves_equivalent_style_and_explicit_padding() {
+    use crate::core::appearance::ButtonAppearanceContract;
+    let mut f = ButtonAppearanceFixture::new();
+    let label = f.tree.add_child(
+        f.nodes[1],
+        Box::new(crate::widgets::label::Label::new("Run")),
+        None,
+        0,
+    );
+    f.button_mut().child = Some(label);
+    f.button_mut().text = None;
+    f.frame();
+    let height = f.button().layout_bounds.height;
+    let layouts = f.layouts.get();
+    let contract = ButtonAppearanceContract::standard();
+    let values = f.theme.button_appearance_values(&contract);
+    let padding = values.metrics.unwrap().padding;
+    f.button_mut()
+        .set_appearance(button_product_style(contract, values, 1).unwrap(), None)
+        .unwrap();
+    f.frame();
+    assert_eq!(f.button().layout_bounds.height, height);
+    assert_eq!(f.layouts.get(), layouts);
+    f.button_mut().use_default_appearance();
+    f.frame();
+    assert_eq!(f.button().layout_bounds.height, height);
+    assert_eq!(f.layouts.get(), layouts);
+    let explicit = crate::core::layout::Padding::all(9.0);
+    f.button_mut().padding = Some(explicit);
+    f.frame();
+    assert_eq!(
+        f.button().layout_bounds.height,
+        height - padding.vertical() + explicit.vertical()
+    );
+    assert_eq!(
+        f.button().resolved_appearance().unwrap().metrics().padding,
+        explicit
+    );
+}

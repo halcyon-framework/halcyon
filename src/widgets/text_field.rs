@@ -1118,14 +1118,18 @@ impl Widget for TextField {
         // Constructor defaults are inert fallbacks only.
         let geom = cx.theme.geometry.text_field;
         let font_size = cx.theme.typography.font_size;
-        let line_height = cx.theme.typography.line_height;
+        let metrics = cx.text_engine.font_metrics(font_size);
+        let line_height = crate::core::text_engine::compute_control_line_height(
+            cx.theme.typography.line_height,
+            &metrics,
+            cx.theme.typography.baseline_offset,
+        );
         let padding_y = geom.padding_y;
         let padding_x = geom.padding_x;
 
         // Sync cached geometry for event handler use
         self.padding_x = padding_x;
 
-        let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
         self.password_mask_advance
@@ -1182,7 +1186,8 @@ impl Widget for TextField {
             "TextLayoutCache: no lines for TextField"
         );
 
-        let height = padding_y * 2.0 + line_height;
+        let height =
+            (padding_y * 2.0 + line_height).clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
         // Embedded editors can receive their first click before their first Paint.
         if width.is_finite() {
@@ -1191,7 +1196,12 @@ impl Widget for TextField {
 
         // SPEC-HAL-141: Compute scroll visibility in layout phase (not paint).
         // This ensures scroll_x is set before paint reads it.
-        let text_viewport = RectF::new(padding_x, padding_y, text_width, line_height);
+        let text_viewport = RectF::new(
+            padding_x,
+            padding_y,
+            text_width,
+            (height - padding_y * 2.0).max(0.0),
+        );
         let caret_margin = cx.theme.typography.caret_margin;
         self.ensure_focus_visible(text_viewport, caret_margin);
 

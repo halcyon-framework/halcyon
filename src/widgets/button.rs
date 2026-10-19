@@ -20,7 +20,9 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners, SurfaceFill, ZIndex};
 use crate::core::paragraph::TextAlign;
 use crate::core::scene_identity::SceneNodeKey;
-use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
+use crate::core::text_engine::{
+    compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay,
+};
 use crate::core::theme::Theme;
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
@@ -710,11 +712,38 @@ impl Widget for Button {
             );
             cx.set_child_rect(child_id, new_rect);
 
-            size
+            let standard_caption = cx.tree.node(child_id).is_some_and(|node| {
+                node.widget
+                    .as_any()
+                    .downcast_ref::<crate::widgets::label::Label>()
+                    .is_some_and(|label| label.size.is_none())
+                    && node
+                        .widget
+                        .text_presentation()
+                        .is_some_and(|caption| caption.typography.is_none())
+            });
+            if standard_caption {
+                let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+                Size::new(
+                    size.width,
+                    size.height.max(compute_control_line_height(
+                        cx.theme.typography.line_height,
+                        &metrics,
+                        cx.theme.typography.baseline_offset,
+                    )),
+                )
+            } else {
+                size
+            }
         } else {
             // SPEC-HAL-319: Standalone button (no child) — size from stored text.
             let font_size = cx.theme.typography.font_size;
-            let line_height = cx.theme.typography.line_height;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let line_height = compute_control_line_height(
+                cx.theme.typography.line_height,
+                &metrics,
+                cx.theme.typography.baseline_offset,
+            );
             if let Some(ref text) = self.text {
                 let run = cx
                     .text_engine

@@ -367,6 +367,17 @@ pub fn compute_control_text_baseline_y(
     top + ascent + baseline_offset
 }
 
+/// Minimum content row that contains the font under the existing optical baseline.
+pub(crate) fn compute_control_line_height(
+    configured: f32,
+    metrics: &TextMetrics,
+    baseline_offset: f32,
+) -> f32 {
+    configured
+        .max(metrics.line_height)
+        .max(metrics.ascent + metrics.descent + 2.0 * baseline_offset.abs())
+}
+
 /// Font metrics for accurate layout calculations.
 ///
 /// # INVARIANT: All values are in LOGICAL PIXELS

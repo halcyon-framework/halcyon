@@ -502,7 +502,15 @@ impl Widget for SpinBox {
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
         let button_width = geom.button_width;
-        let height = geom.height;
+        let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+        let line_height = crate::core::text_engine::compute_control_line_height(
+            cx.theme.typography.line_height,
+            &metrics,
+            cx.theme.typography.baseline_offset,
+        );
+        let height = geom
+            .height
+            .max(line_height + 2.0 * cx.theme.geometry.text_field.padding_y);
 
         // Content-aware value area: fits the widest formatted value in the
         // [min..max] range so a SpinBox in a tight Flex row (grow=0) doesn't

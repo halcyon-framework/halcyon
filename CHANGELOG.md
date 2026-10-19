@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Default control row metrics** — Standalone and child-backed default Buttons share the configured text-row reserve with TextField, ComboBox and SpinBox. Layout grows natural rows for actual font metrics and the existing optical baseline while preserving child measurement, explicit Button padding/appearance and allocation constraints. Theme font, spacing, padding, radii and colors are unchanged.
+
 - **Joined ComboBox enclosure** — An expanded ComboBox paints one continuous input/popup perimeter from the current geometry, including upward placement, wider or shifted popups and exposed ledges. Both clip scopes use actual framework Focus/Capture appearance; programmatic opening alone does not claim Capture. The shared edge has no border seam, while popup scrolling, overlay routing and selection retain their existing owners.
 
 - **GroupBox legend alignment** — Layout publishes caption metrics through the existing text placement helper. The legend interrupts the snapped top frame on its center with equal side gaps; long captions stay inside the frame. Existing colors, border styles, content ownership and interaction remain unchanged.
