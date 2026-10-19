@@ -732,6 +732,12 @@ impl<'a> PaintContext<'a> {
         self.tree.get_absolute_paint_rect(self.current_node?)
     }
 
+    pub(crate) fn cumulative_scroll_offset_for_paint(&self) -> (f32, f32) {
+        self.current_node
+            .map(|node| self.tree.cumulative_scroll_offset(node))
+            .unwrap_or((0.0, 0.0))
+    }
+
     /// Framework facts for the current consumer, from the same publication
     /// supplied to update. Reading does not mutate input authority.
     pub fn appearance_facts(&self) -> Option<FrameworkAppearanceFacts> {

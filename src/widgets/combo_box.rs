@@ -29,6 +29,7 @@ use crate::model::selection_resolver::{
     CommitSource, CommittedValue, OptionEntry, OptionId, ResolverDecision, ResolverHandle,
     ResolverInput,
 };
+use crate::renderer::path::{Path, StrokeParams};
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scrollbar::ScrollbarV;
@@ -43,6 +44,221 @@ const POPUP_SURFACE_LAYER: ZIndex = LAYER_OVERLAY + 1;
 const POPUP_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 2;
 const POPUP_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 3;
 const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 4;
+
+#[derive(Clone, Copy, Debug)]
+struct PopupGeometry {
+    control: RectF,
+    popup: RectF,
+    full_height: f32,
+}
+
+impl PopupGeometry {
+    fn direction(from: Point, to: Point) -> Point {
+        let axis = |delta: f32| if delta == 0.0 { 0.0 } else { delta.signum() };
+        Point::new(axis(to.x - from.x), axis(to.y - from.y))
+    }
+
+    fn new(
+        control: RectF,
+        scroll: (f32, f32),
+        viewport: (f32, f32),
+        width: f32,
+        full_height: f32,
+        progress: f32,
+    ) -> Self {
+        let screen_x = control.x - scroll.0;
+        let screen_y = control.y - scroll.1;
+        let below = viewport.1 - (screen_y + control.height);
+        let above = screen_y;
+        let height = full_height * progress;
+        let y = if below >= full_height || (above < full_height && below >= above) {
+            control.y + control.height
+        } else {
+            control.y - height
+        };
+        let x = if screen_x + width > viewport.0 {
+            (viewport.0 - width).max(0.0) + scroll.0
+        } else {
+            control.x
+        };
+        Self {
+            control,
+            popup: RectF::new(x, y, width, height),
+            full_height,
+        }
+    }
+
+    fn snapped(self, scale: f32) -> Self {
+        fn snap(rect: RectF, scale: f32) -> RectF {
+            let x = snap_to_physical(rect.x, scale);
+            let y = snap_to_physical(rect.y, scale);
+            RectF::new(
+                x,
+                y,
+                snap_to_physical(rect.x + rect.width, scale) - x,
+                snap_to_physical(rect.y + rect.height, scale) - y,
+            )
+        }
+        Self {
+            control: snap(self.control, scale),
+            popup: snap(self.popup, scale),
+            ..self
+        }
+    }
+
+    fn outline_corners(self, radius: f32, width: f32) -> Vec<(Point, Point, f32)> {
+        let width = width.min(self.control.height).min(self.popup.height);
+        let (top, bottom) = if self.control.y < self.popup.y {
+            (self.control, self.popup)
+        } else {
+            (self.popup, self.control)
+        };
+        let join = bottom.y;
+        let mut vertices = vec![
+            Point::new(top.x, top.y),
+            Point::new(top.x + top.width, top.y),
+            Point::new(top.x + top.width, join),
+            Point::new(bottom.x + bottom.width, join),
+            Point::new(bottom.x + bottom.width, bottom.y + bottom.height),
+            Point::new(bottom.x, bottom.y + bottom.height),
+            Point::new(bottom.x, join),
+            Point::new(top.x, join),
+        ];
+        // Equal edges have no corner at the attachment.
+        loop {
+            let redundant = (0..vertices.len()).find(|&i| {
+                let a = vertices[(i + vertices.len() - 1) % vertices.len()];
+                let b = vertices[i];
+                let c = vertices[(i + 1) % vertices.len()];
+                (a.x == b.x && b.x == c.x) || (a.y == b.y && b.y == c.y)
+            });
+            let Some(i) = redundant else { break };
+            vertices.remove(i);
+        }
+        let normals: Vec<_> = (0..vertices.len())
+            .map(|i| {
+                let a = vertices[i];
+                let b = vertices[(i + 1) % vertices.len()];
+                let direction = Self::direction(a, b);
+                Point::new(-direction.y, direction.x)
+            })
+            .collect();
+        let inset: Vec<_> = (0..vertices.len())
+            .map(|i| {
+                let prev = normals[(i + vertices.len() - 1) % vertices.len()];
+                let next = normals[i];
+                Point::new(
+                    vertices[i].x + (prev.x + next.x) * width * 0.5,
+                    vertices[i].y + (prev.y + next.y) * width * 0.5,
+                )
+            })
+            .collect();
+        (0..inset.len())
+            .map(|i| {
+                let a = inset[(i + inset.len() - 1) % inset.len()];
+                let b = inset[i];
+                let c = inset[(i + 1) % inset.len()];
+                let incoming = Self::direction(a, b);
+                let outgoing = Self::direction(b, c);
+                let convex = incoming.x * outgoing.y - incoming.y * outgoing.x > 0.0;
+                let outer = vertices[i];
+                let prev = vertices[(i + vertices.len() - 1) % vertices.len()];
+                let next = vertices[(i + 1) % vertices.len()];
+                let outer_limit = ((outer.x - prev.x).abs() + (outer.y - prev.y).abs())
+                    .min((next.x - outer.x).abs() + (next.y - outer.y).abs());
+                let r = if convex {
+                    (radius - width * 0.5)
+                        .max(0.0)
+                        .min(((b.x - a.x).abs() + (b.y - a.y).abs()) * 0.5)
+                        .min(((c.x - b.x).abs() + (c.y - b.y).abs()) * 0.5)
+                        .min((outer_limit - width * 0.5).max(0.0))
+                } else {
+                    0.0
+                };
+                (vertices[i], b, r)
+            })
+            .collect()
+    }
+
+    fn corners(self, rect: RectF, radius: f32, width: f32) -> RoundedCorners {
+        let corners = self.outline_corners(radius, width);
+        let half_width = width.min(self.control.height).min(self.popup.height) * 0.5;
+        let at = |x, y| {
+            corners
+                .iter()
+                .find(|(outer, _, _)| outer.x == x && outer.y == y)
+                .map_or(0.0, |(_, _, r)| if *r > 0.0 { r + half_width } else { 0.0 })
+        };
+        RoundedCorners::new(
+            at(rect.x, rect.y),
+            at(rect.x + rect.width, rect.y),
+            at(rect.x, rect.y + rect.height),
+            at(rect.x + rect.width, rect.y + rect.height),
+        )
+    }
+
+    /// One union boundary, partitioned only by the existing main/overlay clips.
+    fn outline(self, radius: f32, width: f32) -> Path {
+        let corners: Vec<_> = self
+            .outline_corners(radius, width)
+            .into_iter()
+            .map(|(_, point, radius)| (point, radius))
+            .collect();
+        Self::rounded_path(&corners)
+    }
+
+    fn fill_outline(self, radius: f32, width: f32) -> Path {
+        let half_width = width.min(self.control.height).min(self.popup.height) * 0.5;
+        let corners: Vec<_> = self
+            .outline_corners(radius, width)
+            .into_iter()
+            .map(|(point, _, radius)| {
+                (
+                    point,
+                    if radius > 0.0 {
+                        radius + half_width
+                    } else {
+                        0.0
+                    },
+                )
+            })
+            .collect();
+        Self::rounded_path(&corners)
+    }
+
+    fn rounded_path(corners: &[(Point, f32)]) -> Path {
+        let mut path = Path::new();
+        for i in 0..corners.len() {
+            let a = corners[(i + corners.len() - 1) % corners.len()].0;
+            let (b, r) = corners[i];
+            let c = corners[(i + 1) % corners.len()].0;
+            let incoming = Self::direction(a, b);
+            let outgoing = Self::direction(b, c);
+            let start = Point::new(b.x - incoming.x * r, b.y - incoming.y * r);
+            let end = Point::new(b.x + outgoing.x * r, b.y + outgoing.y * r);
+            if i == 0 {
+                path.move_to(start.x, start.y);
+            } else {
+                path.line_to(start.x, start.y);
+            }
+            if r > 0.0 {
+                let k = 0.552_284_8 * r;
+                path.cubic_to(
+                    start.x + incoming.x * k,
+                    start.y + incoming.y * k,
+                    end.x - outgoing.x * k,
+                    end.y - outgoing.y * k,
+                    end.x,
+                    end.y,
+                );
+            } else {
+                path.line_to(end.x, end.y);
+            }
+        }
+        path.close();
+        path
+    }
+}
 
 /// Which zone of the popup had focus when commit was triggered.
 /// Drives `CommitSource` from the event path, NOT from state inspection.
@@ -222,6 +438,38 @@ pub struct ComboBox {
 }
 
 impl ComboBox {
+    fn popup_progress(&self, frame_time_ms: u64) -> f32 {
+        let t = (frame_time_ms.saturating_sub(self.popup_open_time_ms.get()) as f32
+            / POPUP_REVEAL_MS)
+            .min(1.0);
+        if self.popup_closing.get() {
+            (1.0 - t * t).max(0.0)
+        } else if self.popup_open_time_ms.get() > 0 {
+            1.0 - (1.0 - t) * (1.0 - t)
+        } else {
+            1.0
+        }
+    }
+
+    fn popup_geometry(&self, cx: &PaintContext, rect: RectF) -> Option<PopupGeometry> {
+        if !self.popup_open.get() || self.visible_rows() == 0 {
+            return None;
+        }
+        let progress = self.popup_progress(cx.frame_time_ms());
+        let width = rect
+            .width
+            .max(cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get())
+            .max(150.0);
+        Some(PopupGeometry::new(
+            rect,
+            cx.cumulative_scroll_offset_for_paint(),
+            cx.viewport_size(),
+            width,
+            self.visible_rows() as f32 * ROW_HEIGHT,
+            progress,
+        ))
+    }
+
     pub fn new(resolver: ResolverHandle) -> Self {
         let mut text_field = TextField::new();
         text_field.set_embedded(true);
@@ -1090,7 +1338,7 @@ impl Widget for ComboBox {
             t.geometry.combo_box.radius,
             false,
         );
-        let chrome_state = if self.in_capture {
+        let chrome_state = if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
@@ -1124,32 +1372,57 @@ impl Widget for ComboBox {
         let bw = br - bx;
         let bh = bb - by;
         let snapped = RectF::new(bx, by, bw, bh);
-        let edge_thick = if self.in_capture || cx.has_focus_cue() {
+        let edge_thick = if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * scale).round().max(1.0) / scale
         } else {
             one_px
         };
 
-        cx.scene.push_rounded_rect(
-            snapped,
-            chrome.border_color,
-            RoundedCorners::uniform(radius),
-            2,
-            None,
-        );
-        let inset_rect = RectF::new(
-            bx + edge_thick,
-            by + edge_thick,
-            (bw - edge_thick * 2.0).max(0.0),
-            (bh - edge_thick * 2.0).max(0.0),
-        );
-        cx.scene.push_rounded_rect(
-            inset_rect,
-            bg_color,
-            RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-            3,
-            cx.scene_key,
-        );
+        let joined = self
+            .popup_geometry(cx, rect)
+            .map(|geometry| geometry.snapped(scale))
+            .filter(|geometry| geometry.popup.height > 0.0);
+        if let Some(geometry) = joined {
+            cx.scene.begin_clip(snapped, None);
+            cx.scene.push_path(
+                geometry.fill_outline(radius, edge_thick),
+                bg_color,
+                2,
+                cx.scene_key,
+            );
+            cx.scene.push_stroked_path(
+                geometry.outline(radius, edge_thick),
+                StrokeParams {
+                    width: edge_thick.min(geometry.popup.height),
+                    ..Default::default()
+                },
+                chrome.border_color,
+                3,
+                None,
+            );
+            cx.scene.end_clip();
+        } else {
+            cx.scene.push_rounded_rect(
+                snapped,
+                chrome.border_color,
+                RoundedCorners::uniform(radius),
+                2,
+                None,
+            );
+            let inset_rect = RectF::new(
+                bx + edge_thick,
+                by + edge_thick,
+                (bw - edge_thick * 2.0).max(0.0),
+                (bh - edge_thick * 2.0).max(0.0),
+            );
+            cx.scene.push_rounded_rect(
+                inset_rect,
+                bg_color,
+                RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+                3,
+                cx.scene_key,
+            );
+        }
 
         // 2. Text area.
         let text_rect = RectF {
@@ -1301,116 +1574,43 @@ impl Widget for ComboBox {
         // Cache frame time for close_without_commit (which has no EventContext)
         self.last_frame_time_ms.set(cx.frame_time_ms());
 
-        // Timestamp-based reveal/close animation (SPEC-HAL-271 pattern)
-        let popup_t = if self.popup_closing.get() {
-            // Closing: animate popup_t toward 0
-            let elapsed = cx
-                .frame_time_ms()
-                .saturating_sub(self.popup_open_time_ms.get()) as f32;
-            let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
-            // EaseIn for close: gentle start, quick finish
-            let eased = t * t;
-            let popup_t_val = (1.0 - eased).max(0.0);
-            self.popup_t.set(popup_t_val);
-
-            if popup_t_val <= 0.001 {
-                // Close animation complete — actually close the popup
-                self.popup_open.set(false);
-                self.popup_closing.set(false);
-                self.popup_t.set(0.0);
-                self.popup_open_time_ms.set(0);
-                return; // Nothing to paint
-            }
-            popup_t_val
-        } else if self.popup_open_time_ms.get() > 0 {
-            // Opening: animate popup_t toward 1
-            let elapsed = cx
-                .frame_time_ms()
-                .saturating_sub(self.popup_open_time_ms.get()) as f32;
-            let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
-            let eased = 1.0 - (1.0 - t) * (1.0 - t); // EaseOut
-            self.popup_t.set(eased);
-            eased
-        } else {
-            self.popup_t.set(1.0);
-            1.0
+        let popup_t = self.popup_progress(cx.frame_time_ms());
+        self.popup_t.set(popup_t);
+        if self.popup_closing.get() && popup_t <= 0.001 {
+            self.popup_open.set(false);
+            self.popup_closing.set(false);
+            self.popup_open_time_ms.set(0);
+            return;
+        }
+        let Some(hit_geometry) = self.popup_geometry(cx, rect) else {
+            return;
         };
-
-        let font_size = cx.theme.typography.font_size;
-        let text_padding = cx.theme.geometry.text_field.padding_x;
-        let list_colors = &cx.theme.colors.list;
-
-        let full_popup_height = visible_rows as f32 * ROW_HEIGHT;
-        let popup_height = full_popup_height * popup_t;
-
-        let (scroll_x, scroll_y) = cx
-            .tree
-            .find_node_by_widget_id(tree_widget_id)
-            .map(|node_id| cx.tree.cumulative_scroll_offset(node_id))
-            .unwrap_or((0.0, 0.0));
+        // Input remains on authoritative layout geometry; visual interpolation
+        // is shared with the main fragment only for the painted perimeter.
+        let visual_rect = cx.visual_rect_for_paint(tree_widget_id, rect);
+        let Some(geometry) = self.popup_geometry(cx, visual_rect) else {
+            return;
+        };
+        let geometry = geometry.snapped(cx.scale_factor);
+        let popup_rect = geometry.popup;
+        let popup_height = popup_rect.height;
+        let full_popup_height = hit_geometry.full_height;
+        let (scroll_x, scroll_y) = cx.cumulative_scroll_offset_for_paint();
         let screen_rect = RectF::new(
             rect.x - scroll_x,
             rect.y - scroll_y,
             rect.width,
             rect.height,
         );
-
-        // SPEC-HAL-271: Auto-placement — prefer below, flip above if insufficient space.
-        let viewport_height = cx
-            .tree
-            .root
-            .and_then(|root| cx.tree.get_rect(root))
-            .map(|r| r.height)
-            .unwrap_or(0.0);
-        let space_below = viewport_height - (screen_rect.y + screen_rect.height);
-        let space_above = screen_rect.y;
-
-        let popup_screen_y = if space_below >= full_popup_height {
-            // Enough space below — open downward (default)
-            screen_rect.y + screen_rect.height
-        } else if space_above >= full_popup_height {
-            // Not enough below, enough above — flip upward
-            screen_rect.y - popup_height
-        } else {
-            // Neither direction has full space — use whichever has more
-            if space_below >= space_above {
-                screen_rect.y + screen_rect.height
-            } else {
-                screen_rect.y - popup_height
-            }
-        };
-
-        // Popup width: at least as wide as the control, and wide enough to
-        // show the widest option without truncation. Falls back to a 150px
-        // minimum for empty/very-narrow option lists.
-        let popup_content_width = text_padding * 2.0 + self.widest_option_px.get();
-        let popup_width = screen_rect.width.max(popup_content_width).max(150.0);
-
-        let viewport_width = cx
-            .tree
-            .root
-            .and_then(|root| cx.tree.get_rect(root))
-            .map(|r| r.width)
-            .unwrap_or(0.0);
-        let popup_screen_x = if screen_rect.x + popup_width > viewport_width {
-            // Would overflow right — shift left
-            (viewport_width - popup_width).max(0.0)
-        } else {
-            screen_rect.x
-        };
-
-        let popup_screen_rect = RectF {
-            x: popup_screen_x,
-            y: popup_screen_y,
-            width: popup_width,
-            height: popup_height,
-        };
-        let popup_rect = RectF {
-            x: popup_screen_rect.x + scroll_x,
-            y: popup_screen_rect.y + scroll_y,
-            width: popup_screen_rect.width,
-            height: popup_screen_rect.height,
-        };
+        let popup_screen_rect = RectF::new(
+            hit_geometry.popup.x - scroll_x,
+            hit_geometry.popup.y - scroll_y,
+            hit_geometry.popup.width,
+            hit_geometry.popup.height,
+        );
+        let font_size = cx.theme.typography.font_size;
+        let text_padding = cx.theme.geometry.text_field.padding_x;
+        let list_colors = &cx.theme.colors.list;
 
         // Record popup geometry in control-local space for the pointer model.
         // Full (un-animated) height so rows are hittable as soon as the popup is
@@ -1438,40 +1638,41 @@ impl Widget for ComboBox {
             widget_id: tree_widget_id,
         });
 
-        // Popup border (overlay rect — emphasized stroke, above surface, rows, and chrome).
-        // Uses push_border_rect (radius=0) because rounded borders route through the
-        // path pipeline, which the overlay pass does not render.
-        cx.scene.push_border_rect(
-            popup_rect,
-            cx.theme.colors.borders.strong,
-            1.0,
-            POPUP_BORDER_LAYER,
-            None,
+        if geometry.popup.height <= 0.0 {
+            return;
+        }
+        let radius = cx.theme.chrome_radius(
+            ControlChromeCategory::RecessedEditable,
+            cx.theme.geometry.combo_box.radius,
+            false,
         );
-
-        // Full popup background — covers any text beneath popup.
-        let popup_bg = cx.theme.colors.surfaces.content;
-        let bg_run = cx.text_engine.shape(" ", font_size);
-        cx.scene.push_text_with_backgrounds(
-            &bg_run,
-            popup_rect.x,
-            popup_rect.y,
-            popup_bg,
-            vec![TextBackgroundSpan {
-                x_offset: 0.0,
-                y_offset: 0.0,
-                width: popup_rect.width,
-                height: popup_height,
-                color: popup_bg,
-            }],
+        let chrome_state = if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let chrome = cx.theme.control_chrome(
+            ControlChromeCategory::RecessedEditable,
+            chrome_state,
+            ControlValidationState::Neutral,
+        );
+        let edge = if cx.has_capture() || cx.has_focus_cue() {
+            (chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
+        } else {
+            cx.one_px()
+        };
+        let corners = geometry.corners(popup_rect, radius, edge);
+        // The existing overlay scope carries the popup. Its clip contains row
+        // backgrounds, partial reveal glyphs and scrollbar chrome alike.
+        cx.scene.begin_clip(popup_rect, Some(corners));
+        cx.scene.push_path(
+            geometry.fill_outline(radius, edge),
+            cx.theme.colors.surfaces.content,
             POPUP_SURFACE_LAYER,
             None,
         );
-
-        // Option rows: backgrounds rendered as TextBackgroundSpan within the text pass.
-        // The renderer draws: underlay rects → ALL text (sorted by z) → overlay rects.
-        // Using TextBackgroundSpan at high z ensures popup backgrounds render AFTER
-        // normal text (covering labels beneath the popup) and BEFORE popup glyphs.
         for i in 0..visible_rows {
             let item_index = self.popup_scroll_row + i;
             if item_index >= self.snapshot.items.len() {
@@ -1542,7 +1743,6 @@ impl Widget for ComboBox {
 
         // Scrollbar (only when items exceed visible rows)
         // Uses ScrollbarV infrastructure (SPEC-HAL-086/110) for geometry.
-        // Rendered with push_rect because overlay pass only renders rect pipeline batches.
         if self.needs_scrollbar() {
             let content = self.snapshot.items.len() as f32 * ROW_HEIGHT;
             let viewport = visible_rows as f32 * ROW_HEIGHT;
@@ -1582,6 +1782,19 @@ impl Widget for ComboBox {
                 None,
             );
         }
+        cx.scene.end_clip();
+        cx.scene.begin_clip(popup_rect, None);
+        cx.scene.push_stroked_path(
+            geometry.outline(radius, edge),
+            StrokeParams {
+                width: edge.min(popup_rect.height),
+                ..Default::default()
+            },
+            chrome.border_color,
+            POPUP_BORDER_LAYER,
+            None,
+        );
+        cx.scene.end_clip();
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -2174,6 +2387,11 @@ impl Widget for ComboBox {
         true
     }
 
+    fn paints_own_focus_indicator(&self) -> bool {
+        // The input and popup share one chrome contour using framework facts.
+        true
+    }
+
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.in_capture = true;
         // SPEC-HAL-328 Category E: activate the embedded TextField now.
@@ -2211,7 +2429,7 @@ mod text_z_order_tests {
     use super::*;
     use crate::core::app::RetainedSceneTestHarness;
     use crate::core::icon::IconRegistry;
-    use crate::core::scene::{BorderRectNode, RectNode, SceneNode, TextNode};
+    use crate::core::scene::{BorderRectNode, PathNode, RectNode, SceneNode, TextNode};
     use crate::core::theme::Theme;
     use crate::core::widget_tree::WidgetTree;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
@@ -2221,18 +2439,22 @@ mod text_z_order_tests {
         texts: &mut Vec<&'a TextNode>,
         rects: &mut Vec<&'a RectNode>,
         borders: &mut Vec<&'a BorderRectNode>,
+        paths: &mut Vec<&'a PathNode>,
     ) {
         for node in nodes {
             match node {
                 SceneNode::Text(text) => texts.push(text),
                 SceneNode::Rect(rect) => rects.push(rect),
                 SceneNode::BorderRect(border) => borders.push(border),
+                SceneNode::Path(path) => paths.push(path),
                 SceneNode::RetainedFragment(fragment) => {
-                    collect(&fragment.children, texts, rects, borders)
+                    collect(&fragment.children, texts, rects, borders, paths)
                 }
-                SceneNode::Clip(clip) => collect(&clip.children, texts, rects, borders),
-                SceneNode::Layer(layer) => collect(&layer.children, texts, rects, borders),
-                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects, borders),
+                SceneNode::Clip(clip) => collect(&clip.children, texts, rects, borders, paths),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, rects, borders, paths),
+                SceneNode::Scroll(scroll) => {
+                    collect(&scroll.children, texts, rects, borders, paths)
+                }
                 _ => {}
             }
         }
@@ -2260,29 +2482,512 @@ mod text_z_order_tests {
         let mut texts = Vec::new();
         let mut rects = Vec::new();
         let mut borders = Vec::new();
-        collect(&frame.scene_root, &mut texts, &mut rects, &mut borders);
+        let mut paths = Vec::new();
+        collect(
+            &frame.scene_root,
+            &mut texts,
+            &mut rects,
+            &mut borders,
+            &mut paths,
+        );
         let row = texts
             .iter()
             .find(|text| text.text == "Visible popup row")
             .expect("an open combo box must paint its popup row");
         assert_eq!(row.z_index, POPUP_TEXT_LAYER);
         assert!(
-            texts.iter().any(|text| {
-                text.z_index == POPUP_SURFACE_LAYER && !text.backgrounds.is_empty()
-            })
+            rects.iter().any(|rect| rect.z_index == POPUP_SURFACE_LAYER)
+                || paths
+                    .iter()
+                    .any(|path| path.z_index == POPUP_SURFACE_LAYER && !path.is_stroke)
         );
         assert!(
             rects.iter().any(|rect| rect.z_index == POPUP_CHROME_LAYER),
             "a scrolling popup must paint its scrollbar above row backgrounds"
         );
         assert!(
-            borders
+            paths
                 .iter()
-                .any(|border| border.z_index == POPUP_BORDER_LAYER),
+                .any(|path| path.z_index == POPUP_BORDER_LAYER && path.is_stroke),
             "the popup must retain a visible border above its opaque surface"
         );
         assert!(POPUP_SURFACE_LAYER < POPUP_TEXT_LAYER);
         assert!(POPUP_TEXT_LAYER < POPUP_CHROME_LAYER);
         assert!(POPUP_CHROME_LAYER < POPUP_BORDER_LAYER);
+    }
+    fn chrome_paths(nodes: &[SceneNode]) -> Vec<&PathNode> {
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        let mut borders = Vec::new();
+        let mut paths = Vec::new();
+        collect(nodes, &mut texts, &mut rects, &mut borders, &mut paths);
+        assert!(
+            !borders
+                .iter()
+                .any(|border| border.z_index == crate::core::paint::LAYER_FOCUS),
+            "the joined chrome is the sole focus/capture outline"
+        );
+        paths
+            .into_iter()
+            .filter(|path| {
+                path.is_stroke && (path.z_index == 3 || path.z_index == POPUP_BORDER_LAYER)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn combo_joined_geometry_keeps_attachment_ledges_and_fractional_corners() {
+        let narrow = PopupGeometry::new(
+            RectF::new(20.0, 20.0, 149.0, 24.0),
+            (0.0, 0.0),
+            (360.0, 280.0),
+            150.0,
+            96.0,
+            1.0,
+        )
+        .snapped(1.5);
+        let narrow_corners = narrow.outline_corners(2.0, 2.0 / 1.5);
+        for i in 0..narrow_corners.len() {
+            let (point, _, radius) = narrow_corners[i];
+            if radius > 0.0 {
+                let prev = narrow_corners[(i + narrow_corners.len() - 1) % narrow_corners.len()].0;
+                let next = narrow_corners[(i + 1) % narrow_corners.len()].0;
+                let outer_radius = radius + 1.0 / 1.5;
+                assert!(outer_radius <= (point.x - prev.x).abs() + (point.y - prev.y).abs());
+                assert!(outer_radius <= (next.x - point.x).abs() + (next.y - point.y).abs());
+            }
+        }
+        let narrow_ledge =
+            narrow.popup.x + narrow.popup.width - narrow.control.x - narrow.control.width;
+        assert!(
+            narrow.corners(narrow.popup, 2.0, 2.0 / 1.5).tr <= narrow_ledge,
+            "a short ledge must bound the outer corner without reversing the contour"
+        );
+        for (control, scroll, viewport, width, above, shifted) in [
+            (
+                RectF::new(20.0, 20.0, 180.0, 24.0),
+                (0.0, 0.0),
+                (360.0, 280.0),
+                180.0,
+                false,
+                false,
+            ),
+            (
+                RectF::new(240.0, 230.0, 90.0, 24.0),
+                (0.0, 0.0),
+                (360.0, 280.0),
+                180.0,
+                true,
+                true,
+            ),
+            (
+                RectF::new(50.0, 110.0, 100.0, 24.0),
+                (30.0, 90.0),
+                (360.0, 280.0),
+                150.0,
+                false,
+                false,
+            ),
+            (
+                RectF::new(20.0, 20.0, 149.0, 24.0),
+                (0.0, 0.0),
+                (360.0, 280.0),
+                150.0,
+                false,
+                false,
+            ),
+        ] {
+            let geometry =
+                PopupGeometry::new(control, scroll, viewport, width, 96.0, 1.0).snapped(1.25);
+            assert_eq!(geometry.popup.y < control.y, above);
+            assert_eq!(geometry.popup.x < control.x, shifted);
+            let joint = if above {
+                geometry.control.y
+            } else {
+                geometry.control.y + geometry.control.height
+            };
+            let shared_left = geometry.control.x.max(geometry.popup.x);
+            let shared_right = (geometry.control.x + geometry.control.width)
+                .min(geometry.popup.x + geometry.popup.width);
+            let outline = geometry.outline(2.0, 0.8);
+            let points = outline.flatten();
+            assert!(matches!(
+                outline.commands.last(),
+                Some(crate::renderer::path::PathCommand::Close)
+            ));
+            assert!(
+                outline
+                    .build_stroke_mesh(StrokeParams {
+                        width: 0.8,
+                        ..Default::default()
+                    })
+                    .is_some()
+            );
+            for edge in points.windows(2) {
+                assert!(
+                    !((edge[0][1] - joint).abs() <= 0.8
+                        && (edge[1][1] - joint).abs() <= 0.8
+                        && edge[0][0].min(edge[1][0]) < shared_right - 2.0
+                        && edge[0][0].max(edge[1][0]) > shared_left + 2.0),
+                    "no border may cross the shared interior"
+                );
+            }
+            let corners = geometry.corners(geometry.control, 2.0, 0.8);
+            if above {
+                assert_eq!(corners.bl, 2.0);
+                assert_eq!(corners.br, 2.0);
+            } else {
+                assert_eq!(corners.tl, 2.0);
+                assert_eq!(corners.tr, 2.0);
+            }
+            if control.width == 149.0 {
+                let ledge = geometry.popup.x + geometry.popup.width
+                    - geometry.control.x
+                    - geometry.control.width;
+                let corner = geometry.corners(geometry.popup, 2.0, 0.8).tr;
+                assert!((corner - (ledge + 0.8) * 0.5).abs() < 0.0001);
+                assert!(
+                    corner < 2.0,
+                    "a sub-radius ledge must constrain fill, clip and stroke alike"
+                );
+            }
+            let partial =
+                PopupGeometry::new(control, scroll, viewport, width, 96.0, 0.01).snapped(1.25);
+            assert!(
+                partial
+                    .outline(2.0, 2.0)
+                    .build_stroke_mesh(StrokeParams {
+                        width: partial.popup.height.min(2.0),
+                        ..Default::default()
+                    })
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn combo_joined_capture_is_routed_and_retained_without_programmatic_capture() {
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, PointerDevice,
+            ScrollSource, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::layout::EdgeInsets;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::{sync::Arc, time::Instant};
+
+        let theme = Theme::light();
+        let icons = IconRegistry::new(&[]);
+        let mut engine = FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets {
+                top: 12.0,
+                left: 20.0,
+                right: 160.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
+        let mut combo = ComboBox::simple((0..12).map(|i| format!("Option {i}")).collect());
+        combo.set_text_input_enabled(false);
+        let node = tree.add_child(root, Box::new(combo), None, 0);
+        let sibling = tree.add_child(
+            root,
+            Box::new(crate::widgets::label::Label::new("Sibling")),
+            None,
+            0,
+        );
+        let owner = tree.node(node).unwrap().id;
+        let sibling_owner = tree.node(sibling).unwrap().id;
+        let constraints = Constraints::tight(Size::new(360.0, 280.0));
+        let mut domains = InteractionDomains::new();
+        harness.frame_with_appearance(
+            &mut tree,
+            root,
+            constraints,
+            &theme,
+            &mut engine,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        let sibling_fragment = harness.local_fragment(sibling_owner).unwrap();
+        let mut router = EventRouter::new();
+        let mut bindings = BindingRegistry::new();
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: Point::new(rect.x + rect.width - 3.0, rect.y + rect.height * 0.5),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            Some(root),
+            &mut engine,
+            None,
+            domains.primary_state_mut(),
+            &mut bindings,
+        );
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        harness.advance_transition_time(0.05);
+        let opened = harness.frame_with_appearance(
+            &mut tree,
+            root,
+            constraints,
+            &theme,
+            &mut engine,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
+        let paths = chrome_paths(&opened.scene_root);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(
+            paths[0].path.flatten(),
+            paths[1].path.flatten(),
+            "both clip scopes must partition the very same perimeter"
+        );
+        let captured = theme
+            .control_chrome(
+                ControlChromeCategory::RecessedEditable,
+                ControlChromeState::Captured,
+                ControlValidationState::Neutral,
+            )
+            .border_color;
+        assert!(paths.iter().all(|path| path.color == captured.into()));
+        assert!(Arc::ptr_eq(
+            &sibling_fragment,
+            &harness.local_fragment(sibling_owner).unwrap()
+        ));
+        let local = harness.local_fragment(owner).unwrap();
+        let overlay = harness.overlay_fragment(owner).unwrap();
+        let settled = harness.frame_with_appearance(
+            &mut tree,
+            root,
+            constraints,
+            &theme,
+            &mut engine,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
+        assert!(!settled.scene_built);
+        assert!(Arc::ptr_eq(&local, &harness.local_fragment(owner).unwrap()));
+        assert!(Arc::ptr_eq(
+            &overlay,
+            &harness.overlay_fragment(owner).unwrap()
+        ));
+
+        let popup = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ComboBox>()
+            .unwrap()
+            .popup_local_rect
+            .get();
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::Scroll {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: Point::new(rect.x + popup.x + 20.0, rect.y + popup.y + 40.0),
+                delta: (0.0, -24.0),
+                source: ScrollSource::Wheel,
+            },
+            Some(root),
+            &mut engine,
+            None,
+            domains.primary_state_mut(),
+            &mut bindings,
+        );
+        assert_eq!(
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+                .popup_scroll_row,
+            1
+        );
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        let scrolled = harness.frame_with_appearance(
+            &mut tree,
+            root,
+            constraints,
+            &theme,
+            &mut engine,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
+        assert!(scrolled.scene_built);
+        assert_eq!(chrome_paths(&scrolled.scene_root).len(), 2);
+        assert!(!Arc::ptr_eq(
+            &overlay,
+            &harness.overlay_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &sibling_fragment,
+            &harness.local_fragment(sibling_owner).unwrap()
+        ));
+
+        let option_point = Point::new(rect.x + popup.x + 20.0, rect.y + popup.y + ROW_HEIGHT * 0.5);
+        for event in [
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: option_point,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: option_point,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            },
+        ] {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut engine,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        }
+        assert_eq!(
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+                .committed_value_string()
+                .as_deref(),
+            Some("Option 1")
+        );
+
+        let mut programmatic = ComboBox::simple(vec!["Alpha".into(), "Beta".into()]);
+        programmatic.set_text_input_enabled(false);
+        programmatic.open_popup();
+        let mut separate_tree = WidgetTree::new();
+        let separate_root = separate_tree.create_root(Box::new(programmatic), None, 0);
+        let frame = RetainedSceneTestHarness::new().frame(
+            &mut separate_tree,
+            separate_root,
+            Constraints::tight(Size::new(240.0, 120.0)),
+            &theme,
+            &mut engine,
+            &icons,
+        );
+        let paths = chrome_paths(&frame.scene_root);
+        assert_eq!(paths.len(), 2);
+        let idle = theme
+            .control_chrome(
+                ControlChromeCategory::RecessedEditable,
+                ControlChromeState::Idle,
+                ControlValidationState::Neutral,
+            )
+            .border_color;
+        assert!(
+            paths
+                .iter()
+                .all(|path| path.color == idle.into() && path.color != captured.into())
+        );
+    }
+    #[test]
+    fn combo_joined_zero_reveal_keeps_backdrop_then_restores_closed_shell() {
+        use crate::core::layout::EdgeInsets;
+        use crate::widgets::flex::Flex;
+        let mut combo = ComboBox::simple(vec!["Alpha".into(), "Beta".into()]);
+        combo.set_text_input_enabled(false);
+        combo.open_popup();
+        combo.popup_open_time_ms.set(100);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
+            None,
+            0,
+        );
+        let node = tree.add_child(root, Box::new(combo), None, 0);
+        let owner = tree.node(node).unwrap().id;
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut engine = FontManagerTextEngine::new();
+        let theme = Theme::light();
+        let icons = IconRegistry::new(&[]);
+        let constraints = Constraints::tight(Size::new(240.0, 180.0));
+        harness.advance_transition_time(0.1);
+        let zero = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
+        assert!(chrome_paths(&zero.scene_root).is_empty());
+        assert_eq!(
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+                .popup_local_rect
+                .get()
+                .height,
+            ROW_HEIGHT * 2.0
+        );
+        assert_eq!(
+            tree.hit_test(230.0, 170.0).unwrap().widget_id,
+            owner,
+            "the first invisible reveal frame must retain its dismiss backdrop"
+        );
+        harness.advance_transition_time(0.125);
+        let opened = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
+        assert_eq!(chrome_paths(&opened.scene_root).len(), 2);
+        let combo = tree
+            .node_mut(node)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ComboBox>()
+            .unwrap();
+        combo.popup_closing.set(true);
+        combo.popup_open_time_ms.set(125);
+        tree.mark_paint_dirty(node);
+        harness.advance_transition_time(0.150);
+        let closed = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
+        assert!(chrome_paths(&closed.scene_root).is_empty());
+        assert!(
+            !tree
+                .node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+                .popup_open
+                .get()
+        );
+        assert_ne!(
+            tree.hit_test(230.0, 170.0).map(|hit| hit.widget_id),
+            Some(owner)
+        );
     }
 }

@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Joined ComboBox enclosure** — An expanded ComboBox paints one continuous input/popup perimeter from the current geometry, including upward placement, wider or shifted popups and exposed ledges. Both clip scopes use actual framework Focus/Capture appearance; programmatic opening alone does not claim Capture. The shared edge has no border seam, while popup scrolling, overlay routing and selection retain their existing owners.
+
 - **GroupBox legend alignment** — Layout publishes caption metrics through the existing text placement helper. The legend interrupts the snapped top frame on its center with equal side gaps; long captions stay inside the frame. Existing colors, border styles, content ownership and interaction remain unchanged.
 
 - **Slider first-click editing and endpoints** — A primary click in the displayed numeric field enters the existing editor and selects the full value, matching SpinBox; subsequent clicks place the caret normally. Track dragging and value emission stay separate. Embedded alignment geometry is prepared during Layout before the first editor Paint. The blue Track thumb touches the visible track edge at both extrema, with the focus/capture ring outside the track and matching pointer mapping.

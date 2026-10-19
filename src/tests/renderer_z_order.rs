@@ -2123,7 +2123,7 @@ fn rgb_distance(lhs: [u8; 4], rhs: [u8; 4]) -> u16 {
 }
 
 #[test]
-fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
+fn list_view_combo_box_popup_has_visible_joined_border_at_retina_scale() {
     const POPUP_WIDTH: u32 = 150;
     const TARGET_WIDTH: u32 = 360;
     const TARGET_HEIGHT: u32 = 240;
@@ -2183,14 +2183,13 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
     let theme = Theme::light();
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
-    let mut text_engine = FontManagerTextEngine::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
     let _initial = harness.frame(
         &mut tree,
         root,
         constraints,
         &theme,
-        &mut text_engine,
+        renderer.text_engine_mut(),
         &icons,
     );
     tree.node_mut(scroll)
@@ -2203,7 +2202,7 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         root,
         constraints,
         &theme,
-        &mut text_engine,
+        renderer.text_engine_mut(),
         &icons,
     );
     let combo_node = tree
@@ -2228,7 +2227,7 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         root,
         constraints,
         &theme,
-        &mut text_engine,
+        renderer.text_engine_mut(),
         &icons,
     );
     let button_rect = RectF::new(TARGET_WIDTH as f32 - 28.0, 0.0, 24.0, 24.0);
@@ -2283,6 +2282,8 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         popup_width,
         popup_height,
     );
+    let control_rect = tree.get_absolute_paint_rect(combo_node).unwrap();
+    let (control_scroll_x, control_scroll_y) = tree.cumulative_scroll_offset(combo_node);
     let mut scene = SceneGraph::new();
     scene.root = frame.scene_root;
     scene.clear_color = theme.colors.surfaces.base0.into();
@@ -2328,6 +2329,13 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
     let middle_x = (x0 + x1) / 2;
     let middle_y = (y0 + y1) / 2;
 
+    let input_border = pixel_at(
+        &pixels,
+        physical_width,
+        ((control_rect.x - control_scroll_x + control_rect.width * 0.5) * scale_factor) as u32,
+        ((control_rect.y - control_scroll_y + 0.5) * scale_factor) as u32,
+    );
+
     let edge_bands = [
         (
             "left",
@@ -2342,12 +2350,6 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
             pixel_at(&pixels, physical_width, x1 - 3, middle_y),
         ),
         (
-            "top",
-            pixel_at(&pixels, physical_width, middle_x, y0),
-            pixel_at(&pixels, physical_width, middle_x, y0 + 1),
-            pixel_at(&pixels, physical_width, middle_x, y0 + 2),
-        ),
-        (
             "bottom",
             pixel_at(&pixels, physical_width, middle_x, y1 - 1),
             pixel_at(&pixels, physical_width, middle_x, y1 - 2),
@@ -2355,15 +2357,179 @@ fn list_view_combo_box_popup_has_visible_closed_border_at_retina_scale() {
         ),
     ];
 
+    assert_eq!(
+        pixel_at(&pixels, physical_width, middle_x, y0),
+        pixel_at(&pixels, physical_width, middle_x, y0 + 2),
+        "the scrolled input/popup contact must remain open"
+    );
+
     for (side, outer, inner, popup) in edge_bands {
+        assert_eq!(
+            outer, input_border,
+            "{side} popup border must share the input chrome"
+        );
         assert_eq!(
             outer, inner,
             "{side} popup border must occupy two physical pixels at 2x: outer={outer:?}, inner={inner:?}"
         );
         assert!(
-            rgb_distance(outer, popup) >= 180,
+            rgb_distance(outer, popup) >= 100,
             "{side} popup border must retain visible contrast against its opaque row background: border={outer:?}, popup={popup:?}"
         );
+    }
+}
+
+#[test]
+fn combo_joined_capture_perimeter_gpu_preserves_contact_and_ledges() {
+    use crate::core::event::InteractionDomains;
+    use crate::core::layout::EdgeInsets;
+
+    const W: u32 = 360;
+    const H: u32 = 280;
+    let scale = 2.0;
+    let (mut renderer, compositor, surface) = setup_with_size_and_scale(W, H, scale)
+        .expect("combo_joined_capture_perimeter requires a real adapter and GPU readback");
+    let theme = Theme::light();
+    let icons = builtin_registry();
+    for (top, left, right, above) in [(20.0, 20.0, 210.0, false), (230.0, 250.0, 20.0, true)] {
+        for actual_capture in [false, true] {
+            let mut combo = ComboBox::simple(vec![
+                "A deliberately wider option".into(),
+                "Beta".into(),
+                "".into(),
+            ]);
+            if !actual_capture {
+                combo.open_popup();
+            }
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(
+                Box::new(Flex::column().with_padding(EdgeInsets {
+                    top,
+                    left,
+                    right,
+                    bottom: 0.0,
+                })),
+                None,
+                0,
+            );
+            let combo_node = tree.add_child(root, Box::new(combo), None, 0);
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut domains = InteractionDomains::new();
+            let constraints = Constraints::tight(Size::new(W as f32, H as f32));
+            let initial = harness.frame_with_appearance(
+                &mut tree,
+                root,
+                constraints,
+                &theme,
+                renderer.text_engine_mut(),
+                &icons,
+                &domains,
+                WindowId::PRIMARY,
+            );
+            let rect = tree.get_absolute_paint_rect(combo_node).unwrap();
+            let frame = if actual_capture {
+                let mut router = EventRouter::new();
+                let mut bindings = BindingRegistry::new();
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: Point::new(rect.x + rect.width - 3.0, rect.y + rect.height * 0.5),
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    None,
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Capture
+                );
+                assert_eq!(
+                    domains.primary_state().focus_manager.focused(),
+                    Some(tree.node(combo_node).unwrap().id)
+                );
+                harness.advance_transition_time(0.05);
+                harness.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    constraints,
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                )
+            } else {
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Navigation
+                );
+                assert_eq!(domains.primary_state().focus_manager.focused(), None);
+                initial
+            };
+            let local_popup = tree
+                .node(combo_node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<ComboBox>()
+                .unwrap()
+                .test_popup_local_rect();
+            let popup = RectF::new(
+                rect.x + local_popup.x,
+                rect.y + local_popup.y,
+                local_popup.width,
+                local_popup.height,
+            );
+            assert_eq!(popup.y < rect.y, above);
+            assert!(popup.width > rect.width + 12.0);
+            let mut scene = SceneGraph::new();
+            scene.root = frame.scene_root;
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let at =
+                |x: f32, y: f32| pixel_at(&pixels, W * 2, (x * scale) as u32, (y * scale) as u32);
+            let input_outer_y = if above {
+                rect.y + rect.height - 0.5
+            } else {
+                rect.y + 0.5
+            };
+            let input_border = at(rect.x + rect.width * 0.5, input_outer_y);
+            let popup_border = at(popup.x + 0.5, popup.y + popup.height * 0.5);
+            assert_eq!(
+                input_border, popup_border,
+                "main and overlay perimeter must share actual owner appearance, capture={actual_capture}, above={above}"
+            );
+            let joint = if above { rect.y } else { rect.y + rect.height };
+            let seam_x = rect.x.max(popup.x) + 8.0;
+            let direction = if above { -1.0 } else { 1.0 };
+            let contact = at(seam_x, joint + direction * 0.5);
+            let interior = at(seam_x, joint + direction * 2.5);
+            assert_eq!(
+                contact, interior,
+                "the shared contact must have no horizontal border seam"
+            );
+            assert!(
+                rgb_distance(input_border, interior) > 100,
+                "the test must distinguish perimeter ink from popup fill"
+            );
+            let ledge_x = if popup.x + 6.0 < rect.x {
+                (popup.x + rect.x) * 0.5
+            } else {
+                (rect.x + rect.width + popup.x + popup.width) * 0.5
+            };
+            assert_eq!(
+                at(ledge_x, joint + direction * 0.5),
+                input_border,
+                "the exposed ledge must remain outlined"
+            );
+        }
     }
 }
 
