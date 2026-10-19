@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Compact Button resting weight** — The default Compact Button softens its resting surface and outline contrast against the configured canvas. Typography, measured rows, natural width, hit bounds, square corners and active/focus cues stay unchanged; explicit Button appearances and other densities retain their existing paths.
+
 - **Default control row metrics** — Standalone and child-backed default Buttons share the configured text-row reserve with TextField, ComboBox and SpinBox. Layout grows natural rows for actual font metrics and the existing optical baseline while preserving child measurement, explicit Button padding/appearance and allocation constraints. Theme font, spacing, padding, radii and colors are unchanged.
 
 - **Joined ComboBox enclosure** — An expanded ComboBox paints one continuous input/popup perimeter from the current geometry, including upward placement, wider or shifted popups and exposed ledges. Both clip scopes use actual framework Focus/Capture appearance; programmatic opening alone does not claim Capture. The shared edge has no border seam, while popup scrolling, overlay routing and selection retain their existing owners.

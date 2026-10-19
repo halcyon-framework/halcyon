@@ -2048,11 +2048,22 @@ impl Theme {
         use crate::core::layout::Padding;
 
         let paint = |state| {
-            let chrome = self.control_chrome(
+            let mut chrome = self.control_chrome(
                 ControlChromeCategory::RaisedClickable,
                 state,
                 ControlValidationState::Neutral,
             );
+            if self.density == DensityMode::Compact && state == ControlChromeState::Idle {
+                // Reduce resting mass without changing metrics or active-state cues.
+                let canvas = self.colors.surfaces.base0;
+                chrome.fill = chrome
+                    .fill
+                    .map(|fill| fill.lerp(canvas, 0.5).with_alpha(fill.a));
+                chrome.border_color = chrome
+                    .border_color
+                    .lerp(canvas, 0.5)
+                    .with_alpha(chrome.border_color.a);
+            }
             chrome.fill.map(|fill| ButtonPaintValues {
                 surface: AppearanceSurface::Solid(fill),
                 radius: chrome.radius,
