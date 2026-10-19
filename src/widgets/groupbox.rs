@@ -3,11 +3,23 @@
 use crate::core::layout::{Constraints, LayoutResult, Padding};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT, ZIndex};
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
 const GROUPBOX_LABEL_TEXT_LAYER: ZIndex = LAYER_CONTENT + 4;
+
+#[derive(Default)]
+struct LegendLayout {
+    font_size: f32,
+    width: f32,
+    height: f32,
+    frame_center_y: f32,
+    text_top_y: f32,
+    margin_left: f32,
+    gap: f32,
+}
 
 /// GroupBox widget - fieldset-style container with inline caption
 ///
@@ -31,6 +43,7 @@ pub struct GroupBox {
     /// Label text color. None = use theme.colors.typography.primary (default).
     pub label_color: Option<Color>,
     padding_override: Option<Padding>,
+    legend: LegendLayout,
 }
 
 impl GroupBox {
@@ -54,6 +67,7 @@ impl GroupBox {
             label_size: 14.0,
             label_color: None, // Default: use theme.colors.typography.primary
             padding_override: None,
+            legend: LegendLayout::default(),
         }
     }
 
@@ -73,6 +87,7 @@ impl GroupBox {
             label_size: 14.0,
             label_color: None,
             padding_override: None,
+            legend: LegendLayout::default(),
         }
     }
 
@@ -114,6 +129,60 @@ impl GroupBox {
         self.padding_override
             .unwrap_or_else(|| Padding::all(theme_padding))
     }
+
+    fn paint_legend(
+        &self,
+        cx: &mut PaintContext,
+        bounds: RectF,
+        gap_start: f32,
+        gap_end: f32,
+        text_x: f32,
+        text_y: f32,
+        title_fits: bool,
+        panel_fill: Option<Color>,
+    ) {
+        if self.label.is_empty() || gap_end <= gap_start {
+            return;
+        }
+        let chip = RectF::new(
+            gap_start,
+            text_y - 2.0 * cx.one_px(),
+            gap_end - gap_start,
+            self.legend.height + 4.0 * cx.one_px(),
+        );
+        let Some(chip) = chip.intersection(&bounds) else {
+            return;
+        };
+        let chip_color = panel_fill.unwrap_or(if cx.theme.is_dark() {
+            cx.theme.colors.surfaces.card
+        } else {
+            cx.theme.colors.surfaces.level1
+        });
+        cx.scene.push_rect(chip, chip_color, 5, cx.scene_key);
+        let clip_right = if title_fits {
+            gap_end
+        } else {
+            gap_end - self.legend.gap
+        };
+        if clip_right <= text_x {
+            return;
+        }
+        cx.scene.begin_clip(
+            RectF::new(gap_start, bounds.y, clip_right - gap_start, bounds.height),
+            None,
+        );
+        let run = cx.text_engine.shape(&self.label, self.legend.font_size);
+        cx.text_engine.draw(
+            &run,
+            text_x,
+            text_y,
+            self.label_color
+                .unwrap_or(cx.theme.colors.typography.primary),
+            GROUPBOX_LABEL_TEXT_LAYER,
+            cx.scene,
+        );
+        cx.scene.end_clip();
+    }
 }
 
 impl WidgetDowncast for GroupBox {
@@ -141,8 +210,27 @@ impl Widget for GroupBox {
 
         // 1. Measure label text (85% of configured size)
         let label_font_size = self.label_size * 0.85;
-        let metrics = cx.text_engine.metrics(&self.label, label_font_size);
-        let label_height = metrics.line_height;
+        let metrics = cx.text_engine.font_metrics(label_font_size);
+        let glyph_height = metrics.ascent + metrics.descent;
+        let label_height = metrics
+            .line_height
+            .max(glyph_height + 2.0 * cx.theme.typography.baseline_offset.abs());
+        let text_top = compute_control_text_baseline_y(
+            label_height,
+            metrics.ascent,
+            metrics.descent,
+            cx.theme.typography.baseline_offset,
+        ) - metrics.ascent;
+        let frame_center_y = text_top + glyph_height * 0.5;
+        self.legend = LegendLayout {
+            font_size: label_font_size,
+            width: cx.text_engine.measure(&self.label, label_font_size).0,
+            height: glyph_height,
+            frame_center_y,
+            text_top_y: text_top,
+            margin_left: padding.left,
+            gap: cx.theme.spacing.s,
+        };
 
         // 2. Content starts below the caption AND the border, plus padding_top.
         // The caption is centered on the border, so its bottom edge sits at
@@ -151,7 +239,10 @@ impl Widget for GroupBox {
         // made the first child crowd the title — content started at roughly
         // the caption baseline. Take the larger of the caption bottom and
         // the border bottom, then add padding.
-        let content_y = label_height.max(border_thickness) + padding.top;
+        let content_y = label_height
+            .max(text_top + glyph_height)
+            .max(border_thickness)
+            + padding.top;
 
         // 4. Derive inner constraints for content
         // CRITICAL: Always give child INFINITY height so it reports true intrinsic size.
@@ -238,10 +329,11 @@ impl Widget for GroupBox {
         // SPEC-HAL-093 v3: 1-physical-pixel border thickness regardless of DPI.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let border_thickness = one_px;
-        let padding = self.resolved_padding(cx.theme.padding.m);
-        let label_margin_left = padding.left;
-        let label_gap = cx.theme.spacing.s;
+        let rule_height = if self.border_color.is_some() {
+            (self.border_thickness * one_px).max(one_px)
+        } else {
+            2.0 * one_px
+        };
 
         // Resolve theme colors.
         // Dark keeps the etched groove. Light uses a quieter technical rule so
@@ -257,18 +349,7 @@ impl Widget for GroupBox {
         } else {
             cx.theme.colors.surfaces.base0
         };
-        let label_color = self
-            .label_color
-            .unwrap_or(cx.theme.colors.typography.primary);
-
-        // 1. Calculate label geometry (must match layout exactly)
-        let label_font_size = self.label_size * 0.85;
-        let metrics = cx.text_engine.metrics(&self.label, label_font_size);
-        let label_height = metrics.line_height;
-        let extra_above = ((label_height - border_thickness) / 2.0).max(0.0);
-
-        // 2. Border starts at extra_above offset
-        let border_y = rect.y + extra_above;
+        let border_y = rect.y + self.legend.frame_center_y - rule_height * 0.5;
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid.
         let bx = crate::core::math::snap_to_physical(rect.x, scale);
@@ -288,23 +369,29 @@ impl Widget for GroupBox {
                 .push_rect(RectF::new(bx, by, bw, bh), bg_color, 1, cx.scene_key);
         }
 
-        // 4. Calculate label position - baseline-correct vertical placement
-        let (label_width, _) = cx.text_engine.measure(&self.label, label_font_size);
-        let label_x = rect.x + label_margin_left + label_gap;
-
-        // Baseline in logical coordinates - centered on border
-        let border_center_y = border_y + border_thickness / 2.0;
-
-        // Text origin = baseline - ascent (since draw expects top-left)
-        let label_y = border_center_y - (metrics.line_height / 2.0);
+        // Text keeps its Layout-owned position; only the thin rule snaps to pixels.
+        let label_y = rect.y + self.legend.text_top_y;
 
         // 5. Draw etched (groove) border with gap for label.
         // Outer line: shadow_color. Inner line: highlight_color (offset 1 physical px inward).
         let bt = one_px;
 
         // Gap around label on top border (snapped to physical pixel grid)
-        let gap_start = crate::core::math::snap_to_physical(rect.x + label_margin_left, scale);
-        let gap_end = crate::core::math::snap_to_physical(label_x + label_width + label_gap, scale);
+        let right_limit = (br - rule_height).max(bx);
+        let gap_start =
+            crate::core::math::snap_to_physical(rect.x + self.legend.margin_left, scale)
+                .clamp(bx, right_limit);
+        let full_gap_end = crate::core::math::snap_to_physical(
+            rect.x + self.legend.margin_left + self.legend.width + 2.0 * self.legend.gap,
+            scale,
+        );
+        let gap_end = full_gap_end.clamp(gap_start, right_limit);
+        let title_fits = full_gap_end <= right_limit;
+        let label_x = if title_fits {
+            (gap_start + gap_end - self.legend.width) * 0.5
+        } else {
+            gap_start + self.legend.gap
+        };
 
         if let Some(flat_border_color) = self.border_color {
             let bt = (self.border_thickness * one_px).max(one_px);
@@ -342,30 +429,8 @@ impl Widget for GroupBox {
                 4,
                 cx.scene_key,
             );
-            if !self.label.is_empty() && gap_end > gap_start {
-                let chip_pad_y = one_px * 2.0;
-                let chip_y = label_y - chip_pad_y;
-                let chip_h = label_height + chip_pad_y * 2.0;
-                let chip_color = panel_fill.unwrap_or(if is_dark {
-                    cx.theme.colors.surfaces.card
-                } else {
-                    cx.theme.colors.surfaces.level1
-                });
-                cx.scene.push_rect(
-                    RectF::new(gap_start, chip_y, gap_end - gap_start, chip_h),
-                    chip_color,
-                    5,
-                    cx.scene_key,
-                );
-            }
-            let run = cx.text_engine.shape(&self.label, label_font_size);
-            cx.text_engine.draw(
-                &run,
-                label_x,
-                label_y,
-                label_color,
-                GROUPBOX_LABEL_TEXT_LAYER,
-                cx.scene,
+            self.paint_legend(
+                cx, rect, gap_start, gap_end, label_x, label_y, title_fits, panel_fill,
             );
             return;
         }
@@ -450,39 +515,8 @@ impl Widget for GroupBox {
             cx.scene_key,
         );
 
-        // 6. Caption chip — HTML fieldset/legend pattern. Fill the gap area
-        // in the etched border with the page surface so the caption reads
-        // as a deliberate chip rather than text floating in a transparent
-        // void. Layered above the border (z=4) and below the text glyphs
-        // so any leftover border pixels in the gap are covered.
-        if !self.label.is_empty() && gap_end > gap_start {
-            let chip_pad_y = one_px * 2.0;
-            let chip_y = label_y - chip_pad_y;
-            let chip_h = label_height + chip_pad_y * 2.0;
-            // Light mode blends the legend cutout into the chassis instead of
-            // making it a badge. Dark keeps the higher card contrast.
-            let chip_color = panel_fill.unwrap_or(if is_dark {
-                cx.theme.colors.surfaces.card
-            } else {
-                cx.theme.colors.surfaces.level1
-            });
-            cx.scene.push_rect(
-                RectF::new(gap_start, chip_y, gap_end - gap_start, chip_h),
-                chip_color,
-                5,
-                cx.scene_key,
-            );
-        }
-
-        // 7. Draw label text (on top of chip + border, not clipped)
-        let run = cx.text_engine.shape(&self.label, label_font_size);
-        cx.text_engine.draw(
-            &run,
-            label_x,
-            label_y,
-            label_color,
-            GROUPBOX_LABEL_TEXT_LAYER,
-            cx.scene,
+        self.paint_legend(
+            cx, rect, gap_start, gap_end, label_x, label_y, title_fits, panel_fill,
         );
 
         // Children are painted by tree traversal
@@ -530,7 +564,7 @@ mod text_z_order_tests {
     }
 
     #[test]
-    fn explicit_text_z_groupbox_caption_is_above_its_opaque_chip() {
+    fn group_box_caption_is_above_its_opaque_chip() {
         let groupbox = GroupBox::empty("Visible group caption")
             .with_border(1.0, Color::WHITE)
             .with_background(Color::BLACK);
@@ -560,5 +594,200 @@ mod text_z_order_tests {
             rects.iter().all(|rect| rect.z_index < caption.z_index),
             "every groupbox fill and border must remain below its caption"
         );
+    }
+
+    #[test]
+    fn group_box_legend_centers_on_top_rule_and_bounds_long_titles() {
+        use crate::compositor::SurfaceId;
+        use crate::core::text_engine::TextEngine;
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        use crate::widgets::label::Label;
+        use std::sync::Arc;
+
+        for theme in [Theme::light(), Theme::dark()] {
+            for scale in [1.0, 1.5] {
+                for flat in [false, true] {
+                    for (title, width, padding) in [
+                        ("Calibration", 320.0, None),
+                        ("Long acquisition configuration legend", 96.0, None),
+                        ("Calibration", 320.0, Some(0.0)),
+                        ("Long acquisition configuration legend", 96.0, Some(0.0)),
+                    ] {
+                        let mut group = GroupBox::empty(title);
+                        if let Some(padding) = padding {
+                            group = group.with_padding(padding);
+                        }
+                        if flat {
+                            group = group.with_border(3.0, Color::WHITE);
+                        }
+                        let mut tree = WidgetTree::new();
+                        let root = tree.create_root(Box::new(group), None, 0);
+                        let child = tree.add_child(root, Box::new(Label::new("Body")), None, 0);
+                        let owner = tree.widget_id_for_node(root).unwrap();
+                        let child_owner = tree.widget_id_for_node(child).unwrap();
+                        let mut harness = RetainedSceneTestHarness::new();
+                        let mut text_engine = FontManagerTextEngine::new();
+                        let constraints = Constraints::tight(Size::new(width, 96.0));
+                        let target = CustomRenderTargetSnapshot::new(
+                            SurfaceId::test_id(1),
+                            PhysicalExtent {
+                                width: (width * scale) as u32,
+                                height: (96.0 * scale) as u32,
+                            },
+                            scale,
+                        )
+                        .unwrap();
+                        let icons = IconRegistry::new(&[]);
+                        let frame = harness.frame_with_custom_render_target(
+                            &mut tree,
+                            root,
+                            constraints,
+                            &theme,
+                            &mut text_engine,
+                            &icons,
+                            target,
+                        );
+                        assert!(frame.scene_built);
+                        let local = harness.local_fragment(owner).unwrap();
+                        let child_local = harness.local_fragment(child_owner).unwrap();
+                        let mut texts = Vec::new();
+                        let mut rects = Vec::new();
+                        collect(&local, &mut texts, &mut rects);
+                        let caption = texts.iter().find(|text| text.text == title).unwrap();
+                        let chip = rects.iter().find(|rect| rect.z_index == 5).unwrap().rect;
+                        let top = rects
+                            .iter()
+                            .filter(|rect| rect.z_index == 4)
+                            .map(|rect| rect.rect.y)
+                            .min_by(f32::total_cmp)
+                            .unwrap();
+                        let rule_height = if flat { 3.0 / scale } else { 2.0 / scale };
+                        let metrics = text_engine.font_metrics(caption.font_size);
+                        let glyph_center =
+                            caption.position.y + (metrics.ascent + metrics.descent) * 0.5;
+                        assert!(
+                            (glyph_center - top - rule_height * 0.5).abs() <= 0.5 / scale + 0.001
+                        );
+                        assert!(chip.y <= glyph_center && chip.bottom() >= glyph_center);
+                        let bounds = tree.get_absolute_paint_rect(root).unwrap();
+                        assert!(caption.position.y >= bounds.y - 0.001);
+                        assert!(chip.x >= bounds.x && chip.right() <= bounds.right());
+                        assert!(chip.y >= bounds.y && chip.bottom() <= bounds.bottom());
+                        let clip = local
+                            .iter()
+                            .find_map(|node| match node {
+                                SceneNode::Clip(clip) => Some(clip.rect),
+                                _ => None,
+                            })
+                            .expect("caption has a local clip");
+                        assert!(clip.x >= bounds.x && clip.right() < bounds.right());
+                        let text_width = text_engine.measure(title, caption.font_size).0;
+                        if title == "Calibration" {
+                            assert!(caption.position.x + text_width <= clip.right() + 0.001);
+                            let left_gap = caption.position.x - chip.x;
+                            let right_gap = chip.right() - caption.position.x - text_width;
+                            assert!((left_gap - right_gap).abs() < 0.001);
+                            assert!(left_gap > 0.0);
+                        } else {
+                            assert!(text_width > clip.width);
+                            assert!(clip.right() < chip.right());
+                            assert!(caption.position.x >= chip.x);
+                        }
+                        for border in rects.iter().filter(|rect| rect.z_index == 4) {
+                            assert!(border.rect.width >= 0.0 && border.rect.height >= 0.0);
+                            assert!(
+                                border.rect.x >= bounds.x
+                                    && border.rect.right() <= bounds.right() + 0.001
+                            );
+                            assert!(
+                                (border.rect.y * scale - (border.rect.y * scale).round()).abs()
+                                    < 0.001
+                            );
+                        }
+                        let body = tree.get_absolute_paint_rect(child).unwrap();
+                        assert!(body.y >= caption.position.y + metrics.ascent + metrics.descent);
+                        let node = tree.node(root).unwrap();
+                        assert!(!node.widget.hit_testable() && !node.widget.focusable());
+                        let laid_out = node.widget.as_any().downcast_ref::<GroupBox>().unwrap();
+                        assert!(
+                            (caption.position.y - bounds.y - laid_out.legend.text_top_y).abs()
+                                < 0.001
+                        );
+                        assert!(
+                            (glyph_center - bounds.y - laid_out.legend.frame_center_y).abs()
+                                < 0.001
+                        );
+                        let unchanged = harness.frame_with_custom_render_target(
+                            &mut tree,
+                            root,
+                            constraints,
+                            &theme,
+                            &mut text_engine,
+                            &icons,
+                            target,
+                        );
+                        assert!(!unchanged.scene_built);
+                        assert!(Arc::ptr_eq(&local, &harness.local_fragment(owner).unwrap()));
+                        assert!(Arc::ptr_eq(
+                            &child_local,
+                            &harness.local_fragment(child_owner).unwrap()
+                        ));
+                        assert_eq!(tree.widget_id_for_node(root), Some(owner));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn group_box_title_change_refreshes_legend_and_reuses_unchanged_content() {
+        use crate::widgets::label::Label;
+        use std::sync::Arc;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(GroupBox::empty("Before")), None, 0);
+        let child = tree.add_child(root, Box::new(Label::new("Unchanged content")), None, 0);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        let child_owner = tree.widget_id_for_node(child).unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::light();
+        let icons = IconRegistry::new(&[]);
+        let constraints = Constraints::tight(Size::new(320.0, 96.0));
+        harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let first = harness.local_fragment(owner).unwrap();
+        let child_first = harness.local_fragment(child_owner).unwrap();
+        let child_rect = tree.get_absolute_paint_rect(child).unwrap();
+        tree.node_mut(root)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<GroupBox>()
+            .unwrap()
+            .label = "After a longer title".into();
+        tree.mark_layout_dirty(root);
+        let changed = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(changed.scene_built);
+        let successor = harness.local_fragment(owner).unwrap();
+        assert!(!Arc::ptr_eq(&first, &successor));
+        let mut texts = Vec::new();
+        let mut rects = Vec::new();
+        collect(&successor, &mut texts, &mut rects);
+        assert!(texts.iter().any(|text| text.text == "After a longer title"));
+        assert!(!texts.iter().any(|text| text.text == "Before"));
+        assert!(Arc::ptr_eq(
+            &child_first,
+            &harness.local_fragment(child_owner).unwrap()
+        ));
+        assert_eq!(tree.get_absolute_paint_rect(child), Some(child_rect));
+        let unchanged = harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!unchanged.scene_built);
+        assert!(Arc::ptr_eq(
+            &successor,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert_eq!(tree.widget_id_for_node(root), Some(owner));
+        assert_eq!(tree.widget_id_for_node(child), Some(child_owner));
     }
 }
