@@ -2290,7 +2290,7 @@ fn geometry_effect_checkpoint(
     tree: &mut WidgetTree,
     router: &mut EventRouter,
     state: &mut crate::core::event::InteractionDomainState,
-    transitions: Option<&ActiveLayoutTransitions>,
+    transitions: Option<(&ActiveLayoutTransitions, &TransitionLayer)>,
     pending_focus: Option<TreeWidgetId>,
 ) {
     let watches = state.gesture_registry.geometry_watches();
@@ -2313,8 +2313,11 @@ fn geometry_effect_checkpoint(
             }
         }
     }
-    if let Some(transitions) = transitions {
-        for (owner, _) in transitions.iter() {
+    if let Some((transitions, layer)) = transitions {
+        for (owner, transition) in transitions.iter() {
+            if !layer.timeline().is_active(transition.handle) {
+                continue;
+            }
             if let Some(id) = tree.find_node_by_widget_id(*owner) {
                 effects.insert(id);
             }
@@ -2458,7 +2461,7 @@ fn build_scene_reusing(
                 widget_tree,
                 access.router,
                 state,
-                Some(active_layout_transitions),
+                Some((&*active_layout_transitions, &*transition_layer)),
                 pending_focus_reveal,
             );
         }
@@ -2548,7 +2551,7 @@ fn build_scene_reusing(
                     widget_tree,
                     access.router,
                     state,
-                    Some(active_layout_transitions),
+                    Some((&*active_layout_transitions, &*transition_layer)),
                     pending_focus_reveal,
                 );
                 let gate = EventRouter::relative_ingress_gate(state);
@@ -2873,6 +2876,21 @@ impl RetainedSceneTestHarness {
     pub(crate) fn advance_transition_time(&mut self, now_secs: f64) {
         self.transition_layer.advance(now_secs);
         self.frame_time_ms = (now_secs * 1000.0) as u64;
+    }
+
+    pub(crate) fn checkpoint_gesture_geometry(
+        &self,
+        tree: &mut WidgetTree,
+        router: &mut EventRouter,
+        state: &mut crate::core::event::InteractionDomainState,
+    ) {
+        geometry_effect_checkpoint(
+            tree,
+            router,
+            state,
+            Some((&self.active_layout_transitions, &self.transition_layer)),
+            None,
+        );
     }
 
     pub(crate) fn animation_context(&mut self) -> crate::core::animation::AnimationContext<'_> {
@@ -5568,7 +5586,7 @@ fn run_ui_loop_with_cursor_output<F>(
             &mut widget_tree,
             &mut event_router,
             interaction_domains.primary_state_mut(),
-            Some(&active_layout_transitions),
+            Some((&active_layout_transitions, &transition_layer)),
             None,
         );
 
@@ -5924,7 +5942,7 @@ fn run_ui_loop_with_cursor_output<F>(
                 &mut widget_tree,
                 &mut event_router,
                 domain_state,
-                Some(&active_layout_transitions),
+                Some((&active_layout_transitions, &transition_layer)),
                 pending_focus,
             );
             let gate = EventRouter::relative_ingress_gate(domain_state);
@@ -6114,7 +6132,7 @@ fn run_ui_loop_with_cursor_output<F>(
             &mut widget_tree,
             &mut event_router,
             interaction_domains.primary_state_mut(),
-            Some(&active_layout_transitions),
+            Some((&active_layout_transitions, &transition_layer)),
             pending_focus_reveal,
         );
         let active_drag = None;
@@ -14087,7 +14105,7 @@ impl App {
                             &mut widget_tree,
                             &mut event_router,
                             interaction_domains.primary_state_mut(),
-                            Some(&active_layout_transitions),
+                            Some((&active_layout_transitions, &transition_layer)),
                             None,
                         );
 
@@ -14436,6 +14454,7 @@ impl App {
                         // ANIM-INV-4: Still before layout (events → advance → layout).
                         let now_secs = ticker.timeline_time_secs(frame_time.now);
                         transition_layer.advance(now_secs);
+                        active_layout_transitions.cleanup_completed(&transition_layer);
 
                         // Route events through AppRoot first
                         let mut default_cursor_event = false;
@@ -14792,7 +14811,7 @@ impl App {
                                 &mut widget_tree,
                                 &mut event_router,
                                 domain_state,
-                                Some(&active_layout_transitions),
+                                Some((&active_layout_transitions, &transition_layer)),
                                 pending_focus,
                             );
                             let gate = EventRouter::relative_ingress_gate(domain_state);
@@ -15613,7 +15632,7 @@ impl App {
                             &mut widget_tree,
                             &mut event_router,
                             interaction_domains.primary_state_mut(),
-                            Some(&active_layout_transitions),
+                            Some((&active_layout_transitions, &transition_layer)),
                             pending_focus_reveal,
                         );
                         // SPEC-HAL-078 Stage 0: Swap layout transition geometry buffers.

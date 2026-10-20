@@ -548,3 +548,252 @@ mod tests {
         );
     }
 }
+
+/// Natural, owner-measured space for one optional side part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlPartRequirement {
+    pub width: f32,
+    pub gap: f32,
+}
+
+/// Explicit order of the two optional parts to the right of an aligned body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ControlTrailingOrder {
+    /// Existing default: body, label, value.
+    #[default]
+    LabelThenValue,
+    /// Opt-in: body, value, label.
+    ValueThenLabel,
+}
+
+/// Owned parts on one side; the layout owner chooses their slot order.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ControlSideRequirements {
+    pub label: Option<ControlPartRequirement>,
+    pub value: Option<ControlPartRequirement>,
+}
+
+impl ControlSideRequirements {
+    pub fn width(self) -> f32 {
+        [self.label, self.value]
+            .into_iter()
+            .flatten()
+            .map(|p| p.width + p.gap)
+            .sum()
+    }
+
+    pub(crate) fn include(&mut self, other: Self) {
+        fn merge(a: &mut Option<ControlPartRequirement>, b: Option<ControlPartRequirement>) {
+            if let Some(b) = b {
+                *a = Some(a.map_or(b, |a| ControlPartRequirement {
+                    width: a.width.max(b.width),
+                    gap: a.gap.max(b.gap),
+                }));
+            }
+        }
+        merge(&mut self.label, other.label);
+        merge(&mut self.value, other.value);
+    }
+}
+
+/// Value-only natural requirements. Text, editors and input stay with the control.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlPartsRequirements {
+    pub leading: ControlSideRequirements,
+    pub trailing: ControlSideRequirements,
+    pub body_width: f32,
+    pub height: f32,
+}
+
+impl ControlPartsRequirements {
+    pub(crate) fn validate(self) {
+        for n in [self.body_width, self.height].into_iter().chain(
+            [
+                self.leading.label,
+                self.leading.value,
+                self.trailing.label,
+                self.trailing.value,
+            ]
+            .into_iter()
+            .flatten()
+            .flat_map(|p| [p.width, p.gap]),
+        ) {
+            assert!(
+                n.is_finite() && n >= 0.0,
+                "control alignment requires finite nonnegative metrics"
+            );
+        }
+    }
+}
+
+/// Horizontal logical slot; no absolute position or device scale is carried.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ControlPartInterval {
+    pub start: f32,
+    pub width: f32,
+}
+
+/// Final local columns, shared by the explicitly participating rows only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlPartColumns {
+    pub body: ControlPartInterval,
+    pub leading_label: ControlPartInterval,
+    pub leading_value: ControlPartInterval,
+    pub trailing_label: ControlPartInterval,
+    pub trailing_value: ControlPartInterval,
+}
+
+impl ControlPartColumns {
+    pub(crate) fn new(
+        width: f32,
+        leading: ControlSideRequirements,
+        trailing: ControlSideRequirements,
+    ) -> Self {
+        Self::with_trailing_order(width, leading, trailing, ControlTrailingOrder::default())
+    }
+
+    pub(crate) fn with_trailing_order(
+        width: f32,
+        leading: ControlSideRequirements,
+        trailing: ControlSideRequirements,
+        order: ControlTrailingOrder,
+    ) -> Self {
+        let mut x = 0.0;
+        let mut next = |p: Option<ControlPartRequirement>, before: bool| {
+            let p = p.unwrap_or(ControlPartRequirement {
+                width: 0.0,
+                gap: 0.0,
+            });
+            if before {
+                x += p.gap;
+            }
+            let slot = ControlPartInterval {
+                start: x,
+                width: p.width,
+            };
+            x += p.width;
+            if !before {
+                x += p.gap;
+            }
+            slot
+        };
+        let leading_value = next(leading.value, false);
+        let leading_label = next(leading.label, false);
+        let body = ControlPartInterval {
+            start: x,
+            width: (width - leading.width() - trailing.width()).max(0.0),
+        };
+        x += body.width;
+        let mut next = |p: Option<ControlPartRequirement>| {
+            let p = p.unwrap_or(ControlPartRequirement {
+                width: 0.0,
+                gap: 0.0,
+            });
+            x += p.gap;
+            let slot = ControlPartInterval {
+                start: x,
+                width: p.width,
+            };
+            x += p.width;
+            slot
+        };
+        let (trailing_label, trailing_value) = match order {
+            ControlTrailingOrder::LabelThenValue => {
+                let label = next(trailing.label);
+                (label, next(trailing.value))
+            }
+            ControlTrailingOrder::ValueThenLabel => {
+                let value = next(trailing.value);
+                (next(trailing.label), value)
+            }
+        };
+        Self {
+            body,
+            leading_label,
+            leading_value,
+            trailing_label,
+            trailing_value,
+        }
+    }
+
+    pub(crate) fn content_width(self) -> f32 {
+        [
+            self.body,
+            self.leading_label,
+            self.leading_value,
+            self.trailing_label,
+            self.trailing_value,
+        ]
+        .into_iter()
+        .map(|slot| slot.start + slot.width)
+        .fold(0.0, f32::max)
+    }
+}
+
+/// Scoped opt-in request for the current Layout owner; never inherited implicitly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ControlPartsRequest {
+    Measure,
+    Arrange(ControlPartColumns),
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ControlPartsLayoutCache {
+    pub owner: Option<crate::utils::id::WidgetInternalId>,
+    pub natural: Option<ControlPartsRequirements>,
+    pub ordinary_natural: Option<LayoutResult>,
+    pub arranged: Option<(Constraints, ControlPartColumns, LayoutResult)>,
+}
+
+/// Layout-published geometry of the parts still owned by one control.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResolvedControlParts {
+    pub body: crate::core::math::RectF,
+    pub label: Option<crate::core::math::RectF>,
+    pub value: Option<crate::core::math::RectF>,
+}
+
+impl ControlPartColumns {
+    pub(crate) fn resolve(
+        self,
+        req: ControlPartsRequirements,
+        height: f32,
+    ) -> ResolvedControlParts {
+        use crate::core::math::RectF;
+        let label = req
+            .leading
+            .label
+            .map(|p| {
+                RectF::new(
+                    self.leading_label.start + self.leading_label.width - p.width,
+                    0.0,
+                    p.width,
+                    height,
+                )
+            })
+            .or_else(|| {
+                req.trailing
+                    .label
+                    .map(|p| RectF::new(self.trailing_label.start, 0.0, p.width, height))
+            });
+        let value = req
+            .leading
+            .value
+            .map(|p| RectF::new(self.leading_value.start, 0.0, p.width, height))
+            .or_else(|| {
+                req.trailing.value.map(|p| {
+                    RectF::new(
+                        self.trailing_value.start + self.trailing_value.width - p.width,
+                        0.0,
+                        p.width,
+                        height,
+                    )
+                })
+            });
+        ResolvedControlParts {
+            body: RectF::new(self.body.start, 0.0, self.body.width, height),
+            label,
+            value,
+        }
+    }
+}

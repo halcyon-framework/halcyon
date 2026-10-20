@@ -332,6 +332,8 @@ These definitions are authoritative and must be used consistently across all cod
 
 ### 18.2 Binding Invariants
 
+For ScrollArea overlay scroll domains, opposing-scrollbar occlusion may extend an axis that already has genuine logical overflow relative to the full parent-assigned container; it must not create overflow on an otherwise fitting axis. Determine this eligibility from the current child content extent for both ordinary final layout and retained initialization, including after content shrink. An eligible overflowing axis retains the existing enabled-opposing-scrollbar thickness allowance so its final edge remains reachable. Child constraints, the single child layout lifecycle, exactly-once settlement and first-projection continuity remain unchanged. This scoped rule supersedes unconditional opposing-axis subtraction for ScrollArea only; other widgets' gutter contracts are unchanged.
+
 #### INV-SCROLLBAR-GUTTER
 
 > Scrollbar track space MUST be reserved iff the scrollbar is visible in the current layout pass.

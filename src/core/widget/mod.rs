@@ -11,7 +11,9 @@ use crate::core::appearance::{FrameworkAppearanceFacts, FrameworkAppearanceSnaps
 use crate::core::authority::AuthorityOwner;
 use crate::core::event::{Event, EventPhase, KeyboardAuthorityMode};
 use crate::core::icon::IconRegistry;
-use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::layout::{
+    Constraints, ControlPartColumns, ControlPartsRequest, ControlPartsRequirements, LayoutResult,
+};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, PaintSink, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
@@ -81,6 +83,8 @@ pub struct LayoutContext<'a> {
     pub theme: &'a Theme,
     /// SPEC-HAL-190: Current node being laid out, for authority lookup.
     current_node: Option<crate::core::widget_tree::NodeId>,
+    control_parts_request: Option<ControlPartsRequest>,
+    control_parts_reply: Option<ControlPartsRequirements>,
     /// SPEC-HAL-031: Signal store for reactive subscriptions.
     signals: Option<&'a mut SignalStore>,
 }
@@ -96,6 +100,8 @@ impl<'a> LayoutContext<'a> {
             text_engine,
             theme,
             current_node: None,
+            control_parts_request: None,
+            control_parts_reply: None,
             signals: None,
         }
     }
@@ -111,6 +117,8 @@ impl<'a> LayoutContext<'a> {
             text_engine,
             theme,
             current_node: None,
+            control_parts_request: None,
+            control_parts_reply: None,
             signals: Some(signals),
         }
     }
@@ -181,6 +189,146 @@ impl<'a> LayoutContext<'a> {
         self.tree.lookup_authority::<A>(node_id)
     }
 
+    /// Scoped request for this owner. Ordinary descendants do not inherit it.
+    pub fn control_parts_request(&self) -> Option<ControlPartsRequest> {
+        self.control_parts_request
+    }
+
+    /// Reports owned natural metrics during Measure, without borrowing foreign state.
+    pub fn report_control_parts(&mut self, requirements: ControlPartsRequirements) {
+        assert_eq!(
+            self.control_parts_request,
+            Some(ControlPartsRequest::Measure),
+            "parts reply requires scoped Measure"
+        );
+        requirements.validate();
+        assert!(
+            self.control_parts_reply.replace(requirements).is_none(),
+            "duplicate parts reply"
+        );
+    }
+
+    fn dispatch_control_parts(
+        &mut self,
+        child: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+        request: ControlPartsRequest,
+    ) -> (LayoutResult, Option<ControlPartsRequirements>) {
+        let mut reply = None;
+        let result = self.layout_child_full_with(child, constraints, |widget, cx, children| {
+            cx.control_parts_request = Some(request);
+            let result = widget.layout(cx, constraints, children);
+            reply = cx.control_parts_reply.take();
+            result
+        });
+        (result, reply)
+    }
+
+    pub(crate) fn measure_control_row(
+        &mut self,
+        child: crate::core::widget_tree::NodeId,
+    ) -> LayoutResult {
+        if let Some(result) = self
+            .tree
+            .node(child)
+            .filter(|n| !n.dirty_layout)
+            .and_then(|n| n.control_parts_cache.as_ref())
+            .and_then(|c| c.ordinary_natural)
+        {
+            return result;
+        }
+        let result = self.layout_child_full(child, Constraints::unbounded());
+        let node = self.tree.node_mut(child).unwrap();
+        let owner = node.widget.id();
+        let cache = node
+            .control_parts_cache
+            .get_or_insert_with(Default::default);
+        cache.owner = Some(owner);
+        cache.ordinary_natural = Some(result);
+        result
+    }
+
+    pub(crate) fn measure_control_parts(
+        &mut self,
+        child: crate::core::widget_tree::NodeId,
+    ) -> ControlPartsRequirements {
+        if let Some(req) = self
+            .tree
+            .node(child)
+            .filter(|n| !n.dirty_layout)
+            .and_then(|n| n.control_parts_cache.as_ref())
+            .and_then(|c| c.natural)
+        {
+            return req;
+        }
+        let (_, reply) = self.dispatch_control_parts(
+            child,
+            Constraints::unbounded(),
+            ControlPartsRequest::Measure,
+        );
+        let req = reply.expect("explicit control alignment member did not report natural parts");
+        let node = self.tree.node_mut(child).unwrap();
+        let owner = node.widget.id();
+        let cache = node
+            .control_parts_cache
+            .get_or_insert_with(Default::default);
+        cache.owner = Some(owner);
+        cache.natural = Some(req);
+        req
+    }
+
+    pub(crate) fn arrange_control_parts(
+        &mut self,
+        child: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+        columns: ControlPartColumns,
+    ) -> LayoutResult {
+        if let Some((old, assignment, result)) = self
+            .tree
+            .node(child)
+            .filter(|n| !n.dirty_layout)
+            .and_then(|n| n.control_parts_cache.as_ref())
+            .and_then(|c| c.arranged)
+        {
+            if old == constraints && assignment == columns {
+                return result;
+            }
+        }
+        let result = self
+            .dispatch_control_parts(child, constraints, ControlPartsRequest::Arrange(columns))
+            .0;
+        let node = self.tree.node_mut(child).unwrap();
+        let owner = node.widget.id();
+        let cache = node
+            .control_parts_cache
+            .get_or_insert_with(Default::default);
+        cache.owner = Some(owner);
+        cache.arranged = Some((constraints, columns, result));
+        result
+    }
+
+    /// Forwards only an explicitly admitted identity single-child layout boundary.
+    pub fn forward_control_parts(
+        &mut self,
+        child: crate::core::widget_tree::NodeId,
+        constraints: Constraints,
+    ) -> LayoutResult {
+        match self.control_parts_request {
+            Some(ControlPartsRequest::Measure) => {
+                let req = self.measure_control_parts(child);
+                self.report_control_parts(req);
+                LayoutResult::fit(Size::new(
+                    req.leading.width() + req.body_width + req.trailing.width(),
+                    req.height,
+                ))
+            }
+            Some(ControlPartsRequest::Arrange(columns)) => {
+                self.arrange_control_parts(child, constraints, columns)
+            }
+            None => self.layout_child_full(child, constraints),
+        }
+    }
+
     /// Layout a child widget with given constraints
     /// Returns the size the child wants to be
     /// SPEC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
@@ -193,7 +341,12 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-026: Check if we can skip layout (clean widget with same constraints)
         // SPEC-HAL-141: Use getter for private geometry field
         let skip_result = self.tree.node(child_id).and_then(|node| {
-            if !node.dirty_layout {
+            if !node.dirty_layout
+                && node
+                    .control_parts_cache
+                    .as_ref()
+                    .is_none_or(|c| c.arranged.is_none())
+            {
                 if let Some(last) = node.last_constraints {
                     if constraints == last {
                         return self.tree.get_cached_size(child_id);
@@ -244,6 +397,10 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
+        let previous_parts = (
+            self.control_parts_request.take(),
+            self.control_parts_reply.take(),
+        );
 
         // SPEC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         #[cfg(debug_assertions)]
@@ -314,6 +471,14 @@ impl<'a> LayoutContext<'a> {
 
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
+        (self.control_parts_request, self.control_parts_reply) = previous_parts;
+        if let Some(cache) = self
+            .tree
+            .node_mut(child_id)
+            .and_then(|n| n.control_parts_cache.as_mut())
+        {
+            cache.arranged = None;
+        }
 
         // Restore widget with placeholder rect (Flex will set final rect)
         let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
@@ -334,7 +499,8 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree
+            .set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
 
         size
@@ -449,12 +615,24 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
+        let previous_parts = (
+            self.control_parts_request.take(),
+            self.control_parts_reply.take(),
+        );
 
         // Call layout on child, returns full LayoutResult
         let result = layout(widget.as_mut(), self, &children);
 
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
+        (self.control_parts_request, self.control_parts_reply) = previous_parts;
+        if let Some(cache) = self
+            .tree
+            .node_mut(child_id)
+            .and_then(|n| n.control_parts_cache.as_mut())
+        {
+            cache.arranged = None;
+        }
 
         // Restore widget with updated rect
         let new_rect = RectF::new(rect.x, rect.y, result.size.width, result.size.height);
@@ -475,7 +653,8 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree
+            .set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
 
         result
@@ -522,6 +701,10 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
+        let previous_parts = (
+            self.control_parts_request.take(),
+            self.control_parts_reply.take(),
+        );
 
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
@@ -529,6 +712,14 @@ impl<'a> LayoutContext<'a> {
 
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
+        (self.control_parts_request, self.control_parts_reply) = previous_parts;
+        if let Some(cache) = self
+            .tree
+            .node_mut(child_id)
+            .and_then(|n| n.control_parts_cache.as_mut())
+        {
+            cache.arranged = None;
+        }
 
         // Restore widget with same x/y, new width/height
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
@@ -549,7 +740,8 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree
+            .set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
     }
 
@@ -589,6 +781,10 @@ impl<'a> LayoutContext<'a> {
         // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
+        let previous_parts = (
+            self.control_parts_request.take(),
+            self.control_parts_reply.take(),
+        );
 
         // SPEC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
         let result = widget.layout(self, constraints, &children);
@@ -596,6 +792,14 @@ impl<'a> LayoutContext<'a> {
 
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
+        (self.control_parts_request, self.control_parts_reply) = previous_parts;
+        if let Some(cache) = self
+            .tree
+            .node_mut(child_id)
+            .and_then(|n| n.control_parts_cache.as_mut())
+        {
+            cache.arranged = None;
+        }
 
         // Restore widget with same x/y, new computed size
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
@@ -616,7 +820,8 @@ impl<'a> LayoutContext<'a> {
                 node.layout_epoch = crate::core::app::current_layout_epoch();
             }
         }
-        self.tree.set_layout_scroll_offset(child_id, result.scroll_offset);
+        self.tree
+            .set_layout_scroll_offset(child_id, result.scroll_offset);
         self.tree.mark_paint_dirty(child_id);
     }
 

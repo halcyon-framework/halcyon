@@ -2858,6 +2858,250 @@ fn geometry_dependent_absolute_update_invalidity_settles_before_first_scene() {
 }
 
 #[test]
+fn geometry_dependent_absolute_native_completed_transition_preserves_drag() {
+    use crate::core::event::{
+        InteractionDomains, PointerButton, PointerDevice, PointerId, RawButtonState, RawInputEvent,
+        WindowId,
+    };
+    use crate::core::math::Point;
+
+    for completed in [true, false] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(crate::widgets::screen_host::ScreenHost::new()),
+            None,
+            0,
+        );
+        let canvas = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+        let workspace = tree.add_child(
+            canvas,
+            Box::new(ControlOrderLayout::new(
+                Size::new(320.0, 220.0),
+                vec![RectF::new(16.0, 24.0, 168.0, 16.0)],
+                Rc::new(Cell::new(0)),
+                Rc::new(Cell::new(0)),
+            )),
+            None,
+            0,
+        );
+        tree.node_mut(canvas)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(workspace);
+        let handle = tree.add_child(
+            workspace,
+            Box::new(GeometryPreviewHandle {
+                inner: WorkspacePreviewHandle::new(None),
+                dependency: crate::core::widget::AbsoluteDragGeometryDependency {
+                    viewport_owner: canvas,
+                    reflow_root: canvas,
+                },
+                captured_appearance: false,
+                updates: 0,
+                settlements: 0,
+                invalidate_on_update: false,
+            }),
+            None,
+            0,
+        );
+        let owner = tree.widget_id_for_node(handle).unwrap();
+        tree.node_mut(handle)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<GeometryPreviewHandle>()
+            .unwrap()
+            .inner
+            .owner = Some(owner);
+        let root_owner = tree.widget_id_for_node(root).unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::default();
+        let icons = IconRegistry::new(&[]);
+        let constraints = Constraints::tight(Size::new(320.0, 220.0));
+
+        let mut domains = InteractionDomains::new();
+
+        // Mirror native bootstrap: project the fresh host, then swap before its first Layout.
+        {
+            let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+            crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        tree.begin_layout_transition_frame();
+        assert!(
+            harness
+                .frame_with_appearance(
+                    &mut tree,
+                    root,
+                    constraints,
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                )
+                .scene_built
+        );
+        assert!(
+            harness.interpolated_rect(root_owner).is_some(),
+            "the native-order setup must pass real authorization and bind the host transition"
+        );
+        harness.advance_transition_time(if completed { 1.0 } else { 0.1 });
+        assert_eq!(harness.interpolated_rect(root_owner).is_none(), completed);
+
+        let mut router = crate::core::event_router::EventRouter::new();
+        let mut fusion = crate::core::input_fusion::InputFusion::new();
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        let window = WindowId::PRIMARY;
+        let domain = domains.domain_for_window(window).unwrap();
+        let rect = tree.get_absolute_paint_rect(handle).unwrap();
+        let down = Point::new(rect.x + 4.0, rect.y + 8.0);
+        assert_eq!(tree.hit_test(down.x, down.y).unwrap().widget_id, owner);
+        let start = Instant::now();
+        let mut ticker = crate::core::app::EngineTicker::new(start);
+        for step in 0..4 {
+            let position = match step {
+                0 => down,
+                1 => Point::new(down.x + 16.0, down.y - 16.0),
+                _ => Point::new(down.x + 48.0, down.y - 48.0),
+            };
+            let time = start + Duration::from_millis(step * 16);
+            let raw = if step == 0 || step == 3 {
+                RawInputEvent::PointerButton {
+                    window_id: window,
+                    time,
+                    device: PointerDevice::Mouse,
+                    button: PointerButton::Primary,
+                    state: if step == 0 {
+                        RawButtonState::Pressed
+                    } else {
+                        RawButtonState::Released
+                    },
+                    position,
+                }
+            } else {
+                RawInputEvent::PointerMoved {
+                    window_id: window,
+                    time,
+                    device: PointerDevice::Mouse,
+                    position,
+                    delta: (0.0, 0.0),
+                }
+            };
+            let mut events = Vec::new();
+            fusion.process_raw_with_gesture_sessions(
+                raw,
+                domain,
+                &mut domains.primary_state_mut().gesture_registry,
+                &tree,
+                None,
+                &mut events,
+            );
+            fusion.flush_with_gesture_sessions(&mut events);
+            for event in events {
+                router.route_session_input_event(
+                    &mut tree,
+                    event,
+                    Some(root),
+                    &mut text,
+                    None,
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+                harness.checkpoint_gesture_geometry(
+                    &mut tree,
+                    &mut router,
+                    domains.primary_state_mut(),
+                );
+            }
+            let widget = tree
+                .node(handle)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<GeometryPreviewHandle>()
+                .unwrap();
+            if completed {
+                assert_eq!(
+                    widget.inner.candidate_cancels, 0,
+                    "a completed host transition is not a new causal geometry effect"
+                );
+                if step == 1 || step == 2 {
+                    assert_eq!(
+                        domains
+                            .primary_state()
+                            .pointer_capture_manager
+                            .current_capture(PointerId::MOUSE),
+                        Some(owner)
+                    );
+                    assert!(widget.inner.preview.is_some());
+                    assert_eq!(widget.inner.product_commits, 0);
+                }
+            } else {
+                assert_eq!(widget.inner.product_commits, 0);
+                assert_eq!(
+                    widget.inner.candidate_cancels, 1,
+                    "a genuinely running ancestor transition still retires the qualified press"
+                );
+            }
+            if step == 2 && completed {
+                let frame_time = ticker.begin_frame_at(time);
+                let frame = harness.frame_with_gesture_sessions(
+                    &mut tree,
+                    root,
+                    constraints,
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &frame_time,
+                    None,
+                    &mut domains,
+                    window,
+                    &mut router,
+                    &mut fusion,
+                );
+                assert!(frame.scene_built);
+                assert!(
+                    tree.node(handle)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<GeometryPreviewHandle>()
+                        .unwrap()
+                        .captured_appearance
+                );
+            }
+        }
+        let widget = tree
+            .node(handle)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<GeometryPreviewHandle>()
+            .unwrap();
+        assert_eq!(widget.inner.product_commits, u32::from(completed));
+        assert!(widget.inner.preview.is_none());
+        assert!(
+            !domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_any_captured()
+        );
+        assert!(
+            !domains
+                .primary_state()
+                .gesture_registry
+                .has_session(PointerId::MOUSE)
+        );
+    }
+}
+
+#[test]
 fn geometry_dependent_absolute_paint_only_work_preserves_live_preview() {
     use crate::core::event::PointerId;
     let (mut f, handle) = ControlOrderFixture::geometry_preview(false);

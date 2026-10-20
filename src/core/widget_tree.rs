@@ -187,6 +187,8 @@ pub struct WidgetNode {
     pub z_order: i16,
     /// Flex layout parameters for this node
     pub flex: FlexParams,
+    pub(crate) control_alignment_member: bool,
+    pub(crate) control_parts_cache: Option<Box<crate::core::layout::ControlPartsLayoutCache>>,
     // SPEC-HAL-024 Stage 2: Absolute Logical position (top-left)
     // Computed during layout traversal: parent.absolute_xy + self.rect.(x,y)
     // Written during layout, not read by other systems yet (Stage 2 plumbing)
@@ -254,6 +256,8 @@ impl WidgetNode {
             rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
+            control_alignment_member: false,
+            control_parts_cache: None,
             // SPEC-HAL-024 Stage 2: Initialize absolute position to origin
             absolute_xy: Point::zero(),
             // SPEC-HAL-024 Stage 3: Initialize absolute paint rect to zero
@@ -740,6 +744,7 @@ impl WidgetTree {
         z_order: i16,
     ) -> NodeId {
         self.record_geometry_origin(parent_id);
+        self.mark_layout_dirty(parent_id);
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
@@ -803,6 +808,9 @@ impl WidgetTree {
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
         self.record_geometry_origin(node_id);
+        if let Some(parent) = self.node(node_id).and_then(|n| n.parent) {
+            self.mark_layout_dirty(parent);
+        }
         let affected_hosts: Vec<_> = self
             .control_subtree_orders
             .iter()
@@ -1780,6 +1788,25 @@ impl WidgetTree {
         }
     }
 
+    /// Explicitly opts this direct row into its local ControlAlignmentGroup.
+    /// Labels, values and input remain owned by the existing control.
+    pub fn set_control_alignment_member(&mut self, node_id: NodeId, member: bool) {
+        let changed = self.node_mut(node_id).is_some_and(|node| {
+            if node.control_alignment_member == member {
+                return false;
+            }
+            node.control_alignment_member = member;
+            node.control_parts_cache = None;
+            true
+        });
+        if changed {
+            self.mark_layout_dirty(node_id);
+            if let Some(parent) = self.node(node_id).and_then(|n| n.parent) {
+                self.mark_layout_dirty(parent);
+            }
+        }
+    }
+
     /// Get flex params for a node
     pub fn get_flex(&self, node_id: NodeId) -> FlexParams {
         self.node(node_id).map(|n| n.flex).unwrap_or_default()
@@ -2151,6 +2178,10 @@ impl WidgetTree {
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             None => return,
             Some(node) => {
+                if let Some(cache) = node.control_parts_cache.as_mut() {
+                    cache.natural = None;
+                    cache.ordinary_natural = None;
+                }
                 if node.dirty_layout {
                     return;
                 }
@@ -2169,6 +2200,10 @@ impl WidgetTree {
             {
                 None => break,
                 Some(parent) => {
+                    if let Some(cache) = parent.control_parts_cache.as_mut() {
+                        cache.natural = None;
+                        cache.ordinary_natural = None;
+                    }
                     if parent.dirty_layout {
                         break;
                     }
@@ -2623,6 +2658,17 @@ impl WidgetTree {
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
         self.record_geometry_origin(node_id);
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+        let parts_replaced = self
+            .node(node_id)
+            .and_then(|n| n.control_parts_cache.as_ref())
+            .is_some_and(|c| c.owner != Some(widget.id()));
+        if parts_replaced {
+            self.node_mut(node_id).unwrap().control_parts_cache = None;
+            self.mark_layout_dirty(node_id);
+            if let Some(parent) = self.node(node_id).and_then(|n| n.parent) {
+                self.mark_layout_dirty(parent);
+            }
+        }
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             node.widget = widget;
         }

@@ -1,7 +1,7 @@
 use crate::core::app::{build_scene_with_appearance, test_begin_frame_layout_tracking};
 use crate::core::event::{
     Event, EventPhase, InteractionDomains, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers,
-    WindowId,
+    PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType, WindowId,
 };
 use crate::core::icon::IconRegistry;
 use crate::core::layout::Constraints;
@@ -29,7 +29,8 @@ struct FocusCue {
 #[derive(Default)]
 struct Presentation {
     cues: Vec<FocusCue>,
-    focused_thumbs: Vec<(RectF, Color)>,
+    thumbs: Vec<(RectF, Color)>,
+    thumb_clips: Vec<Vec<RectF>>,
     bar_handles: Vec<(RectF, Color)>,
 }
 
@@ -57,8 +58,9 @@ fn collect_presentation(
                     clips: clips.clone(),
                 });
             }
-            SceneNode::RoundedRect(thumb) if thumb.z_index == 5 => {
-                presentation.focused_thumbs.push((thumb.rect, thumb.color));
+            SceneNode::RoundedRect(thumb) if thumb.z_index == 4 || thumb.z_index == 5 => {
+                presentation.thumbs.push((thumb.rect, thumb.color));
+                presentation.thumb_clips.push(clips.clone());
             }
             SceneNode::Rect(handle) if handle.z_index == 4 => {
                 presentation.bar_handles.push((handle.rect, handle.color));
@@ -84,6 +86,19 @@ fn range_scene_at(
     high: f32,
     handle: RangeHandle,
     parent_clip: bool,
+) -> (Presentation, RectF) {
+    range_scene_after_pointer(theme, style, mode, low, high, handle, parent_clip, None)
+}
+
+fn range_scene_after_pointer(
+    theme: &Theme,
+    style: TrackDisplayStyle,
+    mode: Option<KeyboardAuthorityMode>,
+    low: f32,
+    high: f32,
+    handle: RangeHandle,
+    parent_clip: bool,
+    gesture: Option<(RangeHandle, bool)>,
 ) -> (Presentation, RectF) {
     let mut tree = WidgetTree::new();
     let slider = Box::new(RangeSlider::new(0.0, 100.0, low, high).with_display_style(style));
@@ -158,27 +173,77 @@ fn range_scene_at(
     }
     let authority_mode = domains.primary_state().keyboard_mode;
     test_begin_frame_layout_tracking();
-    let scene = build_scene_with_appearance(
-        &mut tree,
-        root,
-        Constraints::tight(Size::new(320.0, 32.0)),
-        theme,
-        &mut FontManagerTextEngine::new(),
-        &IconRegistry::new(&[]),
-        0,
-        0.0,
-        &mut TransitionLayer::new(),
-        &mut ActiveLayoutTransitions::new(),
-        None,
-        1.0,
-        None,
-        None,
-        false,
-        &mut Vec::new(),
-        None,
-        &domains,
-        WindowId::PRIMARY,
-    );
+    let build = |tree: &mut WidgetTree| {
+        build_scene_with_appearance(
+            tree,
+            root,
+            Constraints::tight(Size::new(320.0, 32.0)),
+            theme,
+            &mut FontManagerTextEngine::new(),
+            &IconRegistry::new(&[]),
+            0,
+            0.0,
+            &mut TransitionLayer::new(),
+            &mut ActiveLayoutTransitions::new(),
+            None,
+            1.0,
+            None,
+            None,
+            false,
+            &mut Vec::new(),
+            None,
+            &domains,
+            WindowId::PRIMARY,
+        )
+    };
+    let mut scene = build(&mut tree);
+    if let Some((pressed, release)) = gesture {
+        let mut initial = Presentation::default();
+        collect_presentation(&scene.root, &mut initial, &mut Vec::new());
+        initial.thumbs.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        let point = initial.thumbs[if pressed == RangeHandle::Low { 0 } else { 1 }]
+            .0
+            .center();
+        for kind in [
+            Some(PointerEventKind::Down),
+            release.then_some(PointerEventKind::Up),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let tree_ptr = &mut tree as *mut WidgetTree;
+            let mut cx = EventContext::new(
+                owner,
+                tree_ptr,
+                0,
+                std::ptr::null_mut(),
+                None,
+                None,
+                kind == PointerEventKind::Up,
+                false,
+                authority_mode,
+            );
+            assert!(tree.node_mut(control).unwrap().widget.handle_event(
+                &mut cx,
+                &Event::Pointer(PointerEvent {
+                    id: PointerId(1),
+                    global_pos: (point.x, point.y),
+                    local_pos: (point.x, point.y),
+                    kind,
+                    button: Some(PointerButton::Primary),
+                    modifiers: Modifiers {
+                        ctrl: false,
+                        alt: false,
+                        shift: false,
+                        meta: false
+                    },
+                    pointer_type: PointerType::Mouse,
+                }),
+                EventPhase::Target
+            ));
+        }
+        scene = build(&mut tree);
+    }
     assert_eq!(tree.widget_id_for_node(control), Some(owner));
     assert_eq!(domains.primary_state().keyboard_mode, authority_mode);
     let widget = &tree.node(control).unwrap().widget;
@@ -195,223 +260,128 @@ fn range_scene_at(
     (presentation, rect)
 }
 
-fn assert_distinct_capture(styles: &[TrackDisplayStyle]) {
-    for theme in [Theme::light(), Theme::dark()] {
-        for &style in styles {
-            let (focused, rect) =
-                range_scene(&theme, style, Some(KeyboardAuthorityMode::Navigation));
-            let (captured, captured_rect) =
-                range_scene(&theme, style, Some(KeyboardAuthorityMode::Capture));
-            assert_eq!(captured_rect, rect);
-            assert_eq!(focused.cues.len(), 1);
-            assert_eq!(captured.cues.len(), 1);
-            assert_ne!(
-                focused.cues, captured.cues,
-                "RangeSlider capture must remain distinguishable: {style:?}"
-            );
-        }
-    }
+fn indicators(presentation: &Presentation, style: TrackDisplayStyle) -> Vec<(RectF, Color)> {
+    let mut result = match style {
+        TrackDisplayStyle::Track | TrackDisplayStyle::Radial => presentation.thumbs.clone(),
+        TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => presentation.bar_handles.clone(),
+    };
+    result.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    result
 }
 
+// HAL328 / JC08A: the actual keyboard target changes appearance, not identity,
+// domain, allocation or the other member; Capture uses no separate halo.
 #[test]
-fn range_slider_focus_appearance_track_capture_differs_from_navigation() {
-    assert_distinct_capture(&[TrackDisplayStyle::Track, TrackDisplayStyle::Radial]);
-}
-
-#[test]
-fn range_slider_focus_appearance_bar_capture_differs_from_navigation() {
-    assert_distinct_capture(&[TrackDisplayStyle::Bar, TrackDisplayStyle::Pill]);
-}
-
-#[test]
-fn range_slider_focus_appearance_is_visible_around_the_filled_thumb() {
-    for theme in [Theme::light(), Theme::dark()] {
-        let (presentation, _) = range_scene(
+fn range_slider_focus_appearance_capture_modulates_only_the_current_handle() {
+    let theme = Theme::dark();
+    for style in [
+        TrackDisplayStyle::Track,
+        TrackDisplayStyle::Bar,
+        TrackDisplayStyle::Pill,
+        TrackDisplayStyle::Radial,
+    ] {
+        let (focused, bounds) = range_scene_at(
             &theme,
-            TrackDisplayStyle::Track,
+            style,
             Some(KeyboardAuthorityMode::Navigation),
+            25.0,
+            75.0,
+            RangeHandle::High,
+            false,
         );
-        assert_eq!(presentation.cues.len(), 1);
-        assert_eq!(presentation.focused_thumbs.len(), 1);
-        let cue = &presentation.cues[0];
-        let (thumb, fill) = presentation.focused_thumbs[0];
-        if cue.color == fill {
-            assert!(
-                cue.rect.left() < thumb.left()
-                    || cue.rect.right() > thumb.right()
-                    || cue.rect.top() < thumb.top()
-                    || cue.rect.bottom() > thumb.bottom(),
-                "an equal-color stroke wholly inside the resting fill cannot indicate focus"
-            );
-        }
+        let (captured, captured_bounds) = range_scene_at(
+            &theme,
+            style,
+            Some(KeyboardAuthorityMode::Capture),
+            25.0,
+            75.0,
+            RangeHandle::High,
+            false,
+        );
+        assert_eq!(bounds, captured_bounds);
+        assert!(!focused.cues.is_empty());
+        assert!(
+            focused
+                .cues
+                .iter()
+                .all(|cue| cue.color != Color::from(theme.focus_ring.capture_color))
+        );
+        assert!(captured.cues.is_empty());
+        let idle = indicators(&focused, style);
+        let active = indicators(&captured, style);
+        assert_eq!(idle[0], active[0]);
+        assert_eq!(idle[1].0.center(), active[1].0.center());
+        assert!(active[1].0.width > idle[1].0.width && active[1].0.height > idle[1].0.height);
+        assert_eq!(active[1].1, theme.colors.accents.primary.into());
     }
+}
+
+// Existing focus fixtures could hide a wrong member choice: pointer High must
+// grow High even while the independent keyboard target is Low, then restore on Up.
+#[test]
+fn range_slider_focus_appearance_pointer_target_and_release_are_truthful() {
+    let theme = Theme::default();
+    let style = TrackDisplayStyle::Track;
+    let (resting, _) = range_scene(&theme, style, Some(KeyboardAuthorityMode::Navigation));
+    let (dragging, _) = range_scene_after_pointer(
+        &theme,
+        style,
+        Some(KeyboardAuthorityMode::Navigation),
+        25.0,
+        75.0,
+        RangeHandle::Low,
+        false,
+        Some((RangeHandle::High, false)),
+    );
+    let (released, _) = range_scene_after_pointer(
+        &theme,
+        style,
+        Some(KeyboardAuthorityMode::Navigation),
+        25.0,
+        75.0,
+        RangeHandle::Low,
+        false,
+        Some((RangeHandle::High, true)),
+    );
+    let idle = indicators(&resting, style);
+    let active = indicators(&dragging, style);
+    assert_eq!(idle[0], active[0]);
+    assert_eq!(idle[1].0.center(), active[1].0.center());
+    assert!(active[1].0.width > idle[1].0.width);
+    assert!(dragging.cues.is_empty());
+    assert_eq!(indicators(&released, style), idle);
 }
 
 #[test]
-fn range_slider_focus_appearance_preserves_a_distinct_configured_capture_width() {
-    let mut theme = Theme::default();
-    theme.focus_ring.captured_width = 3.0;
-    for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Bar] {
-        let (presentation, _) = range_scene(&theme, style, Some(KeyboardAuthorityMode::Capture));
-        assert_eq!(presentation.cues.len(), 1);
-        assert_eq!(presentation.cues[0].width, 3.0);
-    }
-}
-
-#[test]
-fn range_slider_focus_appearance_does_not_paint_an_unowned_cue() {
-    for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Bar] {
-        let (presentation, _) = range_scene(&Theme::default(), style, None);
-        assert!(presentation.cues.is_empty());
-    }
-}
-
-#[test]
-fn range_slider_focus_appearance_outset_stays_inside_the_existing_parent_clip() {
-    let mut clipped = Vec::new();
-    for theme in [Theme::light(), Theme::dark()] {
-        for style in [
-            TrackDisplayStyle::Track,
-            TrackDisplayStyle::Radial,
-            TrackDisplayStyle::Bar,
-            TrackDisplayStyle::Pill,
-        ] {
-            for mode in [
-                KeyboardAuthorityMode::Navigation,
-                KeyboardAuthorityMode::Capture,
-            ] {
-                for (low, high) in [(25.0, 75.0), (0.0, 100.0)] {
-                    let (presentation, rect) = range_scene_at(
-                        &theme,
-                        style,
-                        Some(mode),
-                        low,
-                        high,
-                        RangeHandle::Low,
-                        true,
-                    );
-                    assert_eq!(presentation.cues.len(), 1);
-                    let cue = &presentation.cues[0];
-                    assert_eq!(cue.clips, vec![rect]);
-                    for clip in &cue.clips {
-                        if cue.rect.left() < clip.left()
-                            || cue.rect.right() > clip.right()
-                            || cue.rect.top() < clip.top()
-                            || cue.rect.bottom() > clip.bottom()
-                        {
-                            clipped.push(format!(
-                                "{style:?} {mode:?} ({low}, {high}): cue {:?} exceeds canonical clip {clip:?}",
-                                cue.rect,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert!(clipped.is_empty(), "{}", clipped.join("\n"));
-}
-
-#[test]
-fn range_slider_focus_appearance_bounded_endpoints_keep_visible_distinct_cues() {
-    for theme in [Theme::light(), Theme::dark()] {
-        for style in [
-            TrackDisplayStyle::Track,
-            TrackDisplayStyle::Radial,
-            TrackDisplayStyle::Bar,
-            TrackDisplayStyle::Pill,
-        ] {
-            for handle in [RangeHandle::Low, RangeHandle::High] {
-                for capture_width in [theme.focus_ring.focused_width, 3.0] {
-                    let mut configured_theme = theme.clone();
-                    configured_theme.focus_ring.captured_width = capture_width;
-                    let (focused, rect) = range_scene_at(
-                        &configured_theme,
-                        style,
-                        Some(KeyboardAuthorityMode::Navigation),
-                        0.0,
-                        100.0,
-                        handle,
-                        true,
-                    );
-                    let (captured, captured_rect) = range_scene_at(
-                        &configured_theme,
-                        style,
-                        Some(KeyboardAuthorityMode::Capture),
-                        0.0,
-                        100.0,
-                        handle,
-                        true,
-                    );
-                    assert_eq!(captured_rect, rect);
-                    assert_eq!(focused.cues.len(), 1);
-                    assert_eq!(captured.cues.len(), 1);
-                    assert_eq!(
-                        focused.cues[0].width,
-                        configured_theme.focus_ring.focused_width
-                    );
-                    assert_eq!(
-                        captured.cues[0].width,
-                        if capture_width == configured_theme.focus_ring.focused_width {
-                            capture_width + 1.0
-                        } else {
-                            capture_width
-                        },
-                    );
-                    for presentation in [&focused, &captured] {
-                        let fill = match style {
-                            TrackDisplayStyle::Track | TrackDisplayStyle::Radial => {
-                                assert_eq!(presentation.focused_thumbs.len(), 1);
-                                presentation.focused_thumbs[0].0
-                            }
-                            TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
-                                assert_eq!(presentation.bar_handles.len(), 2);
-                                let compare = |a: &&(RectF, Color), b: &&(RectF, Color)| {
-                                    a.0.left().total_cmp(&b.0.left())
-                                };
-                                let selected = if handle == RangeHandle::Low {
-                                    presentation.bar_handles.iter().min_by(compare)
-                                } else {
-                                    presentation.bar_handles.iter().max_by(compare)
-                                };
-                                selected.unwrap().0
-                            }
-                        };
-                        let cue = &presentation.cues[0];
-                        assert_eq!(cue.clips, vec![rect]);
-                        assert!(cue.rect.intersection(&fill).is_some());
-                        let point = top_stroke_point(cue);
-                        assert!(
-                            point.1 < fill.top(),
-                            "{style:?} {handle:?}: no stroke coverage outside the selected fill",
-                        );
-                        for clip in &cue.clips {
-                            assert!(encloses(*clip, cue.rect), "{style:?} {handle:?}");
-                        }
-                    }
-                    let capture_point = top_stroke_point(&captured.cues[0]);
-                    assert!(
-                        capture_point.1 < focused.cues[0].rect.top(),
-                        "{style:?} {handle:?}: Capture has no coverage beyond Navigation",
-                    );
-                }
-            }
-        }
-    }
-}
-
-fn encloses(bounds: RectF, rect: RectF) -> bool {
-    rect.left() >= bounds.left()
-        && rect.right() <= bounds.right()
-        && rect.top() >= bounds.top()
-        && rect.bottom() <= bounds.bottom()
-}
-
-fn top_stroke_point(cue: &FocusCue) -> (f32, f32) {
-    // The top midpoint lies in the straight/tangent border of a valid rounded rect.
-    assert!(cue.color.a > 0.0);
-    assert!(cue.width >= 1.0);
-    assert!(cue.radius <= cue.rect.width.min(cue.rect.height) * 0.5);
-    assert!(cue.rect.height > 1.0);
-    (cue.rect.x + cue.rect.width * 0.5, cue.rect.top() + 0.5)
+fn range_slider_focus_appearance_endpoint_growth_is_centered_and_keeps_parent_clip() {
+    let theme = Theme::default();
+    let style = TrackDisplayStyle::Track;
+    let (resting, bounds) = range_scene_at(&theme, style, None, 0.0, 100.0, RangeHandle::Low, true);
+    let (captured, captured_bounds) = range_scene_at(
+        &theme,
+        style,
+        Some(KeyboardAuthorityMode::Capture),
+        0.0,
+        100.0,
+        RangeHandle::Low,
+        true,
+    );
+    assert_eq!(bounds, captured_bounds);
+    let idle = indicators(&resting, style);
+    let active = indicators(&captured, style);
+    assert_eq!(idle[0].0.center(), active[0].0.center());
+    assert_eq!(
+        active[0].0.width, active[0].0.height,
+        "the emitted endpoint remains a whole circle"
+    );
+    assert_eq!(idle[1], active[1]);
+    assert_eq!(resting.thumb_clips, captured.thumb_clips);
+    assert!(
+        captured
+            .thumb_clips
+            .iter()
+            .all(|clips| clips.contains(&bounds))
+    );
+    // This proves clip inheritance, not full visibility outside a tight ancestor clip.
+    assert!(captured.cues.is_empty());
 }

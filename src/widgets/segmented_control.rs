@@ -290,7 +290,10 @@ impl Widget for SegmentedControl {
                 let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
                 let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
                 cx.scene
+                    .begin_clip(rect, Some(RoundedCorners::uniform(radius)));
+                cx.scene
                     .push_rect(seg_rect, overlay_color, LAYER_CONTENT + 1, None);
+                cx.scene.end_clip();
             }
         }
 

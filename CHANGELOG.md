@@ -4,6 +4,28 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ScrollArea overlay domains** — Opposing overlay scrollbars no longer manufacture movement on a fitting axis. Ordinary final layout and retained initialization determine eligibility from current logical content, including after shrink; genuine overflow retains its edge-reveal allowance. Child constraints and full content extents are unchanged.
+
+- **Restrained desktop chrome** — Built-in themes use achromatic surfaces and quieter slate accents; Compact editable fields use minimal two-unit corners. GroupBox keeps its effective legend metrics while integrating a fine outlined caption with the rounded section frame; explicit colors and square custom borders remain supported. Segmented hover fill stays inside its existing outer corners.
+
+- **Native drag lifecycle** — Native App retires completed layout-transition bookkeeping after Timeline advance. Geometry-dependent Absolute drags ignore terminal transition entries while genuinely active ancestor transitions still cancel safely; no product-side capture bypass.
+
+- **GroupBox readability** — Standard section frames use the neutral theme border; legend sizes now mean their effective font size without hidden scaling. Inputs and Controls inherits the standard frame and surface instead of faint local overrides; explicit colors, fills and padding remain supported.
+
+- **Explicit control composition** — Local alignment groups can opt into value-before-label trailing slots; horizontal Sliders can place their owned caption on the left independently of numeric-field side. Calibration shows both real independent compositions without changing defaults or editor ownership.
+
+- **ComboBox input separation** — Expanded ComboBox keeps its joined owner-driven outer enclosure while a neutral theme border separates the actual input from the popup, above or below; closed and invisible popups add no separator.
+
+- **Local control alignment** — Added opt-in `ControlAlignmentGroup` and value-only Layout parts requests for horizontal Slider/RangeSlider and real TextField/ComboBox rows, including tree-owned `ControlCaption` and transparent TooltipHost forwarding. Local measured label/value reserves align both visible track edges without moving fields, changing values or sharing input ownership. Overflow retains full logical content with traversal clipping; Showcase Envelope demonstrates mixed editable rows in one group; Calibration consistently places both numeric fields on the right in its independent group. Additive capability increments Halcyon to 0.219.0-beta.
+
+- **Slider active appearance** — Default Slider and RangeSlider emphasize the current active thumb or existing handle shape in the accent instead of a separate Capture ring. Navigation remains distinct; decorative emphasis preserves value centers, allocation, pointer mapping and numeric-editor ownership.
+
+- **Showcase standard Commands buttons** — Stage, Apply and Rollback inherit the current theme’s default Button padding and appearance. They remain naturally sized, with labels, callbacks, tooltips, wrapping and row spacing preserved.
+
+- **Allocated slider width** — Horizontal Slider and RangeSlider honor explicit width while preserving natural measurement and label/value sizing. Range painting and pointer mapping share the allocated track; Stretch propagates finite cross width through transparent hosts without constraining an unbounded main axis. Showcase Envelope and Calibration declare stretched rows.
+
+- **Steel-blue built-in accents** — Light and Dark themes use calmer steel-blue accent, hover, tint, navigation-focus and accent-icon roles. Capture, semantic status and neutral colors, control geometry and explicit custom appearances retain their existing owners.
+
 - **Compact Button resting weight** — The default Compact Button softens its resting surface and outline contrast against the configured canvas. Typography, measured rows, natural width, hit bounds, square corners and active/focus cues stay unchanged; explicit Button appearances and other densities retain their existing paths.
 
 - **Default control row metrics** — Standalone and child-backed default Buttons share the configured text-row reserve with TextField, ComboBox and SpinBox. Layout grows natural rows for actual font metrics and the existing optical baseline while preserving child measurement, explicit Button padding/appearance and allocation constraints. Theme font, spacing, padding, radii and colors are unchanged.

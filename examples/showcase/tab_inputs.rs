@@ -6,7 +6,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
+use halcyon::core::layout::{Alignment, ControlTrailingOrder, EdgeInsets, FlexParams};
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
@@ -28,6 +28,7 @@ use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::slider::{SliderLabelSide, ValueFieldSide};
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use halcyon::widgets::tabular_view::Column;
@@ -37,6 +38,7 @@ use halcyon::widgets::tabular_view::data_adapter::{
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
+use halcyon::widgets::{ControlAlignmentGroup, ControlCaption};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -50,8 +52,6 @@ impl ShowcaseScreen {
         GroupBox::new(content, label)
             .with_padding(6.0)
             .with_label_size(13.0)
-            .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.006))
-            .with_border(1.0, Color::from_srgb(0.0, 0.0, 0.0, 0.070))
     }
 
     /// SPEC-HAL-226A: wrap `widget` in a `Tip` carrying `tip`, add it under
@@ -285,52 +285,106 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        let range_col = cx.tree.add_child(
+        let range_host = cx.tree.add_child(
             range_box,
-            Box::new(Flex::column().with_spacing(5.0)),
+            Box::new(Flex::column().with_align_items(Alignment::Stretch)),
+            None,
+            0,
+        );
+        let range_col = cx.tree.add_child(
+            range_host,
+            Box::new(ControlAlignmentGroup::column().with_spacing(5.0)),
             None,
             0,
         );
         halcyon::replace_widget!(
             cx.tree,
             range_box,
-            Self::compact_input_groupbox(range_col, "Envelope")
+            Self::compact_input_groupbox(range_host, "Envelope")
         );
 
         // Slider
         let sl = halcyon::widgets::slider::Slider::new(0.0, 1.0)
             .with_label("Throttle")
             .with_value(0.7);
-        Self::add_tipped(
+        let member = Self::add_tipped(
             cx,
             range_col,
             0,
             "Fraction of available throughput to use",
             Box::new(sl),
         );
+        let host = cx.tree.node(member).unwrap().parent.unwrap();
+        cx.tree.set_control_alignment_member(host, true);
 
         // Slider with different value
         let sl2 = halcyon::widgets::slider::Slider::new(0.0, 1.0)
             .with_label("GPU budget")
             .with_value(0.45);
-        Self::add_tipped(
+        let member = Self::add_tipped(
             cx,
             range_col,
             1,
             "Share of GPU capacity allocated to this job",
             Box::new(sl2),
         );
+        let host = cx.tree.node(member).unwrap().parent.unwrap();
+        cx.tree.set_control_alignment_member(host, true);
 
         // RangeSlider
         let rs = halcyon::widgets::range_slider::RangeSlider::new(0.0, 1000.0, 200.0, 800.0)
             .with_label("Latency band");
-        Self::add_tipped(
+        let member = Self::add_tipped(
             cx,
             range_col,
             2,
             "Acceptable end-to-end latency window",
             Box::new(rs),
         );
+        let host = cx.tree.node(member).unwrap().parent.unwrap();
+        cx.tree.set_control_alignment_member(host, true);
+
+        let node_row = Self::add_tipped(
+            cx,
+            range_col,
+            3,
+            "Independent target node input",
+            Box::new(ControlCaption::new("Target node")),
+        );
+        cx.tree.add_child(
+            node_row,
+            Box::new(
+                halcyon::widgets::text_field::TextField::new()
+                    .with_text("edge-router-07.ops.local")
+                    .with_placeholder("host or service alias"),
+            ),
+            None,
+            0,
+        );
+        let host = cx.tree.node(node_row).unwrap().parent.unwrap();
+        cx.tree.set_control_alignment_member(host, true);
+
+        let fleet_row = Self::add_tipped(
+            cx,
+            range_col,
+            4,
+            "Independent editable target fleet",
+            Box::new(ControlCaption::new("Target fleet")),
+        );
+        cx.tree.add_child(
+            fleet_row,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "prod-eu-west-gpu".into(),
+                "prod-us-east-gpu".into(),
+                "staging-hil".into(),
+                "bench-lab".into(),
+                "local-sim".into(),
+            ])),
+            None,
+            0,
+        );
+        let host = cx.tree.node(fleet_row).unwrap().parent.unwrap();
+        cx.tree.set_control_alignment_member(host, true);
 
         // ─── GroupBox: Commands ───
         let btn_box = cx.tree.add_child(
@@ -361,7 +415,7 @@ impl ShowcaseScreen {
             btn_row,
             0,
             "Stage the pending configuration without applying",
-            Box::new(Button::new(NodeId(0)).with_padding(4.0)),
+            Box::new(Button::new(NodeId(0))),
         );
         let b1_label = cx
             .tree
@@ -369,7 +423,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             b1,
-            Button::new(b1_label).with_padding(4.0).on_click(|| {
+            Button::new(b1_label).on_click(|| {
                 println!("Stage clicked");
             })
         );
@@ -379,7 +433,7 @@ impl ShowcaseScreen {
             btn_row,
             1,
             "Apply the staged configuration to the target",
-            Box::new(Button::new(NodeId(0)).with_padding(4.0)),
+            Box::new(Button::new(NodeId(0))),
         );
         let b2_label = cx
             .tree
@@ -387,7 +441,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             b2,
-            Button::new(b2_label).with_padding(4.0).on_click(|| {
+            Button::new(b2_label).on_click(|| {
                 println!("Apply clicked");
             })
         );
@@ -397,7 +451,7 @@ impl ShowcaseScreen {
             btn_row,
             2,
             "Revert to the last applied configuration",
-            Box::new(Button::new(NodeId(0)).with_padding(4.0)),
+            Box::new(Button::new(NodeId(0))),
         );
         let b3_label = cx
             .tree
@@ -405,7 +459,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             b3,
-            Button::new(b3_label).with_padding(4.0).on_click(|| {
+            Button::new(b3_label).on_click(|| {
                 println!("Rollback clicked");
             })
         );
@@ -481,41 +535,63 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let sla_col =
-            cx.tree
-                .add_child(sla_box, Box::new(Flex::column().with_spacing(5.0)), None, 0);
+        let sla_host = cx.tree.add_child(
+            sla_box,
+            Box::new(
+                Flex::column()
+                    .with_align_items(Alignment::Stretch)
+                    .with_spacing(5.0),
+            ),
+            None,
+            0,
+        );
         halcyon::replace_widget!(
             cx.tree,
             sla_box,
-            Self::compact_input_groupbox(sla_col, "Calibration")
+            Self::compact_input_groupbox(sla_host, "Calibration")
         );
-
-        // Slider with editable value display (right side, default)
-        let sl_val = halcyon::widgets::slider::Slider::new(0.0, 100.0)
-            .with_value(42.0)
-            .with_label("Overlay alpha")
-            .with_value_display();
-        Self::add_tipped(
-            cx,
-            sla_col,
-            0,
-            "Opacity of the diagnostic overlay",
-            Box::new(sl_val),
-        );
-
-        // Slider with value field on left side
-        let sl_left = halcyon::widgets::slider::Slider::new(0.0, 100.0)
-            .with_value(75.0)
-            .with_label("Thermal cap")
-            .with_value_display()
-            .with_value_field_side(halcyon::widgets::slider::ValueFieldSide::Left);
-        Self::add_tipped(
-            cx,
-            sla_col,
-            1,
-            "Maximum sustained thermal load",
-            Box::new(sl_left),
-        );
+        for (title, order, side) in [
+            (
+                "Slider · value · label",
+                ControlTrailingOrder::ValueThenLabel,
+                SliderLabelSide::Right,
+            ),
+            (
+                "Label · slider · value",
+                ControlTrailingOrder::LabelThenValue,
+                SliderLabelSide::Left,
+            ),
+        ] {
+            cx.tree
+                .add_child(sla_host, Box::new(Label::new(title)), None, 0);
+            let group = cx.tree.add_child(
+                sla_host,
+                Box::new(
+                    ControlAlignmentGroup::column()
+                        .with_spacing(5.0)
+                        .with_trailing_order(order),
+                ),
+                None,
+                0,
+            );
+            for (row, (label, value, tip)) in [
+                ("Overlay alpha", 42.0, "Opacity of the diagnostic overlay"),
+                ("Thermal cap", 75.0, "Maximum sustained thermal load"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let slider = halcyon::widgets::slider::Slider::new(0.0, 100.0)
+                    .with_value(value)
+                    .with_label(label)
+                    .with_label_side(side)
+                    .with_value_display()
+                    .with_value_field_side(ValueFieldSide::Right);
+                let member = Self::add_tipped(cx, group, row, tip, Box::new(slider));
+                let host = cx.tree.node(member).unwrap().parent.unwrap();
+                cx.tree.set_control_alignment_member(host, true);
+            }
+        }
 
         // ─── GroupBox: Connection Profile ───
         let text_box = cx.tree.add_child(

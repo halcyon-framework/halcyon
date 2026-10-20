@@ -468,18 +468,29 @@ impl ScrollArea {
         retained_vertical_offset: Option<f32>,
     ) -> f32 {
         self.record_final_layout_anchor_container_size(container_size);
-        // Initial restoration uses current logical metrics, never newborn extents.
-        if retained_horizontal_offset.is_some() || retained_vertical_offset.is_some() {
-            let bar_thickness = self.scrollbar_v.config.thickness;
-            let hbar_occludes =
-                self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
-            let vbar_occludes =
-                self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
-            *domain_viewport = Size::new(
-                (container_size.width - if vbar_occludes { bar_thickness } else { 0.0 }).max(0.0),
-                (container_size.height - if hbar_occludes { bar_thickness } else { 0.0 }).max(0.0),
-            );
-        }
+        // Opposing overlays extend genuine overflow; they must not create it
+        // on a fitting axis. Ordinary layout and restoration use current metrics.
+        let bar_thickness = self.scrollbar_v.config.thickness;
+        let vbar_occludes =
+            self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
+        let hbar_occludes =
+            self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
+        *domain_viewport = Size::new(
+            (container_size.width
+                - if vbar_occludes && content_size.width > container_size.width {
+                    bar_thickness
+                } else {
+                    0.0
+                })
+            .max(0.0),
+            (container_size.height
+                - if hbar_occludes && content_size.height > container_size.height {
+                    bar_thickness
+                } else {
+                    0.0
+                })
+            .max(0.0),
+        );
 
         // =======================================================================
         // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
@@ -489,7 +500,8 @@ impl ScrollArea {
         // viewport_extent = domain_viewport: the container minus any strip
         // occluded by a visible opposing overlay scrollbar (occlusion-aware
         // INV-SCROLL-DOMAIN-CLOSED). max_scroll = content_extent - viewport_extent
-        // therefore lets content clear the bar.
+        // therefore lets overflowing content clear the bar; a fitting axis
+        // retains the full allocated extent.
         // content_extent = child content + 2*root_inset (padding in scroll domain).
         //
         // The reveal calculation in resolve_reveal_rect() must account for root_inset
@@ -3225,5 +3237,139 @@ impl ScrollArea {
         } else {
             ScrollbarState::Normal
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{FusedInputEvent, InteractionDomains, ScrollSource, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::core::icon::IconRegistry;
+    use crate::core::layout::FlexParams;
+    use crate::core::rect_authority::UpdateAuthorityGuard;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::widgets::flex::Flex;
+    use crate::widgets::gauge::{Gauge, GaugeConfig};
+    use crate::widgets::groupbox::GroupBox;
+    use std::time::Instant;
+
+    #[test]
+    fn scroll_area_vertical_overflow_does_not_invent_horizontal_range() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired()), None, 0);
+        tree.set_flex(scroll, FlexParams::flexible(1.0));
+        let dashboard = tree.add_child(scroll, Box::new(Flex::column()), None, 0);
+        let group = tree.add_child(
+            dashboard,
+            Box::new(GroupBox::new(NodeId(0), "System Gauges")),
+            None,
+            0,
+        );
+        let content = tree.add_child(group, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        crate::replace_widget!(tree, group, GroupBox::new(content, "System Gauges"));
+        let mut first_gauge = None;
+        for (row, labels) in [&["CPU", "MEMORY", "DISK I/O"][..], &["NETWORK", "GPU"][..]]
+            .into_iter()
+            .enumerate()
+        {
+            let row = tree.add_child(
+                content,
+                Box::new(Flex::row().with_spacing(8.0)),
+                None,
+                row as i16,
+            );
+            for (index, label) in labels.iter().enumerate() {
+                let gauge = tree.add_child(
+                    row,
+                    Box::new(Gauge::new().with_config(GaugeConfig {
+                        label: Some((*label).to_owned()),
+                        ..Default::default()
+                    })),
+                    None,
+                    index as i16,
+                );
+                tree.set_flex(gauge, FlexParams::flexible(1.0));
+                first_gauge.get_or_insert(gauge);
+            }
+        }
+        tree.node_mut(scroll)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .unwrap()
+            .wire_content(dashboard);
+
+        let theme = Theme::default();
+        let icons = IconRegistry::new(&[]);
+        let mut text = FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        // A real resize gives the scroll owner prior vertical-overflow metrics.
+        for width in [806.0, 800.0] {
+            harness.frame(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(width, 600.0)),
+                &theme,
+                &mut text,
+                &icons,
+            );
+        }
+        let bounds = tree.get_rect(scroll).unwrap();
+        let content_size = tree.get_content_size(dashboard).unwrap();
+        assert!(content_size.width <= bounds.width);
+        assert!(content_size.height > bounds.height);
+        let gauge = tree.get_absolute_paint_rect(first_gauge.unwrap()).unwrap();
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let mut bindings = crate::runtime::binding_registry::BindingRegistry::new();
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::Scroll {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: Point::new(gauge.x + gauge.width / 2.0, gauge.y + gauge.height / 2.0),
+                delta: (-40.0, -40.0),
+                source: ScrollSource::Wheel,
+            },
+            Some(root),
+            &mut text,
+            None,
+            domains.primary_state_mut(),
+            &mut bindings,
+        );
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            tree.update_scroll_animations(1.0 / 60.0);
+        }
+        let area = tree
+            .node(scroll)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ScrollArea>()
+            .unwrap();
+        let scroll = area.scroll_container().unwrap();
+        eprintln!(
+            "Gauges allocation={bounds:?}, content={content_size:?}, domain={:?}, max={:?}, target=({}, {}), visual={:?}",
+            scroll.viewport_size,
+            scroll.max_scroll(),
+            area.target_scroll_x(),
+            area.target_scroll_y(),
+            area.scroll_offset(),
+        );
+        assert!(area.target_scroll_y() > 0.0 && area.visual_scroll_y() > 0.0);
+        assert_eq!(
+            area.target_scroll_x(),
+            0.0,
+            "fitting content must not acquire X movement"
+        );
+        assert_eq!(area.horizontal_scroll_offset(), 0.0);
+        assert_eq!(scroll.max_scroll().0, 0.0);
     }
 }

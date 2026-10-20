@@ -466,16 +466,15 @@ impl Flex {
         // For Vertical (column): width tight (cross), height tight (main)
         // For Horizontal (row): width tight (main), height tight (cross)
         //
-        // SPEC-PM-005 §7 EXTENSION: skip pass-2 when Flex is in unbounded-
-        // measurement mode (parent supplied INF on the main axis). In that
-        // mode, grow distribution was already skipped (see line ~275:
-        // `free.is_finite()` guard), so rects carry sentinel `base_main`
-        // values — including 0 for fill widgets that have no intrinsic
-        // main-axis size. Tight relayout against those rects propagates
-        // `Constraints::tight(W, 0)` through the subtree and corrupts every
-        // descendant rect. Pass-2 runs normally when the parent eventually
-        // supplies bounded constraints; that is the layout that matters.
-        if main_max_space.is_finite() {
+        // SPEC-PM-005: keep natural main-axis measurement unbounded. Fill
+        // children can have sentinel base_main=0, which must not become a
+        // tight main allocation. A finite Stretch cross allocation still
+        // needs to reach descendants, independently of main-axis sizing.
+        let bounded_main = main_max_space.is_finite();
+        // Stretch still propagates its finite cross allocation during natural
+        // main-axis measurement; never tighten a sentinel main extent to zero.
+        if bounded_main || (self.align_items == Alignment::Stretch && cross_size_final.is_finite())
+        {
             for it in &items {
                 if let Some(rect) = cx.tree.get_rect(it.node) {
                     // PERF: Skip Pass-3 when the rect already matches Pass-1's
@@ -515,8 +514,21 @@ impl Flex {
                     if basis_neutral && main_unchanged && cross_unchanged && !needs_viewport {
                         continue;
                     }
-                    let constraints =
-                        Constraints::new(rect.width, rect.width, rect.height, rect.height);
+                    let constraints = if bounded_main {
+                        Constraints::new(rect.width, rect.width, rect.height, rect.height)
+                    } else {
+                        if cross_unchanged {
+                            continue;
+                        }
+                        match self.axis {
+                            Axis::Horizontal => {
+                                Constraints::new(0.0, f32::INFINITY, rect.height, rect.height)
+                            }
+                            Axis::Vertical => {
+                                Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
+                            }
+                        }
+                    };
                     cx.relayout_child_with_constraints(it.node, constraints);
                 }
             }

@@ -1100,6 +1100,29 @@ impl Widget for TextField {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // Scoped intrinsic measurement must not consume editing/focus initialization.
+        if !self.embedded
+            && cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure)
+        {
+            let geom = cx.theme.geometry.text_field;
+            let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+            let line_height = crate::core::text_engine::compute_control_line_height(
+                cx.theme.typography.line_height,
+                &metrics,
+                cx.theme.typography.baseline_offset,
+            );
+            let req = crate::core::layout::ControlPartsRequirements {
+                leading: Default::default(),
+                trailing: Default::default(),
+                // A flexible editor reserves a usable minimum, never the edited string.
+                body_width: geom
+                    .min_hit_size
+                    .max(geom.padding_x * 2.0 + cx.theme.typography.caret_thickness),
+                height: geom.padding_y * 2.0 + line_height,
+            };
+            cx.report_control_parts(req);
+            return LayoutResult::fit(Size::new(req.body_width, req.height));
+        }
         if self.start_captured {
             self.start_captured = false;
             // SPEC-HAL-328 §3.1: request focus + capture via the proper framework

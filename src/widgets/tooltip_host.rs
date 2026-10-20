@@ -60,7 +60,7 @@ impl Widget for TooltipHost {
         let Some(&child) = children.first() else {
             return LayoutResult::fit(Size::zero());
         };
-        let result = cx.layout_child_full(child, constraints);
+        let result = cx.forward_control_parts(child, constraints);
         cx.set_child_rect(
             child,
             RectF::new(0.0, 0.0, result.size.width, result.size.height),

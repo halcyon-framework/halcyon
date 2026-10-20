@@ -9,7 +9,10 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
 };
-use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::layout::{
+    Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements,
+    ControlSideRequirements, LayoutResult, ResolvedControlParts,
+};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle};
 use crate::core::paragraph::TextAlign;
@@ -106,6 +109,14 @@ pub enum ValueFieldSide {
     Right,
 }
 
+/// Side of a horizontal Slider's owned caption; numeric-field side is independent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SliderLabelSide {
+    Left,
+    #[default]
+    Right,
+}
+
 /// Pure reducer for Slider state.
 ///
 /// Returns `Some(new_value)` when value actually changes.
@@ -168,6 +179,7 @@ pub struct Slider {
     domain: SliderDomain,
     /// SPEC-HAL-210 INV-C3: Owned value label. None = no value display.
     label: Option<String>,
+    label_side: SliderLabelSide,
     /// Pre-formatted value text buffer. Updated on value change to avoid per-frame allocation.
     value_text: String,
     /// Format function for value display. Default: "{value:.1}".
@@ -182,6 +194,7 @@ pub struct Slider {
     layout_bounds: Cell<Size>,
     /// Cached geometry from layout for use in handle_event.
     cached_track_length: f32,
+    aligned_parts: Option<ResolvedControlParts>,
     cached_thumb_diameter: f32,
     /// Layout-measured label rect relative to the track end and control center.
     cached_label_rect: Option<RectF>,
@@ -234,6 +247,7 @@ impl Slider {
             },
             domain,
             label: None,
+            label_side: SliderLabelSide::Right,
             value_text: String::new(),
             value_formatter: None,
             show_value: false,
@@ -241,6 +255,7 @@ impl Slider {
             binding: None,
             layout_bounds: Cell::new(Size::zero()),
             cached_track_length: 0.0,
+            aligned_parts: None,
             cached_thumb_diameter: 0.0,
             cached_label_rect: None,
             cached_part_width: 0.0,
@@ -272,6 +287,14 @@ impl Slider {
     /// Place the editable value field on the given side of the track.
     pub fn with_value_field_side(mut self, side: ValueFieldSide) -> Self {
         self.value_field_side = side;
+        self
+    }
+
+    /// Place the owned caption on a horizontal track's side. Default: Right.
+    /// Left is supported by Track/Bar/Pill; a labeled Radial configuration is rejected.
+    /// This does not move the numeric field or change input/value semantics.
+    pub fn with_label_side(mut self, side: SliderLabelSide) -> Self {
+        self.label_side = side;
         self
     }
 
@@ -384,13 +407,22 @@ impl Slider {
     /// Convert a local X position to a domain value.
     /// Convert a local X position to a domain value using cached geometry.
     fn x_to_value(&self, local_x: f32) -> f32 {
-        let track_w = self.cached_paint_width.get();
-        let thumb_d = self.cached_thumb_snapped.get();
+        let track_w = self
+            .aligned_parts
+            .map_or(self.cached_paint_width.get(), |p| p.body.width);
+        let thumb_d = if self.aligned_parts.is_some() {
+            self.cached_thumb_diameter
+        } else {
+            self.cached_thumb_snapped.get()
+        };
         let thumb_radius = thumb_d * 0.5;
         let usable = track_w - thumb_d;
         // Translate widget-local x to track-local x (track may be offset when
         // value field is on the left).
-        let track_local_x = local_x - self.cached_track_offset_x.get();
+        let track_local_x = local_x
+            - self
+                .aligned_parts
+                .map_or(self.cached_track_offset_x.get(), |p| p.body.x);
         let t = if usable > 0.0 {
             ((track_local_x - thumb_radius) / usable).clamp(0.0, 1.0)
         } else {
@@ -418,12 +450,39 @@ impl Slider {
 
     /// Convert a local X position to a domain value for bar style (no thumb offset).
     fn x_to_value_bar(&self, local_x: f32) -> f32 {
-        let track_local_x = local_x - self.cached_track_offset_x.get();
-        let t = (track_local_x / self.cached_paint_width.get()).clamp(0.0, 1.0);
+        let track_local_x = local_x
+            - self
+                .aligned_parts
+                .map_or(self.cached_track_offset_x.get(), |p| p.body.x);
+        let width = self
+            .aligned_parts
+            .map_or(self.cached_paint_width.get(), |p| p.body.width);
+        let t = (track_local_x / width).clamp(0.0, 1.0);
         self.domain.denormalize(t)
     }
 
+    fn value_field_rect(&self) -> RectF {
+        self.aligned_parts.map_or_else(
+            || self.cached_value_field_rect.get(),
+            |p| p.value.unwrap_or(RectF::zero()),
+        )
+    }
+
+    fn aligned_body_has_travel(&self) -> bool {
+        self.aligned_parts.is_none_or(|p| {
+            p.body.width
+                > if self.display_style == TrackDisplayStyle::Track {
+                    self.cached_thumb_diameter
+                } else {
+                    0.0
+                }
+        })
+    }
+
     fn label_rect(&self, track_end: f32, control_height: f32) -> Option<RectF> {
+        if let Some(parts) = self.aligned_parts {
+            return parts.label;
+        }
         let mut rect = self.cached_label_rect?;
         rect.x += track_end;
         rect.y += control_height * 0.5;
@@ -469,26 +528,32 @@ impl Slider {
             let font_size = theme.typography.font_size;
 
             // Value field x depends on configured side.
-            let value_field_x = match self.value_field_side {
-                ValueFieldSide::Right => {
-                    // Right of track (after the label, if any).
-                    if self.label.is_some() {
-                        label_x + label_w + geom.label_gap
-                    } else {
-                        track_x + actual_track_w + geom.label_gap
+            let value_field_x = if let Some(parts) = self.aligned_parts {
+                rect.x + parts.value.unwrap().x
+            } else {
+                match self.value_field_side {
+                    ValueFieldSide::Right => {
+                        // Right of track (after the label, if any).
+                        if self.label.is_some() {
+                            label_x + label_w + geom.label_gap
+                        } else {
+                            track_x + actual_track_w + geom.label_gap
+                        }
                     }
+                    ValueFieldSide::Left => rect.x,
                 }
-                ValueFieldSide::Left => rect.x,
             };
 
             let value_rect = RectF::new(value_field_x, rect.y, value_field_width, rect.height);
             // Cache rect in widget-local coords for hit-testing.
-            self.cached_value_field_rect.set(RectF::new(
-                value_field_x - rect.x,
-                0.0,
-                value_field_width,
-                rect.height,
-            ));
+            if self.aligned_parts.is_none() {
+                self.cached_value_field_rect.set(RectF::new(
+                    value_field_x - rect.x,
+                    0.0,
+                    value_field_width,
+                    rect.height,
+                ));
+            }
 
             // Sunken input background (always visible, editing or not).
             let scale = cx.scale_factor;
@@ -571,21 +636,24 @@ impl Slider {
         }
     }
 
+    fn track_is_active(&self, cx: &PaintContext) -> bool {
+        !self.state.disabled && !self.value_editing && (self.state.active || cx.has_capture())
+    }
+
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
-        if self.state.disabled || !cx.has_focus_cue() {
+        if self.state.disabled
+            || self.value_editing
+            || self.track_is_active(cx)
+            || !cx.has_focus_cue()
+        {
             return;
         }
-        let captured = cx.has_capture();
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,
-            if captured {
-                ControlChromeState::Captured
-            } else {
-                ControlChromeState::Focused
-            },
+            ControlChromeState::Focused,
             ControlValidationState::Neutral,
         );
-        let width = Self::focus_cue_width(cx, captured);
+        let width = chrome.focus_width;
         // Keep the Track cue separate from the thumb fill.
         let gap = if self.display_style == TrackDisplayStyle::Track {
             2.0 * cx.one_px()
@@ -614,11 +682,7 @@ impl Slider {
         let cue_radius = (radius + outset).min(cue_rect.width.min(cue_rect.height) * 0.5);
         cx.scene.push_border_rounded_rect(
             cue_rect,
-            if self.display_style == TrackDisplayStyle::Track {
-                cx.theme.focus_ring.capture_color
-            } else {
-                chrome.focus_color
-            },
+            chrome.focus_color,
             width,
             RoundedCorners::uniform(cue_radius),
             crate::core::paint::LAYER_FOCUS + 1,
@@ -627,6 +691,17 @@ impl Slider {
     }
 
     fn paint_track_style(&self, cx: &mut PaintContext, rect: RectF) {
+        if !self.aligned_body_has_travel() {
+            let parts = self.aligned_parts.unwrap();
+            self.paint_label(
+                cx,
+                rect,
+                rect.x + parts.body.x,
+                parts.body.width,
+                parts.value.map_or(0.0, |v| v.width),
+            );
+            return;
+        }
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
 
@@ -644,35 +719,45 @@ impl Slider {
 
         // Reserve space for the optional label and value field so the track
         // (and its hit area) does not overlap them. Compute side-aware track_x.
-        let font_size = theme.typography.font_size;
-        let label_w = if let Some(label_text) = &self.label {
-            cx.text_engine.measure(label_text, font_size).0
+        let (actual_track_w, track_x, value_field_width) = if let Some(parts) = self.aligned_parts {
+            (
+                parts.body.width,
+                rect.x + parts.body.x,
+                parts.value.map_or(0.0, |v| v.width),
+            )
         } else {
-            0.0
-        };
-        let value_field_width = if self.show_value {
-            let padding_x = theme.geometry.text_field.padding_x;
-            let max_text = self.max_value_text();
-            let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
-            max_w + padding_x * 2.0
-        } else {
-            0.0
-        };
-        let label_extras = if self.label.is_some() {
-            geom.label_gap + label_w
-        } else {
-            0.0
-        };
-        let value_extras = if self.show_value {
-            geom.label_gap + value_field_width
-        } else {
-            0.0
-        };
-        let actual_track_w = (rect.width - label_extras - value_extras).max(0.0);
-        let track_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
-            rect.x + value_field_width + geom.label_gap
-        } else {
-            rect.x
+            let font_size = theme.typography.font_size;
+            let label_w = if let Some(label_text) = &self.label {
+                cx.text_engine.measure(label_text, font_size).0
+            } else {
+                0.0
+            };
+            let value_field_width = if self.show_value {
+                let padding_x = theme.geometry.text_field.padding_x;
+                let max_text = self.max_value_text();
+                let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
+                max_w + padding_x * 2.0
+            } else {
+                0.0
+            };
+            let label_extras = if self.label.is_some() {
+                geom.label_gap + label_w
+            } else {
+                0.0
+            };
+            let value_extras = if self.show_value {
+                geom.label_gap + value_field_width
+            } else {
+                0.0
+            };
+            let actual_track_w = (rect.width - label_extras - value_extras).max(0.0);
+            let track_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
+                rect.x + value_field_width + geom.label_gap
+            } else {
+                rect.x
+            };
+
+            (actual_track_w, track_x, value_field_width)
         };
 
         let slot_left = snap_to_physical(track_x, scale);
@@ -688,8 +773,12 @@ impl Slider {
         // each visible endpoint. Label/value placement retains the outer slot.
         let cue_outset =
             Self::focus_cue_width(cx, false).max(Self::focus_cue_width(cx, true)) + 2.0 * one_px;
-        let inset = ((cue_outset / one_px).ceil() * one_px)
-            .min(((slot_right - slot_left - thumb_diameter_snapped) * 0.5).max(0.0));
+        let inset = if self.aligned_parts.is_some() {
+            0.0
+        } else {
+            ((cue_outset / one_px).ceil() * one_px)
+                .min(((slot_right - slot_left - thumb_diameter_snapped) * 0.5).max(0.0))
+        };
         let bx = slot_left + inset;
         let br = slot_right - inset;
         let bw = br - bx;
@@ -697,12 +786,18 @@ impl Slider {
         let snapped_track = RectF::new(bx, by, bw, bh);
 
         // Cache the actual rendered track width and offset for handle_event pointer mapping.
-        self.cached_paint_width.set(bw);
-        self.cached_track_offset_x.set(bx - rect.x);
-        self.cached_thumb_snapped.set(thumb_diameter_snapped);
+        if self.aligned_parts.is_none() {
+            self.cached_paint_width.set(bw);
+            self.cached_track_offset_x.set(bx - rect.x);
+            self.cached_thumb_snapped.set(thumb_diameter_snapped);
+        }
 
         // Coordinate track emphasis with the complete control focus stroke.
-        let focus_emphasis = if cx.has_focus_cue() { 1.0 } else { 0.0 };
+        let focus_emphasis = if !self.value_editing && cx.has_focus_cue() {
+            1.0
+        } else {
+            0.0
+        };
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
@@ -757,11 +852,17 @@ impl Slider {
             thumb_diameter_snapped,
             thumb_diameter_snapped,
         );
-        let thumb_radius = thumb_diameter_snapped * 0.5;
+        // Decoration grows about the value center; cached mapping keeps the resting diameter.
+        let painted_thumb = if self.track_is_active(cx) {
+            thumb_rect.expand(thumb_diameter_snapped * 0.125)
+        } else {
+            thumb_rect
+        };
+        let thumb_radius = painted_thumb.height * 0.5;
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
-        } else if self.state.active {
+        } else if self.track_is_active(cx) {
             theme
                 .colors
                 .accents
@@ -776,7 +877,7 @@ impl Slider {
         };
 
         cx.scene.push_rounded_rect(
-            thumb_rect,
+            painted_thumb,
             thumb_color,
             RoundedCorners::uniform(thumb_radius),
             5,
@@ -788,6 +889,17 @@ impl Slider {
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
+        if !self.aligned_body_has_travel() {
+            let parts = self.aligned_parts.unwrap();
+            self.paint_label(
+                cx,
+                rect,
+                rect.x + parts.body.x,
+                parts.body.width,
+                parts.value.map_or(0.0, |v| v.width),
+            );
+            return;
+        }
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
         let slider_geom = &theme.geometry.slider;
@@ -803,35 +915,45 @@ impl Slider {
 
         // Reserve space for the optional label and value field so the bar
         // (and its hit area) does not overlap them. Compute side-aware track_x.
-        let font_size = theme.typography.font_size;
-        let label_w = if let Some(label_text) = &self.label {
-            cx.text_engine.measure(label_text, font_size).0
+        let (actual_track_w, track_x, value_field_width) = if let Some(parts) = self.aligned_parts {
+            (
+                parts.body.width,
+                rect.x + parts.body.x,
+                parts.value.map_or(0.0, |v| v.width),
+            )
         } else {
-            0.0
-        };
-        let value_field_width = if self.show_value {
-            let padding_x = theme.geometry.text_field.padding_x;
-            let max_text = self.max_value_text();
-            let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
-            max_w + padding_x * 2.0
-        } else {
-            0.0
-        };
-        let label_extras = if self.label.is_some() {
-            slider_geom.label_gap + label_w
-        } else {
-            0.0
-        };
-        let value_extras = if self.show_value {
-            slider_geom.label_gap + value_field_width
-        } else {
-            0.0
-        };
-        let actual_track_w = (rect.width - label_extras - value_extras).max(0.0);
-        let track_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
-            rect.x + value_field_width + slider_geom.label_gap
-        } else {
-            rect.x
+            let font_size = theme.typography.font_size;
+            let label_w = if let Some(label_text) = &self.label {
+                cx.text_engine.measure(label_text, font_size).0
+            } else {
+                0.0
+            };
+            let value_field_width = if self.show_value {
+                let padding_x = theme.geometry.text_field.padding_x;
+                let max_text = self.max_value_text();
+                let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
+                max_w + padding_x * 2.0
+            } else {
+                0.0
+            };
+            let label_extras = if self.label.is_some() {
+                slider_geom.label_gap + label_w
+            } else {
+                0.0
+            };
+            let value_extras = if self.show_value {
+                slider_geom.label_gap + value_field_width
+            } else {
+                0.0
+            };
+            let actual_track_w = (rect.width - label_extras - value_extras).max(0.0);
+            let track_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
+                rect.x + value_field_width + slider_geom.label_gap
+            } else {
+                rect.x
+            };
+
+            (actual_track_w, track_x, value_field_width)
         };
 
         let bx = snap_to_physical(track_x, scale);
@@ -840,8 +962,10 @@ impl Slider {
         let bb = snap_to_physical(bar_y + bar_height, scale);
         let bw = br - bx;
         let bh = bb - by;
-        self.cached_paint_width.set(bw);
-        self.cached_track_offset_x.set(track_x - rect.x);
+        if self.aligned_parts.is_none() {
+            self.cached_paint_width.set(bw);
+            self.cached_track_offset_x.set(track_x - rect.x);
+        }
         let snapped_bar = RectF::new(bx, by, bw, bh);
 
         // Background fill
@@ -875,9 +999,9 @@ impl Slider {
             let fill_rect = RectF::new(bx, bar_y, fill_x, bar_height);
             // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
             // emphasis combined into the existing hover_t-driven blend.
-            let focus_emphasis = if cx.has_capture() {
+            let focus_emphasis = if self.track_is_active(cx) {
                 1.0
-            } else if cx.has_focus_cue() {
+            } else if !self.value_editing && cx.has_focus_cue() {
                 0.5
             } else {
                 0.0
@@ -901,6 +1025,8 @@ impl Slider {
         let handle_x = bx + fill_x;
         let handle_color = if self.state.disabled {
             theme.colors.typography.muted
+        } else if self.track_is_active(cx) {
+            theme.colors.accents.primary
         } else {
             theme.colors.borders.strong
         };
@@ -910,7 +1036,12 @@ impl Slider {
             handle_w,
             bar_height + handle_overhang * 2.0,
         );
-        cx.scene.push_rect(handle_rect, handle_color, 4, None);
+        let painted_handle = if self.track_is_active(cx) {
+            handle_rect.expand(handle_w * 0.25)
+        } else {
+            handle_rect
+        };
+        cx.scene.push_rect(painted_handle, handle_color, 4, None);
 
         self.paint_focus_cue(cx, handle_rect, rect);
         self.paint_label(cx, rect, track_x, actual_track_w, value_field_width);
@@ -941,9 +1072,9 @@ impl Slider {
         // hover_t already driving the lerp with focus / capture state.
         // INV-FC-NO-NEW-GEOMETRY: same `fill_color` value used by the same
         // `push_radial_gauge` call — no new primitive.
-        let focus_emphasis = if cx.has_capture() {
+        let focus_emphasis = if self.track_is_active(cx) {
             1.0
-        } else if cx.has_focus_cue() {
+        } else if !self.value_editing && cx.has_focus_cue() {
             0.5
         } else {
             0.0
@@ -965,7 +1096,7 @@ impl Slider {
         cx.scene.push_radial_gauge(
             gauge_rect,
             fill,
-            0.15,
+            if self.track_is_active(cx) { 0.20 } else { 0.15 },
             track_color,
             fill_color,
             fill_color,
@@ -1014,9 +1145,8 @@ impl Slider {
         // Explicit cache rebuild so paint sees fresh data + correct
         // ascent/descent even before the framework re-layouts.
         // Same pattern as SpinBox enter_edit_mode.
-        let text_width = (self.cached_value_field_rect.get().width
-            - 2.0 * self.cached_text_field_padding_x)
-            .max(0.0);
+        let text_width =
+            (self.value_field_rect().width - 2.0 * self.cached_text_field_padding_x).max(0.0);
         self.value_field
             .rebuild_layout_cache(text_width, self.cached_font_size, cx.text_engine());
         // The existing Slider owner requests Capture for the editor's caret and keys.
@@ -1036,7 +1166,7 @@ impl Slider {
         phase: EventPhase,
     ) -> bool {
         if let Event::Pointer(pointer) = event {
-            let field = self.cached_value_field_rect.get();
+            let field = self.value_field_rect();
             let mut local = pointer.clone();
             local.local_pos = (pointer.local_pos.0 - field.x, pointer.local_pos.1 - field.y);
             self.value_field
@@ -1107,6 +1237,7 @@ impl Widget for Slider {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.slider;
+        self.aligned_parts = None;
         self.cached_label_rect = self.label.as_ref().map(|label_text| {
             let font_size = cx.theme.typography.font_size;
             let (width, _) = cx.text_engine.measure(label_text, font_size);
@@ -1127,6 +1258,10 @@ impl Widget for Slider {
             .cached_label_rect
             .map_or(0.0, |rect| rect.x + rect.width);
         if self.display_style == TrackDisplayStyle::Radial {
+            assert!(
+                self.label_side == SliderLabelSide::Right || self.label.is_none(),
+                "Slider left captions require a horizontal display style"
+            );
             let size = cx.theme.geometry.track_bar.bar_height * 2.0;
             self.cached_track_length = size;
             self.cached_thumb_diameter = geom.thumb_diameter;
@@ -1203,14 +1338,93 @@ impl Widget for Slider {
             self.value_field.layout(cx, tf_constraints, &[]);
         }
 
-        let width = total_width.min(constraints.max_width);
+        let requirements = ControlPartsRequirements {
+            leading: ControlSideRequirements {
+                label: self
+                    .cached_label_rect
+                    .filter(|_| self.label_side == SliderLabelSide::Left)
+                    .map(|r| ControlPartRequirement {
+                        width: r.width,
+                        gap: geom.label_gap,
+                    }),
+                value: (self.show_value && self.value_field_side == ValueFieldSide::Left)
+                    .then_some(ControlPartRequirement {
+                        width: self.cached_part_width
+                            - self.cached_label_rect.map_or(0.0, |r| r.x + r.width)
+                            - geom.label_gap,
+                        gap: geom.label_gap,
+                    }),
+            },
+            trailing: ControlSideRequirements {
+                label: self
+                    .cached_label_rect
+                    .filter(|_| self.label_side == SliderLabelSide::Right)
+                    .map(|r| ControlPartRequirement {
+                        width: r.width,
+                        gap: geom.label_gap,
+                    }),
+                value: (self.show_value && self.value_field_side == ValueFieldSide::Right)
+                    .then_some(ControlPartRequirement {
+                        width: self.cached_part_width
+                            - self.cached_label_rect.map_or(0.0, |r| r.x + r.width)
+                            - geom.label_gap,
+                        gap: geom.label_gap,
+                    }),
+            },
+            body_width: track_width,
+            height,
+        };
+        let size = constraints.constrain(Size::new(total_width, height));
+        let columns = match cx.control_parts_request() {
+            Some(ControlPartsRequest::Measure) => {
+                cx.report_control_parts(requirements);
+                None
+            }
+            Some(ControlPartsRequest::Arrange(columns)) => Some(columns),
+            None if self.label_side == SliderLabelSide::Left && self.label.is_some() => {
+                Some(crate::core::layout::ControlPartColumns::new(
+                    size.width,
+                    requirements.leading,
+                    requirements.trailing,
+                ))
+            }
+            None => None,
+        };
+        if let Some(columns) = columns {
+            let mut parts = columns.resolve(requirements, size.height);
+            if let (Some(label), Some(measured)) = (parts.label.as_mut(), self.cached_label_rect) {
+                label.y = measured.y + size.height * 0.5;
+                label.height = measured.height;
+            }
+            self.cached_track_length = parts.body.width;
+            if let Some(value) = parts.value {
+                self.value_field.layout(
+                    cx,
+                    Constraints::tight(Size::new(value.width, value.height)),
+                    &[],
+                );
+            }
+            self.aligned_parts = Some(parts);
+            self.layout_bounds.set(size);
+            return LayoutResult::new(
+                size,
+                Size::new(
+                    columns.content_width().max(size.width),
+                    height.max(size.height),
+                ),
+            );
+        }
+
+        let width = total_width.clamp(constraints.min_width, constraints.max_width);
         let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds.set(Size::new(width, height));
         LayoutResult::fit(self.layout_bounds.get())
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        self.layout_bounds.set(Size::new(rect.width, rect.height));
+        if self.aligned_parts.is_none() {
+            self.layout_bounds.set(Size::new(rect.width, rect.height));
+        }
         // Consume hover and focus animations
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
@@ -1270,8 +1484,7 @@ impl Widget for Slider {
                 )
                 .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
                 && self
-                    .cached_value_field_rect
-                    .get()
+                    .value_field_rect()
                     .contains(Point::new(pe.local_pos.0, pe.local_pos.1))
             {
                 cx.request_cursor(crate::core::event::CursorIcon::Text);
@@ -1303,7 +1516,7 @@ impl Widget for Slider {
             // cancel edit and fall through to normal slider handling.
             if let Event::Pointer(pe) = event {
                 let (local_x, local_y) = pe.local_pos;
-                let vr = self.cached_value_field_rect.get();
+                let vr = self.value_field_rect();
                 if (vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)))
                     || (cx.has_pointer_capture()
                         && matches!(pe.kind, PointerEventKind::Move | PointerEventKind::Up))
@@ -1350,7 +1563,7 @@ impl Widget for Slider {
                         }
                         if inside {
                             if self.show_value {
-                                let vr = self.cached_value_field_rect.get();
+                                let vr = self.value_field_rect();
                                 if vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)) {
                                     self.on_semantic_event(SliderEvent::FocusGain);
                                     self.enter_value_edit(cx);
@@ -1379,6 +1592,14 @@ impl Widget for Slider {
                             {
                                 self.on_semantic_event(SliderEvent::FocusGain);
                                 return true;
+                            }
+
+                            if let Some(parts) = self.aligned_parts {
+                                if !self.aligned_body_has_travel()
+                                    || !parts.body.contains(Point::new(local_x, local_y))
+                                {
+                                    return false;
+                                }
                             }
 
                             // Pointer down on slider proper exits any in-progress edit (revert).
@@ -1417,6 +1638,9 @@ impl Widget for Slider {
                     // SPEC-HAL-210 INV-B2: Drag is continuous intent
                     PointerEventKind::Move => {
                         if self.state.active {
+                            if !self.aligned_body_has_travel() {
+                                return false;
+                            }
                             self.thumb_anim.set(None);
                             let raw = match self.display_style {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),

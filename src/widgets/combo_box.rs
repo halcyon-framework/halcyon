@@ -14,6 +14,9 @@
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
+
+// Existing empty-input minimum; alignment measurement is independent of the query.
+const MIN_TEXT_AREA: f32 = 60.0;
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{
     LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
@@ -104,6 +107,21 @@ impl PopupGeometry {
             popup: snap(self.popup, scale),
             ..self
         }
+    }
+
+    fn input_divider(self, edge: f32, thickness: f32) -> Option<RectF> {
+        let thickness = thickness.min(self.control.height).min(self.popup.height);
+        let left = self.control.x.max(self.popup.x) + edge;
+        let right = self.control.right().min(self.popup.right()) - edge;
+        if thickness <= 0.0 || right <= left {
+            return None;
+        }
+        let y = if self.popup.y < self.control.y {
+            self.control.y
+        } else {
+            self.control.bottom() - thickness
+        };
+        Some(RectF::new(left, y, right - left, thickness))
     }
 
     fn outline_corners(self, radius: f32, width: f32) -> Vec<(Point, Point, f32)> {
@@ -1246,6 +1264,23 @@ impl Widget for ComboBox {
         _children: &[NodeId],
     ) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
+        if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
+            let geom = cx.theme.geometry.text_field;
+            let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+            let line_height = crate::core::text_engine::compute_control_line_height(
+                cx.theme.typography.line_height,
+                &metrics,
+                cx.theme.typography.baseline_offset,
+            );
+            let req = crate::core::layout::ControlPartsRequirements {
+                leading: Default::default(),
+                trailing: Default::default(),
+                body_width: geom.padding_x * 2.0 + MIN_TEXT_AREA + affordance_width,
+                height: geom.padding_y * 2.0 + line_height,
+            };
+            cx.report_control_parts(req);
+            return LayoutResult::fit(Size::new(req.body_width, req.height));
+        }
         self.affordance_width = affordance_width;
         self.font_size = cx.theme.typography.font_size;
         let text_constraints = Constraints {
@@ -1291,8 +1326,7 @@ impl Widget for ComboBox {
         // content width is used only when the available width is unbounded.
         // Filling also keeps the control width stable across popup open/close
         // and focus changes, instead of collapsing to content between states.
-        let min_text_area = 60.0_f32; // absolute minimum for empty ComboBox
-        let text_area = content_width.max(min_text_area);
+        let text_area = content_width.max(MIN_TEXT_AREA);
         let intrinsic_width = text_padding * 2.0 + text_area + affordance_width;
         let natural_width = if constraints.max_width.is_finite() {
             constraints.max_width.max(constraints.min_width)
@@ -1400,6 +1434,22 @@ impl Widget for ComboBox {
                 3,
                 None,
             );
+            if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
+                let neutral = t
+                    .control_chrome(
+                        ControlChromeCategory::RecessedEditable,
+                        ControlChromeState::Idle,
+                        ControlValidationState::Neutral,
+                    )
+                    .border_color;
+                let mut path = Path::new();
+                path.move_to(divider.x, divider.y);
+                path.line_to(divider.right(), divider.y);
+                path.line_to(divider.right(), divider.bottom());
+                path.line_to(divider.x, divider.bottom());
+                path.close();
+                cx.scene.push_path(path, neutral, LAYER_CONTENT + 1, None);
+            }
             cx.scene.end_clip();
         } else {
             cx.scene.push_rounded_rect(
@@ -2766,6 +2816,37 @@ mod text_z_order_tests {
             )
             .border_color;
         assert!(paths.iter().all(|path| path.color == captured.into()));
+        // JC10A: readable neutral attachment inside the unchanged captured union.
+        // Existing joined-chrome proof did not distinguish a neutral divider from an orange cut.
+        let neutral = theme
+            .control_chrome(
+                ControlChromeCategory::RecessedEditable,
+                ControlChromeState::Idle,
+                ControlValidationState::Neutral,
+            )
+            .border_color;
+        let divider = |nodes: &[SceneNode]| {
+            let mut texts = Vec::new();
+            let mut rects = Vec::new();
+            let mut borders = Vec::new();
+            let mut paths = Vec::new();
+            collect(nodes, &mut texts, &mut rects, &mut borders, &mut paths);
+            paths
+                .into_iter()
+                .find(|path| {
+                    !path.is_stroke
+                        && path.z_index == LAYER_CONTENT + 1
+                        && path.color == neutral.into()
+                })
+                .map(|path| path.path.flatten())
+                .expect("visible popup separates its real input with neutral chrome")
+        };
+        let below_divider = divider(&opened.scene_root);
+        assert!(below_divider.iter().any(|p| p[1] == rect.bottom()));
+        assert!(below_divider.iter().all(|p| p[0] > rect.x
+            && p[0] < rect.right()
+            && p[1] >= rect.y
+            && p[1] <= rect.bottom()));
         assert!(Arc::ptr_eq(
             &sibling_fragment,
             &harness.local_fragment(sibling_owner).unwrap()
@@ -2893,11 +2974,22 @@ mod text_z_order_tests {
         programmatic.set_text_input_enabled(false);
         programmatic.open_popup();
         let mut separate_tree = WidgetTree::new();
-        let separate_root = separate_tree.create_root(Box::new(programmatic), None, 0);
+        let separate_root = separate_tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets {
+                top: 200.0,
+                left: 60.0,
+                right: 180.0,
+                bottom: 0.0,
+            })),
+            None,
+            0,
+        );
+        let separate_control =
+            separate_tree.add_child(separate_root, Box::new(programmatic), None, 0);
         let frame = RetainedSceneTestHarness::new().frame(
             &mut separate_tree,
             separate_root,
-            Constraints::tight(Size::new(240.0, 120.0)),
+            Constraints::tight(Size::new(360.0, 240.0)),
             &theme,
             &mut engine,
             &icons,
@@ -2916,6 +3008,15 @@ mod text_z_order_tests {
                 .iter()
                 .all(|path| path.color == idle.into() && path.color != captured.into())
         );
+        let above_rect = separate_tree
+            .get_absolute_paint_rect(separate_control)
+            .unwrap();
+        let above_divider = divider(&frame.scene_root);
+        assert!(above_divider.iter().any(|p| p[1] == above_rect.y));
+        assert!(above_divider.iter().all(|p| p[0] > above_rect.x
+            && p[0] < above_rect.right()
+            && p[1] >= above_rect.y
+            && p[1] <= above_rect.bottom()));
     }
     #[test]
     fn combo_joined_zero_reveal_keeps_backdrop_then_restores_closed_shell() {
