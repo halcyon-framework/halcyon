@@ -1,8 +1,9 @@
 //! SPEC-HAL-056: Platform Clipboard Abstraction
 //!
 //! Provides cross-platform clipboard access for copy/paste operations.
-//! Uses arboard for the underlying implementation.
+//! Uses arboard on desktop and UIKit on iOS.
 
+#[cfg(not(target_os = "ios"))]
 use arboard::Clipboard as ArboardClipboard;
 
 /// Platform clipboard handle.
@@ -10,7 +11,12 @@ use arboard::Clipboard as ArboardClipboard;
 /// Wraps the OS clipboard API for text copy/paste operations.
 /// Thread-local due to arboard requirements on some platforms.
 pub struct Clipboard {
+    #[cfg(not(target_os = "ios"))]
     inner: ArboardClipboard,
+    #[cfg(target_os = "ios")]
+    inner: objc2::rc::Retained<objc2_ui_kit::UIPasteboard>,
+    #[cfg(target_os = "ios")]
+    _main_thread: objc2_foundation::MainThreadMarker,
 }
 
 impl Clipboard {
@@ -18,21 +24,49 @@ impl Clipboard {
     ///
     /// Returns None if clipboard access is unavailable (e.g., no display server).
     pub fn new() -> Option<Self> {
-        ArboardClipboard::new().ok().map(|inner| Self { inner })
+        #[cfg(not(target_os = "ios"))]
+        {
+            ArboardClipboard::new().ok().map(|inner| Self { inner })
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let main_thread = objc2_foundation::MainThreadMarker::new()?;
+            Some(Self {
+                // UIKit access is confined to the main thread by the retained marker.
+                inner: unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard() },
+                _main_thread: main_thread,
+            })
+        }
     }
 
     /// Get text from the clipboard.
     ///
     /// Returns None if clipboard is empty or contains non-text data.
     pub fn get_text(&mut self) -> Option<String> {
-        self.inner.get_text().ok()
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.inner.get_text().ok()
+        }
+        #[cfg(target_os = "ios")]
+        {
+            unsafe { self.inner.string() }.map(|text| text.to_string())
+        }
     }
 
     /// Set text to the clipboard.
     ///
     /// Returns true if successful, false otherwise.
     pub fn set_text(&mut self, text: &str) -> bool {
-        self.inner.set_text(text.to_string()).is_ok()
+        #[cfg(not(target_os = "ios"))]
+        {
+            self.inner.set_text(text.to_string()).is_ok()
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let text = objc2_foundation::NSString::from_str(text);
+            unsafe { self.inner.setString(Some(&text)) };
+            true
+        }
     }
 }
 

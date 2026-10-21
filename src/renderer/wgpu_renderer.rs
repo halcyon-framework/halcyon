@@ -7,13 +7,17 @@ use crate::core::scene::{Color, TextQuad};
 use crate::platform::backend_text_engine::BackendTextEngine;
 use wgpu::util::DeviceExt;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use crate::platform::native_font_backend_coretext::CoreTextBackend;
 
 #[cfg(target_os = "windows")]
 use crate::platform::native_font_backend_directwrite::DirectWriteBackend;
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios")),
+    not(target_arch = "wasm32")
+))]
 use crate::platform::native_font_backend_freetype::FreeTypeBackend;
 
 use crate::core::math::{RectF, snap_to_physical};
@@ -1086,11 +1090,15 @@ pub struct WgpuRenderer {
     shape_index_buffer: Option<wgpu::Buffer>,
     shape_vertex_capacity: u32,
     shape_index_capacity: u32,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
     text_engine: BackendTextEngine<DirectWriteBackend>,
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios")),
+        not(target_arch = "wasm32")
+    ))]
     text_engine: BackendTextEngine<FreeTypeBackend>,
     #[cfg(target_arch = "wasm32")]
     text_engine: BackendTextEngine<GlyphonBackend>,
@@ -1315,6 +1323,9 @@ impl WgpuRenderer {
             })
             .await
             .unwrap();
+
+        #[cfg(target_os = "ios")]
+        tracing::info!(adapter = ?adapter.get_info(), "iOS GPU adapter selected");
 
         // SPEC-R-020 Stage 11: Detect if CPU fallback is needed for this adapter
         let use_cpu_fallback = should_use_cpu_fallback(&adapter);
@@ -1549,13 +1560,17 @@ impl WgpuRenderer {
 
         // Create backend from the SAME font data (ensures glyph ID match)
         // CRITICAL: Glyph IDs are font-specific. Shaper and rasterizer MUST use identical bytes.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let backend = CoreTextBackend::new_from_data(font_data.clone(), font_id)
             .expect("SystemUI bytes must initialize the CoreText rasterizer");
         #[cfg(target_os = "windows")]
         let backend = DirectWriteBackend::new_from_data(font_data.clone(), font_id)
             .expect("SystemUI bytes must initialize the DirectWrite rasterizer");
-        #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+        #[cfg(all(
+            unix,
+            not(any(target_os = "macos", target_os = "ios")),
+            not(target_arch = "wasm32")
+        ))]
         let backend =
             FreeTypeBackend::new(font_data.clone(), font_id).expect("FreeType: failed to init");
         #[cfg(target_arch = "wasm32")]
@@ -4530,7 +4545,7 @@ impl WgpuRenderer {
         (x0, y0, x1, y1)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<CoreTextBackend> {
         &mut self.text_engine
     }
@@ -4540,7 +4555,11 @@ impl WgpuRenderer {
         &mut self.text_engine
     }
 
-    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios")),
+        not(target_arch = "wasm32")
+    ))]
     pub fn text_engine_mut(&mut self) -> &mut BackendTextEngine<FreeTypeBackend> {
         &mut self.text_engine
     }

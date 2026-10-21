@@ -1019,7 +1019,7 @@ mod tests {
 
     /// SPEC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter on Linux
     #[test]
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     fn test_new_with_system_ui_falls_back_to_inter() {
         let engine = FontManagerTextEngine::new_with_system_ui();
         let id = engine.identity();

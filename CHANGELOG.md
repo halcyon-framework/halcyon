@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native iOS host support (0.220.0-beta)** — iOS reuses CoreText font discovery/rasterization and UIKit clipboard transport. App can bind its exact primary native window to an application-owned scene host; suspend stops frame admission and releases the primary render target, and resume restores it through the canonical frame path. Desktop platform branches retain their existing behavior.
+
 - **ScrollArea overlay domains** — Opposing overlay scrollbars no longer manufacture movement on a fitting axis. Ordinary final layout and retained initialization determine eligibility from current logical content, including after shrink; genuine overflow retains its edge-reveal allowance. Child constraints and full content extents are unchanged.
 
 - **Restrained desktop chrome** — Built-in themes use achromatic surfaces and quieter slate accents; Compact editable fields use minimal two-unit corners. GroupBox keeps its effective legend metrics while integrating a fine outlined caption with the rounded section frame; explicit colors and square custom borders remain supported. Segmented hover fill stays inside its existing outer corners.

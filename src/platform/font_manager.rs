@@ -416,14 +416,14 @@ pub enum PlatformFontHandle {
     /// Windows DirectWrite (IDWriteFontFace equivalent via dwrote)
     #[cfg(windows)]
     DirectWrite { font_face: dwrote::FontFace },
-    /// macOS CoreText (CTFontRef)
-    #[cfg(target_os = "macos")]
+    /// Apple CoreText (CTFontRef)
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     CoreText {
         // CTFont created from our font data
         // font: core_text::font::CTFont,
     },
     /// Linux/Unix FreeType (FT_Face)
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     FreeType {
         // FT_Face created from our font data
         // face: freetype::Face,
@@ -437,9 +437,9 @@ impl std::fmt::Debug for PlatformFontHandle {
         match self {
             #[cfg(windows)]
             PlatformFontHandle::DirectWrite { .. } => f.debug_struct("DirectWrite").finish(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             PlatformFontHandle::CoreText { .. } => f.debug_struct("CoreText").finish(),
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
             PlatformFontHandle::FreeType { .. } => f.debug_struct("FreeType").finish(),
             PlatformFontHandle::None => f.debug_struct("None").finish(),
         }
@@ -848,13 +848,13 @@ impl FontManager {
         Ok(PlatformFontHandle::DirectWrite { font_face })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     fn create_platform_handle(_data: Arc<Vec<u8>>) -> Result<PlatformFontHandle, FontLoadError> {
         // TODO: Create CoreText font from memory using CGDataProvider
         Ok(PlatformFontHandle::None)
     }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     fn create_platform_handle(_data: Arc<Vec<u8>>) -> Result<PlatformFontHandle, FontLoadError> {
         // TODO: Create FreeType face from memory using FT_New_Memory_Face
         Ok(PlatformFontHandle::None)

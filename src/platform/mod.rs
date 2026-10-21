@@ -26,10 +26,14 @@ pub mod text_engine_glyphon;
 #[cfg(windows)]
 pub mod native_font_backend_directwrite;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod native_font_backend_coretext;
 
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios")),
+    not(target_arch = "wasm32")
+))]
 pub mod native_font_backend_freetype;
 
 pub mod window;

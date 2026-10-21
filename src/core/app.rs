@@ -11396,6 +11396,8 @@ pub struct AppConfig {
     /// Tower agent orchestrator config. If set, Tower spawns
     /// automatically during App::run.
     pub tower_config: Option<crate::agent::TowerConfig>,
+    #[cfg(target_os = "ios")]
+    ios_window_binding: Option<fn(&winit::window::Window)>,
     frame_realization_observer: Option<AppFrameObserver>,
     #[cfg(all(target_os = "macos", debug_assertions))]
     relative_pointer_engine_conformance:
@@ -11420,6 +11422,8 @@ impl Default for AppConfig {
             _agent_event_rx_for_server: None,
             _agent_action_tx_for_server: None,
             tower_config: None,
+            #[cfg(target_os = "ios")]
+            ios_window_binding: None,
             frame_realization_observer: None,
             #[cfg(all(target_os = "macos", debug_assertions))]
             relative_pointer_engine_conformance: None,
@@ -11486,6 +11490,14 @@ impl AppConfig {
     /// Set theme
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
+        self
+    }
+
+    /// Bind the created primary window to the application's UIKit scene host.
+    /// The callback configures native transport only, before UIApplicationMain.
+    #[cfg(target_os = "ios")]
+    pub fn with_ios_window_binding(mut self, binding: fn(&winit::window::Window)) -> Self {
+        self.ios_window_binding = Some(binding);
         self
     }
 
@@ -13596,6 +13608,11 @@ impl App {
         .expect("initial App UI scale cannot be represented at platform density");
         let window = Arc::new(window_obj.winit_window);
 
+        #[cfg(target_os = "ios")]
+        if let Some(binding) = self.config.ios_window_binding.take() {
+            binding(window.as_ref());
+        }
+
         let physical_size = window.inner_size();
         let mut primary_physical_size = physical_size;
         let viewport_rect = startup_viewport_rect(physical_size, scale_factor);
@@ -13930,6 +13947,10 @@ impl App {
         // translates it into at most one window.request_redraw() per vsync cadence.
         let mut pending_render: bool = true;
         let mut primary_visible = false;
+        #[cfg(target_os = "ios")]
+        let mut ios_suspended = false;
+        #[cfg(target_os = "ios")]
+        let mut ios_restore_target = false;
 
         // SPEC-HAL-226A: Framework-level tooltip manager
         let mut tooltip_manager =
@@ -13981,6 +14002,21 @@ impl App {
                     }
                 }
 
+                #[cfg(target_os = "ios")]
+                if ios_suspended {
+                    elwt.set_control_flow(ControlFlow::Wait);
+                    if matches!(
+                        &event,
+                        WinitEvent::AboutToWait
+                            | WinitEvent::WindowEvent {
+                                event: WinitWindowEvent::RedrawRequested,
+                                ..
+                            }
+                    ) {
+                        return;
+                    }
+                }
+
                 let primary_inactive = {
                     let size = pending_resize.unwrap_or(primary_physical_size);
                     size.width == 0 || size.height == 0
@@ -13997,7 +14033,49 @@ impl App {
                         } if *window_id == window.id()
                     );
                 match event {
+                    #[cfg(target_os = "ios")]
+                    WinitEvent::Suspended => {
+                        if !ios_suspended {
+                            renderer
+                                .unregister_render_target(base_surface_id)
+                                .expect("iOS suspension must release the idle primary target");
+                            ios_restore_target = true;
+                            ios_suspended = true;
+                            tracing::info!(frame_number, "iOS suspended; primary target released");
+                        }
+                        animation_needed = false;
+                        elwt.set_control_flow(ControlFlow::Wait);
+                    }
+                    #[cfg(target_os = "ios")]
+                    WinitEvent::Resumed => {
+                        ios_suspended = false;
+                        pending_render = true;
+                        ticker.notify_reason(FrameReason::Forced);
+                        tracing::info!(frame_number, "iOS resumed; canonical frame requested");
+                    }
                     _ if startup_frame || primary_redraw => {
+                        #[cfg(target_os = "ios")]
+                        if ios_restore_target {
+                            let size = window.inner_size();
+                            if size.width == 0 || size.height == 0 {
+                                pending_render = true;
+                                return;
+                            }
+                            let surface = renderer.create_surface_for_window(window.clone());
+                            renderer
+                                .register_render_target(
+                                    base_surface_id,
+                                    surface,
+                                    (size.width, size.height),
+                                    scale_factor,
+                                )
+                                .expect("iOS resume must restore the primary render target");
+                            ios_restore_target = false;
+                            pending_resize = Some(size);
+                            widget_tree.mark_paint_dirty(screen_host);
+                            prev_scene_keys = None;
+                            tracing::info!(frame_number, "iOS primary target restored");
+                        }
                         pending_render = false;
                         if startup_frame {
                             ticker.notify_reason(FrameReason::Forced);
@@ -16137,8 +16215,11 @@ impl App {
                             resize_profiler::inc_frame();
                         }
                         if let Some(recorder) = frame_recorder {
+                            let receipt = recorder.finish();
+                            #[cfg(target_os = "ios")]
+                            tracing::debug!(?receipt, "iOS canonical frame realization");
                             app_root.context.frame_realization_observer().unwrap()
-                                .publish(recorder.finish());
+                                .publish(receipt);
                         }
 
                         // Adaptive pacing: update EMA of frame cost

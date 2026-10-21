@@ -3,7 +3,7 @@
 //! This module provides:
 //! - `load_default_system_ui_font()` - Returns native OS UI font
 //!   - Windows: Segoe UI via DirectWrite (Stage 4)
-//!   - macOS: SF system font via CoreText (Stage 5)
+//!   - macOS/iOS: SF system font via CoreText (Stage 5)
 //!   - Linux: system-ui via fontconfig (Stage 6 - not yet implemented)
 //! - `load_legacy_embedded_inter()` - Returns bundled Inter-Regular as explicit legacy fallback
 //!
@@ -39,7 +39,7 @@ pub struct SystemFontDescriptor {
 ///
 /// # Platform behavior
 /// - Windows: Queries DirectWrite for Segoe UI Regular (SPEC-HAL-103 Stage 4)
-/// - macOS: Queries CoreText for SF system font (SPEC-HAL-103 Stage 5)
+/// - macOS/iOS: Queries CoreText for SF system font (SPEC-HAL-103 Stage 5)
 /// - Linux: Will query fontconfig for system-ui (Stage 6 - not yet implemented)
 pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
     #[cfg(target_os = "windows")]
@@ -47,12 +47,12 @@ pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
         load_windows_system_ui_font()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         load_macos_system_ui_font()
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
     {
         // SPEC-HAL-103 Stage 6: Linux not yet implemented
         None
@@ -127,10 +127,10 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
 }
 
 // ============================================================================
-// SPEC-HAL-103 Stage 5: macOS SystemUI via CoreText
+// SPEC-HAL-103 Stage 5: Apple SystemUI via CoreText
 // ============================================================================
 
-/// Load the macOS system UI font via CoreText.
+/// Load the Apple system UI font via CoreText.
 ///
 /// Discovery flow:
 /// 1. Create system UI font via CTFontCreateUIFontForLanguage
@@ -139,7 +139,7 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
 /// 4. Build complete font file with required tables
 ///
 /// Returns `None` on any failure.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
     use core_foundation::base::TCFType;
     use core_foundation::data::CFData;
@@ -227,7 +227,7 @@ fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
 }
 
 /// Build a valid OpenType font file from table data.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn build_otf_from_tables(tables: &[(u32, Vec<u8>)]) -> Option<Vec<u8>> {
     let num_tables = tables.len() as u16;
     if num_tables == 0 {
@@ -291,7 +291,7 @@ fn build_otf_from_tables(tables: &[(u32, Vec<u8>)]) -> Option<Vec<u8>> {
 }
 
 /// Calculate OpenType table checksum.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn calculate_table_checksum(data: &[u8]) -> u32 {
     let mut sum = 0u32;
     let mut i = 0;
@@ -339,7 +339,7 @@ mod tests {
 
     /// On Linux, load_default_system_ui_font returns None (not yet implemented)
     #[test]
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     fn test_load_default_system_ui_font_returns_none_on_linux() {
         // SPEC-HAL-103 Stage 6: Linux not yet implemented
         assert!(
