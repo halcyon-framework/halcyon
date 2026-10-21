@@ -437,6 +437,17 @@ impl Widget for Label {
         }
     }
 
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _cx: &mut EventContext,
+        _pointer_id: crate::core::event::PointerId,
+        _reason: crate::core::event::CancellationReason,
+    ) {
+        if let Some(selection) = self.text_selection.as_mut() {
+            selection.pointer_up();
+        }
+    }
+
     fn clear_read_only_text_selection(&mut self) -> bool {
         let Some(sel) = self.text_selection.as_mut() else {
             return false;
@@ -472,5 +483,155 @@ impl Widget for Label {
             color: self.color.unwrap_or(Color::WHITE),
             typography: self.typography.as_ref(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::event::{
+        CancellationReason, FusedInputEvent, InteractionDomainState, PointerButtonsState,
+        PointerDevice, PointerId, WindowId,
+    };
+    use crate::core::event_router::EventRouter;
+    use crate::core::icon::IconRegistry;
+    use crate::core::math::Point;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use std::time::Instant;
+
+    fn selection(tree: &WidgetTree, node: NodeId) -> &ReadOnlyTextSelection {
+        tree.node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Label>()
+            .unwrap()
+            .text_selection
+            .as_ref()
+            .unwrap()
+    }
+
+    #[test]
+    fn gesture_audit_label_pointer_cancel_ends_drag_preserves_selection() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                Label::new("hello world")
+                    .with_size(20.0)
+                    .with_selection_policy(TextSelectionPolicy::Enabled),
+            ),
+            None,
+            0,
+        );
+        let mut text = FontManagerTextEngine::new();
+        RetainedSceneTestHarness::new().frame(
+            &mut tree,
+            root,
+            Constraints::loose(Size::new(300.0, 100.0)),
+            &Theme::dark(),
+            &mut text,
+            &IconRegistry::new(&[]),
+        );
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut bindings = BindingRegistry::new();
+        let mut route = |tree: &mut WidgetTree, state: &mut InteractionDomainState, event| {
+            router.route_input_event(
+                tree,
+                event,
+                Some(root),
+                &mut text,
+                None,
+                state,
+                &mut bindings,
+            );
+        };
+        route(
+            &mut tree,
+            &mut state,
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: Point::new(1.0, 5.0),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+        );
+        route(
+            &mut tree,
+            &mut state,
+            FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: Point::new(40.0, 5.0),
+                delta: (39.0, 0.0),
+                device: PointerDevice::Mouse,
+                buttons: PointerButtonsState::new(),
+            },
+        );
+        drop(route);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        assert_eq!(
+            state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            Some(owner)
+        );
+        assert!(selection(&tree, root).is_dragging());
+        assert!(selection(&tree, root).has_selection());
+        let selected = selection(&tree, root).range();
+        let focused = state.focus_manager.focused();
+        let keyboard_mode = state.keyboard_mode;
+
+        router.cancel_pointer_session_with_tree(
+            &mut tree,
+            PointerId::MOUSE,
+            CancellationReason::OverlayTakeover,
+            &mut state,
+        );
+        assert_eq!(
+            state
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE),
+            None
+        );
+        assert!(!selection(&tree, root).is_dragging());
+        assert_eq!(selection(&tree, root).range(), selected);
+        assert_eq!(state.focus_manager.focused(), focused);
+        assert_eq!(state.keyboard_mode, keyboard_mode);
+
+        router.cancel_pointer_session_with_tree(
+            &mut tree,
+            PointerId::MOUSE,
+            CancellationReason::OverlayTakeover,
+            &mut state,
+        );
+        router.route_input_event(
+            &mut tree,
+            FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos: Point::new(85.0, 5.0),
+                delta: (45.0, 0.0),
+                device: PointerDevice::Mouse,
+                buttons: PointerButtonsState::new(),
+            },
+            Some(root),
+            &mut text,
+            None,
+            &mut state,
+            &mut bindings,
+        );
+        assert!(!selection(&tree, root).is_dragging());
+        assert_eq!(selection(&tree, root).range(), selected);
+        assert_eq!(
+            selection(&tree, root).policy(),
+            TextSelectionPolicy::Enabled
+        );
     }
 }

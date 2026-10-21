@@ -3,17 +3,17 @@
 // SPEC-HAL-033: Input Fusion integration
 //
 // ============================================================================
-// SPEC-HAL-079 Phase-2 COMPLETE — Interaction Substrate Frozen
+// SPEC-HAL-079 input phases; SPEC-HAL-128 gesture arbitration
 // ============================================================================
 //
-// The core input pipeline (PointerId, four phases, soft/hard capture, lifecycle
-// teardown) is complete and stable. Do not extend without entering Phase-3
-// (gesture arena). All capture mutations are phase-guarded and tested.
+// Canonical fused pointer routes enforce the four input phases, with
+// per-domain pointer sessions, soft/hard capture and lifecycle teardown.
+// InteractionDomainState owns interaction state; GestureArbiter is stateless.
 //
-// Phase-3 scope (NOT YET STARTED):
-//   - GestureArbiter commit resolution
-//   - Multi-gesture conflict handling
-//   - PostProcess phase activation
+// HAL-128 commit requests are resolved during Routing: one winner captures and
+// every other candidate is cancelled. PostProcess handles terminal cleanup.
+// This substrate does not implement the touch recognizer arena described in
+// Draft HAL-079; native touch ingress and recognition remain separate gaps.
 // ============================================================================
 
 use crate::core::drag_drop::DragSession;
@@ -1968,7 +1968,9 @@ impl EventRouter {
                 winner.map(|c| (c.candidate_id, c.widget_id, c.kind, c.motion_policy));
 
             // SPEC-HAL-128 Stage 8: Collect losers for on_gesture_cancel callbacks
-            let losers: Vec<_> = pending_candidates
+            let losers: Vec<_> = domain_state
+                .gesture_registry
+                .candidates(pointer_id)
                 .iter()
                 .filter(|c| winner.map(|w| w.candidate_id) != Some(c.candidate_id))
                 .map(|c| (c.widget_id, c.kind))

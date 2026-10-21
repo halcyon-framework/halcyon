@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Gesture cancellation (0.220.1-beta)** — Routed gesture commitment now notifies every registered losing candidate, including candidates still waiting to request commitment. A selectable Label ends its drag when pointer capture is cancelled, preserving its selected range and independent keyboard focus. Nested candidates receive their cancellation and geometry-watch cleanup exactly once; desktop priority and capture ownership are unchanged.
+
 - **Native iOS host support (0.220.0-beta)** — iOS reuses CoreText font discovery/rasterization and UIKit clipboard transport. App can bind its exact primary native window to an application-owned scene host; suspend stops frame admission and releases the primary render target, and resume restores it through the canonical frame path. Desktop platform branches retain their existing behavior.
 
 - **ScrollArea overlay domains** — Opposing overlay scrollbars no longer manufacture movement on a fitting axis. Ordinary final layout and retained initialization determine eligibility from current logical content, including after shrink; genuine overflow retains its edge-reveal allowance. Child constraints and full content extents are unchanged.

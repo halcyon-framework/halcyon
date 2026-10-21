@@ -386,6 +386,15 @@ fn commit_callback_received() {
 /// INV-GS9: Widget receives on_gesture_cancel callback when it loses arbitration.
 #[test]
 fn cancel_callback_received() {
+    assert_cancel_callback_received(true);
+}
+
+#[test]
+fn cancel_callback_received_without_commit_request() {
+    assert_cancel_callback_received(false);
+}
+
+fn assert_cancel_callback_received(request_scroll_commit: bool) {
     let _guard = LayoutAuthorityGuard::enter();
     // Create two widgets: one with Drag (priority 0), one with Scroll (priority 3)
     let state_drag = Rc::new(RefCell::new(DeclarativeTestState::default()));
@@ -417,7 +426,7 @@ fn cancel_callback_received() {
             "scroll",
             state_scroll.clone(),
             SCROLL,
-            true, // Request commit on move
+            request_scroll_commit,
             5.0,
         )),
         None,
@@ -463,7 +472,7 @@ fn cancel_callback_received() {
     let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
     assert_eq!(candidates.len(), 2, "Both widgets should have candidates");
 
-    // Move beyond threshold - both request commit, Drag wins
+    // Drag commits even when Scroll is still waiting for its own threshold.
     send_pointer_move(
         &mut router,
         &mut tree,
@@ -492,6 +501,48 @@ fn cancel_callback_received() {
         GestureKind::Scroll,
         "Cancel should be for Scroll"
     );
+    assert!(state_scroll.borrow().was_restored);
+    assert!(state_scroll.borrow().commit_callbacks.is_empty());
+    let drag_id = tree.node(drag_widget).unwrap().id;
+    let candidates = domain_state.gesture_registry.candidates(PointerId::MOUSE);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].widget_id, drag_id);
+    assert_eq!(
+        domain_state
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        Some(drag_id)
+    );
+    send_pointer_move(
+        &mut router,
+        &mut tree,
+        root,
+        &mut text_engine,
+        &mut domain_state,
+        70.0,
+        70.0,
+    );
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(70.0, 70.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
+    assert_eq!(
+        state_scroll.borrow().cancel_callbacks,
+        [GestureKind::Scroll]
+    );
+    assert_eq!(state_drag.borrow().commit_callbacks, [GestureKind::Drag]);
+    assert!(state_drag.borrow().cancel_callbacks.is_empty());
 }
 
 // ============================================================================
