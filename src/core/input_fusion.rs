@@ -7,15 +7,15 @@ use crate::core::app::{EngineTicker, FrameTime};
 use crate::core::event::{
     FusedInputEvent, GestureRegistry, InteractionDomainId, KeyCode, KeyState, Modifiers,
     PhysicalGesturePress, PointerButton, PointerButtonsState, PointerDevice, PointerId,
-    RawButtonState, RawInputEvent, ScrollSource, SessionQualifiedInput, ShortcutId, ShortcutScope,
-    WheelDelta, WindowId,
+    PointerType, RawButtonState, RawInputEvent, ScrollSource, SessionQualifiedInput, ShortcutId,
+    ShortcutScope, TouchPhase, WheelDelta, WindowId,
 };
 use crate::core::math::Point;
 use crate::core::relative_pointer::{
     RelativeLogicalDelta, RelativePointerIngressGate, RelativePointerLeaseId,
     RelativePointerNormalizationEpoch,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -562,11 +562,27 @@ impl FusionOutput for Vec<SessionQualifiedInput> {
     }
 }
 
+/// Contact identity and original press survive every event until terminal delivery.
+#[derive(Debug)]
+struct TouchContactState {
+    pointer_id: PointerId,
+    pos: Point,
+    press: Option<Rc<PhysicalGesturePress>>,
+}
+
+struct TouchPressQualification<'a> {
+    domain: InteractionDomainId,
+    registry: &'a mut GestureRegistry,
+    tree: &'a crate::core::widget_tree::WidgetTree,
+}
+
 /// Main input fusion engine - converts raw events to fused events
 #[derive(Debug)]
 pub struct InputFusion {
     physical_presses: [Option<Rc<PhysicalGesturePress>>; 3],
     incoming_press: Option<Rc<PhysicalGesturePress>>,
+    touch_contacts: HashMap<(WindowId, u64), TouchContactState>,
+    next_touch_pointer_id: u64,
     /// Unique ID for this fusion instance (for persistence debugging)
     fusion_id: u64,
     pointer_state: PointerFusionState,
@@ -602,6 +618,8 @@ impl InputFusion {
         Self {
             physical_presses: Default::default(),
             incoming_press: None,
+            touch_contacts: HashMap::new(),
+            next_touch_pointer_id: 1,
             fusion_id,
             pointer_state: PointerFusionState::new(),
             keyboard_state: KeyboardFusionState::new(),
@@ -657,6 +675,16 @@ impl InputFusion {
         self.flush_impl(out);
     }
 
+    pub(crate) fn cancel_touch_contacts_with_gesture_sessions(
+        &mut self,
+        window_id: WindowId,
+        time: Instant,
+        out: &mut Vec<SessionQualifiedInput>,
+    ) {
+        self.flush_impl(out);
+        self.cancel_touch_contacts(window_id, time, out);
+    }
+
     pub fn process_frame_with_gesture_sessions(
         &mut self,
         _frame_time: &FrameTime,
@@ -686,12 +714,23 @@ impl InputFusion {
             self.incoming_press = Some(registry.reserve_physical_press(
                 interaction_domain,
                 *window_id,
+                PointerId::MOUSE,
+                PointerType::Mouse,
                 *button,
                 *position,
                 tree.geometry_causal_cutoff(),
             ));
         }
-        self.process_raw_impl(raw, relative_gate, out);
+        self.process_raw_impl(
+            raw,
+            relative_gate,
+            out,
+            Some(TouchPressQualification {
+                domain: interaction_domain,
+                registry,
+                tree,
+            }),
+        );
         assert!(
             self.incoming_press.is_none(),
             "INV-ABSOLUTE-PRESS-NORMALIZATION"
@@ -853,7 +892,7 @@ impl InputFusion {
         relative_gate: Option<&RelativePointerIngressGate>,
         out: &mut Vec<FusedInputEvent>,
     ) {
-        self.process_raw_impl(raw, relative_gate, out);
+        self.process_raw_impl(raw, relative_gate, out, None);
     }
 
     fn process_raw_impl(
@@ -861,8 +900,42 @@ impl InputFusion {
         raw: RawInputEvent,
         relative_gate: Option<&RelativePointerIngressGate>,
         out: &mut impl FusionOutput,
+        qualification: Option<TouchPressQualification<'_>>,
     ) {
         self.reconcile_relative_ingress(relative_gate);
+        let raw = match raw {
+            RawInputEvent::Touch {
+                window_id,
+                time,
+                contact_id,
+                phase,
+                pos,
+            } => {
+                self.flush_impl(out);
+                self.current_window_id = window_id;
+                self.process_touch_contact(
+                    window_id,
+                    time,
+                    contact_id,
+                    phase,
+                    pos,
+                    qualification,
+                    out,
+                );
+                self.last_time = Instant::now();
+                return;
+            }
+            raw => raw,
+        };
+        if let RawInputEvent::FocusChanged {
+            window_id,
+            time,
+            focused: false,
+        } = &raw
+        {
+            self.flush_impl(out);
+            self.cancel_touch_contacts(*window_id, *time, out);
+        }
         match raw {
             RawInputEvent::RelativePointerMotion {
                 lease_id,
@@ -919,11 +992,152 @@ impl InputFusion {
         }
     }
 
+    fn process_touch_contact(
+        &mut self,
+        window_id: WindowId,
+        time: Instant,
+        contact_id: u64,
+        phase: TouchPhase,
+        pos: Point,
+        qualification: Option<TouchPressQualification<'_>>,
+        out: &mut impl FusionOutput,
+    ) {
+        let key = (window_id, contact_id);
+        match phase {
+            TouchPhase::Started => {
+                if let Some(previous) = self.touch_contacts.remove(&key) {
+                    Self::emit_touch_cancel(window_id, time, previous, out);
+                }
+                let pointer_id = PointerId(self.next_touch_pointer_id);
+                self.next_touch_pointer_id = self
+                    .next_touch_pointer_id
+                    .checked_add(1)
+                    .expect("INV-TOUCH-POINTER-NONREUSE");
+                let press = qualification.map(|qualification| {
+                    qualification.registry.reserve_physical_press(
+                        qualification.domain,
+                        window_id,
+                        pointer_id,
+                        PointerType::Touch,
+                        PointerButton::Primary,
+                        pos,
+                        qualification.tree.geometry_causal_cutoff(),
+                    )
+                });
+                out.emit(
+                    FusedInputEvent::TouchDown {
+                        window_id,
+                        time,
+                        pointer_id,
+                        pos,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    },
+                    press.clone(),
+                );
+                self.touch_contacts.insert(
+                    key,
+                    TouchContactState {
+                        pointer_id,
+                        pos,
+                        press,
+                    },
+                );
+            }
+            TouchPhase::Moved => {
+                let Some(contact) = self.touch_contacts.get_mut(&key) else {
+                    return;
+                };
+                let delta = (pos.x - contact.pos.x, pos.y - contact.pos.y);
+                contact.pos = pos;
+                let mut buttons = PointerButtonsState::new();
+                buttons.set(PointerButton::Primary, true);
+                out.emit(
+                    FusedInputEvent::TouchMove {
+                        window_id,
+                        time,
+                        pointer_id: contact.pointer_id,
+                        pos,
+                        delta,
+                        buttons,
+                    },
+                    contact.press.clone(),
+                );
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                let Some(mut contact) = self.touch_contacts.remove(&key) else {
+                    return;
+                };
+                contact.pos = pos;
+                if phase == TouchPhase::Cancelled {
+                    Self::emit_touch_cancel(window_id, time, contact, out);
+                } else {
+                    out.emit(
+                        FusedInputEvent::TouchUp {
+                            window_id,
+                            time,
+                            pointer_id: contact.pointer_id,
+                            pos,
+                            button: PointerButton::Primary,
+                        },
+                        contact.press.clone(),
+                    );
+                    if let Some(press) = contact.press {
+                        press.physical_release.set(true);
+                    }
+                }
+            }
+        }
+    }
+
+    fn emit_touch_cancel(
+        window_id: WindowId,
+        time: Instant,
+        contact: TouchContactState,
+        out: &mut impl FusionOutput,
+    ) {
+        out.emit(
+            FusedInputEvent::TouchCancel {
+                window_id,
+                time,
+                pointer_id: contact.pointer_id,
+                pos: contact.pos,
+            },
+            contact.press.clone(),
+        );
+        if let Some(press) = contact.press {
+            press.physical_release.set(true);
+        }
+    }
+
+    fn cancel_touch_contacts(
+        &mut self,
+        window_id: WindowId,
+        time: Instant,
+        out: &mut impl FusionOutput,
+    ) {
+        let mut contacts: Vec<_> = self
+            .touch_contacts
+            .iter()
+            .filter(|((window, _), _)| *window == window_id)
+            .map(|(key, contact)| (*key, contact.pointer_id))
+            .collect();
+        contacts.sort_by_key(|(_, pointer_id)| pointer_id.0);
+        for (key, _) in contacts {
+            let contact = self
+                .touch_contacts
+                .remove(&key)
+                .expect("active touch contact remains during cancellation");
+            Self::emit_touch_cancel(window_id, time, contact, out);
+        }
+    }
+
     fn process_non_relative_raw(&mut self, raw: RawInputEvent, out: &mut impl FusionOutput) {
         // SPEC-HAL-151: Extract and track window_id for all subsequent fused events
         self.current_window_id = raw.window_id();
 
         match raw {
+            RawInputEvent::Touch { .. } => unreachable!("touch is normalized at shared ingress"),
             RawInputEvent::RelativePointerMotion { .. } => {}
             RawInputEvent::PointerMoved {
                 window_id: _,
@@ -1548,6 +1762,268 @@ impl InputFusion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn touch(window_id: WindowId, contact_id: u64, phase: TouchPhase, pos: Point) -> RawInputEvent {
+        RawInputEvent::Touch {
+            window_id,
+            time: Instant::now(),
+            contact_id,
+            phase,
+            pos,
+        }
+    }
+
+    fn touch_pointer(event: &FusedInputEvent) -> PointerId {
+        match event {
+            FusedInputEvent::TouchDown { pointer_id, .. }
+            | FusedInputEvent::TouchMove { pointer_id, .. }
+            | FusedInputEvent::TouchUp { pointer_id, .. }
+            | FusedInputEvent::TouchCancel { pointer_id, .. } => *pointer_id,
+            _ => panic!("expected a contact event"),
+        }
+    }
+
+    #[test]
+    fn touch_contact_native_zero_and_reused_id_have_nonmouse_lifetimes() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+        for (phase, pos) in [
+            (TouchPhase::Started, Point::new(10.0, 20.0)),
+            (TouchPhase::Moved, Point::new(14.0, 23.0)),
+            (TouchPhase::Ended, Point::new(14.0, 23.0)),
+            (TouchPhase::Started, Point::new(30.0, 40.0)),
+        ] {
+            fusion.process_raw(touch(WindowId::PRIMARY, 0, phase, pos), &mut out);
+        }
+        assert_eq!(out.len(), 4);
+        let first = touch_pointer(&out[0]);
+        assert_ne!(first, PointerId::MOUSE);
+        assert_eq!(touch_pointer(&out[1]), first);
+        assert_eq!(touch_pointer(&out[2]), first);
+        assert_ne!(touch_pointer(&out[3]), first);
+        assert!(matches!(
+            &out[0],
+            FusedInputEvent::TouchDown {
+                button: PointerButton::Primary,
+                click_count: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &out[1],
+            FusedInputEvent::TouchMove { delta, buttons, .. }
+                if *delta == (4.0, 3.0) && buttons.is_pressed(PointerButton::Primary)
+        ));
+        assert!(matches!(&out[2], FusedInputEvent::TouchUp { .. }));
+        assert!(!fusion.button_state().any_pressed());
+        assert!(!fusion.is_dragging());
+    }
+
+    #[test]
+    fn touch_contact_two_contacts_and_windows_remain_independent() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+        let other_window = WindowId(2);
+        for (window, native_id) in [
+            (WindowId::PRIMARY, 0),
+            (WindowId::PRIMARY, 1),
+            (other_window, 0),
+        ] {
+            fusion.process_raw(
+                touch(window, native_id, TouchPhase::Started, Point::zero()),
+                &mut out,
+            );
+        }
+        let ids: Vec<_> = out.iter().map(touch_pointer).collect();
+        assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), 3);
+        out.clear();
+        fusion.process_raw(
+            touch(WindowId::PRIMARY, 0, TouchPhase::Cancelled, Point::zero()),
+            &mut out,
+        );
+        fusion.process_raw(
+            touch(WindowId::PRIMARY, 0, TouchPhase::Ended, Point::zero()),
+            &mut out,
+        );
+        fusion.process_raw(
+            touch(
+                WindowId::PRIMARY,
+                1,
+                TouchPhase::Moved,
+                Point::new(2.0, 3.0),
+            ),
+            &mut out,
+        );
+        fusion.process_raw(
+            touch(other_window, 0, TouchPhase::Moved, Point::new(4.0, 5.0)),
+            &mut out,
+        );
+        assert_eq!(out.len(), 3);
+        assert!(matches!(&out[0], FusedInputEvent::TouchCancel { .. }));
+        assert_eq!(touch_pointer(&out[0]), ids[0]);
+        assert_eq!(touch_pointer(&out[1]), ids[1]);
+        assert_eq!(touch_pointer(&out[2]), ids[2]);
+        assert_eq!(out[2].window_id(), other_window);
+        assert_eq!(fusion.touch_contacts.len(), 2);
+    }
+
+    #[test]
+    fn touch_contact_focus_cancels_window_before_focus_event_without_id_reuse() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+        let other_window = WindowId(2);
+        for (window, native_id) in [
+            (WindowId::PRIMARY, 5),
+            (WindowId::PRIMARY, 4),
+            (other_window, 5),
+        ] {
+            fusion.process_raw(
+                touch(window, native_id, TouchPhase::Started, Point::zero()),
+                &mut out,
+            );
+        }
+        let ids: Vec<_> = out.iter().map(touch_pointer).collect();
+        out.clear();
+        fusion.process_raw(
+            RawInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                focused: false,
+            },
+            &mut out,
+        );
+        assert_eq!(out.len(), 3);
+        assert!(matches!(&out[0], FusedInputEvent::TouchCancel { .. }));
+        assert!(matches!(&out[1], FusedInputEvent::TouchCancel { .. }));
+        assert_eq!(touch_pointer(&out[0]), ids[0]);
+        assert_eq!(touch_pointer(&out[1]), ids[1]);
+        assert!(matches!(
+            &out[2],
+            FusedInputEvent::FocusChanged { focused: false, .. }
+        ));
+        assert_eq!(fusion.touch_contacts.len(), 1);
+        out.clear();
+        fusion.process_raw(
+            touch(other_window, 5, TouchPhase::Moved, Point::new(2.0, 1.0)),
+            &mut out,
+        );
+        fusion.process_raw(
+            touch(WindowId::PRIMARY, 5, TouchPhase::Started, Point::zero()),
+            &mut out,
+        );
+        assert_eq!(touch_pointer(&out[0]), ids[2]);
+        assert!(touch_pointer(&out[1]).0 > ids[2].0);
+    }
+
+    #[test]
+    fn touch_contact_flushes_desktop_work_at_ordered_boundaries() {
+        let mut fusion = InputFusion::new();
+        let mut out = Vec::new();
+        fusion.process_raw(
+            RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                device: PointerDevice::Mouse,
+                position: Point::new(10.0, 20.0),
+                delta: (10.0, 20.0),
+            },
+            &mut out,
+        );
+        assert!(out.is_empty());
+        fusion.process_raw(
+            touch(WindowId::PRIMARY, 1, TouchPhase::Started, Point::zero()),
+            &mut out,
+        );
+        assert_eq!(out.len(), 2);
+        assert!(matches!(&out[0], FusedInputEvent::PointerMove { .. }));
+        assert!(matches!(&out[1], FusedInputEvent::TouchDown { .. }));
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                device: PointerDevice::Touchpad,
+                delta: WheelDelta::Pixels(0.0, 3.0),
+                position: Point::zero(),
+            },
+            &mut out,
+        );
+        fusion.process_raw(
+            touch(
+                WindowId::PRIMARY,
+                1,
+                TouchPhase::Moved,
+                Point::new(2.0, 3.0),
+            ),
+            &mut out,
+        );
+        assert_eq!(out.len(), 4);
+        assert!(matches!(&out[2], FusedInputEvent::Scroll { .. }));
+        assert!(matches!(&out[3], FusedInputEvent::TouchMove { .. }));
+    }
+
+    #[test]
+    fn touch_contact_qualified_events_keep_original_press_and_touch_type() {
+        let mut fusion = InputFusion::new();
+        let mut registry = GestureRegistry::new();
+        let tree = crate::core::widget_tree::WidgetTree::new();
+        let mut out = Vec::new();
+        for phase in [
+            TouchPhase::Started,
+            TouchPhase::Moved,
+            TouchPhase::Cancelled,
+        ] {
+            fusion.process_raw_with_gesture_sessions(
+                touch(WindowId::PRIMARY, 0, phase, Point::new(10.0, 20.0)),
+                InteractionDomainId::PRIMARY,
+                &mut registry,
+                &tree,
+                None,
+                &mut out,
+            );
+        }
+        assert_eq!(out.len(), 3);
+        let press = out[0].press.as_ref().unwrap();
+        assert_ne!(press.pointer, PointerId::MOUSE);
+        assert_eq!(press.pointer_type, PointerType::Touch);
+        assert_eq!(press.window, WindowId::PRIMARY);
+        assert_eq!(press.domain, InteractionDomainId::PRIMARY);
+        assert!(press.physical_release.get());
+        for event in &out {
+            assert_eq!(touch_pointer(event.event()), press.pointer);
+            assert!(Rc::ptr_eq(event.press.as_ref().unwrap(), press));
+        }
+        assert!(matches!(
+            out[2].event(),
+            FusedInputEvent::TouchCancel { .. }
+        ));
+        assert!(registry.install_physical_press(press.clone()));
+        assert_eq!(
+            registry.session_pointer_type(press.pointer),
+            Some(PointerType::Touch)
+        );
+        assert!(fusion.touch_contacts.is_empty());
+    }
+
+    #[test]
+    fn touch_contact_consumed_down_closes_qualified_eligibility() {
+        let mut fusion = InputFusion::new();
+        let mut registry = GestureRegistry::new();
+        let tree = crate::core::widget_tree::WidgetTree::new();
+        let mut out = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            touch(WindowId::PRIMARY, 0, TouchPhase::Started, Point::zero()),
+            InteractionDomainId::PRIMARY,
+            &mut registry,
+            &tree,
+            None,
+            &mut out,
+        );
+        let press = out[0].press.as_ref().unwrap();
+        assert!(registry.can_install_press(press));
+        out[0].finish_delivery(true);
+        assert!(!registry.can_install_press(press));
+        assert!(out[0].is_replayed());
+    }
 
     #[test]
     fn test_single_click() {

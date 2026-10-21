@@ -47,6 +47,44 @@ A logical pointing device stream identified by `PointerId`.
 * Mouse = one pointer.
 * Touch/stylus may produce multiple pointers (out of scope for recognition, in scope for capture).
 
+#### Native contact transport — Reader continuation (2026-10-21)
+
+JC's Reader continuation admits native touch transport and HAL-112's scoped
+Button activation through the existing platform adapter, InputFusion and
+canonical fused EventRouter route. It does not adopt Draft HAL-079's recognizer
+arena or change the Stage 7 gesture-legality matrix.
+
+Raw touch carries native contact identity, window, timestamp, logical position
+and Started/Moved/Ended/Cancelled phase. InputFusion maps each live
+`(window, native contact)` to a checked nonzero logical `PointerId`; native ID
+zero cannot alias Mouse. Logical IDs are not reused during that Fusion
+lifetime, including across focus loss. Existing GestureRegistry remains the
+sole physical-press/session allocator; its immutable press retains the actual
+pointer ID/type through qualified normalization and routing.
+
+Begin/move/end/cancel preserve order and exact contact identity. Contact
+boundaries flush preceding desktop batches; contact motion is not coalesced
+across identities. End/cancel retires only its contact. Focus loss cancels that
+window's contacts before its focus terminal. Coordinate normalization occurs
+once at the existing platform boundary using the effective target scale.
+
+Native App suspension explicitly retires queued contact envelopes and cancels
+live contact captures through the same tree-aware owner before stopping output.
+It does not fabricate a focus event or replay a pre-suspension press on resume.
+Contact cancellation is engine lifecycle work and cannot be swallowed by a
+Screen or modal. Ordinary touch Down/Move/Up retain HAL-127 shielding; a contact
+that dismisses an overlay cannot click through on its remaining sequence.
+
+Touch Down/Move/Up share canonical absolute pointer routing and its four phases.
+Widget capture, release and commit bookkeeping use the actual event pointer ID.
+The legacy single-pointer capture mirror remains Mouse-only; a touch terminal
+cannot release Mouse or another contact. Touch Cancel reuses tree-aware
+PostProcess teardown without synthetic Up, activation or desktop hover change.
+
+Existing widgets receive touch only through HAL-112's static participation
+declaration. A native transport adapter never mutates focus/capture or invokes
+widgets. No Reader-specific route or touch-to-Mouse translation is admitted.
+
 ---
 
 ### 2.2 Pointer Capture

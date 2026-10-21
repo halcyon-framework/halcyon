@@ -1,6 +1,7 @@
 use crate::core::event::{
     KeyCode as HalcyonKeyCode, KeyState, KeyboardKeyReservation, Modifiers, PhysicalKeyCode,
-    PointerButton, PointerDevice, RawButtonState, RawInputEvent, WheelDelta, WindowEvent, WindowId,
+    PointerButton, PointerDevice, RawButtonState, RawInputEvent, TouchPhase, WheelDelta,
+    WindowEvent, WindowId,
 };
 use crate::core::math::Point;
 use crate::core::signal_bus::SignalEndpoint;
@@ -415,6 +416,27 @@ pub fn convert_window_event(
                 device: PointerDevice::Mouse,
                 position: logical_pos,
                 delta,
+            })]
+        }
+
+        WinitWindowEvent::Touch(touch) => {
+            let phase = match touch.phase {
+                winit::event::TouchPhase::Started => TouchPhase::Started,
+                winit::event::TouchPhase::Moved => TouchPhase::Moved,
+                winit::event::TouchPhase::Ended => TouchPhase::Ended,
+                winit::event::TouchPhase::Cancelled => TouchPhase::Cancelled,
+            };
+            let pos = physical_xy_to_logical_point(
+                touch.location.x,
+                touch.location.y,
+                scale_factor as f64,
+            );
+            vec![HalcyonEvent::RawInput(RawInputEvent::Touch {
+                window_id,
+                time,
+                contact_id: touch.id,
+                phase,
+                pos,
             })]
         }
 
@@ -839,8 +861,55 @@ mod tests {
     use super::{
         EventLoop, Fullscreen, ModifierKeyTracker, SignalEndpoint, Window, convert_physical_key,
     };
-    use crate::core::event::{Modifiers, PhysicalKeyCode};
-    use winit::dpi::LogicalSize;
+    use crate::core::event::{Modifiers, PhysicalKeyCode, RawInputEvent, TouchPhase, WindowId};
+    use winit::dpi::{LogicalSize, PhysicalPosition};
+
+    #[test]
+    fn touch_contact_native_phases_identity_and_effective_scale() {
+        use super::{HalcyonEvent, convert_window_event};
+        use winit::event::{DeviceId, Touch, TouchPhase as NativeTouchPhase, WindowEvent};
+
+        for (native_phase, expected_phase) in [
+            (NativeTouchPhase::Started, TouchPhase::Started),
+            (NativeTouchPhase::Moved, TouchPhase::Moved),
+            (NativeTouchPhase::Ended, TouchPhase::Ended),
+            (NativeTouchPhase::Cancelled, TouchPhase::Cancelled),
+        ] {
+            for contact_id in [0, u64::MAX] {
+                for (scale, expected_pos) in [(2.0, (90.0, 60.0)), (3.0, (60.0, 40.0))] {
+                    let native = WindowEvent::Touch(Touch {
+                        device_id: DeviceId::dummy(),
+                        phase: native_phase,
+                        location: PhysicalPosition::new(180.0, 120.0),
+                        force: None,
+                        id: contact_id,
+                    });
+                    let events = convert_window_event(
+                        &native,
+                        WindowId(17),
+                        scale,
+                        (999.0, -30.0),
+                        Modifiers::default(),
+                    );
+                    assert_eq!(events.len(), 1);
+                    let HalcyonEvent::RawInput(RawInputEvent::Touch {
+                        window_id,
+                        contact_id: actual_id,
+                        phase,
+                        pos,
+                        ..
+                    }) = &events[0]
+                    else {
+                        panic!("native touch must enter the canonical raw contact stream");
+                    };
+                    assert_eq!(*window_id, WindowId(17));
+                    assert_eq!(*actual_id, contact_id);
+                    assert_eq!(*phase, expected_phase);
+                    assert_eq!((pos.x, pos.y), expected_pos);
+                }
+            }
+        }
+    }
 
     #[test]
     fn startup_fullscreen_legacy_creation_attributes_are_windowed() {

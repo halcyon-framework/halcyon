@@ -28,11 +28,333 @@ use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetDirty, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::prelude::{Button, Flex, Label};
 use halcyon::runtime::binding_registry::BindingRegistry;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
+
+struct TouchButtonFixture {
+    tree: WidgetTree,
+    root: NodeId,
+    buttons: [NodeId; 2],
+    clicks: [Rc<Cell<usize>>; 2],
+    domain: InteractionDomainState,
+    router: EventRouter,
+    fusion: InputFusion,
+    text: FontManagerTextEngine,
+    bindings: BindingRegistry,
+}
+
+impl TouchButtonFixture {
+    fn new() -> Self {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row()), None, 0);
+        let clicks = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+        let buttons = std::array::from_fn(|index| {
+            let count = clicks[index].clone();
+            tree.add_child(
+                root,
+                Box::new(Button::with_text("Reader").on_click(move || {
+                    count.set(count.get() + 1);
+                })),
+                None,
+                index as i16,
+            )
+        });
+        let mut text = FontManagerTextEngine::new();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            let theme = Theme::dark();
+            LayoutContext::new(&mut tree, &mut text, &theme)
+                .layout_child(root, Constraints::tight(Size::new(320.0, 80.0)));
+            halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+            halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+            tree.compute_viewports(root);
+        }
+        Self {
+            tree,
+            root,
+            buttons,
+            clicks,
+            domain: InteractionDomainState::new(),
+            router: EventRouter::new(),
+            fusion: InputFusion::new(),
+            text,
+            bindings: BindingRegistry::new(),
+        }
+    }
+
+    fn center(&self, index: usize) -> Point {
+        let rect = self
+            .tree
+            .get_absolute_paint_rect(self.buttons[index])
+            .unwrap();
+        Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    }
+
+    fn input(&mut self, raw: RawInputEvent) -> Vec<halcyon::core::event::SessionQualifiedInput> {
+        let mut events = Vec::new();
+        self.fusion.process_raw_with_gesture_sessions(
+            raw,
+            halcyon::core::event::InteractionDomainId::PRIMARY,
+            &mut self.domain.gesture_registry,
+            &self.tree,
+            None,
+            &mut events,
+        );
+        self.fusion.flush_with_gesture_sessions(&mut events);
+        for event in &events {
+            self.router.route_session_input_event(
+                &mut self.tree,
+                event.clone(),
+                Some(self.root),
+                &mut self.text,
+                None,
+                &mut self.domain,
+                &mut self.bindings,
+            );
+        }
+        events
+    }
+
+    fn touch(
+        &mut self,
+        contact_id: u64,
+        phase: halcyon::core::event::TouchPhase,
+        pos: Point,
+    ) -> Option<PointerId> {
+        self.input(RawInputEvent::Touch {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            contact_id,
+            phase,
+            pos,
+        })
+        .iter()
+        .find_map(|event| match event.event() {
+            FusedInputEvent::TouchDown { pointer_id, .. }
+            | FusedInputEvent::TouchMove { pointer_id, .. }
+            | FusedInputEvent::TouchUp { pointer_id, .. }
+            | FusedInputEvent::TouchCancel { pointer_id, .. } => Some(*pointer_id),
+            _ => None,
+        })
+    }
+}
+
+#[test]
+fn touch_contact_button_tap_cancel_and_exit() {
+    use halcyon::core::event::TouchPhase::*;
+    let mut fixture = TouchButtonFixture::new();
+    let center = fixture.center(0);
+    let owner = fixture.tree.node(fixture.buttons[0]).unwrap().id;
+    let pointer = fixture.touch(0, Started, center).unwrap();
+    assert_ne!(pointer, PointerId::MOUSE);
+    assert_eq!(fixture.clicks[0].get(), 0);
+    assert_eq!(
+        fixture
+            .domain
+            .pointer_capture_manager
+            .current_capture(pointer),
+        Some(owner)
+    );
+    assert_eq!(
+        fixture
+            .domain
+            .gesture_registry
+            .session_pointer_type(pointer),
+        Some(PointerType::Touch)
+    );
+    fixture.touch(0, Ended, center);
+    assert_eq!(fixture.clicks[0].get(), 1);
+    assert_eq!(
+        fixture
+            .domain
+            .pointer_capture_manager
+            .current_capture(pointer),
+        None
+    );
+    fixture.touch(0, Started, center);
+    fixture.touch(0, Cancelled, center);
+    fixture.touch(0, Ended, center);
+    assert_eq!(fixture.clicks[0].get(), 1);
+    fixture.touch(0, Started, center);
+    fixture.touch(0, Moved, Point::new(500.0, 500.0));
+    fixture.touch(0, Moved, center);
+    fixture.touch(0, Ended, center);
+    assert_eq!(fixture.clicks[0].get(), 1);
+    fixture.touch(0, Started, center);
+    fixture.touch(0, Ended, center);
+    assert_eq!(fixture.clicks[0].get(), 2);
+}
+
+#[test]
+fn touch_contact_same_button_keeps_initiating_pointer() {
+    use halcyon::core::event::TouchPhase::*;
+    let mut fixture = TouchButtonFixture::new();
+    let center = fixture.center(0);
+    let first = fixture.touch(0, Started, center).unwrap();
+    let second = fixture.touch(1, Started, center).unwrap();
+    assert_ne!(first, second);
+    assert!(fixture.domain.pointer_capture_manager.is_captured(first));
+    assert!(!fixture.domain.pointer_capture_manager.is_captured(second));
+    fixture.touch(1, Cancelled, center);
+    assert!(fixture.domain.pointer_capture_manager.is_captured(first));
+    fixture.touch(0, Ended, center);
+    assert_eq!(fixture.clicks[0].get(), 1);
+    fixture.touch(0, Started, center);
+    fixture.touch(0, Moved, Point::new(500.0, 500.0));
+    fixture.touch(1, Started, center);
+    fixture.touch(0, Ended, center);
+    fixture.touch(1, Ended, center);
+    assert_eq!(fixture.clicks[0].get(), 1);
+}
+
+#[test]
+fn touch_contact_different_buttons_have_independent_capture() {
+    use halcyon::core::event::TouchPhase::*;
+    let mut fixture = TouchButtonFixture::new();
+    let left = fixture.center(0);
+    let right = fixture.center(1);
+    let first = fixture.touch(0, Started, left).unwrap();
+    let second = fixture.touch(1, Started, right).unwrap();
+    assert!(fixture.domain.pointer_capture_manager.is_captured(first));
+    assert!(fixture.domain.pointer_capture_manager.is_captured(second));
+    fixture.touch(0, Cancelled, left);
+    assert!(!fixture.domain.pointer_capture_manager.is_captured(first));
+    assert!(fixture.domain.pointer_capture_manager.is_captured(second));
+    fixture.touch(1, Ended, right);
+    assert_eq!(fixture.clicks[0].get(), 0);
+    assert_eq!(fixture.clicks[1].get(), 1);
+}
+
+#[test]
+fn touch_contact_cancel_preserves_independent_mouse_capture() {
+    use halcyon::core::event::TouchPhase::*;
+    let mut fixture = TouchButtonFixture::new();
+    let left = fixture.center(0);
+    let right = fixture.center(1);
+    fixture.input(RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        state: RawButtonState::Pressed,
+        position: right,
+    });
+    let mouse_owner = fixture.domain.pointer_capture.captured_widget;
+    assert!(mouse_owner.is_some());
+    fixture.touch(0, Started, left);
+    fixture.touch(0, Cancelled, left);
+    assert_eq!(fixture.domain.pointer_capture.captured_widget, mouse_owner);
+    assert_eq!(
+        fixture
+            .domain
+            .pointer_capture_manager
+            .current_capture(PointerId::MOUSE),
+        mouse_owner
+    );
+    fixture.input(RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        device: PointerDevice::Mouse,
+        button: PointerButton::Primary,
+        state: RawButtonState::Released,
+        position: right,
+    });
+    assert_eq!(fixture.clicks[0].get(), 0);
+    assert_eq!(fixture.clicks[1].get(), 1);
+}
+
+#[test]
+fn touch_contact_focus_loss_cancels_buttons_without_activation() {
+    use halcyon::core::event::TouchPhase::*;
+    let mut fixture = TouchButtonFixture::new();
+    let left = fixture.center(0);
+    let right = fixture.center(1);
+    fixture.touch(0, Started, left);
+    fixture.touch(1, Started, right);
+    fixture.input(RawInputEvent::FocusChanged {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        focused: false,
+    });
+    assert!(
+        fixture
+            .domain
+            .pointer_capture_manager
+            .active_pointers()
+            .is_empty()
+    );
+    assert_eq!(fixture.clicks[0].get(), 0);
+    assert_eq!(fixture.clicks[1].get(), 0);
+    fixture.touch(0, Ended, left);
+    fixture.touch(1, Ended, right);
+    assert_eq!(fixture.clicks[0].get(), 0);
+    assert_eq!(fixture.clicks[1].get(), 0);
+}
+
+#[test]
+fn touch_contact_nonparticipating_selection_remains_inert() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(
+            Label::new("Reader selection")
+                .with_selection_policy(halcyon::core::text_selection::TextSelectionPolicy::Enabled),
+        ),
+        None,
+        0,
+    );
+    let mut text = FontManagerTextEngine::new();
+    {
+        let _layout = LayoutAuthorityGuard::enter();
+        LayoutContext::new(&mut tree, &mut text, &Theme::dark())
+            .layout_child(root, Constraints::tight(Size::new(200.0, 60.0)));
+        halcyon::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
+        halcyon::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
+        tree.compute_viewports(root);
+    }
+    let mut fusion = InputFusion::new();
+    let mut router = EventRouter::new();
+    let mut domain = InteractionDomainState::new();
+    let mut bindings = BindingRegistry::new();
+    for phase in [
+        halcyon::core::event::TouchPhase::Started,
+        halcyon::core::event::TouchPhase::Moved,
+        halcyon::core::event::TouchPhase::Ended,
+    ] {
+        let mut events = Vec::new();
+        fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::Touch {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                contact_id: 0,
+                phase,
+                pos: Point::new(10.0, 10.0),
+            },
+            halcyon::core::event::InteractionDomainId::PRIMARY,
+            &mut domain.gesture_registry,
+            &tree,
+            None,
+            &mut events,
+        );
+        for event in events {
+            router.route_session_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut text,
+                None,
+                &mut domain,
+                &mut bindings,
+            );
+        }
+        assert!(domain.pointer_capture_manager.active_pointers().is_empty());
+        assert_eq!(domain.focus_manager.focused(), None);
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Navigation);
+    }
+}
 
 // ============================================================================
 // Test Widget: Tracks events and can register/commit gestures

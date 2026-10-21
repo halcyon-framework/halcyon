@@ -43,11 +43,21 @@ pub enum ButtonState {
 #[derive(Default)]
 struct ButtonPointerActivation {
     eligible: bool,
+    pointer: Option<crate::core::event::PointerId>,
 }
 
 impl ButtonPointerActivation {
-    fn begin(&mut self) {
+    fn begin(&mut self, pointer: crate::core::event::PointerId) -> bool {
+        if self.pointer.is_some_and(|owner| owner != pointer) {
+            return false;
+        }
+        self.pointer = Some(pointer);
         self.eligible = true;
+        true
+    }
+
+    fn owns(&self, pointer: crate::core::event::PointerId) -> bool {
+        self.pointer == Some(pointer)
     }
 
     fn cancel(&mut self) {
@@ -55,6 +65,7 @@ impl ButtonPointerActivation {
     }
 
     fn take(&mut self) -> bool {
+        self.pointer = None;
         std::mem::take(&mut self.eligible)
     }
 }
@@ -923,10 +934,12 @@ impl Widget for Button {
                     if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
+                    if !self.pointer_activation.begin(pe.id) {
+                        return false;
+                    }
 
                     // SPEC-HAL-011: On PointerDown inside rect → Pressed + capture
                     tracing::info!("Button {:?}: PointerDown at {:?}", self.id.0, pe.global_pos);
-                    self.pointer_activation.begin();
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
                         cx.capture_pointer(button);
@@ -946,6 +959,9 @@ impl Widget for Button {
                     true
                 }
                 PointerEventKind::Move => {
+                    if !self.pointer_activation.owns(pe.id) {
+                        return false;
+                    }
                     // SPEC-HAL-038 Stage 7: Hover state now handled by on_hover_enter/leave
                     // During pointer capture: update visual state based on position (for feedback)
                     if self.pointer_activation.eligible {
@@ -988,6 +1004,9 @@ impl Widget for Button {
                 PointerEventKind::Up => {
                     // Only react to primary (left) button
                     if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    if !self.pointer_activation.owns(pe.id) {
                         return false;
                     }
 
@@ -1104,6 +1123,10 @@ impl Widget for Button {
         self.id
     }
 
+    fn accepts_touch_pointer_input(&self) -> bool {
+        true
+    }
+
     // ========================================================================
     // SPEC-HAL-038: Focus System
     // ========================================================================
@@ -1143,10 +1166,10 @@ impl Widget for Button {
     fn on_pointer_capture_cancel(
         &mut self,
         cx: &mut EventContext,
-        _pointer_id: crate::core::event::PointerId,
+        pointer_id: crate::core::event::PointerId,
         _reason: crate::core::event::CancellationReason,
     ) {
-        if !self.pointer_activation.take() {
+        if !self.pointer_activation.owns(pointer_id) || !self.pointer_activation.take() {
             return;
         }
         // INV-H2: Cancel only the pointer lifetime; a held keyboard press is

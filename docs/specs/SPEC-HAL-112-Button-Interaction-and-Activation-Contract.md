@@ -52,7 +52,35 @@ Buttons MUST support:
 * Keyboard
 * Programmatic activation (future automation)
 
-Touch semantics are explicitly out of scope.
+Touch pointer activation is admitted only by the scoped contract below.
+Long-press, double-tap recognition, pan and pinch remain out of scope.
+
+### Scoped contact activation — Reader iOS (2026-10-21)
+
+JC's Reader continuation requests delivery of native contacts to the existing
+Button press–release contract. A contact is an independent primary pointer:
+inside press arms, first exit disarms, and a matching inside release activates
+at most once. Native cancellation is terminal cancellation, never release.
+
+Button owns the initiating `PointerId` until its matching release/cancellation,
+including after exit has disarmed activation. Another pointer cannot re-arm,
+release or cancel that interaction. Independent buttons may own different
+contacts. Existing keyboard activation remains independent.
+
+Transported touch does not implicitly transfer keyboard focus. This scoped
+Button interaction uses INV-F2's optional-focus policy, preserving independent
+Mouse/keyboard presses. A future touch-enabled editor needs its own admitted
+explicit focus request; contact transport does not grant keyboard authority.
+
+Touch delivery is a static widget opt-in through
+`Widget::accepts_touch_pointer_input`, default false and true for Button.
+The framework enforces this declaration before pointer dispatch and gesture
+registration. This does not admit existing direct selection/resize handlers
+merely because transport now carries touch. Widgets do not branch on device
+type or implement a second router. Touch does not manufacture desktop hover.
+
+HAL-128 owns contact identity, qualified press provenance and terminal teardown;
+its Touch+Select legality and touch-recognition non-goals are unchanged.
 
 ---
 

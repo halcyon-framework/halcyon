@@ -28,6 +28,7 @@ pub(crate) struct PhysicalGesturePress {
     pub(crate) domain: InteractionDomainId,
     pub(crate) window: WindowId,
     pub(crate) pointer: PointerId,
+    pub(crate) pointer_type: PointerType,
     pub(crate) button: PointerButton,
     pub(crate) position: Point,
     pub(crate) session: GestureSessionId,
@@ -101,7 +102,12 @@ impl SessionQualifiedInput {
                 return;
             }
             press.delivered.set(press.delivered.get().max(self.ordinal));
-            if consumed && matches!(self.event(), FusedInputEvent::PointerDown { .. }) {
+            if consumed
+                && matches!(
+                    self.event(),
+                    FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. }
+                )
+            {
                 press.eligible.set(false);
             }
         }
@@ -1867,6 +1873,8 @@ impl GestureRegistry {
         &mut self,
         domain: InteractionDomainId,
         window: WindowId,
+        pointer: PointerId,
+        pointer_type: PointerType,
         button: PointerButton,
         position: Point,
         cutoff: crate::core::widget_tree::GeometryCausalCutoff,
@@ -1876,7 +1884,8 @@ impl GestureRegistry {
             cutoff,
             domain,
             window,
-            pointer: PointerId::MOUSE,
+            pointer,
+            pointer_type,
             button,
             position,
             session: self.allocate_session_id(),
@@ -1915,7 +1924,7 @@ impl GestureRegistry {
             GestureSession {
                 id: press.session,
                 down_facts: Some((press.button, press.position)),
-                pointer_type: PointerType::Mouse,
+                pointer_type: press.pointer_type,
                 next_local: 0,
                 candidates: Vec::new(),
                 committed: None,
@@ -2494,7 +2503,7 @@ impl GestureRegistry {
                         .candidates
                         .iter()
                         .all(|candidate| candidate.widget_id == widget_id))
-                    .then_some(pointer)
+                .then_some(pointer)
             })
             .collect();
         for pointer in retired {
@@ -2724,12 +2733,28 @@ pub enum ShortcutScope {
     WidgetTree(TreeWidgetId),
 }
 
+/// Native contact lifetime transported without desktop click interpretation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPhase {
+    Started,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
 /// Raw input event from platform layer (pre-fusion)
 ///
 /// SPEC-HAL-151: All variants carry window_id to identify the originating window.
 /// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum RawInputEvent {
+    Touch {
+        window_id: WindowId,
+        time: Instant,
+        contact_id: u64,
+        phase: TouchPhase,
+        pos: Point,
+    },
     RelativePointerMotion {
         lease_id: RelativePointerLeaseId,
         normalization_epoch: RelativePointerNormalizationEpoch,
@@ -2798,6 +2823,7 @@ impl RawInputEvent {
     /// SPEC-HAL-151: Get the window ID for this event.
     pub fn window_id(&self) -> WindowId {
         match self {
+            RawInputEvent::Touch { window_id, .. } => *window_id,
             RawInputEvent::RelativePointerMotion { window_id, .. } => *window_id,
             RawInputEvent::PointerMoved { window_id, .. } => *window_id,
             RawInputEvent::PointerButton { window_id, .. } => *window_id,
@@ -2862,6 +2888,35 @@ impl PointerButtonsState {
 /// INV-151-WINDOW-ORIGIN: Every fused event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum FusedInputEvent {
+    TouchDown {
+        window_id: WindowId,
+        time: Instant,
+        pointer_id: PointerId,
+        pos: Point,
+        button: PointerButton,
+        click_count: u8,
+    },
+    TouchMove {
+        window_id: WindowId,
+        time: Instant,
+        pointer_id: PointerId,
+        pos: Point,
+        delta: (f32, f32),
+        buttons: PointerButtonsState,
+    },
+    TouchUp {
+        window_id: WindowId,
+        time: Instant,
+        pointer_id: PointerId,
+        pos: Point,
+        button: PointerButton,
+    },
+    TouchCancel {
+        window_id: WindowId,
+        time: Instant,
+        pointer_id: PointerId,
+        pos: Point,
+    },
     // Pointer events
     RelativePointerMotion {
         lease_id: RelativePointerLeaseId,
@@ -2979,6 +3034,10 @@ impl FusedInputEvent {
     /// SPEC-HAL-151: Get the window ID for this event.
     pub fn window_id(&self) -> WindowId {
         match self {
+            FusedInputEvent::TouchDown { window_id, .. }
+            | FusedInputEvent::TouchMove { window_id, .. }
+            | FusedInputEvent::TouchUp { window_id, .. }
+            | FusedInputEvent::TouchCancel { window_id, .. } => *window_id,
             FusedInputEvent::RelativePointerMotion { window_id, .. } => *window_id,
             FusedInputEvent::PointerMove { window_id, .. } => *window_id,
             FusedInputEvent::PointerDown { window_id, .. } => *window_id,

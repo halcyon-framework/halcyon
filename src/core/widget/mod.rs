@@ -3113,6 +3113,11 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         &[]
     }
 
+    /// Static admission for native touch pointer delivery through the input router.
+    fn accepts_touch_pointer_input(&self) -> bool {
+        false
+    }
+
     /// Static motion representation for one declared gesture kind.
     fn pointer_motion_policy(
         &self,

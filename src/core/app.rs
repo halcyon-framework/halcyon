@@ -2039,6 +2039,82 @@ impl Drop for SessionInputDelivery<'_> {
     }
 }
 
+fn touch_contact_identity(
+    event: &FusedInputEvent,
+) -> Option<(WindowId, crate::core::event::PointerId)> {
+    match event {
+        FusedInputEvent::TouchDown {
+            window_id,
+            pointer_id,
+            ..
+        }
+        | FusedInputEvent::TouchMove {
+            window_id,
+            pointer_id,
+            ..
+        }
+        | FusedInputEvent::TouchUp {
+            window_id,
+            pointer_id,
+            ..
+        }
+        | FusedInputEvent::TouchCancel {
+            window_id,
+            pointer_id,
+            ..
+        } => Some((*window_id, *pointer_id)),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn cancel_window_touch_input(
+    app: &mut AppRoot,
+    tree: &mut WidgetTree,
+    router: &mut EventRouter,
+    state: &mut crate::core::event::InteractionDomainState,
+    fusion: &mut InputFusion,
+    window_id: WindowId,
+    pending: &mut Vec<crate::core::event::SessionQualifiedInput>,
+    deferred: &mut Vec<RawInputEvent>,
+) {
+    fusion.cancel_touch_contacts_with_gesture_sessions(window_id, Instant::now(), pending);
+    let mut pointers = Vec::new();
+    pending.retain(|input| {
+        if let Some((window, pointer)) = touch_contact_identity(input.event()) {
+            if window == window_id {
+                pointers.push(pointer);
+                input.finish_delivery(true);
+                return false;
+            }
+        }
+        true
+    });
+    pointers.extend(
+        state
+            .gesture_registry
+            .active_pointers()
+            .into_iter()
+            .filter(|pointer| {
+                state.gesture_registry.session_pointer_type(*pointer)
+                    == Some(crate::core::event::PointerType::Touch)
+            }),
+    );
+    pointers.sort_unstable_by_key(|pointer| pointer.0);
+    pointers.dedup();
+    for pointer in pointers {
+        router.cancel_pointer_session_with_tree(
+            tree,
+            pointer,
+            crate::core::event::CancellationReason::SystemCancel,
+            state,
+        );
+    }
+    deferred.retain(|raw| !matches!(raw, RawInputEvent::Touch { window_id: window, .. } if *window == window_id));
+    app.modal_dismiss_touch_sequences
+        .retain(|(window, _)| *window != window_id);
+}
+
 fn prepare_session_input_for_app(
     tree: &mut WidgetTree,
     router: &mut EventRouter,
@@ -2082,6 +2158,22 @@ fn dispatch_session_input_to_app_root_with_reserved_action(
     reserved_action: Option<&mut dyn FnMut(crate::core::event::KeyboardKeyReservation)>,
 ) -> bool {
     if !prepare_session_input_for_app(tree, router, state, input) {
+        return true;
+    }
+    if matches!(input.event(), FusedInputEvent::TouchCancel { .. }) {
+        if let Some(identity) = touch_contact_identity(input.event()) {
+            app.modal_dismiss_touch_sequences.remove(&identity);
+        }
+        let input_root = app.active_input_root_node();
+        router.route_session_input_event(
+            tree,
+            input.clone(),
+            Some(input_root),
+            text_engine,
+            None,
+            state,
+            &mut app.context.registry.binding_registry,
+        );
         return true;
     }
     if let FusedInputEvent::TextInput { time, .. } = input.event() {
@@ -2567,8 +2659,9 @@ fn build_scene_reusing(
                 ) {
                     if let Some(node) = widget_tree.node_mut(node_id) {
                         if node.widget.absolute_drag_geometry_dependency().is_some() {
-                            node.widget
-                                .settle_absolute_drag_geometry_appearance(snapshot.for_owner(owner));
+                            node.widget.settle_absolute_drag_geometry_appearance(
+                                snapshot.for_owner(owner),
+                            );
                         }
                     }
                     widget_tree.mark_paint_dirty(node_id);
@@ -7314,6 +7407,8 @@ pub struct AppRoot {
     /// it, the rest of that physical pointer sequence is still owned by the
     /// dismissed modal boundary and must not click through to base content.
     modal_dismiss_pointer_sequence_active: bool,
+    modal_dismiss_touch_sequences:
+        std::collections::HashSet<(WindowId, crate::core::event::PointerId)>,
     /// SPEC-HAL-269: Mounted toast widget node (non-modal overlay).
     toast_widget_node: Option<NodeId>,
     /// SPEC-HAL-333 Rev 4 INV-G1: the menu host projection. None
@@ -7341,6 +7436,7 @@ impl AppRoot {
             base_screen_node: None,
             pending_widget_teardowns: Vec::new(),
             modal_dismiss_pointer_sequence_active: false,
+            modal_dismiss_touch_sequences: std::collections::HashSet::new(),
             toast_widget_node: None,
             menu_host: None,
             menu_bar_node: None,
@@ -8065,6 +8161,18 @@ impl AppRoot {
     ) -> bool {
         use crate::core::event::FusedInputEvent;
 
+        if let Some(identity) = touch_contact_identity(event) {
+            if self.modal_dismiss_touch_sequences.contains(&identity) {
+                if matches!(
+                    event,
+                    FusedInputEvent::TouchUp { .. } | FusedInputEvent::TouchCancel { .. }
+                ) {
+                    self.modal_dismiss_touch_sequences.remove(&identity);
+                }
+                return true;
+            }
+        }
+
         if self.modal_dismiss_pointer_sequence_active {
             match event {
                 FusedInputEvent::PointerMove { .. }
@@ -8093,16 +8201,21 @@ impl AppRoot {
         // S3.INV3: No ModalStack mutation during shielding checks.
         // S3.INV4: Same path for pointer and scroll events.
         // S4.INV1: OverlayRoot owns dismissal policy (outside click).
-        let (pointer_pos, is_pointer_down): (Option<Point>, bool) = match event {
-            FusedInputEvent::PointerMove { pos, .. } => (Some(*pos), false),
-            FusedInputEvent::PointerDown { pos, .. } => (Some(*pos), true),
-            FusedInputEvent::PointerUp { pos, .. } => (Some(*pos), false),
-            FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
-            FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
-            FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
-            FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
-            _ => (None, false),
-        };
+        let (pointer_pos, is_pointer_down): (Option<Point>, bool) =
+            match event {
+                FusedInputEvent::PointerMove { pos, .. }
+                | FusedInputEvent::TouchMove { pos, .. } => (Some(*pos), false),
+                FusedInputEvent::PointerDown { pos, .. }
+                | FusedInputEvent::TouchDown { pos, .. } => (Some(*pos), true),
+                FusedInputEvent::PointerUp { pos, .. }
+                | FusedInputEvent::TouchUp { pos, .. }
+                | FusedInputEvent::TouchCancel { pos, .. } => (Some(*pos), false),
+                FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
+                FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
+                FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
+                FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
+                _ => (None, false),
+            };
 
         let Some(pos) = pointer_pos else {
             return false;
@@ -8119,7 +8232,11 @@ impl AppRoot {
                         .unwrap_or(false);
                     if should_dismiss {
                         self.close_modal();
-                        self.modal_dismiss_pointer_sequence_active = true;
+                        if let Some(identity) = touch_contact_identity(event) {
+                            self.modal_dismiss_touch_sequences.insert(identity);
+                        } else {
+                            self.modal_dismiss_pointer_sequence_active = true;
+                        }
                     }
                 }
 
@@ -11231,6 +11348,314 @@ pub(crate) mod app_root_overlay_input_tests {
         );
     }
 
+    fn touch_contact_button_fixture() -> (
+        AppRoot,
+        WidgetTree,
+        NodeId,
+        FontManagerTextEngine,
+        Rc<Cell<u32>>,
+    ) {
+        let activations = Rc::new(Cell::new(0));
+        let callback = Rc::clone(&activations);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                crate::widgets::button::Button::with_text("Tap").on_click(move || {
+                    callback.set(callback.get() + 1);
+                }),
+            ),
+            None,
+            0,
+        );
+        let theme = Theme::dark();
+        let mut text = FontManagerTextEngine::new();
+        RetainedSceneTestHarness::new().frame(
+            &mut tree,
+            root,
+            Constraints::loose(Size::new(200.0, 100.0)),
+            &theme,
+            &mut text,
+            &crate::core::icon::IconRegistry::new(&[]),
+        );
+        (
+            AppRoot::new(AppContext::new(theme), root),
+            tree,
+            root,
+            text,
+            activations,
+        )
+    }
+
+    fn queue_touch_contact(
+        fusion: &mut InputFusion,
+        state: &mut InteractionDomainState,
+        tree: &WidgetTree,
+        pending: &mut Vec<crate::core::event::SessionQualifiedInput>,
+        contact_id: u64,
+        phase: crate::core::event::TouchPhase,
+    ) {
+        fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::Touch {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                contact_id,
+                phase,
+                pos: Point::new(10.0, 10.0),
+            },
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            tree,
+            None,
+            pending,
+        );
+    }
+
+    #[test]
+    fn touch_contact_cancel_bypasses_screen_and_modal_consumption() {
+        use crate::core::event::TouchPhase;
+        let (mut app, mut tree, root, mut text, activations) = touch_contact_button_fixture();
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut fusion = InputFusion::new();
+        let mut pending = Vec::new();
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut pending,
+            1,
+            TouchPhase::Started,
+        );
+        let down = pending.pop().unwrap();
+        let identity = touch_contact_identity(down.event()).unwrap();
+        router.route_session_input_event(
+            &mut tree,
+            down,
+            Some(root),
+            &mut text,
+            None,
+            &mut state,
+            &mut app.context.registry.binding_registry,
+        );
+        assert!(state.pointer_capture_manager.is_captured(identity.1));
+        let base_count = Rc::new(Cell::new(0));
+        let modal_count = Rc::new(Cell::new(0));
+        app.push_screen(Box::new(CountingScreen::new(Rc::clone(&base_count))));
+        app.open_modal(Box::new(CountingScreen::new(Rc::clone(&modal_count))));
+        app.modal_dismiss_touch_sequences.insert(identity);
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut pending,
+            1,
+            TouchPhase::Cancelled,
+        );
+        let cancel = pending.pop().unwrap();
+        assert!(dispatch_session_input_to_app_root(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &cancel,
+            &mut text,
+        ));
+        assert!(!state.pointer_capture_manager.is_captured(identity.1));
+        assert!(!state.gesture_registry.has_session(identity.1));
+        assert!(!app.modal_dismiss_touch_sequences.contains(&identity));
+        assert!(cancel.is_replayed());
+        assert_eq!(base_count.get(), 0);
+        assert_eq!(modal_count.get(), 0);
+        assert_eq!(activations.get(), 0);
+    }
+
+    #[test]
+    fn touch_contact_outside_dismiss_shields_only_its_contact_until_terminal() {
+        for cancelled in [false, true] {
+            let base_count = Rc::new(Cell::new(0));
+            let (mut app, mut tree) = test_app_root(Rc::clone(&base_count));
+            let down = FusedInputEvent::TouchDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pointer_id: PointerId(7),
+                pos: Point::new(100.0, 100.0),
+                button: PointerButton::Primary,
+                click_count: 1,
+            };
+            assert!(app.handle_fused_input_modal_first(&down, &mut tree));
+            assert!(app.modals.is_empty());
+            let other = FusedInputEvent::TouchDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pointer_id: PointerId(8),
+                pos: Point::new(10.0, 10.0),
+                button: PointerButton::Primary,
+                click_count: 1,
+            };
+            assert!(app.handle_fused_input_modal_first(&other, &mut tree));
+            assert_eq!(base_count.get(), 1);
+            let moved = FusedInputEvent::TouchMove {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pointer_id: PointerId(7),
+                pos: Point::new(10.0, 10.0),
+                delta: (-90.0, -90.0),
+                buttons: crate::core::event::PointerButtonsState::new(),
+            };
+            assert!(app.handle_fused_input_modal_first(&moved, &mut tree));
+            let terminal = if cancelled {
+                FusedInputEvent::TouchCancel {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pointer_id: PointerId(7),
+                    pos: Point::new(10.0, 10.0),
+                }
+            } else {
+                FusedInputEvent::TouchUp {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pointer_id: PointerId(7),
+                    pos: Point::new(10.0, 10.0),
+                    button: PointerButton::Primary,
+                }
+            };
+            assert!(app.handle_fused_input_modal_first(&terminal, &mut tree));
+            assert_eq!(base_count.get(), 1);
+            assert!(app.modal_dismiss_touch_sequences.is_empty());
+            assert!(!app.modal_dismiss_pointer_sequence_active);
+        }
+    }
+
+    #[test]
+    fn touch_contact_suspend_settles_live_queued_and_deferred_input() {
+        use crate::core::event::{SessionQualifiedInput, TouchPhase};
+        let (mut app, mut tree, root, mut text, activations) = touch_contact_button_fixture();
+        let mut router = EventRouter::new();
+        let mut state = InteractionDomainState::new();
+        let mut fusion = InputFusion::new();
+        let mut pending = Vec::new();
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut pending,
+            1,
+            TouchPhase::Started,
+        );
+        let down = pending.pop().unwrap();
+        let identity = touch_contact_identity(down.event()).unwrap();
+        router.route_session_input_event(
+            &mut tree,
+            down,
+            Some(root),
+            &mut text,
+            None,
+            &mut state,
+            &mut app.context.registry.binding_registry,
+        );
+        assert!(state.pointer_capture_manager.is_captured(identity.1));
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut pending,
+            2,
+            TouchPhase::Started,
+        );
+        let queued_down = pending.last().unwrap().clone();
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut pending,
+            2,
+            TouchPhase::Ended,
+        );
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut pending,
+            3,
+            TouchPhase::Started,
+        );
+        let other_window = WindowId(2);
+        pending.push(SessionQualifiedInput::unqualified(
+            FusedInputEvent::TouchDown {
+                window_id: other_window,
+                time: Instant::now(),
+                pointer_id: PointerId(99),
+                pos: Point::new(10.0, 10.0),
+                button: PointerButton::Primary,
+                click_count: 1,
+            },
+        ));
+        fusion.process_raw_with_gesture_sessions(
+            RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                device: PointerDevice::Mouse,
+                position: Point::new(7.0, 9.0),
+                delta: (7.0, 9.0),
+            },
+            crate::core::event::InteractionDomainId::PRIMARY,
+            &mut state.gesture_registry,
+            &tree,
+            None,
+            &mut pending,
+        );
+        let raw_touch = |window_id| RawInputEvent::Touch {
+            window_id,
+            time: Instant::now(),
+            contact_id: 88,
+            phase: TouchPhase::Started,
+            pos: Point::new(10.0, 10.0),
+        };
+        let mut deferred = vec![raw_touch(WindowId::PRIMARY), raw_touch(other_window)];
+        app.modal_dismiss_touch_sequences.insert(identity);
+        app.modal_dismiss_touch_sequences
+            .insert((other_window, PointerId(99)));
+        cancel_window_touch_input(
+            &mut app,
+            &mut tree,
+            &mut router,
+            &mut state,
+            &mut fusion,
+            WindowId::PRIMARY,
+            &mut pending,
+            &mut deferred,
+        );
+        assert!(!state.pointer_capture_manager.is_captured(identity.1));
+        assert!(state.gesture_registry.active_pointers().is_empty());
+        assert!(queued_down.is_replayed());
+        assert_eq!(pending.len(), 2);
+        assert!(pending.iter().any(|input| matches!(input.event(), FusedInputEvent::PointerMove { pos, .. } if *pos == Point::new(7.0, 9.0))));
+        assert!(
+            pending
+                .iter()
+                .any(|input| touch_contact_identity(input.event())
+                    == Some((other_window, PointerId(99))))
+        );
+        assert_eq!(deferred.len(), 1);
+        assert_eq!(deferred[0].window_id(), other_window);
+        assert_eq!(app.modal_dismiss_touch_sequences.len(), 1);
+        assert!(
+            app.modal_dismiss_touch_sequences
+                .contains(&(other_window, PointerId(99)))
+        );
+        let mut late = Vec::new();
+        queue_touch_contact(
+            &mut fusion,
+            &mut state,
+            &tree,
+            &mut late,
+            1,
+            TouchPhase::Ended,
+        );
+        assert!(late.is_empty());
+        assert_eq!(activations.get(), 0);
+    }
+
     #[test]
     fn outside_dismiss_consumes_followup_pointer_up_after_modal_closes() {
         let base_count = Rc::new(Cell::new(0));
@@ -14035,6 +14460,16 @@ impl App {
                 match event {
                     #[cfg(target_os = "ios")]
                     WinitEvent::Suspended => {
+                        cancel_window_touch_input(
+                            &mut app_root,
+                            &mut widget_tree,
+                            &mut event_router,
+                            interaction_domains.primary_state_mut(),
+                            &mut input_fusion,
+                            WindowId::PRIMARY,
+                            &mut fused_events,
+                            &mut deferred_scale_input,
+                        );
                         if !ios_suspended {
                             renderer
                                 .unregister_render_target(base_surface_id)

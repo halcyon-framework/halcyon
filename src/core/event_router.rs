@@ -1550,16 +1550,25 @@ impl EventRouter {
         // has_capture is true if:
         // 1. Widget has pointer capture, OR
         // 2. Widget is scroll_capture_owner AND this is a scroll event
+        let pointer_id = match event {
+            Event::Pointer(pointer) => pointer.id,
+            _ => PointerId::MOUSE,
+        };
         let is_scroll_event = matches!(event, Event::Pointer(pe) if matches!(pe.kind, PointerEventKind::Scroll { .. }));
         let has_capture = domain_state
             .pointer_capture_manager
-            .current_capture(PointerId::MOUSE)
+            .current_capture(pointer_id)
             == Some(widget_id)
             || (is_scroll_event && domain_state.scroll_capture_owner == Some(widget_id));
 
         let mut relative_release = None;
         let handled_result = if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node_mut(node_id) {
+                if matches!(event, Event::Pointer(pointer) if pointer.pointer_type == PointerType::Touch)
+                    && !node.widget.accepts_touch_pointer_input()
+                {
+                    return false;
+                }
                 if matches!(event, Event::Pointer(_)) {
                     tracing::debug!(
                         "DISPATCH: TreeWidgetId({:?}) receiving event in {:?} phase",
@@ -1601,18 +1610,17 @@ impl EventRouter {
                         "INV-079-NO-CAPTURE-OUTSIDE-ROUTING: capture request outside Routing phase"
                     );
                     // INV-PC1: Explicit capture request from widget
-                    // Use PointerId::MOUSE for now (single pointer)
                     let mode = cx.capture_mode_requested();
                     if let Err(e) = domain_state
                         .pointer_capture_manager
-                        .request_capture_with_mode(PointerId::MOUSE, widget_id, mode)
+                        .request_capture_with_mode(pointer_id, widget_id, mode)
                     {
                         tracing::warn!(
                             "SPEC-HAL-128: Capture request denied for {:?}: {:?}",
                             widget_id.0,
                             e
                         );
-                    } else {
+                    } else if pointer_id == PointerId::MOUSE {
                         // Keep legacy pointer_capture in sync
                         domain_state.pointer_capture.capture(widget_id, button);
                     }
@@ -1629,7 +1637,10 @@ impl EventRouter {
                         .as_ref()
                         .and_then(|authority| authority.active())
                         .map(|activation| activation.binding())
-                        .filter(|binding| binding.capture_owner() == widget_id);
+                        .filter(|binding| {
+                            binding.pointer_id() == pointer_id
+                                && binding.capture_owner() == widget_id
+                        });
                     if let Some(binding) = active_relative_binding {
                         relative_release = Some(
                             if matches!(
@@ -1651,8 +1662,10 @@ impl EventRouter {
                         // INV-PC3: Explicit release from widget
                         domain_state
                             .pointer_capture_manager
-                            .release_capture(PointerId::MOUSE, widget_id);
-                        domain_state.pointer_capture.release();
+                            .release_capture(pointer_id, widget_id);
+                        if pointer_id == PointerId::MOUSE {
+                            domain_state.pointer_capture.release();
+                        }
                         self.restore_hidden_cursor_for_widget(widget_id);
                     }
                 }
@@ -1814,12 +1827,12 @@ impl EventRouter {
                 if cx.take_pending_gesture_commit() {
                     if let Some(candidate) = domain_state
                         .gesture_registry
-                        .get_candidate_for_widget(PointerId::MOUSE, widget_id)
+                        .get_candidate_for_widget(pointer_id, widget_id)
                     {
                         let candidate_id = candidate.candidate_id;
                         domain_state
                             .gesture_registry
-                            .push_commit_request(PointerId::MOUSE, candidate_id);
+                            .push_commit_request(pointer_id, candidate_id);
                     } else {
                         tracing::warn!(
                             "SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
@@ -2019,9 +2032,11 @@ impl EventRouter {
                         } else {
                             PointerButton::Primary
                         };
-                    domain_state
-                        .pointer_capture
-                        .capture(winner_widget, captured_button);
+                    if pointer_id == PointerId::MOUSE {
+                        domain_state
+                            .pointer_capture
+                            .capture(winner_widget, captured_button);
+                    }
                     tracing::debug!(
                         "SPEC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)",
                         winner_widget.0
@@ -2166,6 +2181,14 @@ impl EventRouter {
             else {
                 continue;
             };
+            if domain_state
+                .gesture_registry
+                .session_pointer_type(pointer_id)
+                == Some(PointerType::Touch)
+                && !node.widget.accepts_touch_pointer_input()
+            {
+                continue;
+            }
             let dependency = node.widget.absolute_drag_geometry_dependency();
             if geometry_only && dependency.is_none() {
                 continue;
@@ -2353,7 +2376,9 @@ impl EventRouter {
         domain_state
             .pointer_capture_manager
             .cancel_capture(pointer_id);
-        domain_state.pointer_capture.release();
+        if pointer_id == PointerId::MOUSE {
+            domain_state.pointer_capture.release();
+        }
 
         // INV-PC5: Capture-only owners also need terminal rollback, without a
         // fabricated gesture candidate or a keyboard-focus lifecycle change.
@@ -2432,7 +2457,9 @@ impl EventRouter {
         domain_state
             .pointer_capture_manager
             .cancel_capture(pointer_id);
-        domain_state.pointer_capture.release();
+        if pointer_id == PointerId::MOUSE {
+            domain_state.pointer_capture.release();
+        }
     }
 
     /// SPEC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
@@ -4540,6 +4567,9 @@ impl EventRouter {
             Some(press),
             FusedInputEvent::PointerDown {
                 click_count, pos, ..
+            }
+            | FusedInputEvent::TouchDown {
+                click_count, pos, ..
             },
         ) = (&event.press, event.event())
         {
@@ -4607,8 +4637,10 @@ impl EventRouter {
         }
         event.finish_delivery(false);
         if let Some(press) = &event.press {
-            if matches!(event.event(), FusedInputEvent::PointerDown { .. })
-                && !press.protected.get()
+            if matches!(
+                event.event(),
+                FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. }
+            ) && !press.protected.get()
             {
                 press.eligible.set(false);
             }
@@ -4669,8 +4701,10 @@ impl EventRouter {
             self.retire_invalid_absolute_geometry(tree, domain_state);
             return press.state.get() != crate::core::event::PhysicalPressState::Completed;
         }
-        if matches!(event.event(), FusedInputEvent::PointerDown { .. })
-            && !domain_state.gesture_registry.can_install_press(press)
+        if matches!(
+            event.event(),
+            FusedInputEvent::PointerDown { .. } | FusedInputEvent::TouchDown { .. }
+        ) && !domain_state.gesture_registry.can_install_press(press)
         {
             return false;
         }
@@ -4744,6 +4778,10 @@ impl EventRouter {
                 || !matches!(
                     event,
                     FusedInputEvent::PointerDown { .. }
+                        | FusedInputEvent::TouchDown { .. }
+                        | FusedInputEvent::TouchMove { .. }
+                        | FusedInputEvent::TouchUp { .. }
+                        | FusedInputEvent::TouchCancel { .. }
                         | FusedInputEvent::PointerMove { .. }
                         | FusedInputEvent::PointerUp { .. }
                         | FusedInputEvent::DragStart { .. }
@@ -4766,6 +4804,13 @@ impl EventRouter {
         _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
         qualified_press: Option<std::rc::Rc<crate::core::event::PhysicalGesturePress>>,
     ) {
+        let (input_pointer_id, input_pointer_type) = match &event {
+            FusedInputEvent::TouchDown { pointer_id, .. }
+            | FusedInputEvent::TouchMove { pointer_id, .. }
+            | FusedInputEvent::TouchUp { pointer_id, .. }
+            | FusedInputEvent::TouchCancel { pointer_id, .. } => (*pointer_id, PointerType::Touch),
+            _ => (PointerId::MOUSE, PointerType::Mouse),
+        };
         Self::assert_absolute_input_lineage(&event, qualified_press.is_some(), domain_state);
         let claimed_relative_event = Self::claims_relative_event(&event, domain_state);
         if let Some(binding) = domain_state
@@ -4811,7 +4856,7 @@ impl EventRouter {
                 return;
             }
         }
-        self.validate_capture_target(tree, PointerId::MOUSE, domain_state);
+        self.validate_capture_target(tree, input_pointer_id, domain_state);
 
         // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
         // We use a raw pointer here because Rust's borrow checker cannot track that we only
@@ -4900,8 +4945,8 @@ impl EventRouter {
             }
             // SPEC-HAL-021 Stage 4: PointerMove with animation injection for hover
             // SPEC-HAL-079 Phase-2: Full pipeline enforcement
-            FusedInputEvent::PointerMove { pos, .. } => {
-                let pointer_id = PointerId::MOUSE;
+            FusedInputEvent::PointerMove { pos, .. } | FusedInputEvent::TouchMove { pos, .. } => {
+                let pointer_id = input_pointer_id;
                 let event_kind = "PointerMove";
 
                 // SPEC-HAL-038: Do NOT release scroll_capture_owner on PointerMove.
@@ -4918,7 +4963,7 @@ impl EventRouter {
                 // Check capture state (not a hit-test, just a lookup)
                 let captured_id = domain_state
                     .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE);
+                    .current_capture(input_pointer_id);
                 // Hit-test only if not captured
                 let hit_result = if captured_id.is_none() {
                     tree.hit_test_for_routing(pos.x, pos.y)
@@ -4935,10 +4980,10 @@ impl EventRouter {
                 // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations in Routing only.
                 let soft_capture_owner = domain_state
                     .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE);
+                    .current_capture(input_pointer_id);
                 if domain_state
                     .pointer_capture_manager
-                    .check_soft_capture_exit(PointerId::MOUSE, (pos.x, pos.y), tree)
+                    .check_soft_capture_exit(input_pointer_id, (pos.x, pos.y), tree)
                 {
                     if let Some(widget_id) = soft_capture_owner {
                         self.restore_hidden_cursor_for_widget(widget_id);
@@ -4949,20 +4994,20 @@ impl EventRouter {
                 // Re-check capture after potential soft capture release
                 let captured_id = domain_state
                     .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE);
+                    .current_capture(input_pointer_id);
 
                 if let Some(captured_id) = captured_id {
                     // Captured: route move to captured widget, no hover tracking
                     // SPEC-HAL-021 Stage 4: No animation for captured move (no hover transition)
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let mut pointer_event = PointerEvent {
-                            id: PointerId::MOUSE,
+                            id: input_pointer_id,
                             global_pos: (pos.x, pos.y),
                             local_pos: (pos.x, pos.y),
                             kind: PointerEventKind::Move,
                             button: None,
                             modifiers: self.current_modifiers,
-                            pointer_type: PointerType::Mouse,
+                            pointer_type: input_pointer_type,
                         };
                         // Compute local coords relative to captured widget
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -4987,17 +5032,19 @@ impl EventRouter {
                     let target_id = hit_result.widget_id;
 
                     // Update hover with animation capability
-                    self.update_hover(tree, Some(target_id), animation, domain_state);
+                    if input_pointer_type != PointerType::Touch {
+                        self.update_hover(tree, Some(target_id), animation, domain_state);
+                    }
 
                     // Dispatch pointer move event (no animation for move itself)
                     let pointer_event = PointerEvent {
-                        id: PointerId::MOUSE,
+                        id: input_pointer_id,
                         global_pos: (pos.x, pos.y),
                         local_pos: (pos.x, pos.y),
                         kind: PointerEventKind::Move,
                         button: None,
                         modifiers: self.current_modifiers,
-                        pointer_type: PointerType::Mouse,
+                        pointer_type: input_pointer_type,
                     };
                     let event_path = self.build_event_path(tree, target_id);
                     self.dispatch_pointer_event(
@@ -5012,7 +5059,9 @@ impl EventRouter {
                 } else {
                     // Pointer moved outside all widgets, clear hover
                     // SPEC-HAL-021 Stage 4: Inject animation for hover leave
-                    self.update_hover(tree, None, animation, domain_state);
+                    if input_pointer_type != PointerType::Touch {
+                        self.update_hover(tree, None, animation, domain_state);
+                    }
                 }
 
                 self.resolve_gesture_commits_for_pointer(tree, pointer_id, domain_state);
@@ -5029,8 +5078,14 @@ impl EventRouter {
                 button,
                 click_count,
                 ..
+            }
+            | FusedInputEvent::TouchDown {
+                pos,
+                button,
+                click_count,
+                ..
             } => {
-                let pointer_id = PointerId::MOUSE;
+                let pointer_id = input_pointer_id;
                 let event_kind = "PointerDown";
 
                 // Step 1 — Instrumentation: Log click_count on every PointerDown.
@@ -5045,7 +5100,9 @@ impl EventRouter {
 
                 // SPEC-HAL-038: Release scroll_capture_owner on PointerDown.
                 // Click ends wheel scroll authority.
-                if domain_state.scroll_capture_owner.is_some() {
+                if input_pointer_type != PointerType::Touch
+                    && domain_state.scroll_capture_owner.is_some()
+                {
                     tracing::debug!("SPEC-HAL-038: Scroll capture released on PointerDown");
                     domain_state.scroll_capture_owner = None;
                 }
@@ -5061,13 +5118,16 @@ impl EventRouter {
                 // Check capture state (not a mutation, just lookup)
                 let is_captured = domain_state
                     .pointer_capture_manager
-                    .is_captured(PointerId::MOUSE);
+                    .is_captured(input_pointer_id);
 
                 // Hit-test for routing
                 let hit_result = tree.hit_test_for_routing(pos.x, pos.y);
 
                 // Hit-test for focus assignment (primary button, not captured)
-                let focus_hit = if button == PointerButton::Primary && !is_captured {
+                let focus_hit = if input_pointer_type != PointerType::Touch
+                    && button == PointerButton::Primary
+                    && !is_captured
+                {
                     hit_result.as_ref().map(|(hit, _)| hit)
                 } else {
                     None
@@ -5078,7 +5138,10 @@ impl EventRouter {
                     .is_some_and(|(_, origin)| *origin == PointerRouteOrigin::Overlay);
 
                 // Hit-test for projected routing (virtualized items)
-                let projected_hit = if button == PointerButton::Primary && !overlay_hit {
+                let projected_hit = if input_pointer_type != PointerType::Touch
+                    && button == PointerButton::Primary
+                    && !overlay_hit
+                {
                     tree.hit_test_projected(pos.x, pos.y)
                 } else {
                     None
@@ -5089,7 +5152,10 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                if button == PointerButton::Primary && !is_captured {
+                if input_pointer_type != PointerType::Touch
+                    && button == PointerButton::Primary
+                    && !is_captured
+                {
                     self.clear_focused_read_only_selection_on_outside_down(
                         tree,
                         hit_result.as_ref().map(|(hit, _)| hit.widget_id),
@@ -5125,13 +5191,13 @@ impl EventRouter {
                     let event_path = self.build_event_path(tree, target_id);
 
                     let capture_event = PointerEvent {
-                        id: PointerId::MOUSE,
+                        id: input_pointer_id,
                         global_pos: (pos.x, pos.y),
                         local_pos: (pos.x, pos.y),
                         kind: PointerEventKind::Down,
                         button: Some(button),
                         modifiers: self.current_modifiers,
-                        pointer_type: PointerType::Mouse,
+                        pointer_type: input_pointer_type,
                     };
 
                     // SPEC-HAL-157 (INV-157-1): Run capture phase first
@@ -5199,20 +5265,20 @@ impl EventRouter {
                 );
 
                 let pointer_event = PointerEvent {
-                    id: PointerId::MOUSE,
+                    id: input_pointer_id,
                     global_pos: (pos.x, pos.y),
                     local_pos: (pos.x, pos.y),
                     kind,
                     button: Some(button),
                     modifiers: self.current_modifiers,
-                    pointer_type: PointerType::Mouse,
+                    pointer_type: input_pointer_type,
                 };
 
                 // SPEC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
                 if qualified_press.is_none() && matches!(pointer_event.kind, PointerEventKind::Down)
                 {
                     domain_state.gesture_registry.begin_session_with_down_facts(
-                        PointerId::MOUSE,
+                        input_pointer_id,
                         pointer_event.pointer_type,
                         Some((button, pos)),
                     );
@@ -5221,7 +5287,7 @@ impl EventRouter {
                 // Re-check capture after capture phase dispatch
                 if let Some(captured_id) = domain_state
                     .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE)
+                    .current_capture(input_pointer_id)
                 {
                     // SPEC-HAL-038 Stage 8: During capture, route Down to captured widget
                     tracing::info!(
@@ -5252,7 +5318,9 @@ impl EventRouter {
                     let target_id = hr.widget_id;
 
                     // SPEC-HAL-038 Stage 7: PointerDown implicitly sets hover
-                    self.update_hover(tree, Some(target_id), None, domain_state);
+                    if input_pointer_type != PointerType::Touch {
+                        self.update_hover(tree, Some(target_id), None, domain_state);
+                    }
 
                     let event_path = self.build_event_path(tree, target_id);
 
@@ -5266,7 +5334,7 @@ impl EventRouter {
                         self.register_candidates_from_declarations(
                             tree,
                             &event_path,
-                            PointerId::MOUSE,
+                            input_pointer_id,
                             domain_state,
                             !matches!(pointer_event.kind, PointerEventKind::Down),
                         );
@@ -5307,19 +5375,23 @@ impl EventRouter {
             }
 
             // SPEC-HAL-079 Phase-2: Full pipeline enforcement for PointerUp
-            FusedInputEvent::PointerUp { pos, button, .. } => {
-                let pointer_id = PointerId::MOUSE;
+            FusedInputEvent::PointerUp { pos, button, .. }
+            | FusedInputEvent::TouchUp { pos, button, .. } => {
+                let pointer_id = input_pointer_id;
                 let event_kind = "PointerUp";
                 let relative_binding = domain_state
                     .relative_pointer_authority
                     .as_ref()
                     .and_then(|authority| authority.active())
-                    .map(|activation| activation.binding());
+                    .map(|activation| activation.binding())
+                    .filter(|binding| binding.pointer_id() == pointer_id);
                 let completes_relative =
                     relative_binding.is_some_and(|binding| binding.pointer_button() == button);
 
                 // SPEC-HAL-038: Release scroll_capture_owner on PointerUp.
-                if domain_state.scroll_capture_owner.is_some() {
+                if input_pointer_type != PointerType::Touch
+                    && domain_state.scroll_capture_owner.is_some()
+                {
                     tracing::debug!("SPEC-HAL-038: Scroll capture released on PointerUp");
                     domain_state.scroll_capture_owner = None;
                 }
@@ -5332,7 +5404,7 @@ impl EventRouter {
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
                 let captured_id = domain_state
                     .pointer_capture_manager
-                    .current_capture(PointerId::MOUSE);
+                    .current_capture(input_pointer_id);
                 let hit_result = if captured_id.is_none() {
                     tree.hit_test_for_routing(pos.x, pos.y)
                 } else {
@@ -5344,13 +5416,13 @@ impl EventRouter {
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 let pointer_event = PointerEvent {
-                    id: PointerId::MOUSE,
+                    id: input_pointer_id,
                     global_pos: (pos.x, pos.y),
                     local_pos: (pos.x, pos.y),
                     kind: PointerEventKind::Up,
                     button: Some(button),
                     modifiers: self.current_modifiers,
-                    pointer_type: PointerType::Mouse,
+                    pointer_type: input_pointer_type,
                 };
 
                 if let Some(captured_id) = captured_id {
@@ -5415,14 +5487,16 @@ impl EventRouter {
                         self.relative_window_facts.get(),
                     );
                 } else if relative_binding.is_none() {
-                    self.restore_hidden_cursor_for_capture(PointerId::MOUSE, domain_state);
+                    self.restore_hidden_cursor_for_capture(input_pointer_id, domain_state);
                     domain_state
                         .pointer_capture_manager
-                        .cancel_capture(PointerId::MOUSE);
-                    domain_state.pointer_capture.release();
+                        .cancel_capture(input_pointer_id);
+                    if pointer_id == PointerId::MOUSE {
+                        domain_state.pointer_capture.release();
+                    }
                     domain_state
                         .gesture_registry
-                        .clear_candidates(PointerId::MOUSE);
+                        .clear_candidates(input_pointer_id);
                 }
 
                 // INV-PC-3: No capture exists after PostProcess completes
@@ -5431,11 +5505,29 @@ impl EventRouter {
                     debug_assert!(
                         !domain_state
                             .pointer_capture_manager
-                            .is_captured(PointerId::MOUSE),
+                            .is_captured(input_pointer_id),
                         "INV-PC-3 VIOLATION: Capture persists after PointerUp PostProcess"
                     );
                 }
 
+                self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+            }
+
+            FusedInputEvent::TouchCancel { pointer_id, .. } => {
+                let event_kind = "TouchCancel";
+                self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+                self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
+                self.cancel_pointer_session_with_tree(
+                    tree,
+                    pointer_id,
+                    CancellationReason::SystemCancel,
+                    domain_state,
+                );
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
