@@ -19,6 +19,9 @@ SPEC-HAL-309 §7. Constitutional ground rules: no direct UI mutation from
 callbacks, no interpretive intent resolution, deferred mutation only
 [authority: binding — SPEC-HAL-002 §3.7, §3.11, §4.2].
 
+Sections 1–8 retain that historical revision. Section 9 is a separately pinned
+native-contact continuation; it does not reverify the older sections.
+
 ## 1. The Input Path, End to End
 
 ```text
@@ -169,3 +172,44 @@ dispatch (trait doc, `src/core/app.rs:4785-4909`).
 - Gesture-driven redraw escalation is real (`Stage 42I` per
   SPEC-HAL-030:18) — cadence effects of input are covered in
   `runtime-and-frame-lifecycle.md` §3.
+
+## 9. Native Contacts and Button Activation
+
+Verified 2026-10-21 against code revision
+`15040b309cbcb425f970e3e440e88c08362bbdfd` (`0.221.0-beta`).
+The scoped contracts are binding HAL-112 §3 and HAL-128 §2.1; Draft HAL-033
+and HAL-079 are not promoted by this implementation.
+
+The platform adapter transports all four native contact phases, preserving
+the native ID and normalizing coordinates once. InputFusion assigns checked
+nonzero logical pointer IDs per contact lifetime and retains the original
+qualified press and Touch type. Native ID zero cannot alias Mouse; focus loss
+cancels contacts before its focus terminal
+[implementation: implemented — `src/platform/window.rs:422`,
+`src/core/input_fusion.rs:995`, `src/core/event/mod.rs:2891`].
+
+Touch Down/Move/Up use the existing four-phase pointer route. Capture, release
+and commitment use the actual pointer ID; the old single-pointer capture
+mirror remains Mouse-only. `Widget::accepts_touch_pointer_input` is a static
+opt-in, default false and true for Button. An inside press arms Button, first
+exit disarms it, and only the initiating contact's inside release can activate
+it. Touch does not implicitly move keyboard focus or manufacture hover
+[implementation: implemented — `src/core/event_router.rs:1568`,
+`src/core/event_router.rs:5082`, `src/core/widget/mod.rs:3117`,
+`src/widgets/button.rs:934`, `src/widgets/button.rs:1126`].
+
+Contact cancellation bypasses Screen/modal consumption and reuses tree-aware
+terminal teardown. Modal dismissal shields only the initiating contact's
+remaining sequence. iOS suspension retires normalized, queued and deferred
+touch input before render-target teardown
+[implementation: implemented — `src/core/app.rs:2071`,
+`src/core/app.rs:2163`, `src/core/app.rs:8158`, `src/core/app.rs:14462`].
+
+The six public `touch_contact_` regressions in
+`tests/gesture_cancellation_stage4.rs`, seven platform/Fusion inline tests and
+three App boundary tests passed. These are synthetic path and lifecycle
+proofs. Reader's actual iOS app also built, installed and launched with a
+Complete Metal frame receipt; native manual tap observation is still pending.
+Long-press selection, double-tap recognition, pan/scroll and pinch recognition
+remain absent from this scoped implementation; HAL-128's Touch+Select
+restriction is unchanged.
