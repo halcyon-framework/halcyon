@@ -102,10 +102,39 @@ pub struct SegmentedControlGeometry {
 Segments render as a single connected bar. The first segment has rounded left corners, the last has rounded right corners, interior segments have no rounding. Vertical separators (1px) render between segments.
 
 **INV-274-L2: Equal Width Option**
-By default, each segment sizes to fit its content. An optional `equal_width: bool` flag forces all segments to the width of the widest segment.
+By default, each segment sizes to fit its content. An optional `equal_width: bool` flag forces all segments to the width of the widest segment. This intrinsic option is unchanged; the separate explicit fill-width mode below may expand equal segments within a finite offered width.
 
 **INV-274-L3: Total Width**
-The widget's total width is the sum of segment widths + separator widths. No stretch — the widget is intrinsically sized.
+The widget's logical total width is the sum of segment widths + separator widths. The default remains intrinsically sized, without stretch. Only the explicit fill-width mode below may expand that logical width to a finite offered width.
+
+## Scoped binding layout addendum — JC approval, 2026-10-24
+
+JC approves only this opt-in sizing extension and the corresponding L2/L3
+qualification. All other previously unadopted clauses retain their Draft status.
+The Constitution and existing input, selection, focus and invalidation owners
+are unchanged.
+
+- `with_fill_width(bool)` is a separate construction-time option, defaulting to
+  false. `with_equal_width` keeps its existing intrinsic meaning.
+- When fill is enabled and the offered maximum width is finite, all segments use
+  an equal width that fills that offer after accounting for every separator.
+  Each segment still reserves at least the widest measured label plus its theme
+  padding and the theme minimum segment width.
+- If that minimum equal-width bar exceeds the offered width, Layout preserves
+  those segment minima and reports the full logical overflow in `content_size`
+  alongside the constrained allocation. Labels are not compressed to pretend the
+  bar fits. Existing parent clipping and overflow policy remain authoritative.
+- An unbounded maximum width retains the existing intrinsic sizing, including
+  the independently selected equal-width option; it creates no infinite extent.
+- Layout publishes one width/offset cache for painting, pointer hit-testing,
+  hover, separators and keyboard focus. Relayout recomputes that geometry without
+  changing selection, focus, enabled state, activation or stable identity.
+- The Showcase Execution Flags Live/Replay/Canary/Locked selector opts in. Other
+  instances retain their existing declaration and sizing.
+- Focused proof must cover intrinsic and legacy equal widths, finite equal fill
+  including separators, hit boundaries, narrow logical overflow and the actual
+  constrained GroupBox/Flex/TooltipHost placement. Existing keyboard activation
+  proof remains required. Native visual observation is a separate claim.
 
 ---
 

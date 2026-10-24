@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Opt-in full-width SegmentedControl (0.222.0-beta)** — Added `with_fill_width` to distribute finite offered width across equal segments while preserving measured label minima and reporting narrow logical overflow. Intrinsic defaults and `with_equal_width` retain their behavior. Showcase Execution Flags opts in for Live/Replay/Canary/Locked; SPEC-HAL-274 records the scoped JC-approved layout extension.
+
 - **RangeSlider active thumbs (0.221.1-beta)** — Both round thumbs enlarge during either handle's drag and remain enlarged while the range holds keyboard Capture. Per-handle color, keyboard targeting, values and hit geometry retain their existing behavior.
 
 - **Native contact input (0.221.0-beta)** — Added identity-preserving iOS touch transport through InputFusion and the canonical pointer router, with per-contact capture and terminal cancellation. Button explicitly admits touch press–release activation and keeps the initiating pointer until its terminal event; other widgets retain a static opt-in boundary. Existing Mouse/Touchpad input stays on its original route. The additive public event variants advance the zero-major minor version; long-press, pan and pinch recognition remain separate.

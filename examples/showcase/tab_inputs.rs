@@ -269,7 +269,8 @@ impl ShowcaseScreen {
                 halcyon::widgets::segmented_control::Segment::new("Locked"),
             ],
             0,
-        );
+        )
+        .with_fill_width(true);
         Self::add_tipped(
             cx,
             sel_col,

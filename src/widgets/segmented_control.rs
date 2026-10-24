@@ -51,6 +51,7 @@ pub struct SegmentedControl {
     hovered_index: Option<usize>,
     on_change: Option<Box<dyn FnMut(usize)>>,
     equal_width: bool,
+    fill_width: bool,
     // Cached layout data
     segment_widths: Vec<f32>,
     segment_x_offsets: Vec<f32>,
@@ -81,6 +82,7 @@ impl SegmentedControl {
             hovered_index: None,
             on_change: None,
             equal_width: false,
+            fill_width: false,
             segment_widths: Vec::new(),
             segment_x_offsets: Vec::new(),
             total_width: 0.0,
@@ -103,6 +105,14 @@ impl SegmentedControl {
 
     pub fn with_equal_width(mut self, equal: bool) -> Self {
         self.equal_width = equal;
+        self
+    }
+
+    /// Fill a finite offered width with equal segments (SPEC-HAL-274 layout addendum).
+    /// Measured label minima remain logical overflow if the allocation is too narrow.
+    /// Unbounded offers retain intrinsic sizing and the `with_equal_width` option.
+    pub fn with_fill_width(mut self, fill: bool) -> Self {
+        self.fill_width = fill;
         self
     }
 
@@ -198,16 +208,20 @@ impl Widget for SegmentedControl {
             widths.push(w);
         }
 
-        // Equal width mode
-        if self.equal_width {
-            let max_w = widths.iter().cloned().fold(0.0_f32, f32::max);
+        let sep_total = geom.separator_width * (self.segments.len() as f32 - 1.0);
+        let finite_fill = self.fill_width && constraints.max_width.is_finite();
+        if self.equal_width || finite_fill {
+            let mut max_w = widths.iter().copied().fold(0.0_f32, f32::max);
+            if finite_fill {
+                let offered = (constraints.max_width - sep_total) / self.segments.len() as f32;
+                max_w = max_w.max(offered);
+            }
             for w in &mut widths {
                 *w = max_w;
             }
         }
 
         // Compute x-offsets and total width
-        let sep_total = geom.separator_width * (self.segments.len() as f32 - 1.0);
         let total: f32 = widths.iter().sum::<f32>() + sep_total;
 
         let mut offsets = Vec::with_capacity(self.segments.len());
@@ -225,7 +239,12 @@ impl Widget for SegmentedControl {
         self.total_width = total;
 
         let w = total.min(constraints.max_width).max(constraints.min_width);
-        LayoutResult::fit(Size::new(w, geom.height))
+        let size = Size::new(w, geom.height);
+        if self.fill_width {
+            LayoutResult::new(size, Size::new(total.max(w), geom.height))
+        } else {
+            LayoutResult::fit(size)
+        }
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -558,5 +577,170 @@ impl Widget for SegmentedControl {
 
     fn debug_type_name(&self) -> &'static str {
         "SegmentedControl"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::app::{layout_tree, test_begin_frame_layout_tracking};
+    use crate::core::text_engine::TextEngine;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::widgets::{flex::Flex, groupbox::GroupBox, tooltip_host::TooltipHost};
+
+    #[test]
+    fn segmented_control_fill_width_preserves_intrinsic_and_segment_geometry() {
+        fn measure(
+            control: &mut SegmentedControl,
+            theme: &Theme,
+            text: &mut dyn TextEngine,
+            max_width: f32,
+        ) -> LayoutResult {
+            let mut tree = WidgetTree::new();
+            let mut cx = LayoutContext::new(&mut tree, text, theme);
+            control.layout(
+                &mut cx,
+                Constraints::new(0.0, max_width, 0.0, f32::INFINITY),
+                &[],
+            )
+        }
+
+        let theme = Theme::default();
+        let mut text = FontManagerTextEngine::new();
+        let labels = ["Live", "Replay", "Canary", "Locked"];
+        let make = || {
+            SegmentedControl::new(
+                labels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| Segment::new(label).with_enabled(i != 3))
+                    .collect(),
+                1,
+            )
+        };
+        let geom = &theme.geometry.segmented_control;
+        let measured: Vec<f32> = labels
+            .iter()
+            .map(|label| {
+                (text.shape(label, theme.typography.font_size).width + 2.0 * geom.padding_x)
+                    .max(geom.min_segment_width)
+            })
+            .collect();
+        let widest = measured.iter().copied().fold(0.0_f32, f32::max);
+        let separators = geom.separator_width * (labels.len() - 1) as f32;
+        let intrinsic_width = measured.iter().sum::<f32>() + separators;
+        let minimum_equal_width = widest * labels.len() as f32 + separators;
+        let offered = minimum_equal_width + 100.0;
+
+        let mut intrinsic = make();
+        let natural = measure(&mut intrinsic, &theme, &mut text, offered);
+        assert_eq!(intrinsic.segment_widths, measured);
+        assert_eq!(natural.size.width, intrinsic_width);
+
+        let mut equal = make().with_equal_width(true);
+        let legacy = measure(&mut equal, &theme, &mut text, offered);
+        assert_eq!(equal.segment_widths, vec![widest; labels.len()]);
+        assert_eq!(legacy.size.width, minimum_equal_width);
+
+        let mut fill = make().with_fill_width(true);
+        fill.focused = true;
+        fill.focused_index = Some(2);
+        fill.hovered_index = Some(3);
+        let identity = fill.id;
+        let filled = measure(&mut fill, &theme, &mut text, offered);
+        assert!((filled.size.width - offered).abs() < 0.001);
+        assert!((filled.content_size.width - offered).abs() < 0.001);
+        let segment_width = (offered - separators) / labels.len() as f32;
+        assert_eq!(fill.segment_widths, vec![segment_width; labels.len()]);
+        assert!(
+            (fill.segment_widths.iter().sum::<f32>() + separators - fill.total_width).abs() < 0.001
+        );
+        for i in 0..labels.len() {
+            let start = fill.segment_x_offsets[i];
+            let end = start + fill.segment_widths[i];
+            assert_eq!(fill.index_at_x(start), Some(i));
+            assert_eq!(fill.index_at_x(end - 0.01), Some(i));
+            assert_eq!(fill.index_at_x(end), None);
+            if i + 1 < labels.len() {
+                assert_eq!(fill.segment_x_offsets[i + 1], end + geom.separator_width);
+            }
+        }
+        assert_eq!(fill.index_at_x(fill.total_width), None);
+
+        let narrow_width = minimum_equal_width * 0.5;
+        let narrow = measure(&mut fill, &theme, &mut text, narrow_width);
+        assert_eq!(narrow.size.width, narrow_width);
+        assert_eq!(narrow.content_size.width, minimum_equal_width);
+        assert_eq!(fill.segment_widths, vec![widest; labels.len()]);
+        for (width, minimum) in fill.segment_widths.iter().zip(&measured) {
+            assert!(width >= minimum);
+        }
+        let offsets = fill.segment_x_offsets.clone();
+        let repeated = measure(&mut fill, &theme, &mut text, narrow_width);
+        assert_eq!(repeated.size, narrow.size);
+        assert_eq!(repeated.content_size, narrow.content_size);
+        assert_eq!(fill.segment_x_offsets, offsets);
+        let unbounded = measure(&mut fill, &theme, &mut text, f32::INFINITY);
+        assert_eq!(unbounded.size.width, intrinsic_width);
+        assert_eq!(fill.segment_widths, measured);
+        assert_eq!(fill.id, identity);
+        assert_eq!(fill.selected, 1);
+        assert!(fill.focused);
+        assert_eq!(fill.focused_index, Some(2));
+        assert_eq!(fill.hovered_index, Some(3));
+        assert!(!fill.segments[3].enabled);
+        let mut legacy_again = make()
+            .with_equal_width(true)
+            .with_fill_width(true)
+            .with_fill_width(false);
+        assert_eq!(
+            measure(&mut legacy_again, &theme, &mut text, offered).size,
+            legacy.size
+        );
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(GroupBox::new(NodeId(0), "Execution Flags")),
+            None,
+            0,
+        );
+        let column = tree.add_child(root, Box::new(Flex::column().with_spacing(5.0)), None, 0);
+        crate::replace_widget!(tree, root, GroupBox::new(column, "Execution Flags"));
+        let tip = tree.add_child(
+            column,
+            Box::new(TooltipHost::new("Execution mode for the session")),
+            None,
+            0,
+        );
+        let control = tree.add_child(tip, Box::new(make().with_fill_width(true)), None, 0);
+        test_begin_frame_layout_tracking();
+        {
+            let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+            layout_tree(
+                &mut tree,
+                root,
+                Constraints::new(offered + 100.0, offered + 100.0, 0.0, f32::INFINITY),
+                &theme,
+                &mut text,
+                None,
+            );
+        }
+        let column_rect = tree.get_absolute_paint_rect(column).unwrap();
+        let tip_rect = tree.get_absolute_paint_rect(tip).unwrap();
+        let control_rect = tree.get_absolute_paint_rect(control).unwrap();
+        assert!((control_rect.width - column_rect.width).abs() < 0.001);
+        assert_eq!(control_rect.x, column_rect.x);
+        assert_eq!(control_rect, tip_rect);
+        let mounted = tree
+            .node(control)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<SegmentedControl>()
+            .unwrap();
+        assert!((mounted.total_width - control_rect.width).abs() < 0.001);
+        assert!(mounted.segment_widths.iter().all(|width| *width >= widest));
     }
 }
