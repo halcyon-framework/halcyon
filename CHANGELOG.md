@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **RangeSlider active thumbs (0.221.1-beta)** — Both round thumbs enlarge during either handle's drag and remain enlarged while the range holds keyboard Capture. Per-handle color, keyboard targeting, values and hit geometry retain their existing behavior.
+
 - **Native contact input (0.221.0-beta)** — Added identity-preserving iOS touch transport through InputFusion and the canonical pointer router, with per-contact capture and terminal cancellation. Button explicitly admits touch press–release activation and keeps the initiating pointer until its terminal event; other widgets retain a static opt-in boundary. Existing Mouse/Touchpad input stays on its original route. The additive public event variants advance the zero-major minor version; long-press, pan and pinch recognition remain separate.
 
 - **Gesture cancellation (0.220.1-beta)** — Routed gesture commitment now notifies every registered losing candidate, including candidates still waiting to request commitment. A selectable Label ends its drag when pointer capture is cancelled, preserving its selected range and independent keyboard focus. Nested candidates receive their cancellation and geometry-watch cleanup exactly once; desktop priority and capture ownership are unchanged.

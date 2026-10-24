@@ -116,6 +116,17 @@ The track between `low` and `high` renders with `accents.primary`. Track outside
 **INV-275-R2: Handle Rendering**
 Both handles render identically to the single Slider's thumb (SPEC-HAL-210): circle with border, hover/pressed states.
 
+**Scoped visual decision — JC, 2026-10-24 (binding for this paragraph):** In Track
+style and its Radial fallback, both round thumbs use the existing 1.25× active
+diameter while the enabled widget holds current framework keyboard Capture or
+either thumb is being dragged. Pointer release keeps both enlarged only while
+keyboard Capture remains; focus alone uses the resting diameter. Enlargement is
+centered decoration and changes no allocation, hit geometry, values or input
+ownership. The current keyboard or dragged handle retains its existing color and
+Z emphasis; Navigation still identifies the current keyboard target. Bar/Pill
+handle treatment is unchanged. This adopts only this visual decision under
+SPEC-HAL-328 §12, not the remaining Draft contract.
+
 **INV-275-R3: Active Handle On Top**
 The currently dragged or focused handle renders above the other handle (higher z-index) to prevent visual occlusion.
 

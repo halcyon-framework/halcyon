@@ -593,6 +593,7 @@ impl RangeSlider {
             Some(DragMode::Handle(h)) => h,
             _ => self.focused_handle,
         };
+        let enlarge_thumbs = !self.disabled && (cx.has_capture() || self.drag_mode.is_some());
 
         // Paint both thumbs
         for &handle in &[RangeHandle::Low, RangeHandle::High] {
@@ -605,7 +606,7 @@ impl RangeSlider {
             let thumb_y = rect.y + (rect.height - thumb_diameter) * 0.5;
             let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
             let is_active = self.handle_is_active(cx, handle);
-            let painted_thumb = if is_active {
+            let painted_thumb = if enlarge_thumbs {
                 thumb_rect.expand(thumb_diameter * 0.125)
             } else {
                 thumb_rect

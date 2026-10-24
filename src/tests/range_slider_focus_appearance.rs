@@ -269,10 +269,10 @@ fn indicators(presentation: &Presentation, style: TrackDisplayStyle) -> Vec<(Rec
     result
 }
 
-// HAL328 / JC08A: the actual keyboard target changes appearance, not identity,
-// domain, allocation or the other member; Capture uses no separate halo.
+// HAL328 / HAL275: round-thumb size projects widget activity; color still
+// identifies the keyboard target. Capture uses no separate halo.
 #[test]
-fn range_slider_focus_appearance_capture_modulates_only_the_current_handle() {
+fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
     let theme = Theme::dark();
     for style in [
         TrackDisplayStyle::Track,
@@ -280,76 +280,106 @@ fn range_slider_focus_appearance_capture_modulates_only_the_current_handle() {
         TrackDisplayStyle::Pill,
         TrackDisplayStyle::Radial,
     ] {
-        let (focused, bounds) = range_scene_at(
-            &theme,
-            style,
-            Some(KeyboardAuthorityMode::Navigation),
-            25.0,
-            75.0,
-            RangeHandle::High,
-            false,
-        );
-        let (captured, captured_bounds) = range_scene_at(
-            &theme,
-            style,
-            Some(KeyboardAuthorityMode::Capture),
-            25.0,
-            75.0,
-            RangeHandle::High,
-            false,
-        );
-        assert_eq!(bounds, captured_bounds);
-        assert!(!focused.cues.is_empty());
-        assert!(
-            focused
-                .cues
-                .iter()
-                .all(|cue| cue.color != Color::from(theme.focus_ring.capture_color))
-        );
-        assert!(captured.cues.is_empty());
-        let idle = indicators(&focused, style);
-        let active = indicators(&captured, style);
-        assert_eq!(idle[0], active[0]);
-        assert_eq!(idle[1].0.center(), active[1].0.center());
-        assert!(active[1].0.width > idle[1].0.width && active[1].0.height > idle[1].0.height);
-        assert_eq!(active[1].1, theme.colors.accents.primary.into());
+        for handle in [RangeHandle::Low, RangeHandle::High] {
+            let (focused, bounds) = range_scene_at(
+                &theme,
+                style,
+                Some(KeyboardAuthorityMode::Navigation),
+                25.0,
+                75.0,
+                handle,
+                false,
+            );
+            let (captured, captured_bounds) = range_scene_at(
+                &theme,
+                style,
+                Some(KeyboardAuthorityMode::Capture),
+                25.0,
+                75.0,
+                handle,
+                false,
+            );
+            assert_eq!(bounds, captured_bounds);
+            assert!(!focused.cues.is_empty());
+            assert!(
+                focused
+                    .cues
+                    .iter()
+                    .all(|cue| cue.color != Color::from(theme.focus_ring.capture_color))
+            );
+            assert!(captured.cues.is_empty());
+            let idle = indicators(&focused, style);
+            let active = indicators(&captured, style);
+            let selected = if handle == RangeHandle::Low { 0 } else { 1 };
+            for i in 0..2 {
+                assert_eq!(idle[i].0.center(), active[i].0.center());
+                if matches!(style, TrackDisplayStyle::Track | TrackDisplayStyle::Radial)
+                    || i == selected
+                {
+                    assert!(active[i].0.width > idle[i].0.width);
+                    assert!(active[i].0.height > idle[i].0.height);
+                } else {
+                    assert_eq!(idle[i], active[i]);
+                }
+            }
+            assert_eq!(active[selected].1, theme.colors.accents.primary.into());
+            assert_eq!(active[1 - selected].1, idle[1 - selected].1);
+        }
     }
 }
 
-// Existing focus fixtures could hide a wrong member choice: pointer High must
-// grow High even while the independent keyboard target is Low, then restore on Up.
+// Either pointer target enlarges both thumbs. Release retains that size only
+// while the framework still grants keyboard Capture to the range.
 #[test]
-fn range_slider_focus_appearance_pointer_target_and_release_are_truthful() {
+fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
     let theme = Theme::default();
-    let style = TrackDisplayStyle::Track;
-    let (resting, _) = range_scene(&theme, style, Some(KeyboardAuthorityMode::Navigation));
-    let (dragging, _) = range_scene_after_pointer(
-        &theme,
-        style,
-        Some(KeyboardAuthorityMode::Navigation),
-        25.0,
-        75.0,
-        RangeHandle::Low,
-        false,
-        Some((RangeHandle::High, false)),
-    );
-    let (released, _) = range_scene_after_pointer(
-        &theme,
-        style,
-        Some(KeyboardAuthorityMode::Navigation),
-        25.0,
-        75.0,
-        RangeHandle::Low,
-        false,
-        Some((RangeHandle::High, true)),
-    );
-    let idle = indicators(&resting, style);
-    let active = indicators(&dragging, style);
-    assert_eq!(idle[0], active[0]);
-    assert_eq!(idle[1].0.center(), active[1].0.center());
-    assert!(active[1].0.width > idle[1].0.width);
-    assert!(dragging.cues.is_empty());
-    assert_eq!(indicators(&released, style), idle);
+    for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
+        for mode in [
+            None,
+            Some(KeyboardAuthorityMode::Navigation),
+            Some(KeyboardAuthorityMode::Capture),
+        ] {
+            for pressed in [RangeHandle::Low, RangeHandle::High] {
+                let (resting, bounds) = range_scene(&theme, style, mode);
+                let (dragging, dragging_bounds) = range_scene_after_pointer(
+                    &theme,
+                    style,
+                    mode,
+                    25.0,
+                    75.0,
+                    RangeHandle::Low,
+                    false,
+                    Some((pressed, false)),
+                );
+                let (released, released_bounds) = range_scene_after_pointer(
+                    &theme,
+                    style,
+                    mode,
+                    25.0,
+                    75.0,
+                    RangeHandle::Low,
+                    false,
+                    Some((pressed, true)),
+                );
+                assert_eq!(bounds, dragging_bounds);
+                assert_eq!(bounds, released_bounds);
+                let idle = indicators(&resting, style);
+                let active = indicators(&dragging, style);
+                for i in 0..2 {
+                    assert_eq!(idle[i].0.center(), active[i].0.center());
+                    assert_eq!(
+                        active[i].0.width,
+                        theme.geometry.slider.thumb_diameter * 1.25
+                    );
+                    assert_eq!(active[i].0.width, active[i].0.height);
+                }
+                let selected = if pressed == RangeHandle::Low { 0 } else { 1 };
+                assert_eq!(active[selected].1, theme.colors.accents.primary.into());
+                assert!(dragging.cues.is_empty());
+                assert_eq!(indicators(&released, style), idle);
+            }
+        }
+    }
 }
 
 #[test]
@@ -369,12 +399,14 @@ fn range_slider_focus_appearance_endpoint_growth_is_centered_and_keeps_parent_cl
     assert_eq!(bounds, captured_bounds);
     let idle = indicators(&resting, style);
     let active = indicators(&captured, style);
-    assert_eq!(idle[0].0.center(), active[0].0.center());
-    assert_eq!(
-        active[0].0.width, active[0].0.height,
-        "the emitted endpoint remains a whole circle"
-    );
-    assert_eq!(idle[1], active[1]);
+    for i in 0..2 {
+        assert_eq!(idle[i].0.center(), active[i].0.center());
+        assert!(active[i].0.width > idle[i].0.width);
+        assert_eq!(
+            active[i].0.width, active[i].0.height,
+            "the emitted endpoint remains a whole circle"
+        );
+    }
     assert_eq!(resting.thumb_clips, captured.thumb_clips);
     assert!(
         captured
