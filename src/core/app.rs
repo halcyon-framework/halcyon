@@ -4619,6 +4619,10 @@ impl RetainedSceneCache {
 }
 
 #[cfg(test)]
+#[path = "app/sdf_button_gpu_tests.rs"]
+mod sdf_button_gpu_tests;
+
+#[cfg(test)]
 mod sdf_target_qualification_tests {
     use super::*;
     use crate::core::widget::Widget;

@@ -200,6 +200,23 @@ impl SdfCompiledFrame {
     pub(crate) fn plan(&self) -> &MultiTargetDrawPlan {
         &self.plan
     }
+
+    #[cfg(test)]
+    pub(crate) fn submit_headless_for_test(
+        self,
+        renderer: &super::wgpu_renderer::WgpuRenderer,
+        surface: SurfaceId,
+        view: &wgpu::TextureView,
+    ) -> Result<impl Fn() -> bool + use<>, SdfFrameCustodyError> {
+        let uses = self.custody.output_uses(surface)?;
+        assert!(!uses.is_empty(), "headless proof must sample SDF custody");
+        let command = renderer
+            .encode_compiled_target_for_test(&self.plan, surface, view)
+            .expect("real compiled SDF scene must encode");
+        let completions = renderer.submit_frame_command_with_sdf_custody(command, uses)?;
+        assert!(!completions.is_empty());
+        Ok(move || completions.iter().all(|completion| completion.observed()))
+    }
 }
 
 /// Dropping an unsubmitted native output cancels exactly its CPU uses. The

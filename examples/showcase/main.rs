@@ -1338,7 +1338,7 @@ impl Screen for ShowcaseScreen {
             if let Some(button) = self
                 .stage_sdf_button
                 .get()
-                .and_then(|id| cx.tree.node_mut(id))
+                .and_then(|id| cx.tree.as_deref_mut().and_then(|tree| tree.node_mut(id)))
                 .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
             {
                 let profile = if want_dark {
