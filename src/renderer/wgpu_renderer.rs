@@ -38,6 +38,9 @@ use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeli
 #[cfg(test)]
 use crate::renderer::pixel_coverage::PhysicalRect;
 use crate::renderer::pixel_coverage::{PhysicalExtent, PixelCoverageError};
+use crate::renderer::sdf_frame_custody::{
+    SdfCompiledFrame, SdfFrameCustodyError, SdfFramePlan, SdfRenderOutput, SdfSceneCustody,
+};
 use crate::renderer::sdf_image_generation_custody::{
     SdfImageCpuUse, SdfImageCustodyError, SdfImageSamplingCompletion,
 };
@@ -2923,13 +2926,49 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         reveal: impl FnOnce(),
     ) {
-        self.submit_and_present_after(output, Vec::new(), || {
+        self.submit_and_present_startup_with_sdf_custody(output, Vec::new(), reveal)
+            .expect("empty SDF custody cannot fail submission validation");
+    }
+
+    fn submit_and_present_startup_with_sdf_custody(
+        &self,
+        output: MultiTargetRenderOutput,
+        custody: Vec<SdfImageCpuUse>,
+        reveal: impl FnOnce(),
+    ) -> Result<(), SdfImageCustodyError> {
+        self.submit_and_present_after(output, custody, || {
             self.device
                 .poll(wgpu::PollType::Wait)
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
             reveal();
         })
-        .expect("empty SDF custody cannot fail submission validation");
+    }
+
+    pub(crate) fn submit_sdf_output(
+        &self,
+        output: SdfRenderOutput,
+    ) -> Result<(), SdfFrameCustodyError> {
+        if output.custody.is_empty() {
+            self.submit_and_present(output.output);
+            Ok(())
+        } else {
+            self.submit_and_present_with_sdf_custody(output.output, output.custody)
+                .map_err(Into::into)
+        }
+    }
+
+    pub(crate) fn submit_sdf_output_startup(
+        &self,
+        output: SdfRenderOutput,
+        reveal: impl FnOnce(),
+    ) -> Result<(), SdfFrameCustodyError> {
+        if output.custody.is_empty() {
+            self.submit_and_present_startup(output.output, reveal);
+            Ok(())
+        } else {
+            self.submit_and_present_startup_with_sdf_custody(output.output, output.custody, reveal)
+                .map_err(Into::into)
+        }
     }
 
     fn submit_and_present_after(
@@ -6114,7 +6153,7 @@ impl WgpuRenderer {
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
-        self.compile_multi_admitted(draw_plan, None)
+        self.compile_multi_admitted(draw_plan, None, None)
     }
 
     /// SPEC-HAL-024 E.5: App-owned per-target geometry readiness, without changing
@@ -6125,13 +6164,38 @@ impl WgpuRenderer {
         surfaces: &std::collections::HashSet<crate::compositor::SurfaceId>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
-        self.compile_multi_admitted(draw_plan, Some(surfaces))
+        self.compile_multi_admitted(draw_plan, Some(surfaces), None)
+    }
+
+    pub(crate) fn compile_sdf_frame(
+        &mut self,
+        frame: SdfFramePlan,
+        surfaces: Option<&std::collections::HashSet<SurfaceId>>,
+    ) -> Result<Option<SdfCompiledFrame>, wgpu::SurfaceError> {
+        let SdfFramePlan { plan, mut custody } = frame;
+        let compiled = if custody.is_empty() {
+            match surfaces {
+                Some(surfaces) => self.compile_multi_for_surfaces(&plan, surfaces),
+                None => self.compile_multi(&plan),
+            }
+        } else {
+            self.compile_multi_admitted(&plan, surfaces, Some(&custody))
+        };
+        let Some(compiled) = compiled? else {
+            return Ok(None);
+        };
+        custody.retain_compiled(&compiled);
+        Ok(Some(SdfCompiledFrame {
+            plan: compiled,
+            custody,
+        }))
     }
 
     fn compile_multi_admitted(
         &mut self,
         draw_plan: &crate::renderer::draw_plan::DrawPlan<crate::compositor::MultiSurfaceContract>,
         surfaces: Option<&std::collections::HashSet<crate::compositor::SurfaceId>>,
+        sdf_custody: Option<&SdfSceneCustody>,
     ) -> Result<Option<crate::renderer::compiled_draw_plan::MultiTargetDrawPlan>, wgpu::SurfaceError>
     {
         use crate::compositor::Contracted;
@@ -6823,13 +6887,20 @@ impl WgpuRenderer {
                     && entry.admission.as_ref().is_none_or(|state| {
                         crate::renderer::image_binding::ImageBinding { state: state.clone() }.availability().is_ok()
                     })
+                    && (!self.protected_sdf_texture_ids.contains(&id)
+                        || batch.key.image_generation.is_some_and(|generation| {
+                            sdf_custody.is_some_and(|custody| custody.contains(
+                                target.surface_id,
+                                crate::renderer::image_binding::ImageBindingIdentity::new(id, generation),
+                            ))
+                        }))
                 })) {
                     return true;
                 }
 
                 #[cfg(debug_assertions)]
                 panic!(
-                    "INV-IMG-005: Image batch references texture_id={texture_id:?} with an unavailable registration or generation {:?}. \
+                    "INV-IMG-005: Image batch references texture_id={texture_id:?} with unavailable registration, missing SDF custody or generation {:?}. \
                      Register the texture before submitting ImageNodes to the scene."
                     , batch.key.image_generation
                 );
@@ -7435,6 +7506,26 @@ impl WgpuRenderer {
         }
 
         outputs
+    }
+
+    pub(crate) fn render_sdf_frame(
+        &mut self,
+        frame: SdfCompiledFrame,
+    ) -> Result<Vec<SdfRenderOutput>, SdfFrameCustodyError> {
+        let SdfCompiledFrame { plan, custody } = frame;
+        // Retained CPU references stay alive through all command encoding. A
+        // failed/skipped target has no output; its queued use cancels normally.
+        let outputs = self.render_multi(plan);
+        outputs
+            .into_iter()
+            .map(|output| {
+                let uses = custody.output_uses(output.surface_id)?;
+                Ok(SdfRenderOutput {
+                    output,
+                    custody: uses,
+                })
+            })
+            .collect()
     }
 
     fn is_current_preparation(&self, compiled: &crate::renderer::MultiTargetDrawPlan) -> bool {

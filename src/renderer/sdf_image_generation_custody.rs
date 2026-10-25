@@ -311,6 +311,32 @@ impl SdfImageCpuUse {
         &self.binding
     }
 
+    /// Duplicate an already-held scene reference for its actual output command.
+    /// The original remains queued for retained/cache/plan clones; this terminal
+    /// alone transfers to GPU custody or cancels with the unsubmitted output.
+    pub(super) fn fork_queued_reference(&self) -> Result<Self, SdfImageCustodyError> {
+        self.validate_retained_reference()?;
+        self.uses
+            .cpu
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                count.checked_add(1)
+            })
+            .map_err(|_| SdfImageCustodyError::CounterOverflow)?;
+        Ok(Self {
+            binding: self.binding.clone(),
+            queue: self.queue.clone(),
+            uses: self.uses.clone(),
+            terminal: CpuTerminal::Queued,
+        })
+    }
+
+    pub(super) fn validate_retained_reference(&self) -> Result<(), SdfImageCustodyError> {
+        if !matches!(self.terminal, CpuTerminal::Queued) {
+            return Err(SdfImageCustodyError::Uncertified);
+        }
+        self.validate_submission(&self.queue)
+    }
+
     pub(super) fn validate_submission(
         &self,
         queue: &Arc<wgpu::Queue>,

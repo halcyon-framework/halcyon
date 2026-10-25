@@ -16,6 +16,7 @@ pub mod pipelines;
 pub(crate) mod pixel_coverage;
 pub mod render_graph;
 pub mod render_target;
+pub(crate) mod sdf_frame_custody;
 #[allow(dead_code)] // Custody core only; frame-owner integration is not admitted here.
 mod sdf_image_generation_custody;
 #[allow(dead_code)] // CPU status model only; producer/engine commit is not wired.

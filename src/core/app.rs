@@ -59,6 +59,7 @@ use crate::renderer::custom_render_prepare::{
 use crate::renderer::image_binding::{
     ImageBinding, ImageBindingIdentity, ImageBindingInvalidations,
 };
+use crate::renderer::sdf_frame_custody::{SdfFramePlan, SdfSceneCustody};
 use crate::renderer::sdf_material_status::SdfMaterialPublication;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
@@ -4332,6 +4333,9 @@ struct RetainedSceneCache {
     qualified_sdf_requests: Option<Box<Vec<TargetQualifiedButtonSdfRequest>>>,
     sdf_material_staging: Option<Box<crate::renderer::wgpu_renderer::SdfMaterialStaging>>,
     selected_sdf_materials: Option<Box<HashMap<TreeWidgetId, Option<SdfMaterialPublication>>>>,
+    // P13 must populate this from genuine first Image references, before emission.
+    // Reused retained scenes keep these references until their old E is removed.
+    sdf_scene_custody: SdfSceneCustody,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17143,32 +17147,39 @@ impl App {
 
                         // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
                         let compile_start = Instant::now();
+                        let guarded_plan = SdfFramePlan::new(
+                            draw_plan,
+                            retained_scene_cache.sdf_scene_custody.clone(),
+                        );
                         let compiled = if primary_geometry_ready {
-                            renderer.compile_multi(&draw_plan)
+                            renderer.compile_sdf_frame(guarded_plan, None)
                         } else {
                             let surfaces = compositor.snapshot_multi().iter()
                                 .filter(|surface| surface.id != base_surface_id)
                                 .map(|surface| surface.id).collect();
-                            renderer.compile_multi_for_surfaces(&draw_plan, &surfaces)
+                            renderer.compile_sdf_frame(guarded_plan, Some(&surfaces))
                         };
                         match compiled {
                             Ok(Some(compiled)) => {
                                 if let Some(recorder) = &mut frame_recorder {
-                                    recorder.compiled(&compiled);
+                                    recorder.compiled(compiled.plan());
                                 }
                                 let compile_us = compile_start.elapsed().as_micros();
                                 resize_profiler::add_compile_time_us(compile_us as u64);
 
                                 // SPEC-HAL-081B: Execute phase — command encoding per target
                                 let render_start = Instant::now();
-                                let outputs = renderer.render_multi(compiled);
+                                let outputs = renderer.render_sdf_frame(compiled).unwrap_or_else(|error| {
+                                    tracing::error!(?error, "SDF output custody failed; frame cancelled before submission");
+                                    Vec::new()
+                                });
                                 let render_us = render_start.elapsed().as_micros();
                                 resize_profiler::add_render_time_us(render_us as u64);
 
                                 // Platform-layer submission (INV-RG-013) for each target
                                 let submit_start = Instant::now();
                                 for output in outputs {
-                                    let surface_id = output.surface_id;
+                                    let surface_id = output.surface_id();
                                     if let Some(recorder) = &mut frame_recorder {
                                         recorder.output_produced(surface_id);
                                     }
@@ -17179,7 +17190,10 @@ impl App {
                                         startup_primary_output = Some(output);
                                         continue;
                                     }
-                                    renderer.submit_and_present(output);
+                                    if let Err(error) = renderer.submit_sdf_output(output) {
+                                        tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
+                                        continue;
+                                    }
                                     app_root.context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
                                     if let Some(runtime) = &mut retained_scene_cache.presentation {
                                         runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
@@ -17229,7 +17243,8 @@ impl App {
                             );
                             crate::platform::window::prepare_startup_visibility(window.as_ref());
                             renderer
-                                .submit_and_present_startup(output, || window.set_visible(true));
+                                .submit_sdf_output_startup(output, || window.set_visible(true))
+                                .expect("SPEC-HAL-018 §16: startup Image custody validation failed");
                             crate::platform::window::finish_startup_visibility(window.as_ref());
                             primary_visible = true;
                             app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Submitted);

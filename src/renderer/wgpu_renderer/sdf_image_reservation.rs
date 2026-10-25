@@ -59,6 +59,25 @@ impl SdfAuthenticatedAdmission {
         &self.binding
     }
 
+    pub(in crate::renderer) fn retain_scene_reference(
+        &self,
+        current: &SdfMaterialKey,
+    ) -> Result<
+        crate::renderer::sdf_frame_custody::SdfImageReference,
+        crate::renderer::sdf_image_generation_custody::SdfImageCustodyError,
+    > {
+        use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+        if current != &self.key {
+            return Err(SdfImageCustodyError::Reservation(
+                SdfReservationError::KeyMismatch,
+            ));
+        }
+        Ok(crate::renderer::sdf_frame_custody::SdfImageReference::new(
+            self.key.clone(),
+            self.generation.acquire()?,
+        ))
+    }
+
     /// Read only authenticated, previously completed admission at Frame B's cutoff.
     pub(in crate::renderer) fn publication_for_current(
         &self,

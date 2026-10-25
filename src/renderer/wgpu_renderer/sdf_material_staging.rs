@@ -218,6 +218,34 @@ impl SdfMaterialStaging {
         self.materials.is_empty()
     }
 
+    /// Resource-owned acquisition only; the engine must call before the actual
+    /// first retained Image reference, after its current Ready/live-mount gate.
+    #[allow(dead_code)] // P13 must join acquisition to actual Image emission.
+    pub(crate) fn retain_image_reference(
+        &self,
+        current: &SdfMaterialKey,
+        identity: ImageBindingIdentity,
+    ) -> Result<
+        crate::renderer::sdf_frame_custody::SdfImageReference,
+        crate::renderer::sdf_frame_custody::SdfFrameCustodyError,
+    > {
+        use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+        let material = self
+            .materials
+            .iter()
+            .find(|material| &material.input.key == current)
+            .ok_or(SdfImageCustodyError::IdentityMismatch)?;
+        let StagedFront::Admitted(admission) = &material.front else {
+            return Err(SdfImageCustodyError::Retired.into());
+        };
+        if admission.binding().identity() != identity {
+            return Err(SdfImageCustodyError::IdentityMismatch.into());
+        }
+        admission
+            .retain_scene_reference(current)
+            .map_err(Into::into)
+    }
+
     /// Only previously admitted fronts can supply Ready. Pending Frame A fronts
     /// supply no status; actual failures retain their precise resource evidence.
     pub(crate) fn publications_before_paint(
