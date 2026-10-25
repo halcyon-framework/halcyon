@@ -18,6 +18,8 @@ pub mod render_graph;
 pub mod render_target;
 #[allow(dead_code)] // Custody core only; frame-owner integration is not admitted here.
 mod sdf_image_generation_custody;
+#[allow(dead_code)] // CPU status model only; producer/engine commit is not wired.
+pub(crate) mod sdf_material_status;
 pub mod staging_pool;
 pub mod text_realization;
 pub mod text_vertex;
