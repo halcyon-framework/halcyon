@@ -2891,7 +2891,17 @@ impl WgpuRenderer {
     /// Submits the command buffer to the GPU queue and presents the surface texture.
     /// This replaces direct queue access — the renderer owns all GPU handle interactions.
     pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
-        self.submit_and_present_after(output, || {});
+        self.submit_and_present_with_sdf_custody(output, Vec::new())
+            .expect("empty SDF custody cannot fail submission validation");
+    }
+
+    /// Only the admitted runtime frame owner may supply sampled-generation guards.
+    pub(super) fn submit_and_present_with_sdf_custody(
+        &self,
+        output: MultiTargetRenderOutput,
+        custody: Vec<SdfImageCpuUse>,
+    ) -> Result<(), SdfImageCustodyError> {
+        self.submit_and_present_after(output, custody, || {})
     }
 
     pub(crate) fn submit_and_present_startup(
@@ -2899,27 +2909,29 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         reveal: impl FnOnce(),
     ) {
-        self.submit_and_present_after(output, || {
+        self.submit_and_present_after(output, Vec::new(), || {
             self.device
                 .poll(wgpu::PollType::Wait)
                 .expect("SPEC-HAL-018 §16: first-frame GPU completion failed");
             reveal();
-        });
+        })
+        .expect("empty SDF custody cannot fail submission validation");
     }
 
     fn submit_and_present_after(
         &self,
         output: MultiTargetRenderOutput,
+        custody: Vec<SdfImageCpuUse>,
         before_present: impl FnOnce(),
-    ) {
-        self.submit_frame_command_with_sdf_custody(output.command_buffer, Vec::new())
-            .expect("empty SDF custody cannot fail submission validation");
+    ) -> Result<(), SdfImageCustodyError> {
+        self.submit_frame_command_with_sdf_custody(output.command_buffer, custody)?;
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
         output.surface_output.present();
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_presentation();
+        Ok(())
     }
 
     /// The command is the ordinary frame output, never a separate Image submit.
