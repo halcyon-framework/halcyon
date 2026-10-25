@@ -143,6 +143,101 @@ fn appearance_layer_z_index(role: AppearanceRole) -> ZIndex {
     }
 }
 
+/// Authored static resting profile only; requesting it does not activate an Image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonSdfRestingProfile {
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonSdfRequestError {
+    RevisionOverflow,
+}
+
+impl std::fmt::Display for ButtonSdfRequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Button SDF material revision exhausted")
+    }
+}
+
+impl std::error::Error for ButtonSdfRequestError {}
+
+/// Prospective owner input for later engine K admission, never committed paint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ButtonSdfRequestSnapshot {
+    pub(crate) profile: ButtonSdfRestingProfile,
+    pub(crate) revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
+}
+
+#[derive(Default)]
+struct ButtonSdfRequestState {
+    prospective: Option<ButtonSdfRestingProfile>,
+    published: Option<ButtonSdfRestingProfile>,
+    revision: Option<crate::renderer::sdf_material_status::SdfMaterialRevision>,
+    pending: bool,
+    prepared_style_controls: bool,
+}
+
+impl ButtonSdfRequestState {
+    fn request(
+        &mut self,
+        profile: Option<ButtonSdfRestingProfile>,
+    ) -> Result<(), ButtonSdfRequestError> {
+        if profile == self.prospective {
+            return Ok(());
+        }
+        if profile != self.published {
+            if let Some(revision) = self.revision {
+                // Pure preflight only. Revision publication remains in Update.
+                revision
+                    .checked_increment()
+                    .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
+            }
+        }
+        self.prospective = profile;
+        self.pending = true;
+        Ok(())
+    }
+
+    fn publish(&mut self, prepared_style_controls: bool) -> Result<(), ButtonSdfRequestError> {
+        self.prepared_style_controls = prepared_style_controls;
+        if !self.pending {
+            return Ok(());
+        }
+        if self.prospective != self.published {
+            let revision = match self.revision {
+                Some(revision) => revision
+                    .checked_increment()
+                    .map_err(|_| ButtonSdfRequestError::RevisionOverflow),
+                None => Ok(crate::renderer::sdf_material_status::SdfMaterialRevision::initial()),
+            };
+            let revision = match revision {
+                Ok(revision) => revision,
+                Err(error) => {
+                    self.prospective = self.published;
+                    self.pending = false;
+                    return Err(error);
+                }
+            };
+            self.revision = Some(revision);
+            self.published = self.prospective;
+        }
+        self.pending = false;
+        Ok(())
+    }
+
+    fn snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
+        if self.prepared_style_controls {
+            return None;
+        }
+        Some(ButtonSdfRequestSnapshot {
+            profile: self.published?,
+            revision: self.revision?,
+        })
+    }
+}
+
 /// Interactive button widget with state machine
 pub struct Button {
     id: WidgetInternalId,
@@ -191,6 +286,7 @@ pub struct Button {
     pending_hover_animation: Option<(Animation<f32>, bool)>,
     pending_pressed_animation: Option<(Animation<f32>, bool)>,
     requested_appearance: Option<(PreparedButtonStyle, Option<ProductSelectionFact>)>,
+    sdf_request: ButtonSdfRequestState,
     appearance_pending: bool,
     /// Padding published before layout, with no interaction facts.
     appearance_metrics: Option<ButtonAppearanceMetrics>,
@@ -300,6 +396,7 @@ impl Button {
             pending_hover_animation: None,
             pending_pressed_animation: None,
             requested_appearance: None,
+            sdf_request: ButtonSdfRequestState::default(),
             appearance_pending: true,
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
@@ -331,6 +428,7 @@ impl Button {
             pending_hover_animation: None,
             pending_pressed_animation: None,
             requested_appearance: None,
+            sdf_request: ButtonSdfRequestState::default(),
             appearance_pending: true,
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
@@ -425,6 +523,24 @@ impl Button {
         }
         self.requested_appearance = None;
         self.appearance_pending = true;
+    }
+
+    /// Queue static SDF owner input for the next ordinary Update. Existing prepared
+    /// styles retain priority. No SDF selection or visible success is published here.
+    /// Use None to withdraw this independent request; use_default_appearance only
+    /// removes the existing prepared-style override.
+    pub fn request_sdf_material(
+        &mut self,
+        profile: Option<ButtonSdfRestingProfile>,
+    ) -> Result<(), ButtonSdfRequestError> {
+        self.sdf_request.request(profile)
+    }
+
+    /// Immutable Update result for the canonical App owner to qualify with K.
+    /// The caller still needs actual resource evidence and live-mount admission.
+    #[allow(dead_code)] // Canonical App request/producer join is the next integration.
+    pub(crate) fn sdf_request_snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
+        self.sdf_request.snapshot()
     }
 
     fn appearance_instance_is_published(&self) -> bool {
@@ -628,6 +744,15 @@ impl WidgetDowncast for Button {
 
 impl Widget for Button {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if let Err(error) = self
+            .sdf_request
+            .publish(self.requested_appearance.is_some())
+        {
+            tracing::error!(
+                ?error,
+                "Button SDF prospective request rejected; prior request retained"
+            );
+        }
         self.sample_presentation(cx);
         let Some(theme) = cx.theme() else { return };
         let style = self.appearance_style(theme);
@@ -673,6 +798,7 @@ impl Widget for Button {
 
     fn needs_update(&self) -> bool {
         self.appearance_pending
+            || self.sdf_request.pending
             || self.pending_hover_animation.is_some()
             || self.pending_pressed_animation.is_some()
             || self.hover_anim.get().is_some()
@@ -1288,5 +1414,141 @@ impl Widget for Button {
 
     fn debug_type_name(&self) -> &'static str {
         "Button"
+    }
+}
+
+#[cfg(test)]
+mod sdf_request_tests {
+    use super::*;
+    use crate::core::appearance::ProductAppearanceOwner;
+
+    #[test]
+    fn button_sdf_request_publishes_only_in_update_and_preserves_prepared_priority() {
+        let theme = Theme::light();
+        let mut button = Button::with_text("Stage");
+        let mut cx = UpdateContext::with_theme(None, &theme);
+        button.update(0.0, &mut cx);
+        cx.take_widget_invalidations();
+        let original_projection = button.resolved_appearance.clone();
+        let original_bounds = button.layout_bounds;
+        let default_style = button.appearance_style(&theme).unwrap();
+        assert_eq!(button.sdf_request_snapshot(), None);
+        assert_eq!(button.sdf_request.revision, None);
+        assert!(!button.needs_update());
+
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        assert!(button.needs_update());
+        assert_eq!(button.sdf_request_snapshot(), None);
+        assert_eq!(button.sdf_request.revision, None);
+        button.update(0.0, &mut cx);
+        let first = button.sdf_request_snapshot().unwrap();
+        assert_eq!(first.profile, ButtonSdfRestingProfile::Light);
+        assert_eq!(
+            first.revision,
+            crate::renderer::sdf_material_status::SdfMaterialRevision::initial()
+        );
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+        assert!(!button.needs_update());
+        assert_eq!(button.resolved_appearance, original_projection);
+
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        assert!(!button.needs_update());
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), Some(first));
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
+            .unwrap();
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), Some(first));
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
+            .unwrap();
+        assert_eq!(button.sdf_request_snapshot(), Some(first));
+        button.update(0.0, &mut cx);
+        let dark = button.sdf_request_snapshot().unwrap();
+        assert_eq!(dark.profile, ButtonSdfRestingProfile::Dark);
+        assert_eq!(dark.revision, first.revision.checked_increment().unwrap());
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+
+        let product = ProductAppearanceOwner(7);
+        let selector = AppearanceSelector::button();
+        let contract =
+            ButtonAppearanceContract::new(vec![selector.clone()], Some(product)).unwrap();
+        let configuration = ButtonAppearanceConfiguration::new(
+            AppearanceConfigurationId {
+                owner: AppearanceConfigurationOwner::Product(product),
+                generation: 1,
+            },
+            contract.clone(),
+            vec![ButtonAppearanceDefinition {
+                selector: selector.clone(),
+                values: theme.button_appearance_values(&contract),
+            }],
+            Vec::new(),
+        )
+        .unwrap();
+        let style = configuration
+            .prepare_style(selector, AppearanceFallbackPolicy::Reject)
+            .unwrap();
+        let selection = Some(ProductSelectionFact {
+            owner: product,
+            selected: true,
+        });
+        button.set_appearance(style.clone(), selection).unwrap();
+        assert_eq!(button.sdf_request_snapshot(), Some(dark));
+        button.update(0.0, &mut cx);
+        cx.take_widget_invalidations();
+        assert_eq!(button.sdf_request_snapshot(), None);
+        assert_eq!(button.appearance_style(&theme).unwrap(), style);
+        assert_eq!(button.requested_appearance.as_ref().unwrap().1, selection);
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+        assert_eq!(button.appearance_style(&theme).unwrap(), style);
+        assert_eq!(button.requested_appearance.as_ref().unwrap().1, selection);
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+        assert!(!button.needs_update());
+
+        button.use_default_appearance();
+        button.update(0.0, &mut cx);
+        cx.take_widget_invalidations();
+        let light = button.sdf_request_snapshot().unwrap();
+        assert_eq!(light.profile, ButtonSdfRestingProfile::Light);
+        assert_eq!(light.revision, dark.revision.checked_increment().unwrap());
+        assert_eq!(button.appearance_style(&theme).unwrap(), default_style);
+        button.request_sdf_material(None).unwrap();
+        assert_eq!(button.sdf_request_snapshot(), Some(light));
+        button.update(0.0, &mut cx);
+        assert_eq!(button.sdf_request_snapshot(), None);
+        let withdrawn_revision = button.sdf_request.revision.unwrap();
+        assert_eq!(
+            withdrawn_revision,
+            light.revision.checked_increment().unwrap()
+        );
+        button.request_sdf_material(None).unwrap();
+        assert!(!button.needs_update());
+        button
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        button.update(0.0, &mut cx);
+        assert_eq!(
+            button.sdf_request_snapshot().unwrap().revision,
+            withdrawn_revision.checked_increment().unwrap()
+        );
+        assert_eq!(button.resolved_appearance, original_projection);
+        assert_eq!(button.layout_bounds, original_bounds);
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+        assert!(!button.needs_update());
+        // No framework facts were fabricated: this is local Update request proof,
+        // not an admitted resource, App-frame, rendered-Button or Focus proof.
     }
 }
