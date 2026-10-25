@@ -38,6 +38,9 @@ use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeli
 #[cfg(test)]
 use crate::renderer::pixel_coverage::PhysicalRect;
 use crate::renderer::pixel_coverage::{PhysicalExtent, PixelCoverageError};
+use crate::renderer::sdf_image_generation_custody::{
+    SdfImageCpuUse, SdfImageCustodyError, SdfImageSamplingCompletion,
+};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_realization::{
     SurfaceTextDemand, SurfaceTextRealization, TextRealizationFailure, TextRealizationFailureReason,
@@ -2909,13 +2912,37 @@ impl WgpuRenderer {
         output: MultiTargetRenderOutput,
         before_present: impl FnOnce(),
     ) {
-        self.queue.submit(std::iter::once(output.command_buffer));
+        self.submit_frame_command_with_sdf_custody(output.command_buffer, Vec::new())
+            .expect("empty SDF custody cannot fail submission validation");
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_submission();
         before_present();
         output.surface_output.present();
         #[cfg(feature = "render-audit")]
         super::cadence_audit::record_surface_presentation();
+    }
+
+    /// The command is the ordinary frame output, never a separate Image submit.
+    /// Frame owners supply only the exact generations sampled by that command.
+    pub(super) fn submit_frame_command_with_sdf_custody(
+        &self,
+        command: wgpu::CommandBuffer,
+        mut custody: Vec<SdfImageCpuUse>,
+    ) -> Result<Vec<SdfImageSamplingCompletion>, SdfImageCustodyError> {
+        for usage in &custody {
+            usage.validate_submission(&self.queue)?;
+        }
+        let mut completions = Vec::with_capacity(custody.len());
+        for usage in &mut custody {
+            usage.begin_submission();
+        }
+        self.queue.submit(std::iter::once(command));
+        for usage in custody {
+            // An error drops remaining handoffs as Uncertified, never as
+            // no-submit cancellations of work already sent to the queue.
+            completions.push(usage.register_submitted(&self.queue)?);
+        }
+        Ok(completions)
     }
 
     fn align_buffer_upload_size(value: u64, alignment: u64) -> u64 {

@@ -1,4 +1,4 @@
-//! Unwired generation custody for one already-admitted SDF resource owner K.
+//! Image-generation custody for one already-admitted SDF resource owner K.
 //! Frame owners must retain guards for actual Image uses; registration protection
 //! and producer/target admission are separate integration gates.
 
@@ -16,6 +16,7 @@ pub(super) enum SdfImageCustodyError {
     Retiring,
     Retired,
     IdentityMismatch,
+    QueueMismatch,
     Unavailable(ImageBindingFailure),
     Admission(ImageAdmissionError),
     CounterOverflow,
@@ -188,20 +189,37 @@ impl SdfImageCpuUse {
         &self.binding
     }
 
-    /// The frame owner supplies the command containing this Image's sampling.
-    /// Dropping a queued guard requires terminal cancellation of that frame.
-    pub(super) fn submit(
-        mut self,
-        command: wgpu::CommandBuffer,
-    ) -> Result<SdfImageSamplingCompletion, SdfImageCustodyError> {
+    pub(super) fn validate_submission(
+        &self,
+        queue: &Arc<wgpu::Queue>,
+    ) -> Result<(), SdfImageCustodyError> {
         if self.uses.uncertified.load(Ordering::Acquire) {
             return Err(SdfImageCustodyError::Uncertified);
         }
+        if !Arc::ptr_eq(queue, &self.queue) {
+            return Err(SdfImageCustodyError::QueueMismatch);
+        }
         self.binding
             .availability()
-            .map_err(SdfImageCustodyError::Unavailable)?;
+            .map_err(SdfImageCustodyError::Unavailable)
+    }
+
+    pub(super) fn begin_submission(&mut self) {
         self.terminal = CpuTerminal::Handoff;
-        self.queue.submit([command]);
+    }
+
+    /// Called by the renderer only after its ordinary sampling submit returns.
+    pub(super) fn register_submitted(
+        mut self,
+        queue: &Arc<wgpu::Queue>,
+    ) -> Result<SdfImageSamplingCompletion, SdfImageCustodyError> {
+        if !matches!(self.terminal, CpuTerminal::Handoff) {
+            self.uses.uncertified.store(true, Ordering::Release);
+            return Err(SdfImageCustodyError::Uncertified);
+        }
+        if !Arc::ptr_eq(queue, &self.queue) {
+            return Err(SdfImageCustodyError::QueueMismatch);
+        }
         let completion = SdfImageSamplingCompletion(Arc::new(AtomicBool::new(false)));
         self.uses
             .submitted
@@ -209,7 +227,7 @@ impl SdfImageCpuUse {
             .map_err(|_| SdfImageCustodyError::Uncertified)?
             .push(completion.clone());
         let callback = completion.0.clone();
-        self.queue.on_submitted_work_done(move || {
+        queue.on_submitted_work_done(move || {
             callback.store(true, Ordering::Release);
         });
         self.uses.cpu.fetch_sub(1, Ordering::Release);
@@ -248,7 +266,7 @@ mod tests {
     use crate::renderer::{DrawPlanBuilder, MultiTargetDrawPlan};
 
     #[test]
-    fn sdf_image_generation_custody_keeps_generations_independent() {
+    fn sdf_image_generation_custody_uses_renderer_submission() {
         fn generation(
             renderer: &mut WgpuRenderer,
             gpu: &GpuResources,
@@ -283,7 +301,7 @@ mod tests {
 
         struct SamplingFrame {
             compiled: MultiTargetDrawPlan,
-            cpu: SdfImageCpuUse,
+            cpu: Vec<SdfImageCpuUse>,
         }
 
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("headless GPU");
@@ -294,6 +312,7 @@ mod tests {
         let second_binding = second.binding.clone();
         assert_ne!(first.identity(), second.identity());
         let cpu = first.acquire().unwrap();
+        let another_cpu = first.acquire().unwrap();
         let cancelled = second.acquire().unwrap();
         let rect = RectF::new(0.0, 0.0, 16.0, 16.0);
         let mut cancelled_scene = SceneBuilder::new();
@@ -328,14 +347,16 @@ mod tests {
             .register_headless_render_target(surface, (16, 16), 1.0)
             .unwrap();
         let mut scene = SceneBuilder::new();
-        scene.push_admitted_image(
-            rect,
-            cpu.binding(),
-            RectF::new(0.0, 0.0, 1.0, 1.0),
-            Color::WHITE,
-            0,
-            None,
-        );
+        for (member, usage) in [&cpu, &another_cpu].into_iter().enumerate() {
+            scene.push_admitted_image(
+                RectF::new(member as f32 * 8.0, 0.0, 8.0, 16.0),
+                usage.binding(),
+                RectF::new(0.0, 0.0, 1.0, 1.0),
+                Color::WHITE,
+                0,
+                None,
+            );
+        }
         let scenes = HashMap::from([(surface, scene.build())]);
         let plan = DrawPlanBuilder::new().build_multi(
             &scenes,
@@ -347,9 +368,12 @@ mod tests {
         let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
         drop(plan);
         drop(scenes);
-        let frame = SamplingFrame { compiled, cpu };
+        let frame = SamplingFrame {
+            compiled,
+            cpu: vec![cpu, another_cpu],
+        };
         assert!(!first.retire_if_ready(&mut renderer).unwrap());
-        assert_eq!(first.uses.cpu.load(Ordering::Acquire), 1);
+        assert_eq!(first.uses.cpu.load(Ordering::Acquire), 2);
         assert_eq!(first_binding.availability(), Ok(()));
         let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("custody sampling target"),
@@ -374,9 +398,12 @@ mod tests {
             )
             .expect("real admitted Image encodes");
         drop(compiled);
-        let completion = cpu.submit(command).unwrap();
+        let completions = renderer
+            .submit_frame_command_with_sdf_custody(command, cpu)
+            .unwrap();
         assert_eq!(first.uses.cpu.load(Ordering::Acquire), 0);
-        assert_eq!(first.uses.submitted.lock().unwrap().len(), 1);
+        assert_eq!(first.uses.submitted.lock().unwrap().len(), 2);
+        assert_eq!(completions.len(), 2);
         assert_eq!(first_binding.availability(), Ok(()));
         let deadline = Instant::now() + Duration::from_secs(10);
         while !first.retire_if_ready(&mut renderer).unwrap() {
@@ -385,7 +412,7 @@ mod tests {
             assert!(Instant::now() < deadline, "sampling completion timed out");
             std::thread::yield_now();
         }
-        assert!(completion.observed());
+        assert!(completions.iter().all(SdfImageSamplingCompletion::observed));
         assert!(first.producer.is_none());
         assert_eq!(
             first_binding.availability(),
