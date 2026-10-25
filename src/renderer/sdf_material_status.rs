@@ -62,6 +62,14 @@ impl SdfMaterialKey {
             metrics,
         })
     }
+
+    pub(crate) fn tree_lifetime(&self) -> &WidgetTreeLifetimeToken {
+        &self.tree_lifetime
+    }
+
+    pub(crate) fn owner(&self) -> TreeWidgetId {
+        self.owner
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

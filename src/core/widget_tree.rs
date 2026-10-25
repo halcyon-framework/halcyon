@@ -394,6 +394,35 @@ impl WidgetTree {
         self.tree_lifetime.eq(lifetime) && self.find_by_id(owner).is_some()
     }
 
+    /// Commit only at the authorized post-preparation, pre-Paint cutoff.
+    /// The frame owner supplies current K and binding evidence; this is not a
+    /// producer hook and does not certify GPU lifetime or remove old coverage.
+    #[allow(dead_code)] // Canonical App cutoff invocation is not wired yet.
+    pub(crate) fn publish_sdf_material(
+        &mut self,
+        selected: &mut Option<crate::renderer::sdf_material_status::SdfMaterialPublication>,
+        current: &crate::renderer::sdf_material_status::SdfMaterialKey,
+        current_identity: Option<crate::renderer::image_binding::ImageBindingIdentity>,
+        publication: crate::renderer::sdf_material_status::SdfMaterialPublication,
+    ) -> Result<(), crate::renderer::sdf_material_status::SdfMaterialRejection> {
+        use crate::renderer::sdf_material_status::{SdfMaterialPublication, SdfMaterialRejection};
+
+        if !self.is_live_mount(current.tree_lifetime(), current.owner()) {
+            return Err(SdfMaterialRejection::KeyMismatch);
+        }
+        let changed = selected.as_ref() != Some(&publication);
+        SdfMaterialPublication::replace_if_current(
+            selected,
+            current,
+            current_identity,
+            Some(publication),
+        )?;
+        if changed {
+            self.mark_paint_dirty_by_widget_id(current.owner());
+        }
+        Ok(())
+    }
+
     pub(crate) fn geometry_causal_cutoff(&self) -> GeometryCausalCutoff {
         GeometryCausalCutoff {
             lifetime: self.geometry_lifetime.clone(),
@@ -3841,6 +3870,264 @@ mod tests {
         assert_eq!(first_lifetime, first.snapshot_tree_lifetime());
         assert!(!first.is_live_mount(&first_lifetime, first_owner));
         assert!(second.is_live_mount(&second_lifetime, second_owner));
+    }
+
+    #[test]
+    fn sdf_material_publication_requires_live_mount_and_invalidates_only_owner() {
+        use crate::compositor::{Compositor, SceneKey};
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::theme::Theme;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::image_binding::ImageBindingFailure;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        use crate::renderer::sdf_material_status::{
+            SdfMaterialKey, SdfMaterialPublication, SdfMaterialRejection, SdfMaterialRevision,
+            SdfMaterialStatus, SdfMaterialUnavailableCause,
+        };
+        use crate::renderer::wgpu_renderer::WgpuRenderer;
+        use crate::widgets::{flex::Flex, label::Label};
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let owner_node = tree.add_child(root, Box::new(Label::new("material owner")), None, 0);
+        let peer = tree.add_child(root, Box::new(Label::new("unchanged peer")), None, 0);
+        let owner = tree.node(owner_node).unwrap().id;
+        let root_id = tree.node(root).unwrap().id;
+        let peer_id = tree.node(peer).unwrap().id;
+        let mut other = WidgetTree::new();
+        let other_root = other.create_root(Box::new(Flex::column()), None, 0);
+        let other_owner = other.add_child(other_root, Box::new(Label::new("other")), None, 0);
+        assert_eq!(owner, other.node(other_owner).unwrap().id);
+
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let theme = Theme::default();
+        let icons = crate::core::icons::builtin_registry();
+        let constraints = Constraints::tight(Size::new(240.0, 100.0));
+        harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        let root_local = harness.local_fragment(root_id).unwrap();
+        let owner_local = harness.local_fragment(owner).unwrap();
+        let peer_local = harness.local_fragment(peer_id).unwrap();
+        let dirty = |tree: &WidgetTree, nodes: &[NodeId]| {
+            nodes
+                .iter()
+                .map(|&id| {
+                    let node = tree.node(id).unwrap();
+                    (
+                        node.dirty_layout,
+                        node.dirty_paint,
+                        node.dirty_composition,
+                        node.dirty_flags,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let geometry = |tree: &WidgetTree| {
+            [root, owner_node, peer].map(|id| {
+                let node = tree.node(id).unwrap();
+                (
+                    node.id,
+                    node.widget.id(),
+                    node.rect,
+                    node.absolute_paint_rect,
+                    node.viewport,
+                    node.cached_size,
+                    node.parent,
+                )
+            })
+        };
+        let nodes = [root, owner_node, peer];
+        let clean = dirty(&tree, &nodes);
+        assert!(
+            clean
+                .iter()
+                .all(|&(layout, paint, composition, _)| !layout && !paint && !composition)
+        );
+        let original_geometry = geometry(&tree);
+
+        let rect = RectF::new(0.0, 0.0, 240.0, 100.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        let foreign_surface = compositor.create_surface(1, rect, SceneKey::BASE);
+        let metrics = CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(240, 100), 1.0)
+            .unwrap()
+            .metrics_for(
+                tree.get_absolute_paint_rect(owner_node).unwrap(),
+                tree.get_viewport(owner_node).unwrap(),
+            )
+            .unwrap();
+        let revision = SdfMaterialRevision::initial();
+        let key = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            owner,
+            surface,
+            revision,
+            metrics,
+        )
+        .unwrap();
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let texture_id = 4_202_610_303;
+        renderer.register_image_rgba8_srgb(texture_id, 1, 1, &[255; 4]);
+        let binding = renderer.admit_image(texture_id).unwrap();
+        let identity = binding.identity();
+        let ready = SdfMaterialPublication::new(
+            &key,
+            key.clone(),
+            Some(identity),
+            SdfMaterialStatus::Ready {
+                binding: binding.clone(),
+            },
+        )
+        .unwrap();
+        let mut selected = None;
+        tree.publish_sdf_material(&mut selected, &key, Some(identity), ready.clone())
+            .unwrap();
+        assert_eq!(selected.as_ref(), Some(&ready));
+        assert_eq!(geometry(&tree), original_geometry);
+        assert_eq!(dirty(&tree, &[peer]), vec![clean[2]]);
+        let owner_state = tree.node(owner_node).unwrap();
+        assert!(!owner_state.dirty_layout && owner_state.dirty_paint);
+        assert_eq!(owner_state.dirty_flags, WidgetDirty::PaintOnly);
+        let root_state = tree.node(root).unwrap();
+        assert!(
+            !root_state.dirty_layout && !root_state.dirty_paint && root_state.dirty_composition
+        );
+
+        harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!Arc::ptr_eq(
+            &owner_local,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &root_local,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &peer_local,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        assert_eq!(dirty(&tree, &nodes), clean);
+        tree.publish_sdf_material(&mut selected, &key, Some(identity), ready.clone())
+            .unwrap();
+        assert_eq!(dirty(&tree, &nodes), clean);
+
+        let mut foreign_metrics = metrics;
+        foreign_metrics.surface_id = foreign_surface;
+        let mut changed_metrics = metrics;
+        changed_metrics.scale_factor = 2.0;
+        let wrong_keys = [
+            SdfMaterialKey::new(
+                other.snapshot_tree_lifetime(),
+                owner,
+                surface,
+                revision,
+                metrics,
+            )
+            .unwrap(),
+            SdfMaterialKey::new(
+                tree.snapshot_tree_lifetime(),
+                owner,
+                foreign_surface,
+                revision,
+                foreign_metrics,
+            )
+            .unwrap(),
+            SdfMaterialKey::new(
+                tree.snapshot_tree_lifetime(),
+                owner,
+                surface,
+                revision.checked_increment().unwrap(),
+                metrics,
+            )
+            .unwrap(),
+            SdfMaterialKey::new(
+                tree.snapshot_tree_lifetime(),
+                owner,
+                surface,
+                revision,
+                changed_metrics,
+            )
+            .unwrap(),
+        ];
+        for wrong in &wrong_keys {
+            assert_eq!(
+                tree.publish_sdf_material(&mut selected, wrong, Some(identity), ready.clone()),
+                Err(SdfMaterialRejection::KeyMismatch),
+            );
+            let foreign = SdfMaterialPublication::new(
+                wrong,
+                wrong.clone(),
+                Some(identity),
+                SdfMaterialStatus::Ready {
+                    binding: binding.clone(),
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                tree.publish_sdf_material(&mut selected, &key, Some(identity), foreign),
+                Err(SdfMaterialRejection::KeyMismatch),
+            );
+            assert_eq!(selected.as_ref(), Some(&ready));
+            assert_eq!(dirty(&tree, &nodes), clean);
+        }
+        let other_dirty = dirty(&other, &[other_root, other_owner]);
+        assert_eq!(
+            other.publish_sdf_material(&mut selected, &key, Some(identity), ready.clone()),
+            Err(SdfMaterialRejection::KeyMismatch),
+        );
+        assert_eq!(dirty(&other, &[other_root, other_owner]), other_dirty);
+        assert_eq!(geometry(&tree), original_geometry);
+
+        renderer.unregister_image(texture_id);
+        let cause = binding.availability().unwrap_err();
+        assert_eq!(cause, ImageBindingFailure::Unregistered);
+        let unavailable = SdfMaterialPublication::new(
+            &key,
+            key.clone(),
+            Some(identity),
+            SdfMaterialStatus::Unavailable {
+                cause: SdfMaterialUnavailableCause::BindingRevoked {
+                    withdrawn: identity,
+                    cause,
+                },
+            },
+        )
+        .unwrap();
+        let before_change = harness.local_fragment(owner).unwrap();
+        tree.publish_sdf_material(&mut selected, &key, Some(identity), unavailable.clone())
+            .unwrap();
+        assert_eq!(selected.as_ref(), Some(&unavailable));
+        assert!(tree.node(owner_node).unwrap().dirty_paint);
+        assert!(tree.node(root).unwrap().dirty_composition);
+        assert_eq!(dirty(&tree, &[peer]), vec![clean[2]]);
+        assert_eq!(geometry(&tree), original_geometry);
+        harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+        assert!(!Arc::ptr_eq(
+            &before_change,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &root_local,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &peer_local,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        tree.publish_sdf_material(&mut selected, &key, Some(identity), unavailable.clone())
+            .unwrap();
+        assert_eq!(dirty(&tree, &nodes), clean);
+
+        tree.remove_node(owner_node);
+        let after_removal = dirty(&tree, &[root, peer]);
+        assert!(!tree.is_live_mount(key.tree_lifetime(), key.owner()));
+        assert_eq!(
+            tree.publish_sdf_material(&mut selected, &key, Some(identity), unavailable.clone()),
+            Err(SdfMaterialRejection::KeyMismatch),
+        );
+        assert_eq!(selected.as_ref(), Some(&unavailable));
+        assert_eq!(dirty(&tree, &[root, peer]), after_removal);
     }
 
     /// Test widget for absolute position tests
