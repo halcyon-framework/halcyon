@@ -16,6 +16,8 @@ pub mod pipelines;
 pub(crate) mod pixel_coverage;
 pub mod render_graph;
 pub mod render_target;
+#[allow(dead_code)] // Custody core only; frame-owner integration is not admitted here.
+mod sdf_image_generation_custody;
 pub mod staging_pool;
 pub mod text_realization;
 pub mod text_vertex;
