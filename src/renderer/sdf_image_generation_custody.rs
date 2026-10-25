@@ -170,6 +170,79 @@ impl Drop for SdfImageGenerationCustody {
     }
 }
 
+#[derive(Debug)]
+pub(super) enum SdfMaterialProducerRecordError {
+    Custody(SdfImageCustodyError),
+    Publication(super::sdf_material_status::SdfMaterialRejection),
+}
+
+/// One immutable K/publication around an already admitted resource generation.
+/// This does not allocate texture IDs, prepare a material, request admission or
+/// authenticate a bare admission receipt against producer inputs.
+pub(super) struct SdfMaterialProducerRecord {
+    generation: SdfImageGenerationCustody,
+    publication: super::sdf_material_status::SdfMaterialPublication,
+}
+
+impl SdfMaterialProducerRecord {
+    /// The resource owner must already have consumed genuine completed admission
+    /// evidence for this frozen front. Pending registration is not sufficient.
+    /// Rejection returns custody intact; no producer is implicitly dropped.
+    pub(super) fn from_admitted_generation(
+        current: &super::sdf_material_status::SdfMaterialKey,
+        prepared_key: super::sdf_material_status::SdfMaterialKey,
+        generation: SdfImageGenerationCustody,
+    ) -> Result<Self, (SdfMaterialProducerRecordError, SdfImageGenerationCustody)> {
+        use super::sdf_material_status::{SdfMaterialPublication, SdfMaterialStatus};
+
+        if generation.retirement_requested {
+            return Err((
+                SdfMaterialProducerRecordError::Custody(SdfImageCustodyError::Retiring),
+                generation,
+            ));
+        }
+        if let Err(error) = generation.validate() {
+            return Err((SdfMaterialProducerRecordError::Custody(error), generation));
+        }
+        let publication = match SdfMaterialPublication::new(
+            current,
+            prepared_key,
+            Some(generation.identity()),
+            SdfMaterialStatus::Ready {
+                binding: generation.binding.clone(),
+            },
+        ) {
+            Ok(publication) => publication,
+            Err(error) => {
+                return Err((
+                    SdfMaterialProducerRecordError::Publication(error),
+                    generation,
+                ));
+            }
+        };
+        Ok(Self {
+            generation,
+            publication,
+        })
+    }
+
+    /// The engine gate must revalidate this immutable snapshot at its cutoff.
+    pub(super) fn publication(&self) -> &super::sdf_material_status::SdfMaterialPublication {
+        &self.publication
+    }
+
+    /// Acquire only for an actual admitted Image scene/draw-plan use.
+    pub(super) fn acquire(&self) -> Result<SdfImageCpuUse, SdfImageCustodyError> {
+        self.generation.acquire()
+    }
+
+    pub(super) fn retire_if_ready(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+    ) -> Result<bool, SdfImageCustodyError> {
+        self.generation.retire_if_ready(renderer)
+    }
+}
 enum CpuTerminal {
     Queued,
     Handoff,
@@ -264,6 +337,139 @@ mod tests {
     use crate::renderer::custom_render_pass::PhysicalRect;
     use crate::renderer::mesh_cache::MeshCache;
     use crate::renderer::{DrawPlanBuilder, MultiTargetDrawPlan};
+
+    #[test]
+    fn sdf_material_producer_record_requires_completed_admission() {
+        use crate::core::widget_tree::WidgetTree;
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        use crate::renderer::sdf_material_status::{
+            SdfMaterialKey, SdfMaterialRejection, SdfMaterialRevision, SdfMaterialStatus,
+        };
+        use crate::widgets::label::Label;
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("resource owner fixture")), None, 0);
+        let owner = tree.node(root).unwrap().id;
+        let rect = RectF::new(0.0, 0.0, 120.0, 30.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        let metrics = CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(120, 30), 1.0)
+            .unwrap()
+            .metrics_for(rect, rect)
+            .unwrap();
+        let revision = SdfMaterialRevision::initial();
+        let key = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            owner,
+            surface,
+            revision,
+            metrics,
+        )
+        .unwrap();
+        let wrong_revision = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            owner,
+            surface,
+            revision.checked_increment().unwrap(),
+            metrics,
+        )
+        .unwrap();
+
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        // Explicit test fixture ID; no production per-material allocator exists.
+        let texture_id = 4_202_610_304;
+        let mut producer = CustomRenderPass::new_unpublished(
+            texture_id,
+            gpu.clone(),
+            PhysicalRect::new(0, 0, 120, 30),
+        )
+        .unwrap();
+        let mut frame = producer.begin_frame(Some("staged record source")).unwrap();
+        {
+            let (encoder, view) = frame.encoder_and_view();
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("initialize staged record source"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+        }
+        producer
+            .submit_and_swap_deferred_registration(frame)
+            .unwrap();
+        producer.queue_front_registration().unwrap();
+        let request = gpu.image_admission.request(texture_id);
+        assert_eq!(request.try_resolve().unwrap(), None);
+        assert!(matches!(
+            renderer.admit_image(texture_id),
+            Err(ImageAdmissionError::MissingRegistration(id)) if id == texture_id
+        ));
+
+        // Real registrar drain and mailbox receipt, not register_front_now.
+        renderer.drain_pending_image_registrations();
+        let binding = request
+            .try_resolve()
+            .unwrap()
+            .expect("completed real admission");
+        assert_eq!(binding.availability(), Ok(()));
+        let identity = binding.identity();
+        let generation = SdfImageGenerationCustody::new(producer, binding.clone(), &gpu);
+        let generation = match SdfMaterialProducerRecord::from_admitted_generation(
+            &key,
+            wrong_revision,
+            generation,
+        ) {
+            Err((
+                SdfMaterialProducerRecordError::Publication(SdfMaterialRejection::KeyMismatch),
+                generation,
+            )) => generation,
+            Err(_) => panic!("unexpected record rejection"),
+            Ok(_) => panic!("obsolete preparation revision admitted"),
+        };
+        assert_eq!(binding.availability(), Ok(()));
+        let mut record = match SdfMaterialProducerRecord::from_admitted_generation(
+            &key,
+            key.clone(),
+            generation,
+        ) {
+            Ok(record) => record,
+            Err(_) => panic!("current admitted generation rejected"),
+        };
+        assert_eq!(record.publication().key(), &key);
+        assert!(matches!(record.publication().status(),
+            SdfMaterialStatus::Ready { binding } if binding.identity() == identity));
+
+        let usage = record.acquire().unwrap();
+        let mut scene = SceneBuilder::new();
+        scene.push_admitted_image(
+            rect,
+            usage.binding(),
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            Color::WHITE,
+            0,
+            None,
+        );
+        let scene = scene.build();
+        assert!(!record.retire_if_ready(&mut renderer).unwrap());
+        assert_eq!(binding.availability(), Ok(()));
+        drop(scene);
+        drop(usage); // Terminal no-submit cancellation of this actual scene use.
+        assert!(record.retire_if_ready(&mut renderer).unwrap());
+        assert_eq!(
+            binding.availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+    }
 
     #[test]
     fn sdf_image_generation_custody_uses_renderer_submission() {
