@@ -39,6 +39,31 @@ impl PartialEq for WidgetTreeLifetimeToken {
 
 impl Eq for WidgetTreeLifetimeToken {}
 
+/// Published Button request captured by the engine, without target or GPU authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CapturedButtonSdfRequest {
+    tree_lifetime: WidgetTreeLifetimeToken,
+    owner: TreeWidgetId,
+    request: crate::widgets::button::ButtonSdfRequestSnapshot,
+}
+
+impl CapturedButtonSdfRequest {
+    #[allow(dead_code)] // Target-qualified App preparation is not wired yet.
+    pub(crate) fn tree_lifetime(&self) -> &WidgetTreeLifetimeToken {
+        &self.tree_lifetime
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn owner(&self) -> TreeWidgetId {
+        self.owner
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn request(&self) -> crate::widgets::button::ButtonSdfRequestSnapshot {
+        self.request
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct GeometryCausalCutoff {
     lifetime: Rc<()>,
@@ -312,6 +337,7 @@ pub struct OverlayHitRegion {
 /// The widget tree - manages all widgets and their relationships
 pub struct WidgetTree {
     tree_lifetime: WidgetTreeLifetimeToken,
+    pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
     geometry_lifetime: Rc<()>,
     geometry_sequence: u64,
     geometry_origins: HashMap<TreeWidgetId, u64>,
@@ -392,6 +418,70 @@ impl WidgetTree {
         owner: TreeWidgetId,
     ) -> bool {
         self.tree_lifetime.eq(lifetime) && self.find_by_id(owner).is_some()
+    }
+
+    /// Called immediately after this node's one ordinary Widget Update.
+    pub(crate) fn capture_button_sdf_request(&mut self, node_id: NodeId) {
+        let Some(node) = self.node(node_id) else {
+            return;
+        };
+        let owner = node.id;
+        let request = node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::button::Button>()
+            .and_then(|button| button.sdf_request_snapshot());
+        let Some(request) = request else {
+            self.remove_button_sdf_request(owner);
+            return;
+        };
+        let requests = self
+            .pending_sdf_requests
+            .get_or_insert_with(Default::default);
+        if requests
+            .get(&owner)
+            .is_some_and(|entry| entry.request == request)
+        {
+            return;
+        }
+        requests.insert(
+            owner,
+            CapturedButtonSdfRequest {
+                tree_lifetime: self.tree_lifetime.clone(),
+                owner,
+                request,
+            },
+        );
+    }
+
+    fn remove_button_sdf_request(&mut self, owner: TreeWidgetId) {
+        if let Some(requests) = self.pending_sdf_requests.as_mut() {
+            requests.remove(&owner);
+            if requests.is_empty() {
+                self.pending_sdf_requests = None;
+            }
+        }
+    }
+
+    /// Owned copies may outlive the tree borrow, but must be revalidated at use.
+    #[allow(dead_code)] // Canonical target preparation will consume these snapshots.
+    pub(crate) fn snapshot_button_sdf_requests(&self) -> Vec<CapturedButtonSdfRequest> {
+        self.pending_sdf_requests
+            .iter()
+            .flat_map(|requests| requests.values())
+            .filter(|request| self.is_current_button_sdf_request(request))
+            .cloned()
+            .collect()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn is_current_button_sdf_request(&self, request: &CapturedButtonSdfRequest) -> bool {
+        self.is_live_mount(&request.tree_lifetime, request.owner)
+            && self
+                .pending_sdf_requests
+                .as_ref()
+                .and_then(|requests| requests.get(&request.owner))
+                == Some(request)
     }
 
     /// Commit only at the authorized post-preparation, pre-Paint cutoff.
@@ -617,6 +707,7 @@ impl WidgetTree {
     pub fn new() -> Self {
         Self {
             tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
+            pending_sdf_requests: None,
             geometry_lifetime: Rc::new(()),
             geometry_sequence: 0,
             geometry_origins: HashMap::new(),
@@ -933,6 +1024,7 @@ impl WidgetTree {
                 removed_any = true;
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
+                self.remove_button_sdf_request(node.id);
 
                 // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
                 self.pending_widget_removals.push(node.id);
@@ -3845,6 +3937,229 @@ impl Widget for DummyWidget {
 mod tests {
     use super::*;
     use crate::core::rect_authority::LayoutAuthorityGuard;
+
+    #[test]
+    fn app_update_captures_mount_qualified_button_sdf_requests() {
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::appearance::{
+            AppearanceConfigurationId, AppearanceConfigurationOwner, AppearanceFallbackPolicy,
+            AppearanceSelector, ButtonAppearanceConfiguration, ButtonAppearanceContract,
+            ButtonAppearanceDefinition, ProductAppearanceOwner, ProductSelectionFact,
+        };
+        use crate::core::event::{InteractionDomains, WindowId};
+        use crate::core::theme::Theme;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::{
+            button::{Button, ButtonSdfRestingProfile},
+            flex::Flex,
+            label::Label,
+        };
+
+        fn button(tree: &mut WidgetTree, node: NodeId) -> &mut Button {
+            tree.node_mut(node)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Button>()
+                .unwrap()
+        }
+
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let owner_node = tree.add_child(root, Box::new(Button::with_text("Stage")), None, 0);
+        let peer = tree.add_child(root, Box::new(Label::new("unchanged peer")), None, 0);
+        let owner = tree.node(owner_node).unwrap().id;
+        let root_owner = tree.node(root).unwrap().id;
+        let peer_owner = tree.node(peer).unwrap().id;
+        let theme = Theme::default();
+        let domains = InteractionDomains::new();
+        let domain_before = (
+            domains.primary_state().focus_manager.focused(),
+            domains.primary_state().keyboard_mode,
+        );
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let icons = crate::core::icons::builtin_registry();
+        let mut frame = |tree: &mut WidgetTree, harness: &mut RetainedSceneTestHarness, root| {
+            harness.frame_with_appearance(
+                tree,
+                root,
+                Constraints::tight(Size::new(240.0, 100.0)),
+                &theme,
+                &mut text,
+                &icons,
+                &domains,
+                WindowId::PRIMARY,
+            )
+        };
+        frame(&mut tree, &mut harness, root);
+        assert!(tree.snapshot_button_sdf_requests().is_empty());
+        assert!(tree.pending_sdf_requests.is_none());
+        let root_local = harness.local_fragment(root_owner).unwrap();
+        let owner_local = harness.local_fragment(owner).unwrap();
+        let peer_local = harness.local_fragment(peer_owner).unwrap();
+        let geometry = |tree: &WidgetTree| {
+            [root, owner_node, peer].map(|id| {
+                let node = tree.node(id).unwrap();
+                (
+                    node.id,
+                    node.widget.id(),
+                    node.rect,
+                    node.absolute_paint_rect,
+                    node.viewport,
+                    node.cached_size,
+                )
+            })
+        };
+        let original_geometry = geometry(&tree);
+        #[cfg(debug_assertions)]
+        let original_epochs =
+            [root, owner_node, peer].map(|id| tree.node(id).unwrap().layout_epoch);
+
+        button(&mut tree, owner_node)
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        assert!(tree.snapshot_button_sdf_requests().is_empty());
+        let first_frame = frame(&mut tree, &mut harness, root);
+        assert!(!first_frame.scene_built && !first_frame.visual_changed);
+        let captured = tree.snapshot_button_sdf_requests();
+        assert_eq!(captured.len(), 1);
+        let first = captured[0].clone();
+        assert_eq!(first.tree_lifetime(), &tree.snapshot_tree_lifetime());
+        assert_eq!(first.owner(), owner);
+        assert_eq!(first.request().profile, ButtonSdfRestingProfile::Light);
+        assert_eq!(
+            first.request().revision,
+            crate::renderer::sdf_material_status::SdfMaterialRevision::initial()
+        );
+        assert!(tree.is_current_button_sdf_request(&first));
+        assert!(!button(&mut tree, owner_node).needs_update());
+
+        button(&mut tree, owner_node)
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        let equal_frame = frame(&mut tree, &mut harness, root);
+        assert!(!equal_frame.scene_built && !equal_frame.visual_changed);
+        assert_eq!(tree.snapshot_button_sdf_requests(), captured);
+
+        button(&mut tree, owner_node)
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
+            .unwrap();
+        assert_eq!(tree.snapshot_button_sdf_requests(), captured);
+        let changed_frame = frame(&mut tree, &mut harness, root);
+        assert!(!changed_frame.scene_built && !changed_frame.visual_changed);
+        let dark = tree.snapshot_button_sdf_requests().pop().unwrap();
+        assert_eq!(dark.request().profile, ButtonSdfRestingProfile::Dark);
+        assert_eq!(
+            dark.request().revision,
+            first.request().revision.checked_increment().unwrap()
+        );
+        assert!(!tree.is_current_button_sdf_request(&first));
+        assert!(tree.is_current_button_sdf_request(&dark));
+        assert_eq!(geometry(&tree), original_geometry);
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            [root, owner_node, peer].map(|id| tree.node(id).unwrap().layout_epoch),
+            original_epochs
+        );
+        for (id, previous) in [
+            (root_owner, &root_local),
+            (owner, &owner_local),
+            (peer_owner, &peer_local),
+        ] {
+            assert!(Arc::ptr_eq(previous, &harness.local_fragment(id).unwrap()));
+        }
+
+        button(&mut tree, owner_node)
+            .request_sdf_material(None)
+            .unwrap();
+        assert!(tree.is_current_button_sdf_request(&dark));
+        let withdrawn_frame = frame(&mut tree, &mut harness, root);
+        assert!(!withdrawn_frame.scene_built && !withdrawn_frame.visual_changed);
+        assert!(tree.snapshot_button_sdf_requests().is_empty());
+        assert!(tree.pending_sdf_requests.is_none());
+        assert!(!tree.is_current_button_sdf_request(&dark));
+
+        button(&mut tree, owner_node)
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        frame(&mut tree, &mut harness, root);
+        let resumed = tree.snapshot_button_sdf_requests().pop().unwrap();
+        let product = ProductAppearanceOwner(7);
+        let selector = AppearanceSelector::button();
+        let contract =
+            ButtonAppearanceContract::new(vec![selector.clone()], Some(product)).unwrap();
+        let configuration = ButtonAppearanceConfiguration::new(
+            AppearanceConfigurationId {
+                owner: AppearanceConfigurationOwner::Product(product),
+                generation: 1,
+            },
+            contract.clone(),
+            vec![ButtonAppearanceDefinition {
+                selector: selector.clone(),
+                values: theme.button_appearance_values(&contract),
+            }],
+            Vec::new(),
+        )
+        .unwrap();
+        let style = configuration
+            .prepare_style(selector, AppearanceFallbackPolicy::Reject)
+            .unwrap();
+        button(&mut tree, owner_node)
+            .set_appearance(
+                style.clone(),
+                Some(ProductSelectionFact {
+                    owner: product,
+                    selected: true,
+                }),
+            )
+            .unwrap();
+        assert!(tree.is_current_button_sdf_request(&resumed));
+        frame(&mut tree, &mut harness, root);
+        let resolved = button(&mut tree, owner_node).resolved_appearance().unwrap();
+        assert_eq!(
+            resolved.request().configuration.owner,
+            AppearanceConfigurationOwner::Product(product)
+        );
+        assert_eq!(
+            resolved.request().input.selection(),
+            Some(ProductSelectionFact {
+                owner: product,
+                selected: true
+            })
+        );
+        assert!(tree.snapshot_button_sdf_requests().is_empty());
+        assert!(!tree.is_current_button_sdf_request(&resumed));
+        button(&mut tree, owner_node).use_default_appearance();
+        frame(&mut tree, &mut harness, root);
+        assert_eq!(tree.snapshot_button_sdf_requests(), vec![resumed.clone()]);
+        assert_eq!(geometry(&tree), original_geometry);
+        assert_eq!(
+            (
+                domains.primary_state().focus_manager.focused(),
+                domains.primary_state().keyboard_mode
+            ),
+            domain_before
+        );
+
+        let mut other = WidgetTree::new();
+        let other_root = other.create_root(Box::new(Flex::column()), None, 0);
+        let other_node = other.add_child(other_root, Box::new(Button::with_text("Stage")), None, 0);
+        assert_eq!(other.node(other_node).unwrap().id, owner);
+        button(&mut other, other_node)
+            .request_sdf_material(Some(ButtonSdfRestingProfile::Light))
+            .unwrap();
+        let mut other_harness = RetainedSceneTestHarness::new();
+        frame(&mut other, &mut other_harness, other_root);
+        let foreign = other.snapshot_button_sdf_requests().pop().unwrap();
+        assert!(!other.is_current_button_sdf_request(&resumed));
+        assert!(!tree.is_current_button_sdf_request(&foreign));
+        tree.remove_node(owner_node);
+        assert!(tree.snapshot_button_sdf_requests().is_empty());
+        assert!(tree.pending_sdf_requests.is_none());
+        assert!(!tree.is_current_button_sdf_request(&resumed));
+        assert!(other.is_current_button_sdf_request(&foreign));
+    }
 
     #[test]
     fn widget_tree_lifetime_token_qualifies_live_mounts() {

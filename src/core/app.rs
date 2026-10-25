@@ -1457,6 +1457,7 @@ fn update_widget_recursive(
     if let Some(node) = tree.node_mut(node_id) {
         node.widget.update(dt, cx);
     }
+    tree.capture_button_sdf_request(node_id);
     let (paint_invalidated, subtree_paint_invalidated, layout_invalidated) =
         cx.take_widget_invalidations();
     let needs_animation = tree
