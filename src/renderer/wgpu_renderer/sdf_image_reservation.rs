@@ -59,6 +59,73 @@ impl SdfAuthenticatedAdmission {
         &self.binding
     }
 
+    /// Read only authenticated, previously completed admission at Frame B's cutoff.
+    pub(in crate::renderer) fn publication_for_current(
+        &self,
+        renderer: &mut WgpuRenderer,
+        current: &SdfMaterialKey,
+    ) -> Result<
+        (
+            crate::renderer::sdf_material_status::SdfMaterialPublication,
+            Option<ImageBindingIdentity>,
+        ),
+        crate::renderer::sdf_material_status::SdfMaterialRejection,
+    > {
+        use crate::renderer::sdf_material_status::{
+            SdfMaterialPublication, SdfMaterialRejection, SdfMaterialStatus,
+            SdfMaterialUnavailableCause,
+        };
+
+        if &self.key != current {
+            return Err(SdfMaterialRejection::KeyMismatch);
+        }
+        let identity = self.binding.identity();
+        let revoked = |cause| SdfMaterialStatus::Unavailable {
+            cause: SdfMaterialUnavailableCause::BindingRevoked {
+                withdrawn: identity,
+                cause,
+            },
+        };
+        let status = match self.binding.availability() {
+            Ok(()) => {
+                let registered = renderer.admit_image(identity.texture_id());
+                match registered {
+                    Ok(registered) if registered.identity() == identity => {
+                        SdfMaterialStatus::Ready {
+                            binding: self.binding.clone(),
+                        }
+                    }
+                    other => match self.binding.availability() {
+                        Err(cause) => revoked(cause),
+                        Ok(()) => {
+                            return Err(if other.is_ok() {
+                                SdfMaterialRejection::BindingIdentityMismatch
+                            } else {
+                                SdfMaterialRejection::MissingEvidence
+                            });
+                        }
+                    },
+                }
+            }
+            Err(cause) => revoked(cause),
+        };
+        let publication =
+            match SdfMaterialPublication::new(current, self.key.clone(), Some(identity), status) {
+                // A failure observed during final Ready validation is still before
+                // commit; preserve that exact withdrawn generation and real cause.
+                Err(SdfMaterialRejection::BindingUnavailable(cause)) => {
+                    SdfMaterialPublication::new(
+                        current,
+                        self.key.clone(),
+                        Some(identity),
+                        revoked(cause),
+                    )?
+                }
+                other => other?,
+            };
+        Ok((publication, Some(identity)))
+    }
+
     pub(in crate::renderer) fn retire_if_ready(
         &mut self,
         renderer: &mut WgpuRenderer,

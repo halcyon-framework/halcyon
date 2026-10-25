@@ -59,6 +59,7 @@ use crate::renderer::custom_render_prepare::{
 use crate::renderer::image_binding::{
     ImageBinding, ImageBindingIdentity, ImageBindingInvalidations,
 };
+use crate::renderer::sdf_material_status::SdfMaterialPublication;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
 use crate::utils::id::TreeWidgetId;
@@ -2694,6 +2695,7 @@ fn build_canonical_scene_reusing(
             // Segment 1 returned owned data, so the text-engine borrow has ended.
             if let Some(prepare_resources) = pre_paint {
                 prepare_resources(renderer, widget_tree, retained_cache);
+                retained_cache.commit_sdf_materials_before_paint(renderer, widget_tree);
             }
             resume_scene_paint(
                 continuation,
@@ -4329,6 +4331,7 @@ struct RetainedSceneCache {
     image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
     qualified_sdf_requests: Option<Box<Vec<TargetQualifiedButtonSdfRequest>>>,
     sdf_material_staging: Option<Box<crate::renderer::wgpu_renderer::SdfMaterialStaging>>,
+    selected_sdf_materials: Option<Box<HashMap<TreeWidgetId, Option<SdfMaterialPublication>>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4340,6 +4343,52 @@ struct TargetQualifiedButtonSdfRequest {
 }
 
 impl RetainedSceneCache {
+    fn commit_sdf_materials_before_paint(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        tree: &mut WidgetTree,
+    ) {
+        if self.sdf_material_staging.is_none() && self.selected_sdf_materials.is_none() {
+            return;
+        }
+        let current = self.current_sdf_frame_inputs(tree);
+        let publications = self
+            .sdf_material_staging
+            .as_ref()
+            .map(|staging| staging.publications_before_paint(renderer, &current))
+            .unwrap_or_default();
+        let mut selected = self.selected_sdf_materials.take().unwrap_or_default();
+        selected.retain(|_, publication| {
+            let Some(publication) = publication else {
+                return false;
+            };
+            let key = publication.key();
+            if current.iter().any(|input| &input.key == key) {
+                return true;
+            }
+            // Withdrawal/changed target is intentional absence, not Unavailable.
+            // A removed or prior-tree owner has no current paint to invalidate.
+            if tree.is_live_mount(key.tree_lifetime(), key.owner()) {
+                tree.mark_paint_dirty_by_widget_id(key.owner());
+            }
+            false
+        });
+        for (publication, identity) in publications {
+            let owner = publication.key().owner();
+            let Some(input) = current.iter().find(|input| &input.key == publication.key()) else {
+                continue;
+            };
+            let slot = selected.entry(owner).or_insert(None);
+            if let Err(error) = tree.publish_sdf_material(slot, &input.key, identity, publication) {
+                tracing::error!(?error, ?owner, "SDF pre-Paint material commit rejected");
+            }
+        }
+        selected.retain(|_, publication| publication.is_some());
+        if !selected.is_empty() {
+            self.selected_sdf_materials = Some(selected);
+        }
+    }
+
     fn current_sdf_frame_inputs(
         &self,
         tree: &WidgetTree,

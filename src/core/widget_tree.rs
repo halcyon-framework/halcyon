@@ -487,7 +487,6 @@ impl WidgetTree {
     /// Commit only at the authorized post-preparation, pre-Paint cutoff.
     /// The frame owner supplies current K and binding evidence; this is not a
     /// producer hook and does not certify GPU lifetime or remove old coverage.
-    #[allow(dead_code)] // Canonical App cutoff invocation is not wired yet.
     pub(crate) fn publish_sdf_material(
         &mut self,
         selected: &mut Option<crate::renderer::sdf_material_status::SdfMaterialPublication>,

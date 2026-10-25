@@ -1,4 +1,4 @@
-//! App-owned Frame A resources. No material status is committed to a Button here.
+//! App-owned staged resources and authenticated Frame B CPU publication evidence.
 
 use super::sdf_image_reservation::{SdfAuthenticatedAdmission, SdfTextureReservation};
 use super::{SdfReservationError, WgpuRenderer};
@@ -6,10 +6,13 @@ use crate::core::math::{RectF, Size};
 use crate::renderer::custom_render_pass::{
     CustomRenderPass, CustomRenderPassError, UnadmittedPreparationError,
 };
+use crate::renderer::image_binding::ImageBindingIdentity;
 use crate::renderer::pixel_coverage::{
     PhysicalRect, PhysicalTargetMetrics, PixelCoverageError, physical_render_extent,
 };
-use crate::renderer::sdf_material_status::SdfMaterialKey;
+use crate::renderer::sdf_material_status::{
+    SdfMaterialKey, SdfMaterialPublication, SdfMaterialStatus, SdfMaterialUnavailableCause,
+};
 use crate::renderer::sdf_static_material::{
     OUTSETS_1X, OUTSETS_2X, StaticSdfMaterial, StaticSdfPipelines,
 };
@@ -145,6 +148,26 @@ enum StagingFailure {
     Admission(SdfReservationError),
 }
 
+impl StagingFailure {
+    fn unavailable_cause(&self) -> Option<SdfMaterialUnavailableCause> {
+        match self {
+            Self::Preparation(PreparationError::Producer(_))
+            | Self::Completion(
+                UnadmittedPreparationError::Uncertified | UnadmittedPreparationError::PollFailed,
+            )
+            | Self::Admission(SdfReservationError::Front(_)) => {
+                Some(SdfMaterialUnavailableCause::ProducerPreparationFailed)
+            }
+            Self::Admission(SdfReservationError::Admission(cause)) => Some(
+                SdfMaterialUnavailableCause::BindingAdmissionFailed(cause.clone()),
+            ),
+            // Missing evidence, unsupported metrics and rejected owner keys are
+            // not fabricated resource failures or a third material outcome.
+            _ => None,
+        }
+    }
+}
+
 struct StagedMaterial {
     input: SdfMaterialFrameInput,
     mapping: Option<MaterialMapping>,
@@ -193,6 +216,45 @@ pub(crate) struct SdfMaterialStaging {
 impl SdfMaterialStaging {
     pub(crate) fn is_empty(&self) -> bool {
         self.materials.is_empty()
+    }
+
+    /// Only previously admitted fronts can supply Ready. Pending Frame A fronts
+    /// supply no status; actual failures retain their precise resource evidence.
+    pub(crate) fn publications_before_paint(
+        &self,
+        renderer: &mut WgpuRenderer,
+        current: &[SdfMaterialFrameInput],
+    ) -> Vec<(SdfMaterialPublication, Option<ImageBindingIdentity>)> {
+        let mut publications = Vec::new();
+        for material in &self.materials {
+            let Some(input) = current.iter().find(|input| **input == material.input) else {
+                continue;
+            };
+            let publication = if let StagedFront::Admitted(admission) = &material.front {
+                admission.publication_for_current(renderer, &input.key)
+            } else if let Some(cause) = material
+                .failure
+                .as_ref()
+                .and_then(StagingFailure::unavailable_cause)
+            {
+                SdfMaterialPublication::new(
+                    &input.key,
+                    material.input.key.clone(),
+                    None,
+                    SdfMaterialStatus::Unavailable { cause },
+                )
+                .map(|publication| (publication, None))
+            } else {
+                continue;
+            };
+            match publication {
+                Ok(publication) => publications.push(publication),
+                Err(error) => {
+                    tracing::error!(?error, owner = ?input.key.owner(), "SDF Frame B evidence rejected");
+                }
+            }
+        }
+        publications
     }
 
     /// Called only at the canonical post-layout, pre-retained-Paint hook.
