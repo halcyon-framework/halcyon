@@ -25,6 +25,19 @@ use crate::widgets::scroll_area::{
 use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
+
+/// Opaque engine snapshot identity; equality does not establish live membership.
+#[derive(Debug, Clone)]
+pub(crate) struct WidgetTreeLifetimeToken(Arc<()>);
+
+impl PartialEq for WidgetTreeLifetimeToken {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for WidgetTreeLifetimeToken {}
 
 #[derive(Debug, Clone)]
 pub(crate) struct GeometryCausalCutoff {
@@ -298,6 +311,7 @@ pub struct OverlayHitRegion {
 
 /// The widget tree - manages all widgets and their relationships
 pub struct WidgetTree {
+    tree_lifetime: WidgetTreeLifetimeToken,
     geometry_lifetime: Rc<()>,
     geometry_sequence: u64,
     geometry_origins: HashMap<TreeWidgetId, u64>,
@@ -366,6 +380,20 @@ pub struct WidgetTree {
 }
 
 impl WidgetTree {
+    /// Clone only into engine-owned immutable snapshots; no tree borrow escapes.
+    pub(crate) fn snapshot_tree_lifetime(&self) -> WidgetTreeLifetimeToken {
+        self.tree_lifetime.clone()
+    }
+
+    /// Engine publication must verify membership as well as snapshot identity.
+    pub(crate) fn is_live_mount(
+        &self,
+        lifetime: &WidgetTreeLifetimeToken,
+        owner: TreeWidgetId,
+    ) -> bool {
+        self.tree_lifetime.eq(lifetime) && self.find_by_id(owner).is_some()
+    }
+
     pub(crate) fn geometry_causal_cutoff(&self) -> GeometryCausalCutoff {
         GeometryCausalCutoff {
             lifetime: self.geometry_lifetime.clone(),
@@ -559,6 +587,7 @@ impl WidgetTree {
 
     pub fn new() -> Self {
         Self {
+            tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
             geometry_lifetime: Rc::new(()),
             geometry_sequence: 0,
             geometry_origins: HashMap::new(),
@@ -3787,6 +3816,32 @@ impl Widget for DummyWidget {
 mod tests {
     use super::*;
     use crate::core::rect_authority::LayoutAuthorityGuard;
+
+    #[test]
+    fn widget_tree_lifetime_token_qualifies_live_mounts() {
+        let mut first = WidgetTree::new();
+        let mut second = WidgetTree::new();
+        let first_root = first.create_root(Box::new(TestWidget::new(0)), None, 0);
+        let second_root = second.create_root(Box::new(TestWidget::new(0)), None, 0);
+        let first_owner = first.node(first_root).unwrap().id;
+        let second_owner = second.node(second_root).unwrap().id;
+        assert_eq!(first_owner, second_owner);
+
+        let first_lifetime = first.snapshot_tree_lifetime();
+        let second_lifetime = second.snapshot_tree_lifetime();
+        assert_eq!(first_lifetime, first_lifetime.clone());
+        assert_eq!(first_lifetime, first.snapshot_tree_lifetime());
+        assert_ne!(first_lifetime, second_lifetime);
+        assert!(first.is_live_mount(&first_lifetime, first_owner));
+        assert!(second.is_live_mount(&second_lifetime, second_owner));
+        assert!(!second.is_live_mount(&first_lifetime, first_owner));
+        assert!(!first.is_live_mount(&second_lifetime, second_owner));
+
+        first.remove_node(first_root);
+        assert_eq!(first_lifetime, first.snapshot_tree_lifetime());
+        assert!(!first.is_live_mount(&first_lifetime, first_owner));
+        assert!(second.is_live_mount(&second_lifetime, second_owner));
+    }
 
     /// Test widget for absolute position tests
     /// SPEC-HAL-087 Stage 3: Uses WidgetInternalId for widget-internal ID
