@@ -1937,6 +1937,32 @@ struct SceneBuildOutcome {
     needs_next_frame: bool,
 }
 
+#[must_use]
+enum SceneBuildContinuation {
+    Deferred(SceneBuildOutcome),
+    Paint(ScenePaintContinuation),
+}
+
+/// Same-attempt owned paint inputs; no Widget, tree or text-engine borrow escapes.
+struct ScenePaintContinuation {
+    tree_lifetime: crate::core::widget_tree::WidgetTreeLifetimeToken,
+    root: NodeId,
+    root_owner: Option<TreeWidgetId>,
+    frame_time_ms: u64,
+    scale_factor: f32,
+    custom_render_target: Option<CustomRenderTargetSnapshot>,
+    appearance: Option<FrameworkAppearanceSnapshot>,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    active_drag: Option<RetainedDragState>,
+    interpolated_rects: InterpolatedVisualRects,
+    front_publication_changed: bool,
+    force_scene: bool,
+}
+
+// Resource-only engine hook. It cannot mutate the tree or rerun Widget Update.
+type CanonicalPrePaintHook = fn(&mut WgpuRenderer, &WidgetTree, &mut RetainedSceneCache);
+
 /// Build a scene with the same authoritative appearance publication as App.
 /// Consumers such as Button require this source; the legacy snapshot-free
 /// helper cannot establish window/domain/capture truth.
@@ -2545,8 +2571,150 @@ fn build_scene_reusing(
     force_scene: bool,
     recycled_scene: &mut Option<RecycledSceneStorage>,
     retained_cache: &mut RetainedSceneCache,
-    mut gesture_source: Option<GestureSceneAccess<'_>>,
+    gesture_source: Option<GestureSceneAccess<'_>>,
 ) -> SceneBuildOutcome {
+    match prepare_scene_paint(
+        widget_tree,
+        root,
+        constraints,
+        theme,
+        text_engine,
+        frame_time_ms,
+        frame_dt,
+        transition_layer,
+        active_layout_transitions,
+        pending_focus_reveal,
+        scale_factor,
+        custom_render_target,
+        custom_render_presentation_bindings,
+        signals,
+        active_drag,
+        any_pointer_captured,
+        focused_widget,
+        keyboard_mode,
+        appearance_source,
+        force_scene,
+        retained_cache,
+        gesture_source,
+    ) {
+        SceneBuildContinuation::Deferred(outcome) => outcome,
+        SceneBuildContinuation::Paint(continuation) => resume_scene_paint(
+            continuation,
+            widget_tree,
+            theme,
+            text_engine,
+            icon_registry,
+            transition_layer,
+            tooltip_triggers,
+            tooltip_render,
+            recycled_scene,
+            retained_cache,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_canonical_scene_reusing(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    renderer: &mut WgpuRenderer,
+    icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64,
+    frame_dt: f32,
+    transition_layer: &mut TransitionLayer,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    pending_focus_reveal: Option<TreeWidgetId>,
+    scale_factor: f32,
+    custom_render_target: Option<CustomRenderTargetSnapshot>,
+    custom_render_presentation_bindings: &mut CustomRenderPresentationBindings,
+    signals: Option<&mut SignalStore>,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    any_pointer_captured: bool,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: TooltipSceneInput<'_>,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    appearance_source: Option<(&InteractionDomains, WindowId)>,
+    force_scene: bool,
+    recycled_scene: &mut Option<RecycledSceneStorage>,
+    retained_cache: &mut RetainedSceneCache,
+    gesture_source: Option<GestureSceneAccess<'_>>,
+    pre_paint: Option<CanonicalPrePaintHook>,
+) -> SceneBuildOutcome {
+    let continuation = prepare_scene_paint(
+        widget_tree,
+        root,
+        constraints,
+        theme,
+        renderer.text_engine_mut(),
+        frame_time_ms,
+        frame_dt,
+        transition_layer,
+        active_layout_transitions,
+        pending_focus_reveal,
+        scale_factor,
+        custom_render_target,
+        custom_render_presentation_bindings,
+        signals,
+        active_drag,
+        any_pointer_captured,
+        focused_widget,
+        keyboard_mode,
+        appearance_source,
+        force_scene,
+        retained_cache,
+        gesture_source,
+    );
+    match continuation {
+        SceneBuildContinuation::Deferred(outcome) => outcome,
+        SceneBuildContinuation::Paint(continuation) => {
+            // Segment 1 returned owned data, so the text-engine borrow has ended.
+            if let Some(prepare_resources) = pre_paint {
+                prepare_resources(renderer, widget_tree, retained_cache);
+            }
+            resume_scene_paint(
+                continuation,
+                widget_tree,
+                theme,
+                renderer.text_engine_mut(),
+                icon_registry,
+                transition_layer,
+                tooltip_triggers,
+                tooltip_render,
+                recycled_scene,
+                retained_cache,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_scene_paint(
+    widget_tree: &mut WidgetTree,
+    root: NodeId,
+    constraints: Constraints,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    frame_time_ms: u64,
+    frame_dt: f32,
+    transition_layer: &mut TransitionLayer,
+    active_layout_transitions: &mut ActiveLayoutTransitions,
+    pending_focus_reveal: Option<TreeWidgetId>,
+    scale_factor: f32,
+    custom_render_target: Option<CustomRenderTargetSnapshot>,
+    custom_render_presentation_bindings: &mut CustomRenderPresentationBindings,
+    signals: Option<&mut SignalStore>,
+    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    any_pointer_captured: bool,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: KeyboardAuthorityMode,
+    appearance_source: Option<(&InteractionDomains, WindowId)>,
+    force_scene: bool,
+    retained_cache: &mut RetainedSceneCache,
+    mut gesture_source: Option<GestureSceneAccess<'_>>,
+) -> SceneBuildContinuation {
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
     if let Some(access) = gesture_source.as_mut() {
         if let Some(state) = access.domains.resolve_window_mut(access.window) {
@@ -2700,7 +2868,8 @@ fn build_scene_reusing(
                 .drag_drop
                 .session()
         })
-        .or(active_drag);
+        .or(active_drag)
+        .map(RetainedDragState::capture);
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
     #[cfg(debug_assertions)]
@@ -2778,11 +2947,11 @@ fn build_scene_reusing(
             runtime.expire_frame();
         }
         retained_cache.presentation = presentation;
-        return SceneBuildOutcome {
+        return SceneBuildContinuation::Deferred(SceneBuildOutcome {
             scene: None,
             visual_changed: false,
             needs_next_frame: true,
-        };
+        });
     }
 
     // =========================================================================
@@ -2896,6 +3065,64 @@ fn build_scene_reusing(
             },
         )
         .unwrap_or_else(|error| panic!("SPEC-HAL-266A: custom render preparation failed: {error}"));
+    // Keep presentation cache-owned across the yield, including cancellation.
+    retained_cache.presentation = presentation;
+    SceneBuildContinuation::Paint(ScenePaintContinuation {
+        tree_lifetime: widget_tree.snapshot_tree_lifetime(),
+        root,
+        root_owner: widget_tree.node(root).map(|node| node.id),
+        frame_time_ms,
+        scale_factor,
+        custom_render_target,
+        appearance,
+        focused_widget,
+        keyboard_mode,
+        active_drag,
+        interpolated_rects,
+        front_publication_changed: custom_render_outcome.front_publication_changed,
+        force_scene,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resume_scene_paint(
+    continuation: ScenePaintContinuation,
+    widget_tree: &mut WidgetTree,
+    theme: &Theme,
+    text_engine: &mut dyn TextEngine,
+    icon_registry: &crate::core::icon::IconRegistry,
+    transition_layer: &TransitionLayer,
+    tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    tooltip_render: TooltipSceneInput<'_>,
+    recycled_scene: &mut Option<RecycledSceneStorage>,
+    retained_cache: &mut RetainedSceneCache,
+) -> SceneBuildOutcome {
+    let ScenePaintContinuation {
+        tree_lifetime,
+        root,
+        root_owner,
+        frame_time_ms,
+        scale_factor,
+        custom_render_target,
+        appearance,
+        focused_widget,
+        keyboard_mode,
+        active_drag,
+        interpolated_rects,
+        front_publication_changed,
+        force_scene,
+    } = continuation;
+    assert_eq!(
+        widget_tree.snapshot_tree_lifetime(),
+        tree_lifetime,
+        "scene continuation changed tree"
+    );
+    assert_eq!(
+        widget_tree.node(root).map(|node| node.id),
+        root_owner,
+        "scene continuation changed root"
+    );
+    let mut presentation = retained_cache.presentation.take();
     // 6. Build scene
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
@@ -2912,14 +3139,14 @@ fn build_scene_reusing(
             transition_layer.timeline(),
             &interpolated_rects,
             scale_factor,
-            active_drag,
+            active_drag.as_ref(),
             tooltip_triggers,
             tooltip_render,
             focused_widget,
             keyboard_mode,
             appearance.as_ref(),
             force_scene
-                || custom_render_outcome.front_publication_changed
+                || front_publication_changed
                 || presentation.as_ref().is_some_and(|runtime| runtime.changed),
             recycled_scene,
             retained_cache,
@@ -2940,7 +3167,7 @@ fn build_scene_reusing(
     SceneBuildOutcome {
         scene: paint_outcome.scene,
         visual_changed: paint_outcome.visual_changed
-            || custom_render_outcome.front_publication_changed
+            || front_publication_changed
             || presentation_changed,
         needs_next_frame: false,
     }
@@ -4474,6 +4701,19 @@ struct RetainedDragState {
     alpha_bits: u32,
 }
 
+impl RetainedDragState {
+    fn capture(drag: &crate::core::drag_drop::DragSession) -> Self {
+        Self {
+            source_widget: drag.source_widget,
+            display_x_bits: drag.display_pos.x.to_bits(),
+            display_y_bits: drag.display_pos.y.to_bits(),
+            width_bits: drag.source_size.width.to_bits(),
+            height_bits: drag.source_size.height.to_bits(),
+            alpha_bits: drag.ghost_alpha.to_bits(),
+        }
+    }
+}
+
 struct RetainedPaintOutcome {
     scene: Option<SceneGraph>,
     overlay_hit_regions: Vec<crate::core::widget_tree::OverlayHitRegion>,
@@ -4885,7 +5125,7 @@ fn paint_tree_reusing(
     timeline: &crate::core::animation::Timeline,
     interpolated_rects: &InterpolatedVisualRects,
     scale_factor: f32,
-    active_drag: Option<&crate::core::drag_drop::DragSession>,
+    active_drag: Option<&RetainedDragState>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     tooltip_render: TooltipSceneInput<'_>,
     focused_widget: Option<TreeWidgetId>,
@@ -4943,14 +5183,7 @@ fn paint_tree_reusing(
         .interpolated_rects
         .clone_from(interpolated_rects);
 
-    let drag_state = active_drag.map(|drag| RetainedDragState {
-        source_widget: drag.source_widget,
-        display_x_bits: drag.display_pos.x.to_bits(),
-        display_y_bits: drag.display_pos.y.to_bits(),
-        width_bits: drag.source_size.width.to_bits(),
-        height_bits: drag.source_size.height.to_bits(),
-        alpha_bits: drag.ghost_alpha.to_bits(),
-    });
+    let drag_state = active_drag.cloned();
 
     let root_widget_id = tree.node(root).map(|node| node.id);
     let root_is_clean = tree.node(root).is_some_and(|node| !node.dirty_composition);
@@ -5060,17 +5293,18 @@ fn paint_tree_reusing(
         );
 
         if let Some(drag) = active_drag {
-            if drag.ghost_alpha > 0.001 {
+            let ghost_alpha = f32::from_bits(drag.alpha_bits);
+            if ghost_alpha > 0.001 {
                 if let Some(node_id) = cx.tree.find_node_by_widget_id(drag.source_widget) {
                     let ghost_rect = RectF::new(
-                        drag.display_pos.x + 8.0,
-                        drag.display_pos.y + 8.0,
-                        drag.source_size.width,
-                        drag.source_size.height,
+                        f32::from_bits(drag.display_x_bits) + 8.0,
+                        f32::from_bits(drag.display_y_bits) + 8.0,
+                        f32::from_bits(drag.width_bits),
+                        f32::from_bits(drag.height_bits),
                     );
                     if let Some(node) = cx.tree.node(node_id) {
                         node.widget
-                            .paint_drag_proxy(&mut cx, ghost_rect, drag.ghost_alpha);
+                            .paint_drag_proxy(&mut cx, ghost_rect, ghost_alpha);
                     }
                 }
             }
@@ -16501,12 +16735,12 @@ impl App {
                         };
                         let scene_scale_factor = custom_render_target
                             .map_or(scale, CustomRenderTargetSnapshot::scale_factor);
-                        let scene_outcome = build_scene_reusing(
+                        let scene_outcome = build_canonical_scene_reusing(
                             &mut widget_tree,
                             active_root,
                             constraints,
                             &theme,
-                            renderer.text_engine_mut(),
+                            &mut renderer,
                             &icon_registry,
                             frame_time_ms,
                             frame_dt,
@@ -16533,6 +16767,7 @@ impl App {
                                 router: &mut event_router,
                                 fusion: &mut input_fusion,
                             }),
+                            None,
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
