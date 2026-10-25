@@ -31,13 +31,28 @@ impl SdfMaterialRevision {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct SdfMaterialKey {
     tree_lifetime: WidgetTreeLifetimeToken,
     owner: TreeWidgetId,
     surface: SurfaceId,
     revision: SdfMaterialRevision,
     metrics: CustomRenderTargetMetrics,
+}
+
+impl PartialEq for SdfMaterialKey {
+    fn eq(&self, other: &Self) -> bool {
+        // Attempt identity is observation provenance, not a resource dependency.
+        let mut left = self.metrics;
+        let mut right = other.metrics;
+        left.app_frame_attempt = None;
+        right.app_frame_attempt = None;
+        self.tree_lifetime == other.tree_lifetime
+            && self.owner == other.owner
+            && self.surface == other.surface
+            && self.revision == other.revision
+            && left == right
+    }
 }
 
 impl SdfMaterialKey {
