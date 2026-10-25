@@ -914,11 +914,35 @@ impl Widget for Button {
             "Button paint must consume its update's framework publication"
         );
         let key = SceneNodeKey::from(self.id.0);
+        let sdf = self
+            .sdf_request_snapshot()
+            .and_then(|request| cx.button_sdf_material(request.revision))
+            .cloned();
         cx.with_scene_key(key, |cx| {
             // All five roles occupy distinct ordinary-paint Z values. Text stays
             // at its existing layer; decoration cannot enter overlay scope.
             for layer in appearance.composition() {
                 let z = appearance_layer_z_index(layer.role);
+                if layer.role == AppearanceRole::Surface {
+                    if let Some(input) = &sdf {
+                        // The one admitted image already contains shadow below
+                        // face. Other roles/content keep their existing ordering.
+                        if input.key.metrics().final_logical_rect == rect {
+                            if let Some(image) = &input.image {
+                                cx.scene.push_admitted_image(
+                                    image.coverage,
+                                    &image.binding,
+                                    image.uv,
+                                    crate::core::paint::Color::from_hex(0xFFFFFF),
+                                    z,
+                                    Some(key),
+                                );
+                            }
+                        }
+                        // Active unavailable/pending material emits no fallback.
+                        continue;
+                    }
+                }
                 match &layer.primitive {
                     AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
                         cx.scene.push_rounded_rect(

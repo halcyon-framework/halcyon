@@ -25,7 +25,6 @@ pub(crate) struct SdfMaterialFrameInput {
 }
 
 /// Exact logical E and its source subrect; texture cell rounding never scales F.
-#[allow(dead_code)] // Frozen E/UV accompany the front; the Frame B consumer is separate.
 struct MaterialMapping {
     coverage: RectF,
     uv: RectF,
@@ -173,10 +172,12 @@ struct StagedMaterial {
     mapping: Option<MaterialMapping>,
     front: StagedFront,
     failure: Option<StagingFailure>,
+    retirement_pending: bool,
 }
 
 impl StagedMaterial {
     fn retire_if_ready(&mut self, renderer: &mut WgpuRenderer) -> bool {
+        self.retirement_pending = false;
         match &mut self.front {
             StagedFront::Unadmitted(front) => {
                 let Some(reservation) = front.reservation.as_ref() else {
@@ -187,7 +188,10 @@ impl StagedMaterial {
                     &self.input.key,
                     &mut front.producer,
                 ) {
-                    Ok(retired) => retired,
+                    Ok(retired) => {
+                        self.retirement_pending = !retired;
+                        retired
+                    }
                     Err(error) => {
                         tracing::error!(?error, "SDF unadmitted abort retained its resources");
                         false
@@ -195,7 +199,10 @@ impl StagedMaterial {
                 }
             }
             StagedFront::Admitted(admission) => match admission.retire_if_ready(renderer) {
-                Ok(retired) => retired,
+                Ok(retired) => {
+                    self.retirement_pending = !retired;
+                    retired
+                }
                 Err(error) => {
                     tracing::error!(?error, "SDF generation retirement remains uncertified");
                     false
@@ -220,7 +227,6 @@ impl SdfMaterialStaging {
 
     /// Resource-owned acquisition only; the engine must call before the actual
     /// first retained Image reference, after its current Ready/live-mount gate.
-    #[allow(dead_code)] // P13 must join acquisition to actual Image emission.
     pub(crate) fn retain_image_reference(
         &self,
         current: &SdfMaterialKey,
@@ -244,6 +250,33 @@ impl SdfMaterialStaging {
         admission
             .retain_scene_reference(current)
             .map_err(Into::into)
+    }
+
+    pub(crate) fn paint_mapping(
+        &self,
+        current: &SdfMaterialKey,
+        identity: ImageBindingIdentity,
+    ) -> Option<(RectF, RectF)> {
+        let material = self
+            .materials
+            .iter()
+            .find(|material| &material.input.key == current)?;
+        let StagedFront::Admitted(admission) = &material.front else {
+            return None;
+        };
+        if admission.binding().identity() != identity {
+            return None;
+        }
+        let mapping = material.mapping.as_ref()?;
+        Some((mapping.coverage, mapping.uv))
+    }
+
+    pub(crate) fn needs_followup(&self) -> bool {
+        self.materials.iter().any(|material| {
+            material.retirement_pending
+                || material.failure.is_none()
+                    && matches!(&material.front, StagedFront::Unadmitted(front) if front.prepared)
+        })
     }
 
     /// Only previously admitted fronts can supply Ready. Pending Frame A fronts
@@ -292,7 +325,12 @@ impl SdfMaterialStaging {
         current: &[SdfMaterialFrameInput],
     ) {
         self.materials.retain_mut(|material| {
-            current.contains(&material.input) || !material.retire_if_ready(renderer)
+            if current.contains(&material.input) {
+                material.retirement_pending = false;
+                true
+            } else {
+                !material.retire_if_ready(renderer)
+            }
         });
         if self
             .materials
@@ -314,6 +352,7 @@ impl SdfMaterialStaging {
                 mapping: None,
                 front: StagedFront::Unadmitted(UnadmittedFront::default()),
                 failure: None,
+                retirement_pending: false,
             };
             let preparation = (|| {
                 let mapping = MaterialMapping::new(input)?;
@@ -427,7 +466,8 @@ impl SdfMaterialStaging {
         &mut self,
         renderer: &mut WgpuRenderer,
         current: &[SdfMaterialFrameInput],
-    ) {
+    ) -> bool {
+        let mut changed = false;
         for material in &mut self.materials {
             if material.failure.is_some() || !current.contains(&material.input) {
                 continue;
@@ -451,6 +491,7 @@ impl SdfMaterialStaging {
                 Err(error) => {
                     tracing::error!(?error, owner = ?material.input.key.owner(), "SDF preparation completion remains uncertified");
                     material.failure = Some(StagingFailure::Completion(error));
+                    changed = true;
                     continue;
                 }
             }
@@ -461,12 +502,17 @@ impl SdfMaterialStaging {
                 &mut front.producer,
             );
             match result {
-                Ok(admission) => material.front = StagedFront::Admitted(admission),
+                Ok(admission) => {
+                    material.front = StagedFront::Admitted(admission);
+                    changed = true;
+                }
                 Err(error) => {
                     tracing::error!(?error, owner = ?material.input.key.owner(), "SDF checked admission failed; resources retained");
                     material.failure = Some(StagingFailure::Admission(error));
+                    changed = true;
                 }
             }
         }
+        changed
     }
 }

@@ -15,6 +15,7 @@ use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
+use halcyon::widgets::container::Container;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
@@ -411,9 +412,18 @@ impl ShowcaseScreen {
             0,
         );
 
+        // This one authored opt-in fixture uses the admitted 120x30 face.
+        // Other explicit density presets retain their existing command buttons.
+        let sdf_trial = cx.app.theme.density == halcyon::core::theme::DensityMode::Intermediate30;
+        let stage_host = if sdf_trial {
+            cx.tree
+                .add_child(btn_row, Box::new(Container::empty()), None, 0)
+        } else {
+            btn_row
+        };
         let b1 = Self::add_tipped(
             cx,
-            btn_row,
+            stage_host,
             0,
             "Stage the pending configuration without applying",
             Box::new(Button::new(NodeId(0))),
@@ -421,13 +431,27 @@ impl ShowcaseScreen {
         let b1_label = cx
             .tree
             .add_child(b1, Box::new(Label::new("Stage")), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            b1,
-            Button::new(b1_label).on_click(|| {
-                println!("Stage clicked");
-            })
-        );
+        let mut stage = Button::new(b1_label).on_click(|| {
+            println!("Stage clicked");
+        });
+        if sdf_trial {
+            let tip = cx.tree.node(b1).unwrap().parent.unwrap();
+            halcyon::replace_widget!(
+                cx.tree,
+                stage_host,
+                Container::new(tip, 0.0).with_width(120.0).with_height(30.0)
+            );
+            let profile = if cx.app.theme.is_dark() {
+                halcyon::widgets::button::ButtonSdfRestingProfile::Dark
+            } else {
+                halcyon::widgets::button::ButtonSdfRestingProfile::Light
+            };
+            stage
+                .request_sdf_material(Some(profile))
+                .expect("Showcase SDF revision exhausted");
+            self.stage_sdf_button.set(Some(b1));
+        }
+        halcyon::replace_widget!(cx.tree, b1, stage);
 
         let b2 = Self::add_tipped(
             cx,

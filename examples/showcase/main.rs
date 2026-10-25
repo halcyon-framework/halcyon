@@ -672,6 +672,7 @@ struct ShowcaseScreen {
     /// Retained TabBar node + its last-known horizontal scroll, persisted across
     /// the rebuild a tab selection triggers (the strip is recreated each build()).
     tab_bar_id: Option<NodeId>,
+    stage_sdf_button: Cell<Option<NodeId>>,
     tab_scroll_x: f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_pct: Arc<dyn Fn(f64) -> String>,
@@ -755,6 +756,7 @@ impl ShowcaseScreen {
             updates_per_second: 0.0,
             needs_rebuild: true,
             tab_bar_id: None,
+            stage_sdf_button: Cell::new(None),
             tab_scroll_x: 0.0,
             fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
             fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
@@ -1023,6 +1025,7 @@ impl Screen for ShowcaseScreen {
         }
 
         // Clear retained IDs — tree is being rebuilt
+        self.stage_sdf_button.set(None);
         self.gauge_ids.clear();
         self.core_ids.clear();
         self.sparkline_ids.clear();
@@ -1331,6 +1334,21 @@ impl Screen for ShowcaseScreen {
                 cx.set_theme(Theme::dark_with_density(density));
             } else {
                 cx.set_theme(Theme::light_with_density(density));
+            }
+            if let Some(button) = self
+                .stage_sdf_button
+                .get()
+                .and_then(|id| cx.tree.node_mut(id))
+                .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
+            {
+                let profile = if want_dark {
+                    halcyon::widgets::button::ButtonSdfRestingProfile::Dark
+                } else {
+                    halcyon::widgets::button::ButtonSdfRestingProfile::Light
+                };
+                button
+                    .request_sdf_material(Some(profile))
+                    .expect("Showcase SDF revision exhausted");
             }
         }
 

@@ -832,6 +832,20 @@ impl<'a> LayoutContext<'a> {
     }
 }
 
+/// Engine-owned CPU projection; no GPU handle or resource preparation capability.
+#[derive(Clone, PartialEq)]
+pub(crate) struct ButtonSdfPaintInput {
+    pub(crate) key: crate::renderer::sdf_material_status::SdfMaterialKey,
+    pub(crate) image: Option<ButtonSdfPaintImage>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct ButtonSdfPaintImage {
+    pub(crate) binding: crate::renderer::image_binding::ImageBinding,
+    pub(crate) coverage: RectF,
+    pub(crate) uv: RectF,
+}
+
 /// Context provided during paint phase
 pub struct PaintContext<'a> {
     pub tree: &'a WidgetTree,
@@ -883,6 +897,7 @@ pub struct PaintContext<'a> {
     /// `PaintContext::has_capture`.
     keyboard_mode: KeyboardAuthorityMode,
     appearance: Option<&'a FrameworkAppearanceSnapshot>,
+    button_sdf_material: Option<&'a ButtonSdfPaintInput>,
 }
 
 impl<'a> PaintContext<'a> {
@@ -920,6 +935,7 @@ impl<'a> PaintContext<'a> {
             focused_widget,
             keyboard_mode,
             appearance: None,
+            button_sdf_material: None,
         }
     }
 
@@ -929,6 +945,23 @@ impl<'a> PaintContext<'a> {
     /// Used for authority lookup.
     pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
         self.current_node = Some(node_id);
+        self.button_sdf_material = None;
+    }
+
+    pub(crate) fn set_button_sdf_material(&mut self, input: Option<&'a ButtonSdfPaintInput>) {
+        self.button_sdf_material = input;
+    }
+
+    pub(crate) fn button_sdf_material(
+        &self,
+        revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
+    ) -> Option<&ButtonSdfPaintInput> {
+        let input = self.button_sdf_material?;
+        let owner = self.tree.widget_id_for_node(self.current_node?)?;
+        (input.key.owner() == owner
+            && input.key.revision() == revision
+            && self.tree.is_live_mount(input.key.tree_lifetime(), owner))
+        .then_some(input)
     }
 
     /// SPEC-HAL-078B §7: Clipping uses completed layout geometry, without

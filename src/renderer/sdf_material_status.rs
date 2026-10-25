@@ -89,6 +89,10 @@ impl SdfMaterialKey {
     pub(crate) fn metrics(&self) -> CustomRenderTargetMetrics {
         self.metrics
     }
+
+    pub(crate) fn revision(&self) -> SdfMaterialRevision {
+        self.revision
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

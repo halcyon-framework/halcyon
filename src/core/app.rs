@@ -2697,6 +2697,7 @@ fn build_canonical_scene_reusing(
             if let Some(prepare_resources) = pre_paint {
                 prepare_resources(renderer, widget_tree, retained_cache);
                 retained_cache.commit_sdf_materials_before_paint(renderer, widget_tree);
+                retained_cache.prepare_sdf_paint_inputs(widget_tree);
             }
             resume_scene_paint(
                 continuation,
@@ -3178,6 +3179,8 @@ fn resume_scene_paint(
             custom_render_target,
         )
     };
+
+    retained_cache.finish_sdf_scene_paint(paint_outcome.scene.as_ref());
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.set_overlay_hit_regions(paint_outcome.overlay_hit_regions);
@@ -4336,6 +4339,8 @@ struct RetainedSceneCache {
     // P13 must populate this from genuine first Image references, before emission.
     // Reused retained scenes keep these references until their old E is removed.
     sdf_scene_custody: SdfSceneCustody,
+    sdf_paint_inputs: Option<Box<HashMap<TreeWidgetId, crate::core::widget::ButtonSdfPaintInput>>>,
+    sdf_scene_images: Option<Box<HashSet<ImageBindingIdentity>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4347,6 +4352,135 @@ struct TargetQualifiedButtonSdfRequest {
 }
 
 impl RetainedSceneCache {
+    fn prepare_sdf_paint_inputs(&mut self, tree: &mut WidgetTree) {
+        use crate::core::widget::{ButtonSdfPaintImage, ButtonSdfPaintInput};
+        use crate::renderer::sdf_material_status::SdfMaterialStatus;
+
+        if self.selected_sdf_materials.is_none() && self.sdf_paint_inputs.is_none() {
+            return;
+        }
+        let previous = self.sdf_paint_inputs.take().unwrap_or_default();
+        let mut next = HashMap::new();
+        for current in self.current_sdf_frame_inputs(tree) {
+            let owner = current.key.owner();
+            let publication = self
+                .selected_sdf_materials
+                .as_ref()
+                .and_then(|selected| selected.get(&owner))
+                .and_then(Option::as_ref)
+                .filter(|publication| publication.key() == &current.key);
+            let was_active = previous
+                .get(&owner)
+                .is_some_and(|input| input.key.tree_lifetime() == current.key.tree_lifetime());
+            // Initial pending admission preserves the existing valid selection.
+            // Once selected, missing renewed evidence omits SDF rather than
+            // falling back to another material or reusing an obsolete image.
+            if publication.is_none() && !was_active {
+                continue;
+            }
+            let mut input = ButtonSdfPaintInput {
+                key: current.key,
+                image: None,
+            };
+            if let Some(SdfMaterialStatus::Ready { binding }) = publication.map(|p| p.status()) {
+                let identity = binding.identity();
+                if let Some(staging) = &self.sdf_material_staging {
+                    if !self.sdf_scene_custody.has_reference(&input.key, identity) {
+                        match staging.retain_image_reference(&input.key, identity) {
+                            Ok(reference) => self.sdf_scene_custody.retain_reference(reference),
+                            Err(error) => tracing::error!(
+                                ?error,
+                                ?owner,
+                                "SDF Image acquisition rejected before Paint"
+                            ),
+                        }
+                    }
+                    if self.sdf_scene_custody.has_reference(&input.key, identity) {
+                        if let Some((coverage, uv)) = staging.paint_mapping(&input.key, identity) {
+                            input.image = Some(ButtonSdfPaintImage {
+                                binding: binding.clone(),
+                                coverage,
+                                uv,
+                            });
+                        }
+                    }
+                }
+            }
+            if previous.get(&owner) != Some(&input) {
+                tree.mark_paint_dirty_by_widget_id(owner);
+            }
+            next.insert(owner, input);
+        }
+        for (owner, input) in previous.iter() {
+            if !next.contains_key(owner) {
+                // Discard only this owner's old local E. Its old composed root
+                // remains protected until the normal retained Paint replaces it.
+                self.entries.remove(owner);
+                if tree.is_live_mount(input.key.tree_lifetime(), *owner) {
+                    tree.mark_paint_dirty_by_widget_id(*owner);
+                }
+            }
+        }
+        if !next.is_empty() {
+            self.sdf_paint_inputs = Some(Box::new(next));
+        }
+    }
+
+    fn finish_sdf_scene_paint(&mut self, scene: Option<&SceneGraph>) {
+        if self.sdf_scene_custody.references().is_empty() {
+            self.sdf_scene_images = None;
+            return;
+        }
+        if let Some(scene) = scene {
+            fn collect(nodes: &[SceneNode], identities: &mut HashSet<ImageBindingIdentity>) {
+                for node in nodes {
+                    match node {
+                        SceneNode::Image(image) => {
+                            if let crate::core::scene::ImageTextureSource::Admitted(identity) =
+                                image.texture_source
+                            {
+                                identities.insert(identity);
+                            }
+                        }
+                        SceneNode::RetainedFragment(node) => collect(&node.children, identities),
+                        SceneNode::Clip(node) => collect(&node.children, identities),
+                        SceneNode::Layer(node) => collect(&node.children, identities),
+                        SceneNode::Scroll(node) => collect(&node.children, identities),
+                        _ => {}
+                    }
+                }
+            }
+            let mut identities = HashSet::new();
+            collect(&scene.root, &mut identities);
+            self.sdf_scene_images = Some(Box::new(identities));
+        }
+        for (key, identity) in self.sdf_scene_custody.references() {
+            let owner = key.owner();
+            let retained = self.entries.contains_key(&owner)
+                && self
+                    .image_dependencies
+                    .as_ref()
+                    .and_then(|dependencies| dependencies.by_owner.get(&owner))
+                    .is_some_and(|bindings| {
+                        bindings
+                            .iter()
+                            .any(|binding| binding.identity() == identity)
+                    });
+            let in_scene = self
+                .sdf_scene_images
+                .as_ref()
+                .is_some_and(|identities| identities.contains(&identity));
+            if !retained && !in_scene {
+                // Both replacement and composition have finished before this
+                // release. Prior frame/plan/output clones retain their own use.
+                self.sdf_scene_custody.release_after_removal(&key, identity);
+                if !self.entries.contains_key(&owner) {
+                    self.replace_image_dependencies(owner, Vec::new());
+                }
+            }
+        }
+    }
+
     fn commit_sdf_materials_before_paint(
         &mut self,
         renderer: &mut WgpuRenderer,
@@ -4413,15 +4547,21 @@ impl RetainedSceneCache {
             .collect()
     }
 
-    fn admit_sdf_materials_after_paint(&mut self, renderer: &mut WgpuRenderer, tree: &WidgetTree) {
+    fn admit_sdf_materials_after_paint(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        tree: &WidgetTree,
+    ) -> bool {
         if self.sdf_material_staging.is_none() {
-            return;
+            return false;
         }
         let current = self.current_sdf_frame_inputs(tree);
-        self.sdf_material_staging
+        let staging = self
+            .sdf_material_staging
             .as_mut()
-            .expect("existing Frame A owner")
-            .admit_after_paint(renderer, &current);
+            .expect("existing Frame A owner");
+        let changed = staging.admit_after_paint(renderer, &current);
+        changed || staging.needs_followup()
     }
 
     /// Only the final-layout, pre-preparation boundary supplies these inputs.
@@ -5064,6 +5204,12 @@ impl RetainedPaintEnvironment<'_> {
             crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
             cx.set_current_node(node_id);
             cx.set_appearance_snapshot(self.appearance);
+            cx.set_button_sdf_material(
+                self.cache
+                    .sdf_paint_inputs
+                    .as_ref()
+                    .and_then(|inputs| inputs.get(&widget_id)),
+            );
             cx.scene.set_current_painting_widget(widget_id.0);
             node.widget.paint(&mut cx, visual_rect, &children);
             cx.paint_focus_indicator_for(widget_id, visual_rect);
@@ -17110,10 +17256,15 @@ impl App {
                         // lifecycle. Drain before compile so the renderer knows about new textures.
                         renderer.drain_pending_image_registrations();
                         if primary_geometry_ready {
-                            retained_scene_cache.admit_sdf_materials_after_paint(
+                            if retained_scene_cache.admit_sdf_materials_after_paint(
                                 &mut renderer,
                                 &widget_tree,
-                            );
+                            ) {
+                                // Actual staged registration/retirement work needs
+                                // another ordinary frame, not animation or dirty Paint.
+                                pending_render = true;
+                                window.request_redraw();
+                            }
                         }
 
                         let draw_plan_start = Instant::now();

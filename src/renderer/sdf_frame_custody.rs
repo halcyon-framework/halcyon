@@ -68,7 +68,6 @@ impl SdfSceneCustody {
 
     /// The engine must pair this resource-issued reference with the actual Image
     /// emission, and replace/remove it only after old retained E is removed.
-    #[allow(dead_code)] // P13 owns the first real Button Image emission.
     pub(crate) fn retain_reference(&mut self, reference: SdfImageReference) {
         let references = self
             .surfaces
@@ -85,18 +84,48 @@ impl SdfSceneCustody {
 
     /// Called by the retained owner only after its old Image/E is removed.
     /// Cloned scenes/plans keep their independent shared reference alive.
-    #[allow(dead_code)] // P13 owns retained Image replacement/removal.
-    pub(crate) fn release_after_removal(&mut self, key: &SdfMaterialKey) {
+    pub(crate) fn release_after_removal(
+        &mut self,
+        key: &SdfMaterialKey,
+        identity: ImageBindingIdentity,
+    ) {
         let Some(surfaces) = self.surfaces.as_mut() else {
             return;
         };
         surfaces.retain(|_, references| {
-            references.retain(|reference| &reference.0.key != key);
+            references
+                .retain(|reference| &reference.0.key != key || reference.identity() != identity);
             !references.is_empty()
         });
         if surfaces.is_empty() {
             self.surfaces = None;
         }
+    }
+
+    pub(crate) fn has_reference(
+        &self,
+        key: &SdfMaterialKey,
+        identity: ImageBindingIdentity,
+    ) -> bool {
+        self.surfaces
+            .as_ref()
+            .and_then(|surfaces| surfaces.get(&key.metrics().surface_id))
+            .is_some_and(|references| {
+                references.iter().any(|reference| {
+                    &reference.0.key == key
+                        && reference.identity() == identity
+                        && reference.0.cpu.validate_retained_reference().is_ok()
+                })
+            })
+    }
+
+    pub(crate) fn references(&self) -> Vec<(SdfMaterialKey, ImageBindingIdentity)> {
+        self.surfaces
+            .iter()
+            .flat_map(|surfaces| surfaces.values())
+            .flatten()
+            .map(|reference| (reference.0.key.clone(), reference.identity()))
+            .collect()
     }
 
     pub(super) fn contains(&self, surface: SurfaceId, identity: ImageBindingIdentity) -> bool {
