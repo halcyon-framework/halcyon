@@ -1,7 +1,9 @@
 //! Private registrar capability; no App admission or Button consumer is wired.
 
 use super::*;
-use crate::renderer::custom_render_pass::{CustomRenderPass, CustomRenderPassError};
+use crate::renderer::custom_render_pass::{
+    CustomRenderPass, CustomRenderPassError, UnadmittedPreparationError,
+};
 use crate::renderer::image_binding::{ImageAdmissionError, ImageBinding, ImageBindingIdentity};
 use crate::renderer::sdf_image_generation_custody::{
     SdfImageGenerationCustody, SdfImageRetirementCertificate, SdfMaterialProducerRecord,
@@ -20,6 +22,7 @@ pub(in crate::renderer) enum SdfReservationError {
     QueuedMutation,
     Front(CustomRenderPassError),
     Admission(ImageAdmissionError),
+    Preparation(UnadmittedPreparationError),
 }
 
 #[derive(Clone)]
@@ -270,6 +273,82 @@ impl WgpuRenderer {
         })
     }
 
+    /// Abort only a never-admitted reservation. Pending work and all errors retain
+    /// the producer and reservation; no Image-generation certificate is fabricated.
+    pub(in crate::renderer) fn abort_unadmitted_sdf_reservation(
+        &mut self,
+        reservation: &SdfTextureReservation,
+        current: &SdfMaterialKey,
+        producer: &mut Option<CustomRenderPass>,
+    ) -> Result<bool, SdfReservationError> {
+        let state = self.checked_sdf_reservation(reservation, current)?;
+        if state.registered.is_some() || self.image_textures.contains_key(&reservation.texture_id) {
+            return Err(SdfReservationError::AlreadyRegistered);
+        }
+        if let Some(source) = producer.as_ref() {
+            if source.texture_id() != reservation.texture_id
+                || !source.uses_baseline_resources(&self.gpu_resources())
+            {
+                return Err(SdfReservationError::ProducerMismatch);
+            }
+            if !source
+                .unadmitted_preparation_complete()
+                .map_err(SdfReservationError::Preparation)?
+            {
+                return Ok(false);
+            }
+        }
+        // Poll before locking: device callbacks may themselves enqueue mutations.
+        let removals = self
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let entries = self
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let rgba8 = self.pending_rgba8_registrations.get().map(|queue| {
+            queue
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+        });
+        let state = self.checked_sdf_reservation(reservation, current)?;
+        if state.registered.is_some() || self.image_textures.contains_key(&reservation.texture_id) {
+            return Err(SdfReservationError::AlreadyRegistered);
+        }
+        if removals
+            .iter()
+            .any(|entry| entry.texture_id == reservation.texture_id)
+            || entries
+                .iter()
+                .any(|entry| entry.texture_id == reservation.texture_id)
+            || rgba8
+                .as_ref()
+                .and_then(|pending| pending.items.as_ref())
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|entry| entry.admission.texture_id == reservation.texture_id)
+                })
+        {
+            return Err(SdfReservationError::QueuedMutation);
+        }
+        self.sdf_texture_reservations
+            .remove(&reservation.texture_id);
+        self.protected_sdf_texture_ids
+            .remove(&reservation.texture_id);
+        drop(rgba8);
+        drop(entries);
+        drop(removals);
+        // This exclusive renderer call cannot install an Image between the
+        // checked metadata release and the now-harmless bare-ID unregister.
+        if let Some(source) = producer.take() {
+            source.destroy(self);
+        }
+        Ok(true)
+    }
+
     /// Only C1 can mint this certificate, after closing acquisition and observing
     /// zero CPU custody and all submitted sampling completions.
     pub(in crate::renderer) fn retire_reserved_sdf_generation(
@@ -325,6 +404,286 @@ mod tests {
     use crate::renderer::sdf_material_status::{SdfMaterialRevision, SdfMaterialStatus};
     use crate::widgets::label::Label;
     use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    #[test]
+    fn sdf_unadmitted_reservation_abort_certifies_preparation_completion() {
+        struct RetainOnFailure(Option<CustomRenderPass>);
+        impl Drop for RetainOnFailure {
+            fn drop(&mut self) {
+                if let Some(producer) = self.0.take() {
+                    std::mem::forget(producer);
+                }
+            }
+        }
+
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("abort owner")), None, 0);
+        let rect = RectF::new(0.0, 0.0, 16.0, 16.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (16, 16), 1.0)
+            .unwrap();
+        let metrics = renderer
+            .custom_render_target_snapshot(surface)
+            .unwrap()
+            .metrics_for(rect, rect)
+            .unwrap();
+        let key = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            tree.node(root).unwrap().id,
+            surface,
+            SdfMaterialRevision::initial(),
+            metrics,
+        )
+        .unwrap();
+        let stale = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            tree.node(root).unwrap().id,
+            surface,
+            SdfMaterialRevision::initial().checked_increment().unwrap(),
+            metrics,
+        )
+        .unwrap();
+        renderer.register_image_rgba8_srgb(42, 1, 1, &[255; 4]);
+        let ordinary = renderer.admit_image(42).unwrap();
+
+        let empty = renderer.reserve_sdf_texture(key.clone()).unwrap();
+        let mut absent = None;
+        assert!(matches!(
+            renderer.abort_unadmitted_sdf_reservation(&empty, &stale, &mut absent),
+            Err(SdfReservationError::KeyMismatch)
+        ));
+        assert!(
+            renderer
+                .protected_sdf_texture_ids
+                .contains(&empty.texture_id())
+        );
+        let mut foreign_renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let foreign = foreign_renderer.reserve_sdf_texture(key.clone()).unwrap();
+        assert_eq!(empty.texture_id(), foreign.texture_id());
+        assert!(matches!(
+            renderer.abort_unadmitted_sdf_reservation(&foreign, &key, &mut absent),
+            Err(SdfReservationError::ReservationMismatch)
+        ));
+        assert!(
+            foreign_renderer
+                .abort_unadmitted_sdf_reservation(&foreign, &key, &mut absent)
+                .unwrap()
+        );
+        assert!(
+            renderer
+                .abort_unadmitted_sdf_reservation(&empty, &key, &mut absent)
+                .unwrap()
+        );
+        assert!(
+            !renderer
+                .protected_sdf_texture_ids
+                .contains(&empty.texture_id())
+        );
+        assert!(
+            !renderer
+                .sdf_texture_reservations
+                .contains_key(&empty.texture_id())
+        );
+        assert!(matches!(
+            renderer.abort_unadmitted_sdf_reservation(&empty, &key, &mut absent),
+            Err(SdfReservationError::ReservationMismatch)
+        ));
+
+        let reserved = renderer.reserve_sdf_texture(key.clone()).unwrap();
+        let mut producer = RetainOnFailure(Some(
+            CustomRenderPass::new_unpublished(
+                reserved.texture_id(),
+                gpu.clone(),
+                PhysicalRect::new(0, 0, 16, 16),
+            )
+            .unwrap(),
+        ));
+        let mut frame = producer
+            .0
+            .as_ref()
+            .unwrap()
+            .begin_frame(Some("unadmitted preparation"))
+            .unwrap();
+        {
+            let (encoder, view) = frame.encoder_and_view();
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("actual unadmitted front write"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+        }
+        assert!(
+            !renderer
+                .abort_unadmitted_sdf_reservation(&reserved, &key, &mut producer.0)
+                .unwrap()
+        );
+        assert!(producer.0.is_some());
+        producer
+            .0
+            .as_mut()
+            .unwrap()
+            .submit_and_swap_deferred_registration(frame)
+            .unwrap();
+        let completion = producer
+            .0
+            .as_ref()
+            .unwrap()
+            .unadmitted_completion_for_test()
+            .unwrap();
+        assert!(matches!(
+            renderer.abort_unadmitted_sdf_reservation(&reserved, &stale, &mut producer.0),
+            Err(SdfReservationError::KeyMismatch)
+        ));
+        assert!(producer.0.is_some());
+
+        gpu.pending_registrations
+            .lock()
+            .unwrap()
+            .push(producer.0.as_ref().unwrap().front_registration().unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match renderer.abort_unadmitted_sdf_reservation(&reserved, &key, &mut producer.0) {
+                Err(SdfReservationError::QueuedMutation) => break,
+                Ok(false) => {
+                    assert!(producer.0.is_some());
+                    assert!(
+                        renderer
+                            .protected_sdf_texture_ids
+                            .contains(&reserved.texture_id())
+                    );
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "preparation completion was not observed"
+                    );
+                    std::thread::yield_now();
+                }
+                other => panic!("unexpected queued-front abort result: {other:?}"),
+            }
+        }
+        assert_eq!(gpu.pending_registrations.lock().unwrap().len(), 1);
+        assert!(producer.0.is_some());
+        gpu.pending_registrations
+            .lock()
+            .unwrap()
+            .retain(|entry| entry.texture_id != reserved.texture_id());
+        let queued = producer
+            .0
+            .as_ref()
+            .unwrap()
+            .begin_frame(Some("cancelled future preparation"))
+            .unwrap();
+        assert!(
+            !renderer
+                .abort_unadmitted_sdf_reservation(&reserved, &key, &mut producer.0)
+                .unwrap()
+        );
+        assert!(
+            renderer
+                .protected_sdf_texture_ids
+                .contains(&reserved.texture_id())
+        );
+        assert!(matches!(
+            renderer.admit_image(reserved.texture_id()),
+            Err(ImageAdmissionError::MissingRegistration(_))
+        ));
+        drop(queued);
+        loop {
+            if renderer
+                .abort_unadmitted_sdf_reservation(&reserved, &key, &mut producer.0)
+                .unwrap()
+            {
+                assert!(completion.load(std::sync::atomic::Ordering::Acquire));
+                break;
+            }
+            assert!(producer.0.is_some());
+            assert!(
+                renderer
+                    .protected_sdf_texture_ids
+                    .contains(&reserved.texture_id())
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "preparation completion was not observed"
+            );
+            std::thread::yield_now();
+        }
+        assert!(producer.0.is_none());
+        assert!(
+            !renderer
+                .protected_sdf_texture_ids
+                .contains(&reserved.texture_id())
+        );
+        assert!(
+            !renderer
+                .sdf_texture_reservations
+                .contains_key(&reserved.texture_id())
+        );
+        assert_eq!(ordinary.availability(), Ok(()));
+
+        let registered = renderer.reserve_sdf_texture(key.clone()).unwrap();
+        let mut admitted_source = RetainOnFailure(Some(
+            CustomRenderPass::new_unpublished(
+                registered.texture_id(),
+                gpu.clone(),
+                PhysicalRect::new(0, 0, 16, 16),
+            )
+            .unwrap(),
+        ));
+        let frame = admitted_source
+            .0
+            .as_ref()
+            .unwrap()
+            .begin_frame(Some("registered control"))
+            .unwrap();
+        admitted_source
+            .0
+            .as_mut()
+            .unwrap()
+            .submit_and_swap_deferred_registration(frame)
+            .unwrap();
+        let receipt = renderer
+            .register_reserved_sdf_front(&registered, &key, &key, &mut admitted_source.0)
+            .unwrap();
+        let binding = receipt.binding().clone();
+        assert!(matches!(
+            renderer.abort_unadmitted_sdf_reservation(&registered, &key, &mut admitted_source.0),
+            Err(SdfReservationError::AlreadyRegistered)
+        ));
+        assert_eq!(binding.availability(), Ok(()));
+        assert_eq!(
+            renderer
+                .admit_image(registered.texture_id())
+                .unwrap()
+                .identity(),
+            binding.identity()
+        );
+        let mut record = match receipt.into_material_record(&key) {
+            Ok(record) => record,
+            Err(_) => panic!("actual registered generation rejected"),
+        };
+        assert!(record.retire_if_ready(&mut renderer).unwrap());
+        assert_eq!(
+            binding.availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+        assert_eq!(ordinary.availability(), Ok(()));
+        renderer.register_image_rgba8_srgb(42, 1, 1, &[0, 0, 0, 255]);
+        assert_eq!(ordinary.availability(), Err(ImageBindingFailure::Replaced));
+        renderer.unregister_image(42);
+    }
 
     #[test]
     fn sdf_reservation_authenticates_front_and_preserves_generations() {

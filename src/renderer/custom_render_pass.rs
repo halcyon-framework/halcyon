@@ -2,7 +2,8 @@ use crate::renderer::wgpu_renderer::{
     GpuResources, PendingImageRegistration, PendingImageUnregistration, WgpuRenderer,
 };
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub use crate::renderer::pixel_coverage::PhysicalRect;
 
@@ -265,6 +266,65 @@ pub struct CustomRenderPass {
     back_texture: Option<wgpu::Texture>,
     swap_count: u64,
     destroyed: bool,
+    unadmitted_preparation: Option<Arc<UnadmittedPreparation>>,
+}
+
+struct UnadmittedPreparation {
+    queue: Arc<wgpu::Queue>,
+    last_submission: Mutex<Option<Arc<AtomicBool>>>,
+    uncertified: AtomicBool,
+}
+
+#[derive(Debug)]
+pub(super) enum UnadmittedPreparationError {
+    NotTracked,
+    Uncertified,
+    PollFailed,
+}
+
+struct UnadmittedSubmission {
+    work: [Option<Arc<UnadmittedPreparation>>; 2],
+    registered: bool,
+}
+
+impl UnadmittedSubmission {
+    fn register(&mut self, queue: &Arc<wgpu::Queue>) {
+        for (index, work) in self.work.iter().enumerate() {
+            let Some(work) = work else { continue };
+            if index == 1
+                && self.work[0]
+                    .as_ref()
+                    .is_some_and(|first| Arc::ptr_eq(first, work))
+            {
+                continue;
+            }
+            if !Arc::ptr_eq(&work.queue, queue) {
+                work.uncertified.store(true, Ordering::Release);
+            }
+            let completion = Arc::new(AtomicBool::new(false));
+            let mut last = work.last_submission.lock().unwrap_or_else(|error| {
+                work.uncertified.store(true, Ordering::Release);
+                error.into_inner()
+            });
+            *last = Some(completion.clone());
+            // Serialize record/callback registration, so the last record covers
+            // every already-enqueued submission even with concurrent producers.
+            queue.on_submitted_work_done(move || {
+                completion.store(true, Ordering::Release);
+            });
+        }
+        self.registered = true;
+    }
+}
+
+impl Drop for UnadmittedSubmission {
+    fn drop(&mut self) {
+        if !self.registered {
+            for work in self.work.iter().flatten() {
+                work.uncertified.store(true, Ordering::Release);
+            }
+        }
+    }
 }
 
 impl CustomRenderPass {
@@ -326,6 +386,13 @@ impl CustomRenderPass {
             "CustomRenderPass Back Texture",
         ));
 
+        let unadmitted_preparation = (!publish_initial_front).then(|| {
+            Arc::new(UnadmittedPreparation {
+                queue: gpu.queue.clone(),
+                last_submission: Mutex::new(None),
+                uncertified: AtomicBool::new(false),
+            })
+        });
         let pass = Self {
             texture_id,
             gpu,
@@ -335,6 +402,7 @@ impl CustomRenderPass {
             back_texture,
             swap_count: 0,
             destroyed: false,
+            unadmitted_preparation,
         };
         #[cfg(test)]
         audit::record_custom_render_pass();
@@ -439,6 +507,7 @@ impl CustomRenderPass {
         Ok(CustomRenderFrame {
             encoder: Some(encoder),
             back_view,
+            unadmitted_preparation: self.unadmitted_preparation.clone(),
         })
     }
 
@@ -453,7 +522,15 @@ impl CustomRenderPass {
         frame: CustomRenderFrame,
     ) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
+        let mut preparation = UnadmittedSubmission {
+            work: [
+                self.unadmitted_preparation.clone(),
+                frame.unadmitted_preparation.clone(),
+            ],
+            registered: false,
+        };
         self.gpu.queue.submit(std::iter::once(frame.finish()));
+        preparation.register(&self.gpu.queue);
         #[cfg(test)]
         audit::record_submission();
         std::mem::swap(&mut self.front_texture, &mut self.back_texture);
@@ -597,6 +674,44 @@ impl CustomRenderPass {
             && std::sync::Arc::ptr_eq(&self.gpu.queue, &gpu.queue)
     }
 
+    /// Only for a never-admitted producer; registered sampling uses C1 custody.
+    pub(super) fn unadmitted_preparation_complete(
+        &self,
+    ) -> Result<bool, UnadmittedPreparationError> {
+        let work = self
+            .unadmitted_preparation
+            .as_ref()
+            .ok_or(UnadmittedPreparationError::NotTracked)?;
+        if work.uncertified.load(Ordering::Acquire) || self.destroyed {
+            return Err(UnadmittedPreparationError::Uncertified);
+        }
+        // Each outstanding frame owns a clone until submission or cancellation.
+        if Arc::strong_count(work) != 1 {
+            return Ok(false);
+        }
+        if self.gpu.device.poll(wgpu::PollType::Poll).is_err() {
+            work.uncertified.store(true, Ordering::Release);
+            return Err(UnadmittedPreparationError::PollFailed);
+        }
+        let last = work.last_submission.lock().map_err(|_| {
+            work.uncertified.store(true, Ordering::Release);
+            UnadmittedPreparationError::Uncertified
+        })?;
+        Ok(last
+            .as_ref()
+            .is_none_or(|completion| completion.load(Ordering::Acquire)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn unadmitted_completion_for_test(&self) -> Option<Arc<AtomicBool>> {
+        self.unadmitted_preparation
+            .as_ref()?
+            .last_submission
+            .lock()
+            .ok()?
+            .clone()
+    }
+
     pub(super) fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
         let front_texture = self
             .front_texture
@@ -669,6 +784,7 @@ impl Drop for CustomRenderPass {
 pub struct CustomRenderFrame {
     encoder: Option<wgpu::CommandEncoder>,
     back_view: wgpu::TextureView,
+    unadmitted_preparation: Option<Arc<UnadmittedPreparation>>,
 }
 
 impl CustomRenderFrame {
