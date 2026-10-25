@@ -583,16 +583,9 @@ fn proc_status_text(metrics: &Mutex<ProcSample>) -> String {
 
 // ─── LiveStat (status-bar live metric) ───────────────────
 //
-// SPEC-HAL-101: a widget that returns needs_animation() == true keeps the
-// engine running at full frame rate (FrameReason::Animation) instead of
-// idle-throttling. Its doc lists "Live data: real-time updates" as the
-// canonical use. The status bar shows continuously-changing telemetry, so
-// LiveStat is the honest owner of that signal; without one mounted, the loop
-// sleeps on tabs with no animating widget and the metrics freeze until the
-// next input event. Text rendering is delegated to an inner Label — no
-// reimplementation. hit_testable() is false to match the plain Label it
-// replaces (the Widget trait DEFAULT is true; omitting this override would
-// make the readout intercept pointer events).
+// SPEC-HAL-354: telemetry needs update ticks, not continuous paint. The screen
+// invalidates this owner only when set_text reports a changed readout.
+// Rendering and pointer transparency remain the same as an ordinary Label.
 struct LiveStat {
     inner: Label,
 }
@@ -650,7 +643,7 @@ impl Widget for LiveStat {
         "LiveStat"
     }
 
-    fn needs_animation(&self) -> bool {
+    fn needs_update(&self) -> bool {
         true
     }
 }
@@ -1516,6 +1509,15 @@ impl Screen for ShowcaseScreen {
             .as_secs_f64();
         if elapsed >= 0.5 {
             self.updates_per_second = self.update_count as f64 / elapsed;
+            #[cfg(feature = "render-audit")]
+            eprintln!(
+                "[HAL_SHOWCASE_CADENCE] section={:?} updates_per_second={:.1} animation={} update={} render={:?}",
+                self.current_section,
+                self.updates_per_second,
+                tree.any_widget_needs_animation(),
+                tree.any_widget_needs_update(),
+                halcyon::renderer::render_cadence_snapshot(),
+            );
             self.update_count = 0;
             self.last_update_rate_sample = now;
         }
@@ -1548,5 +1550,16 @@ mod tests {
 
 fn main() {
     let app = App::new(AppConfig::new("Halcyon \u{2014} Showcase").with_size(780.0, 900.0));
-    app.run(ShowcaseScreen::new());
+    let screen = ShowcaseScreen::new();
+    #[cfg(feature = "render-audit")]
+    let screen = {
+        let mut screen = screen;
+        if std::env::var_os("HAL_SHOWCASE_AUDIT_INPUTS").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            screen.current_section = Section::InputsAndControls;
+        }
+        screen
+    };
+    app.run(screen);
 }

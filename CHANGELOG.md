@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase idle telemetry (0.225.1-beta)** — Keep status telemetry on update-only demand so unchanged readouts reuse retained paint and skip rendering. Changed readings still invalidate their owner; display-paced updates, input, caret and real animations keep their existing cadence. Optional render-audit output separates updates from actual surface submissions/present calls, and the existing profiler counts local paints.
+
 - **Editable value typography (0.225.0-beta)** — Add the theme's separate 14px input-value token, increasing single-line, password, multiline and editable numeric values from 13px while captions, buttons, popup options and general UI remain 13px. Existing density heights, line height, baseline correction and editing/selection ownership are preserved.
 
 - **Optional reference-E Button V3 (0.224.0-beta)** — Add a separate Stage-only light/dark trial with a thin material perimeter, deterministic filtered satin grain, gentle raised face and finite contact shadow, plus a concave pressed endpoint. V1/V2 sources, default controls, geometry, typography, focus and exact-generation transition custody remain unchanged; JC visual acceptance stays open.

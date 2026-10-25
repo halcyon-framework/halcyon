@@ -374,6 +374,7 @@ mod resize_profiler {
         pub layout_time_us: u64,
         pub text_time_us: u64,
         pub frames: u32,
+        pub local_paints: u32,
         /// HAL_AUDIT_INVALIDATION: count of mark_layout_dirty calls
         pub invalidation_count: u32,
         /// HAL_AUDIT_INVALIDATION: count of invalidations while LayoutAuthorityGuard held
@@ -407,7 +408,7 @@ mod resize_profiler {
                     // Pipeline timing breakdown (per-second totals in ms)
                     eprintln!(
                         "[HAL_PROFILE_RESIZE] fps={:.0} | build_scene={:.1}ms draw_plan={:.1}ms compile={:.1}ms render={:.1}ms submit={:.1}ms | \
-                         layout={:.1}ms text={:.1}ms | resize_ev={} layout_pass={}",
+                         layout={:.1}ms text={:.1}ms | resize_ev={} layout_pass={} local_paints={}",
                         fps,
                         self.build_scene_time_us as f32 / 1000.0,
                         self.draw_plan_time_us as f32 / 1000.0,
@@ -418,6 +419,7 @@ mod resize_profiler {
                         self.text_time_us as f32 / 1000.0,
                         self.resize_events,
                         self.layout_passes,
+                        self.local_paints,
                     );
                     // Reset counters
                     self.resize_events = 0;
@@ -430,6 +432,7 @@ mod resize_profiler {
                     self.layout_time_us = 0;
                     self.text_time_us = 0;
                     self.frames = 0;
+                    self.local_paints = 0;
                     self.invalidation_count = 0;
                     self.invalidation_during_layout = 0;
                     self.build_scene_time_us = 0;
@@ -472,6 +475,12 @@ mod resize_profiler {
                 let mut c = c.borrow_mut();
                 c.layout_passes += 1;
             });
+        }
+    }
+
+    pub fn inc_local_paint() {
+        if is_enabled() {
+            COUNTERS.with(|c| c.borrow_mut().local_paints += 1);
         }
     }
 
@@ -5268,6 +5277,7 @@ impl RetainedPaintEnvironment<'_> {
                     .and_then(|inputs| inputs.get(&widget_id)),
             );
             cx.scene.set_current_painting_widget(widget_id.0);
+            resize_profiler::inc_local_paint();
             node.widget.paint(&mut cx, visual_rect, &children);
             cx.paint_focus_indicator_for(widget_id, visual_rect);
             if debug_outlines_enabled() {
