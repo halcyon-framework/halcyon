@@ -83,6 +83,33 @@ impl StaticSdfMaterial {
         Ok(())
     }
 
+    /// Separate V2 endpoints, keeping the P6 resting constructor and ABI intact.
+    pub(super) fn v2(
+        dark: bool,
+        scale: f32,
+        half_size: [f32; 2],
+        center: [f32; 2],
+        pressed: bool,
+    ) -> Result<Self, &'static str> {
+        let mut material = Self::resting(dark, scale, half_size, center)?;
+        let srgb: f32 = if dark { 63.0 / 255.0 } else { 229.0 / 255.0 };
+        let deltas: [f32; 4] = if dark {
+            [0.030, 0.020, 0.070, 0.065]
+        } else {
+            [0.025, 0.020, 0.060, 0.085]
+        };
+        let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
+        material.light_linear = [
+            linear((srgb + deltas[0]).min(1.0)) - material.base_linear[0],
+            material.base_linear[0] - linear((srgb - deltas[1]).max(0.0)),
+            linear((srgb + deltas[2]).min(1.0)) - material.base_linear[0],
+            material.base_linear[0] - linear((srgb - deltas[3]).max(0.0)),
+        ];
+        material.press_progress = if pressed { 1.0 } else { 0.0 };
+        material.validate()?;
+        Ok(material)
+    }
+
     pub(super) fn as_bytes(&self) -> &[u8] {
         bytemuck::bytes_of(self)
     }
@@ -96,11 +123,19 @@ pub(super) struct StaticSdfPipelines {
 
 impl StaticSdfPipelines {
     pub(super) fn new(gpu: &GpuResources) -> Self {
+        Self::from_source(gpu, SHADER)
+    }
+
+    pub(super) fn new_v2(gpu: &GpuResources) -> Self {
+        Self::from_source(gpu, include_str!("shaders/button_4e_sdf_v2.wgsl"))
+    }
+
+    fn from_source(gpu: &GpuResources, source: &str) -> Self {
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("admitted private static 4E source"),
-                source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             });
         let bindings = gpu
             .device

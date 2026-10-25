@@ -143,11 +143,23 @@ fn appearance_layer_z_index(role: AppearanceRole) -> ZIndex {
     }
 }
 
-/// Authored static resting profile only; requesting it does not activate an Image.
+/// Explicit SDF profile; V1 is static and V2 follows the existing pressed lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSdfRestingProfile {
     Light,
     Dark,
+    LightV2,
+    DarkV2,
+}
+
+impl ButtonSdfRestingProfile {
+    pub(crate) fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::DarkV2)
+    }
+
+    pub(crate) fn is_v2(self) -> bool {
+        matches!(self, Self::LightV2 | Self::DarkV2)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +179,7 @@ impl std::error::Error for ButtonSdfRequestError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ButtonSdfRequestSnapshot {
     pub(crate) profile: ButtonSdfRestingProfile,
+    pub(crate) pressed: bool,
     pub(crate) revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
 }
 
@@ -174,6 +187,7 @@ pub(crate) struct ButtonSdfRequestSnapshot {
 struct ButtonSdfRequestState {
     prospective: Option<ButtonSdfRestingProfile>,
     published: Option<ButtonSdfRestingProfile>,
+    published_pressed: bool,
     revision: Option<crate::renderer::sdf_material_status::SdfMaterialRevision>,
     pending: bool,
     prepared_style_controls: bool,
@@ -200,12 +214,19 @@ impl ButtonSdfRequestState {
         Ok(())
     }
 
-    fn publish(&mut self, prepared_style_controls: bool) -> Result<(), ButtonSdfRequestError> {
+    fn publish_with_press(
+        &mut self,
+        prepared_style_controls: bool,
+        pressed: bool,
+    ) -> Result<(), ButtonSdfRequestError> {
         self.prepared_style_controls = prepared_style_controls;
-        if !self.pending {
+        let pressed = !prepared_style_controls
+            && self.prospective.is_some_and(ButtonSdfRestingProfile::is_v2)
+            && pressed;
+        if !self.pending && pressed == self.published_pressed {
             return Ok(());
         }
-        if self.prospective != self.published {
+        if self.prospective != self.published || pressed != self.published_pressed {
             let revision = match self.revision {
                 Some(revision) => revision
                     .checked_increment()
@@ -222,6 +243,7 @@ impl ButtonSdfRequestState {
             };
             self.revision = Some(revision);
             self.published = self.prospective;
+            self.published_pressed = pressed;
         }
         self.pending = false;
         Ok(())
@@ -233,6 +255,7 @@ impl ButtonSdfRequestState {
         }
         Some(ButtonSdfRequestSnapshot {
             profile: self.published?,
+            pressed: self.published_pressed,
             revision: self.revision?,
         })
     }
@@ -525,7 +548,7 @@ impl Button {
         self.appearance_pending = true;
     }
 
-    /// Queue static SDF owner input for the next ordinary Update. Existing prepared
+    /// Queue SDF owner input for the next ordinary Update. Existing prepared
     /// styles retain priority. No SDF selection or visible success is published here.
     /// Use None to withdraw this independent request; use_default_appearance only
     /// removes the existing prepared-style override.
@@ -744,14 +767,25 @@ impl WidgetDowncast for Button {
 
 impl Widget for Button {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        let previous_sdf = self.sdf_request.snapshot();
+        let pressed = self.appearance_facts().pressed;
         if let Err(error) = self
             .sdf_request
-            .publish(self.requested_appearance.is_some())
+            .publish_with_press(self.requested_appearance.is_some(), pressed)
         {
             tracing::error!(
                 ?error,
                 "Button SDF prospective request rejected; prior request retained"
             );
+        }
+        let next_sdf = self.sdf_request.snapshot();
+        if previous_sdf != next_sdf
+            && [previous_sdf, next_sdf]
+                .into_iter()
+                .flatten()
+                .any(|input| input.profile.is_v2())
+        {
+            cx.invalidate_paint();
         }
         self.sample_presentation(cx);
         let Some(theme) = cx.theme() else { return };

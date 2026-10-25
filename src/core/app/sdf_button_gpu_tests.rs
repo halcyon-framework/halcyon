@@ -1,5 +1,8 @@
 //! Actual canonical Button/producer proof; headless encoding cannot prove present.
 
+#[path = "sdf_button_v2_gpu_tests.rs"]
+mod v2;
+
 use super::*;
 use crate::core::layout::{Alignment, EdgeInsets};
 use crate::core::paint::Color;

@@ -4538,10 +4538,9 @@ impl RetainedSceneCache {
             .map(
                 |qualified| crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
                     key: qualified.key.clone(),
-                    dark: matches!(
-                        qualified.request.request().profile,
-                        crate::widgets::button::ButtonSdfRestingProfile::Dark
-                    ),
+                    dark: qualified.request.request().profile.is_dark(),
+                    v2: qualified.request.request().profile.is_v2(),
+                    pressed: qualified.request.request().pressed,
                 },
             )
             .collect()

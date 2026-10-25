@@ -162,6 +162,31 @@ Coordinates and device conversion remain governed by SPEC-HAL-024. Pipeline-spec
 
 ### 7.1 SurfaceFill value and initial execution profile
 
+**4E V2 resting/pressed extension — Adopted / Binding, JC visual direction and
+delegated implementation decision, 2026-10-25:** a separately selected V2 Button
+profile is admitted alongside the reproducible P6/V1 profile. V1 shader bytes,
+uniform ABI, zero progress and existing proof remain unchanged. V2 may consume
+the ABI's press slot for a distinct depressed/concave material, with a softer
+sculpted resting silhouette present independently of FocusCue. It SHALL NOT draw
+a focus-style outline as a substitute resting face. Existing prepared product
+selection retains priority; the universal Button default is unchanged.
+
+V2 uses the existing Button-owned real press/activation lifecycle, never focus
+alone. Immediate endpoint changes are admitted; no new input owner, click,
+capture semantics, Timeline handle or continuous animation is implied. The one
+ordinary Update publishes changed material input with a checked revision only
+when that input actually changes; equivalent input remains stable. Pointer and
+keyboard release/cancellation must retire the corresponding pressed projection
+through the existing lifecycle. Hover remains independent and may retain its
+existing treatment. Resource preparation/publication and old-generation custody
+remain governed by the existing staged owner path, not Paint-time mutation.
+
+The separate V2 source preserves the Material ABI, canonical radius-3 face F,
+finite shadow support, admitted 1x/2x E outsets/UV mapping, linear-premultiplied
+output, text placement/metrics and independent focus layer. It grants no general
+shader API, other-control change or global rollout. Resting/pressed GPU and real
+input proof are required; native subjective acceptance remains JC-owned and OPEN.
+
 **Static opt-in ingress and shader admission — Adopted / Binding contract and
 execution admission, Daedalus delegated architecture decision, 2026-10-25 (P6):**
 Only the P5 request-ingress and shader-source STOPs are lifted. The static 4E SDF

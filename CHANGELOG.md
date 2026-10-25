@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Optional 4E Button V2 (0.223.0-beta)** — Add separately selected light/dark sculpted resting and concave pressed material endpoints driven by the existing pointer/keyboard lifecycle, with checked revisions and exact-generation custody. Showcase Stage uses V2; V1, universal Button styling, 30px geometry, 13px text and independent focus remain unchanged. Native visual acceptance remains open.
+
 - **Opt-in full-width SegmentedControl (0.222.0-beta)** — Added `with_fill_width` to distribute finite offered width across equal segments while preserving measured label minima and reporting narrow logical overflow. Intrinsic defaults and `with_equal_width` retain their behavior. Showcase Execution Flags opts in for Live/Replay/Canary/Locked; SPEC-HAL-274 records the scoped JC-approved layout extension.
 
 - **RangeSlider active thumbs (0.221.1-beta)** — Both round thumbs enlarge during either handle's drag and remain enlarged while the range holds keyboard Capture. Per-handle color, keyboard targeting, values and hit geometry retain their existing behavior.

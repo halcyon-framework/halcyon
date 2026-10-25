@@ -22,6 +22,8 @@ use wgpu::util::DeviceExt;
 pub(crate) struct SdfMaterialFrameInput {
     pub(crate) key: SdfMaterialKey,
     pub(crate) dark: bool,
+    pub(crate) v2: bool,
+    pub(crate) pressed: bool,
 }
 
 /// Exact logical E and its source subrect; texture cell rounding never scales F.
@@ -96,12 +98,13 @@ impl MaterialMapping {
             coverage.width * scale / width as f32,
             coverage.height * scale / height as f32,
         );
-        let material = StaticSdfMaterial::resting(
-            input.dark,
-            scale,
-            [face.width * 0.5, face.height * 0.5],
-            [left + face.width * 0.5, top + face.height * 0.5],
-        )
+        let half_size = [face.width * 0.5, face.height * 0.5];
+        let center = [left + half_size[0], top + half_size[1]];
+        let material = if input.v2 {
+            StaticSdfMaterial::v2(input.dark, scale, half_size, center, input.pressed)
+        } else {
+            StaticSdfMaterial::resting(input.dark, scale, half_size, center)
+        }
         .map_err(PreparationError::Material)?;
         Ok(Self {
             coverage,
@@ -217,6 +220,7 @@ impl StagedMaterial {
 #[derive(Default)]
 pub(crate) struct SdfMaterialStaging {
     pipelines: Option<StaticSdfPipelines>,
+    v2_pipelines: Option<StaticSdfPipelines>,
     materials: Vec<StagedMaterial>,
 }
 
@@ -375,9 +379,13 @@ impl SdfMaterialStaging {
                     Ok(reservation) => {
                         front.reservation = Some(reservation);
                         let gpu = renderer.gpu_resources();
-                        let pipelines = self
-                            .pipelines
-                            .get_or_insert_with(|| StaticSdfPipelines::new(&gpu));
+                        let pipelines = if input.v2 {
+                            self.v2_pipelines
+                                .get_or_insert_with(|| StaticSdfPipelines::new_v2(&gpu))
+                        } else {
+                            self.pipelines
+                                .get_or_insert_with(|| StaticSdfPipelines::new(&gpu))
+                        };
                         let mapping = material.mapping.as_ref().expect("validated mapping");
                         let prepared = (|| {
                             front.producer = Some(
