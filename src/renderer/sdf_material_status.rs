@@ -85,6 +85,10 @@ impl SdfMaterialKey {
     pub(crate) fn owner(&self) -> TreeWidgetId {
         self.owner
     }
+
+    pub(crate) fn metrics(&self) -> CustomRenderTargetMetrics {
+        self.metrics
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

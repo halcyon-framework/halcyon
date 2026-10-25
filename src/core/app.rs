@@ -1963,6 +1963,27 @@ struct ScenePaintContinuation {
 // Resource-only engine hook. It cannot mutate the tree or rerun Widget Update.
 type CanonicalPrePaintHook = fn(&mut WgpuRenderer, &WidgetTree, &mut RetainedSceneCache);
 
+fn prepare_canonical_sdf_materials(
+    renderer: &mut WgpuRenderer,
+    tree: &WidgetTree,
+    cache: &mut RetainedSceneCache,
+) {
+    if cache.qualified_sdf_requests.is_none() && cache.sdf_material_staging.is_none() {
+        return;
+    }
+    let current = cache.current_sdf_frame_inputs(tree);
+    if current.is_empty() && cache.sdf_material_staging.is_none() {
+        return;
+    }
+    let staging = cache
+        .sdf_material_staging
+        .get_or_insert_with(Default::default);
+    staging.prepare_before_paint(renderer, &current);
+    if current.is_empty() && staging.is_empty() {
+        cache.sdf_material_staging = None;
+    }
+}
+
 /// Build a scene with the same authoritative appearance publication as App.
 /// Consumers such as Button require this source; the legacy snapshot-free
 /// helper cannot establish window/domain/capture truth.
@@ -4307,6 +4328,7 @@ struct RetainedSceneCache {
     image_dependencies: Option<Box<RetainedImageDependencies>>,
     image_wake: Option<winit::event_loop::EventLoopProxy<()>>,
     qualified_sdf_requests: Option<Box<Vec<TargetQualifiedButtonSdfRequest>>>,
+    sdf_material_staging: Option<Box<crate::renderer::wgpu_renderer::SdfMaterialStaging>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4318,6 +4340,37 @@ struct TargetQualifiedButtonSdfRequest {
 }
 
 impl RetainedSceneCache {
+    fn current_sdf_frame_inputs(
+        &self,
+        tree: &WidgetTree,
+    ) -> Vec<crate::renderer::wgpu_renderer::SdfMaterialFrameInput> {
+        self.qualified_sdf_requests
+            .iter()
+            .flat_map(|requests| requests.iter())
+            .filter(|qualified| tree.is_current_button_sdf_request(&qualified.request))
+            .map(
+                |qualified| crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
+                    key: qualified.key.clone(),
+                    dark: matches!(
+                        qualified.request.request().profile,
+                        crate::widgets::button::ButtonSdfRestingProfile::Dark
+                    ),
+                },
+            )
+            .collect()
+    }
+
+    fn admit_sdf_materials_after_paint(&mut self, renderer: &mut WgpuRenderer, tree: &WidgetTree) {
+        if self.sdf_material_staging.is_none() {
+            return;
+        }
+        let current = self.current_sdf_frame_inputs(tree);
+        self.sdf_material_staging
+            .as_mut()
+            .expect("existing Frame A owner")
+            .admit_after_paint(renderer, &current);
+    }
+
     /// Only the final-layout, pre-preparation boundary supplies these inputs.
     /// This freezes target metadata; it neither prepares nor admits a material.
     fn qualify_sdf_requests_after_layout(
@@ -16767,7 +16820,7 @@ impl App {
                                 router: &mut event_router,
                                 fusion: &mut input_fusion,
                             }),
-                            None,
+                            Some(prepare_canonical_sdf_materials),
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
@@ -17003,6 +17056,12 @@ impl App {
                         // Admitted producers queue them through their declared publication
                         // lifecycle. Drain before compile so the renderer knows about new textures.
                         renderer.drain_pending_image_registrations();
+                        if primary_geometry_ready {
+                            retained_scene_cache.admit_sdf_materials_after_paint(
+                                &mut renderer,
+                                &widget_tree,
+                            );
+                        }
 
                         let draw_plan_start = Instant::now();
                         let fc = renderer.frame_counter();

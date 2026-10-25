@@ -54,6 +54,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[allow(dead_code)] // Explicit resource capability; canonical App invocation is not wired.
 mod sdf_image_reservation;
 pub(super) use sdf_image_reservation::{SdfReservationError, SdfTextureReservation};
+mod sdf_material_staging;
+pub(crate) use sdf_material_staging::{SdfMaterialFrameInput, SdfMaterialStaging};
 
 /// SPEC-HAL-359: Build one immutable execution schedule from the three
 /// individually Z-ordered pipeline streams.

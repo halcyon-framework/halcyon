@@ -59,6 +59,13 @@ impl SdfAuthenticatedAdmission {
         &self.binding
     }
 
+    pub(in crate::renderer) fn retire_if_ready(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+    ) -> Result<bool, crate::renderer::sdf_image_generation_custody::SdfImageCustodyError> {
+        self.generation.retire_if_ready(renderer)
+    }
+
     pub(in crate::renderer) fn into_material_record(
         self,
         current: &SdfMaterialKey,
