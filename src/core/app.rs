@@ -1977,10 +1977,25 @@ fn prepare_canonical_sdf_materials(
     if current.is_empty() && cache.sdf_material_staging.is_none() {
         return;
     }
+    let selected = cache
+        .selected_sdf_materials
+        .iter()
+        .flat_map(|selected| selected.values())
+        .flatten()
+        .filter(|publication| {
+            current.iter().any(|input| {
+                cache
+                    .sdf_material_staging
+                    .as_ref()
+                    .is_some_and(|staging| staging.can_continue_selection(input, publication.key()))
+            })
+        })
+        .map(|publication| publication.key().clone())
+        .collect::<Vec<_>>();
     let staging = cache
         .sdf_material_staging
         .get_or_insert_with(Default::default);
-    staging.prepare_before_paint(renderer, &current);
+    staging.prepare_before_paint(renderer, &current, &selected);
     if current.is_empty() && staging.is_empty() {
         cache.sdf_material_staging = None;
     }
@@ -4368,7 +4383,12 @@ impl RetainedSceneCache {
                 .as_ref()
                 .and_then(|selected| selected.get(&owner))
                 .and_then(Option::as_ref)
-                .filter(|publication| publication.key() == &current.key);
+                .filter(|publication| {
+                    publication.key() == &current.key
+                        || self.sdf_material_staging.as_ref().is_some_and(|staging| {
+                            staging.can_continue_selection(&current, publication.key())
+                        })
+                });
             let was_active = previous
                 .get(&owner)
                 .is_some_and(|input| input.key.tree_lifetime() == current.key.tree_lifetime());
@@ -4379,7 +4399,10 @@ impl RetainedSceneCache {
                 continue;
             }
             let mut input = ButtonSdfPaintInput {
-                key: current.key,
+                requested_revision: current.key.revision(),
+                key: publication
+                    .map(|publication| publication.key().clone())
+                    .unwrap_or(current.key),
                 image: None,
             };
             if let Some(SdfMaterialStatus::Ready { binding }) = publication.map(|p| p.status()) {
@@ -4501,7 +4524,13 @@ impl RetainedSceneCache {
                 return false;
             };
             let key = publication.key();
-            if current.iter().any(|input| &input.key == key) {
+            if current.iter().any(|input| {
+                &input.key == key
+                    || self
+                        .sdf_material_staging
+                        .as_ref()
+                        .is_some_and(|staging| staging.can_continue_selection(input, key))
+            }) {
                 return true;
             }
             // Withdrawal/changed target is intentional absence, not Unavailable.
@@ -4511,13 +4540,33 @@ impl RetainedSceneCache {
             }
             false
         });
-        for (publication, identity) in publications {
-            let owner = publication.key().owner();
-            let Some(input) = current.iter().find(|input| &input.key == publication.key()) else {
+        for input in &current {
+            let owner = input.key.owner();
+            let next = publications
+                .iter()
+                .find(|(publication, _)| publication.key() == &input.key)
+                .cloned()
+                .or_else(|| {
+                    let old = selected.get(&owner)?.as_ref()?;
+                    self.sdf_material_staging.as_ref()?.continuing_publication(
+                        renderer,
+                        input,
+                        old.key(),
+                    )
+                });
+            let Some((publication, identity)) = next else {
+                // Missing initial evidence has no invented status. A committed
+                // image without renewed resource evidence must cease projection.
+                if selected.remove(&owner).is_some() {
+                    tree.mark_paint_dirty_by_widget_id(owner);
+                }
                 continue;
             };
+            let committed_key = publication.key().clone();
             let slot = selected.entry(owner).or_insert(None);
-            if let Err(error) = tree.publish_sdf_material(slot, &input.key, identity, publication) {
+            if let Err(error) =
+                tree.publish_sdf_material(slot, &committed_key, identity, publication)
+            {
                 tracing::error!(?error, ?owner, "SDF pre-Paint material commit rejected");
             }
         }

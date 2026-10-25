@@ -836,6 +836,8 @@ impl<'a> LayoutContext<'a> {
 #[derive(Clone, PartialEq)]
 pub(crate) struct ButtonSdfPaintInput {
     pub(crate) key: crate::renderer::sdf_material_status::SdfMaterialKey,
+    /// Current prospective input; key still names the actual committed material.
+    pub(crate) requested_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
     pub(crate) image: Option<ButtonSdfPaintImage>,
 }
 
@@ -959,7 +961,7 @@ impl<'a> PaintContext<'a> {
         let input = self.button_sdf_material?;
         let owner = self.tree.widget_id_for_node(self.current_node?)?;
         (input.key.owner() == owner
-            && input.key.revision() == revision
+            && input.requested_revision == revision
             && self.tree.is_live_mount(input.key.tree_lifetime(), owner))
         .then_some(input)
     }

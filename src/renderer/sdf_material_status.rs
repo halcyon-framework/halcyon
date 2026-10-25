@@ -56,6 +56,13 @@ impl PartialEq for SdfMaterialKey {
 }
 
 impl SdfMaterialKey {
+    /// A pending revision may share geometry, never another owner/target basis.
+    pub(crate) fn same_owner_target(&self, other: &Self) -> bool {
+        let mut same_revision = other.clone();
+        same_revision.revision = self.revision;
+        self == &same_revision
+    }
+
     pub(crate) fn new(
         tree_lifetime: WidgetTreeLifetimeToken,
         owner: TreeWidgetId,

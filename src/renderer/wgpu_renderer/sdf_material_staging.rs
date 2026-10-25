@@ -225,6 +225,47 @@ pub(crate) struct SdfMaterialStaging {
 }
 
 impl SdfMaterialStaging {
+    /// Continuation of a still-selected V2 state, not admission of a new K.
+    pub(crate) fn can_continue_selection(
+        &self,
+        prospective: &SdfMaterialFrameInput,
+        selected: &SdfMaterialKey,
+    ) -> bool {
+        self.materials.iter().any(|material| {
+            &material.input.key == selected
+                && prospective.v2
+                && material.input.v2
+                && prospective.dark == material.input.dark
+                && prospective.key.same_owner_target(selected)
+        })
+    }
+
+    pub(crate) fn continuing_publication(
+        &self,
+        renderer: &mut WgpuRenderer,
+        prospective: &SdfMaterialFrameInput,
+        selected: &SdfMaterialKey,
+    ) -> Option<(SdfMaterialPublication, Option<ImageBindingIdentity>)> {
+        if !self.can_continue_selection(prospective, selected) {
+            return None;
+        }
+        let material = self
+            .materials
+            .iter()
+            .find(|material| &material.input.key == selected)?;
+        let StagedFront::Admitted(admission) = &material.front else {
+            return None;
+        };
+        // Recheck the OLD committed K and its actual resource. Revocation yields
+        // typed Unavailable, never an old Image passed off as the prospective K.
+        admission.publication_for_current(renderer, selected).ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_generation_count(&self) -> usize {
+        self.materials.len()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.materials.is_empty()
     }
@@ -327,28 +368,42 @@ impl SdfMaterialStaging {
         &mut self,
         renderer: &mut WgpuRenderer,
         current: &[SdfMaterialFrameInput],
+        selected: &[SdfMaterialKey],
     ) {
         self.materials.retain_mut(|material| {
-            if current.contains(&material.input) {
+            if current.contains(&material.input) || selected.contains(&material.input.key) {
                 material.retirement_pending = false;
                 true
             } else {
                 !material.retire_if_ready(renderer)
             }
         });
-        if self
+        let obsolete = self
             .materials
             .iter()
-            .any(|material| !current.contains(&material.input))
-        {
-            return;
-        }
+            .any(|material| !current.contains(&material.input));
         for input in current {
             if self
                 .materials
                 .iter()
                 .any(|material| &material.input == input)
             {
+                continue;
+            }
+            if !input.v2 && obsolete {
+                continue;
+            }
+            // One selected front plus one preparing/retiring generation. Rapid
+            // supersession waits for real custody completion, never allocates a tail.
+            let retained = self
+                .materials
+                .iter()
+                .filter(|material| {
+                    material.input.key.owner() == input.key.owner()
+                        && material.input.key.tree_lifetime() == input.key.tree_lifetime()
+                })
+                .count();
+            if retained >= 2 {
                 continue;
             }
             let mut material = StagedMaterial {

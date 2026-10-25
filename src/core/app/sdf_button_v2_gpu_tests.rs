@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::event::*;
 use crate::renderer::sdf_frame_custody::{SdfCompiledFrame, SdfFramePlan};
+use crate::renderer::sdf_material_status::SdfMaterialStatus;
 use crate::runtime::binding_registry::BindingRegistry;
 
 #[test]
@@ -23,6 +24,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
         theme: Theme,
         scale: f32,
         clicks: Rc<Cell<u32>>,
+        require_image: bool,
     }
 
     impl Trial {
@@ -83,7 +85,68 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
                 .device
                 .poll(wgpu::PollType::Poll)
                 .unwrap();
+            if self.require_image {
+                self.assert_continuity();
+            }
             built
+        }
+
+        fn assert_continuity(&mut self) {
+            let request = self.request();
+            let input = self.harness.cache.sdf_paint_inputs.as_ref().unwrap()[&self.owner].clone();
+            let image = input.image.as_ref().expect("no empty V2 transition frame");
+            assert_eq!(input.requested_revision, request.revision);
+            assert_eq!(image.binding.availability(), Ok(()));
+            let publication = self.harness.cache.selected_sdf_materials.as_ref().unwrap()
+                [&self.owner]
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                publication.key(),
+                &input.key,
+                "committed image keeps its actual K"
+            );
+            assert!(
+                matches!(publication.status(), SdfMaterialStatus::Ready { binding }
+                if binding.identity() == image.binding.identity())
+            );
+            let staging = self.harness.cache.sdf_material_staging.as_ref().unwrap();
+            assert!(
+                staging.retained_generation_count() <= 2,
+                "bounded owner generations"
+            );
+            if input.key.revision() != request.revision {
+                let current = self.harness.cache.current_sdf_frame_inputs(&self.tree);
+                assert!(staging.can_continue_selection(&current[0], &input.key));
+                assert_ne!(
+                    publication.key().revision(),
+                    request.revision,
+                    "pending revision must not claim the old Image as Ready"
+                );
+            }
+            assert!(
+                self.harness
+                    .cache
+                    .sdf_scene_custody
+                    .has_reference(&input.key, image.binding.identity())
+            );
+            assert!(leaves(&self.harness.local_fragment(self.owner).unwrap()).iter()
+                .any(|node| matches!(node, SceneNode::Image(actual)
+                    if actual.texture_source == ImageTextureSource::Admitted(image.binding.identity())
+                        && actual.rect == image.coverage)));
+            // Compile the actual retained scene on every transition frame; drop
+            // terminally cancels this plan without claiming a GPU submission.
+            let compiled = self.compiled();
+            let data = compiled.plan().surface_compiled_data(self.surface).unwrap();
+            assert!(
+                data.frame_batches
+                    .batches
+                    .iter()
+                    .any(|batch| batch.key.pipeline == PipelineId::Image
+                        && batch.key.texture_id == Some(image.binding.identity().texture_id())
+                        && batch.key.image_generation
+                            == Some(image.binding.identity().generation()))
+            );
         }
 
         fn request(&self) -> crate::widgets::button::ButtonSdfRequestSnapshot {
@@ -313,8 +376,10 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
             theme: if dark { Theme::dark() } else { Theme::light() },
             scale,
             clicks,
+            require_image: false,
         };
         let rest_binding = trial.settle(false);
+        trial.require_image = true;
         let rest_revision = trial.request().revision;
         let face = trial.tree.get_absolute_paint_rect(node).unwrap();
         assert_eq!(face, RectF::new(20.0, 20.0, 120.0, 30.0));
@@ -343,7 +408,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
             "compiled old generation cannot retire"
         );
         assert!(
-            !trial
+            trial
                 .harness
                 .cache
                 .sdf_scene_custody
@@ -351,9 +416,27 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
                 .iter()
                 .any(|(_, id)| *id == rest_binding.identity())
         );
-        drop(cancelled);
+        let pending = &trial.harness.cache.sdf_paint_inputs.as_ref().unwrap()[&owner];
+        assert_eq!(pending.key.revision(), rest_revision);
+        assert_ne!(pending.key.revision(), trial.request().revision);
         let pressed_binding = trial.settle(true);
         assert_ne!(pressed_binding.identity(), rest_binding.identity());
+        assert!(
+            !trial
+                .harness
+                .cache
+                .sdf_scene_custody
+                .references()
+                .iter()
+                .any(|(_, identity)| *identity == rest_binding.identity())
+        );
+        assert_eq!(
+            rest_binding.availability(),
+            Ok(()),
+            "cancelled old plan still owns CPU custody"
+        );
+        drop(cancelled);
+        trial.frame();
         assert_eq!(
             rest_binding.availability(),
             Err(ImageBindingFailure::Unregistered)
@@ -399,7 +482,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
         trial.settle(true);
         assert_eq!(trial.clicks.get(), 1);
         trial.key(false);
-        let released = trial.settle(false);
+        trial.settle(false);
         assert_eq!(trial.clicks.get(), 2);
         trial.key(true);
         trial.settle(true);
@@ -414,6 +497,35 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
         .unwrap();
         trial.settle(false);
         assert_eq!(trial.clicks.get(), 2, "focus loss cancels keyboard press");
+        // Supersede pending generations faster than Frame A/B can commit them.
+        // Every ordinary frame still compiles one authentic committed image.
+        for _ in 0..4 {
+            trial.pointer(true);
+            trial.frame();
+            trial.router.cancel_pointer_session_with_tree(
+                &mut trial.tree,
+                PointerId::MOUSE,
+                CancellationReason::OverlayTakeover,
+                trial.domains.primary_state_mut(),
+            );
+            trial.frame();
+            trial.pointer(false);
+            trial.frame();
+        }
+        assert_eq!(trial.clicks.get(), 2);
+        trial
+            .domains
+            .primary_state_mut()
+            .focus_manager
+            .set_focus(Some(owner));
+        for _ in 0..4 {
+            trial.key(true);
+            trial.frame();
+            trial.key(false);
+            trial.frame();
+        }
+        assert_eq!(trial.clicks.get(), 6);
+        let released = trial.settle(false);
         let stable = trial.request();
         trial.frame();
         trial.frame();
@@ -444,6 +556,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
                 .any(|n| matches!(n,SceneNode::Text(t) if t.text=="Stage" && t.font_size==13.0))
         );
         // Withdrawal removes current E before the final certified resource retirement.
+        trial.require_image = false;
         trial
             .tree
             .node_mut(node)
@@ -455,6 +568,19 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
             .request_sdf_material(None)
             .unwrap();
         trial.frame();
+        assert!(
+            trial
+                .harness
+                .cache
+                .sdf_scene_custody
+                .references()
+                .is_empty()
+        );
+        assert!(
+            !leaves(&trial.harness.local_fragment(owner).unwrap())
+                .iter()
+                .any(|node| matches!(node, SceneNode::Image(_)))
+        );
         let deadline = Instant::now() + Duration::from_secs(15);
         while trial.harness.cache.sdf_material_staging.is_some() {
             assert!(Instant::now() < deadline);
@@ -478,7 +604,7 @@ fn canonical_button_sdf_v2_pressed_pixels_follow_real_input() {
             }
         }
         println!(
-            "V2 {} {}x: rest {:?}, pressed {:?}; pointer/key release+cancel, exact generation/custody and settled revision PASS",
+            "V2 {} {}x: rest {:?}, pressed {:?}; uninterrupted real pointer/key transitions, bounded exact generations, cancellation and retirement PASS",
             if dark { "dark" } else { "light" },
             scale,
             rest_face,
