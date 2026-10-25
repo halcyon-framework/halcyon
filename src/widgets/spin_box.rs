@@ -502,7 +502,15 @@ impl Widget for SpinBox {
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
         let button_width = geom.button_width;
-        let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+        let height_font_size = if self.label.is_some() {
+            cx.theme
+                .typography
+                .input_font_size
+                .max(cx.theme.typography.font_size)
+        } else {
+            cx.theme.typography.input_font_size
+        };
+        let metrics = cx.text_engine.font_metrics(height_font_size);
         let line_height = crate::core::text_engine::compute_control_line_height(
             cx.theme.typography.line_height,
             &metrics,
@@ -516,7 +524,7 @@ impl Widget for SpinBox {
         // [min..max] range so a SpinBox in a tight Flex row (grow=0) doesn't
         // clip its own digits. Falls back to the theme value_width and a
         // "999" floor so an unbounded SpinBox stays usable.
-        let font_size = cx.theme.typography.font_size;
+        let font_size = cx.theme.typography.input_font_size;
         let padding_x = cx.theme.geometry.text_field.padding_x;
         let widest_value_text = match (self.domain.min, self.domain.max) {
             (Some(lo), Some(hi)) => {
@@ -798,7 +806,7 @@ impl Widget for SpinBox {
         );
 
         // Value text (centered in value region) — or embedded TextField when editing.
-        let font_size = theme.typography.font_size;
+        let font_size = theme.typography.input_font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         let baseline_y = rect.y
             + compute_control_text_baseline_y(
@@ -835,6 +843,15 @@ impl Widget for SpinBox {
 
         // SPEC-HAL-208: Paint label text after control
         if let Some(label_text) = &self.label {
+            let font_size = theme.typography.font_size;
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y
+                + compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
             let label_x = rect.x + control_width + geom.label_gap;
             let run = cx.text_engine.shape(label_text, font_size);
             let label_y = baseline_y - metrics.ascent;

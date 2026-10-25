@@ -777,6 +777,8 @@ impl GeometrySpec {
 #[derive(Debug, Clone, Copy)]
 pub struct TypographySpec {
     pub font_size: f32,
+    /// Editable values; captions and surrounding labels keep `font_size`.
+    pub input_font_size: f32,
     pub line_height: f32,
     pub baseline_offset: f32,
     pub placeholder_opacity: f32,
@@ -803,7 +805,8 @@ impl Default for TypographySpec {
         // Anti-target: Touch UI, web comfort spacing
         // =====================================================================
         Self {
-            font_size: 13.0,   // T-M token (SPEC-HAL-092 §4)
+            font_size: 13.0, // T-M token (SPEC-HAL-092 §4)
+            input_font_size: 14.0,
             line_height: 20.0, // 5×4U grid (SPEC-HAL-092 §3)
             // SPEC-HAL-092A: Optical baseline correction.
             // Negative = move text up slightly to counteract visual sinking.

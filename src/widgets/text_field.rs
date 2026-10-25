@@ -1105,7 +1105,9 @@ impl Widget for TextField {
             && cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure)
         {
             let geom = cx.theme.geometry.text_field;
-            let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+            let metrics = cx
+                .text_engine
+                .font_metrics(cx.theme.typography.input_font_size);
             let line_height = crate::core::text_engine::compute_control_line_height(
                 cx.theme.typography.line_height,
                 &metrics,
@@ -1140,7 +1142,7 @@ impl Widget for TextField {
         // Paint/event code MUST NOT read theme directly for geometry.
         // Constructor defaults are inert fallbacks only.
         let geom = cx.theme.geometry.text_field;
-        let font_size = cx.theme.typography.font_size;
+        let font_size = cx.theme.typography.input_font_size;
         let metrics = cx.text_engine.font_metrics(font_size);
         let line_height = crate::core::text_engine::compute_control_line_height(
             cx.theme.typography.line_height,
@@ -1308,7 +1310,7 @@ impl Widget for TextField {
         let padding_x = geom.padding_x;
         let padding_y = geom.padding_y;
         let baseline_offset = t.typography.baseline_offset;
-        let font_size = t.typography.font_size;
+        let font_size = t.typography.input_font_size;
         let ascent = self.ascent;
         let descent = self.descent;
 

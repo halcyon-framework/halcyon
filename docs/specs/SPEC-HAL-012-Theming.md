@@ -290,6 +290,25 @@ Button profile are implemented without generalized consumer admission.
 
 ## 8. Layout-affecting configured values
 
+**Editable value typography — Adopted / Binding scoped default decision, JC,
+2026-10-25:** the existing theme typography owner provides a separate
+`input_font_size`, default 14 logical units, for TextField values, placeholders
+and password masks, TextArea/TextEdit document text, and the editable numeric
+value regions of SpinBox and Slider. Embedded editors and their host's value
+projection/cache SHALL consume the same token. ComboBox editable input and ghost
+completion use it; popup options and non-editable selection text retain the
+ordinary font. The general UI `font_size` remains 13: surrounding labels, section
+headings, Button captions, tooltips and other UI text are not enlarged.
+
+This is a small value-text default refinement, not a global scale or adoption of
+Draft 092B's role taxonomy. Existing density recipes, line height 20, baseline
+correction, padding and control-height policy remain unchanged; Intermediate30
+single-line inputs remain 30 logical units at 1x/2x. Layout/cache, shaping,
+selection, caret, password slots and Paint SHALL use coherent input metrics under
+their existing owners. A font change requires normal text/layout invalidation,
+never a paint-only font substitution or a per-widget optical correction. Existing
+explicit product configuration remains controlling.
+
 012 owns provision and coherence of configured values consumed by layout, not their interpretation or canonical geometry. Fonts and shaping attributes, padding, gaps, control dimensions and other metrics retain the meaning, constraints and ownership assigned by the component's accepted layout/text contract.
 
 A changed configured value MUST be classified by its actual effects under SPEC-HAL-354. Color or Image binding changes at a stable allocated extent can be PaintOnly; changed measurement/shaping inputs require the corresponding text/layout invalidation. Unchanged effective dependencies require no new work.

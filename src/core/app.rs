@@ -4672,6 +4672,10 @@ impl RetainedSceneCache {
 mod sdf_button_gpu_tests;
 
 #[cfg(test)]
+#[path = "app/input_value_typography_tests.rs"]
+mod input_value_typography_tests;
+
+#[cfg(test)]
 mod sdf_target_qualification_tests {
     use super::*;
     use crate::core::widget::Widget;

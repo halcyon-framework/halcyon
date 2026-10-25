@@ -393,8 +393,8 @@ pub struct ComboBox {
     control_height: f32,
     // Cached from theme for affordance painting and hit-testing
     affordance_width: f32,
-    // Cached from theme for rebuild_layout_cache (EventContext has no theme)
-    font_size: f32,
+    // Cached input metric for event-time rebuilds (EventContext has no theme).
+    input_font_size: f32,
     // Cached from layout for pointer hit-testing (total control width)
     last_layout_width: Cell<f32>,
     // When true, clicking the text area while popup is open closes the popup
@@ -508,7 +508,7 @@ impl ComboBox {
             control_height: 0.0,
             affordance_width: 0.0,
             // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
-            font_size: 13.0,
+            input_font_size: 14.0,
             last_layout_width: Cell::new(0.0),
             close_on_text_click: false,
             search_harness: None,
@@ -948,7 +948,7 @@ impl ComboBox {
                         (self.last_layout_width.get() - self.affordance_width).max(0.0);
                     self.text_field.rebuild_layout_cache(
                         text_width,
-                        self.font_size,
+                        self.input_font_size,
                         cx.text_engine(),
                     );
                     cx.invalidate_layout();
@@ -1266,7 +1266,9 @@ impl Widget for ComboBox {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         if cx.control_parts_request() == Some(crate::core::layout::ControlPartsRequest::Measure) {
             let geom = cx.theme.geometry.text_field;
-            let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+            let metrics = cx
+                .text_engine
+                .font_metrics(cx.theme.typography.input_font_size);
             let line_height = crate::core::text_engine::compute_control_line_height(
                 cx.theme.typography.line_height,
                 &metrics,
@@ -1282,7 +1284,7 @@ impl Widget for ComboBox {
             return LayoutResult::fit(Size::new(req.body_width, req.height));
         }
         self.affordance_width = affordance_width;
-        self.font_size = cx.theme.typography.font_size;
+        self.input_font_size = cx.theme.typography.input_font_size;
         let text_constraints = Constraints {
             max_width: (constraints.max_width - affordance_width).max(0.0),
             ..constraints
@@ -1310,7 +1312,12 @@ impl Widget for ComboBox {
         // Also consider the current input text width
         let input_text = self.text_field.text();
         let input_width = if !input_text.is_empty() {
-            let (w, _) = cx.text_engine.measure(input_text, font_size);
+            let input_font_size = if self.text_input_enabled {
+                self.input_font_size
+            } else {
+                font_size
+            };
+            let (w, _) = cx.text_engine.measure(input_text, input_font_size);
             w
         } else {
             0.0
@@ -1519,7 +1526,11 @@ impl Widget for ComboBox {
         // 2b. Ghost completion (visual only — muted suffix after typed text, not part of value)
         if self.popup_open.get() {
             if let Some(ref ghost) = self.ghost_completion {
-                let font_size = t.typography.font_size;
+                let font_size = if self.text_input_enabled {
+                    t.typography.input_font_size
+                } else {
+                    t.typography.font_size
+                };
                 let text_padding = t.geometry.text_field.padding_x;
                 let input_run = cx.text_engine.shape(self.text_field.text(), font_size);
                 let ghost_run = cx.text_engine.shape(ghost, font_size);

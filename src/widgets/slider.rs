@@ -525,7 +525,7 @@ impl Slider {
 
         // SPEC-HAL-210 INV-C2 (revised): Value label may be editable.
         if self.show_value {
-            let font_size = theme.typography.font_size;
+            let font_size = theme.typography.input_font_size;
 
             // Value field x depends on configured side.
             let value_field_x = if let Some(parts) = self.aligned_parts {
@@ -1268,7 +1268,14 @@ impl Widget for Slider {
             let mut total_width = size;
             let mut height = size;
             if self.label.is_some() || self.show_value {
-                let font_size = cx.theme.typography.font_size;
+                let font_size = if self.show_value {
+                    cx.theme
+                        .typography
+                        .input_font_size
+                        .max(cx.theme.typography.font_size)
+                } else {
+                    cx.theme.typography.font_size
+                };
                 let metrics = cx.text_engine.font_metrics(font_size);
                 let label_height = metrics.ascent + metrics.descent;
                 height = height.max(label_height);
@@ -1278,7 +1285,7 @@ impl Widget for Slider {
             }
             if self.show_value {
                 let max_text = self.max_value_text();
-                let font_size = cx.theme.typography.font_size;
+                let font_size = cx.theme.typography.input_font_size;
                 let padding_x = cx.theme.geometry.text_field.padding_x;
                 self.cached_font_size = font_size;
                 self.cached_text_field_padding_x = padding_x;
@@ -1314,7 +1321,14 @@ impl Widget for Slider {
         let mut height = track_height.max(cx.theme.geometry.text_field.height);
 
         if self.label.is_some() || self.show_value {
-            let font_size = cx.theme.typography.font_size;
+            let font_size = if self.show_value {
+                cx.theme
+                    .typography
+                    .input_font_size
+                    .max(cx.theme.typography.font_size)
+            } else {
+                cx.theme.typography.font_size
+            };
             let metrics = cx.text_engine.font_metrics(font_size);
             let label_height = metrics.ascent + metrics.descent;
             height = height.max(label_height);
@@ -1326,7 +1340,7 @@ impl Widget for Slider {
 
         if self.show_value {
             let max_text = self.max_value_text();
-            let font_size = cx.theme.typography.font_size;
+            let font_size = cx.theme.typography.input_font_size;
             let padding_x = cx.theme.geometry.text_field.padding_x;
             self.cached_font_size = font_size;
             self.cached_text_field_padding_x = padding_x;

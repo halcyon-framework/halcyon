@@ -1482,7 +1482,7 @@ impl Widget for TextArea {
         self.empty_line_selection_width =
             Self::finite_nonnegative(cx.theme.typography.empty_line_selection_width, 0.0);
 
-        let font_size = Self::finite_positive(cx.theme.typography.font_size, 13.0);
+        let font_size = Self::finite_positive(cx.theme.typography.input_font_size, 14.0);
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = Self::finite_nonnegative(metrics.ascent, font_size * 0.8);
         self.descent = Self::finite_nonnegative(metrics.descent, font_size * 0.2);
@@ -1751,7 +1751,7 @@ impl Widget for TextArea {
         );
         emit_rect_count += 1; // Background
 
-        let font_size = t.typography.font_size;
+        let font_size = t.typography.input_font_size;
         // SPEC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
         // not from layout_rect (local coords). Event handlers use layout_rect (local),
         // but paint must use the absolute rect parameter.

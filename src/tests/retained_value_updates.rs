@@ -9013,6 +9013,7 @@ fn button_default_row_matches_fields_and_contains_theme_font() {
     let domains = crate::core::event::InteractionDomains::new();
     for font in [theme.typography.font_size, theme.typography.font_size * 2.0] {
         theme.typography.font_size = font;
+        theme.typography.input_font_size = font; // This proof explicitly compares equal text metrics.
         tree.mark_subtree_dirty(root); // Same theme-change invalidation used by App.
         let frame = harness.frame_with_appearance(
             &mut tree,
