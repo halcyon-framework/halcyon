@@ -1129,6 +1129,8 @@ pub struct WgpuRenderer {
     /// Each entry owns Texture + TextureView + BindGroup.
     /// Invariant: image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
+    // Protection only; production reservation issuance is a separate gate.
+    protected_sdf_texture_ids: std::collections::HashSet<u64>,
     /// Shared registration queue (same Arc as GpuResources clones)
     pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Shared unregistration queue (same Arc as GpuResources clones)
@@ -1853,6 +1855,7 @@ impl WgpuRenderer {
             image_sampler,
             nearest_sampler,
             image_textures: std::collections::HashMap::new(),
+            protected_sdf_texture_ids: std::collections::HashSet::new(),
             pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_unregistrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_rgba8_registrations: std::sync::OnceLock::new(),
@@ -4833,7 +4836,21 @@ impl WgpuRenderer {
         Ok(binding)
     }
 
+    fn assert_unprotected_image_mutation(&self, texture_id: u64, operation: &str) {
+        assert!(
+            !self.protected_sdf_texture_ids.contains(&texture_id),
+            "protected SDF texture ID {texture_id}: unauthenticated {operation}"
+        );
+    }
+
+    #[cfg(test)]
+    fn protect_sdf_image_for_test(&mut self, texture_id: u64) {
+        assert!(self.image_textures.contains_key(&texture_id));
+        assert!(self.protected_sdf_texture_ids.insert(texture_id));
+    }
+
     fn insert_image_entry(&mut self, texture_id: u64, entry: ImageTextureEntry) {
+        self.assert_unprotected_image_mutation(texture_id, "image entry insertion");
         if let Some(previous) = self.image_textures.insert(texture_id, entry) {
             self.current_preparation = None;
             previous.revoke(crate::renderer::image_binding::ImageBindingFailure::Replaced);
@@ -4854,6 +4871,7 @@ impl WgpuRenderer {
     /// * `texture_id` - Application-chosen u64 identifier (INV-IMG-002: identity by handle)
     /// * `texture` - The wgpu::Texture to register (caller transfers ownership)
     pub fn register_image_texture(&mut self, texture_id: u64, texture: wgpu::Texture) {
+        self.assert_unprotected_image_mutation(texture_id, "texture registration");
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let bind_group = Self::create_image_bind_group(
@@ -4888,6 +4906,7 @@ impl WgpuRenderer {
     /// The view must already yield premultiplied-linear RGBA when sampled; this
     /// low-level boundary performs no content conversion.
     pub fn register_image_from_view(&mut self, texture_id: u64, view: wgpu::TextureView) {
+        self.assert_unprotected_image_mutation(texture_id, "view registration");
         let bind_group = Self::create_image_bind_group(
             &self.device,
             &self.image_bind_group_layout,
@@ -4916,6 +4935,7 @@ impl WgpuRenderer {
     /// filtering would blur candle edges.
     /// Nearest filtering does not change the premultiplied-linear precondition.
     pub fn register_image_from_view_nearest(&mut self, texture_id: u64, view: wgpu::TextureView) {
+        self.assert_unprotected_image_mutation(texture_id, "nearest view registration");
         let bind_group = Self::create_image_bind_group(
             &self.device,
             &self.image_bind_group_layout,
@@ -4943,12 +4963,69 @@ impl WgpuRenderer {
     /// Processes all registrations queued by widgets during layout without
     /// converting their premultiplied-linear sampled content.
     pub fn drain_pending_image_registrations(&mut self) {
-        let removals: Vec<PendingImageUnregistration> = {
-            let mut queue = self
+        // Validate one locked mutation batch before taking any entries. In
+        // particular, a rejected removal must keep its front textures queued.
+        let (removals, entries, rgba8_entries) = {
+            let mut removals = self
                 .pending_unregistrations
                 .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *queue)
+                .unwrap_or_else(|error| error.into_inner());
+            let mut entries = self
+                .pending_registrations
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let rgba8_queue = self
+                .pending_rgba8_registrations
+                .get()
+                .filter(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire));
+            let mut rgba8_pending = rgba8_queue.map(|queue| {
+                queue
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+            });
+            let conflict = removals
+                .iter()
+                .find(|entry| self.protected_sdf_texture_ids.contains(&entry.texture_id))
+                .map(|entry| (entry.texture_id, "queued unregistration"))
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .find(|entry| self.protected_sdf_texture_ids.contains(&entry.texture_id))
+                        .map(|entry| (entry.texture_id, "queued view registration"))
+                })
+                .or_else(|| {
+                    rgba8_pending
+                        .as_ref()
+                        .and_then(|pending| pending.items.as_ref())
+                        .and_then(|items| {
+                            items.iter().find(|entry| {
+                                self.protected_sdf_texture_ids
+                                    .contains(&entry.admission.texture_id)
+                            })
+                        })
+                        .map(|entry| (entry.admission.texture_id, "queued RGBA8 registration"))
+                });
+            if let Some((texture_id, operation)) = conflict {
+                // Release guards before panic: retain entries and avoid poisoning
+                // shared queues while an existing sampled front remains alive.
+                drop(rgba8_pending);
+                drop(entries);
+                drop(removals);
+                panic!("protected SDF texture ID {texture_id}: unauthenticated {operation}");
+            }
+            let removals = std::mem::take(&mut *removals);
+            let entries = std::mem::take(&mut *entries);
+            let rgba8_entries = rgba8_pending
+                .as_mut()
+                .map(|pending| pending.items.take().unwrap_or_default())
+                .unwrap_or_default();
+            if let Some(queue) = rgba8_queue {
+                queue
+                    .has_items
+                    .store(false, std::sync::atomic::Ordering::Release);
+            }
+            (removals, entries, rgba8_entries)
         };
 
         for removal in removals {
@@ -4959,15 +5036,6 @@ impl WgpuRenderer {
             self.unregister_image(texture_id);
             drop(retained_textures);
         }
-
-        let entries: Vec<PendingImageRegistration> = {
-            let mut queue = self
-                .pending_registrations
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *queue)
-        };
-
         for entry in entries {
             if entry.nearest {
                 self.register_image_from_view_nearest(entry.texture_id, entry.view);
@@ -4975,22 +5043,6 @@ impl WgpuRenderer {
                 self.register_image_from_view(entry.texture_id, entry.view);
             }
         }
-        let rgba8_entries = self
-            .pending_rgba8_registrations
-            .get()
-            .filter(|queue| queue.has_items.load(std::sync::atomic::Ordering::Acquire))
-            .map(|queue| {
-                let mut pending = queue
-                    .pending
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                let entries = pending.items.take().unwrap_or_default();
-                queue
-                    .has_items
-                    .store(false, std::sync::atomic::Ordering::Release);
-                entries
-            })
-            .unwrap_or_default();
         let requests = self
             .image_admission
             .get()
@@ -5024,6 +5076,7 @@ impl WgpuRenderer {
     ///
     /// Safe to call even if texture_id is not currently registered (no-op).
     pub fn unregister_image(&mut self, texture_id: u64) {
+        self.assert_unprotected_image_mutation(texture_id, "unregistration");
         if let Some(entry) = self.image_textures.remove(&texture_id) {
             self.current_preparation = None;
             entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
@@ -5048,6 +5101,7 @@ impl WgpuRenderer {
     ///
     /// Panics if the checked `w * h * 4` byte count overflows or differs from `rgba.len()`.
     pub fn register_image_rgba8_srgb(&mut self, texture_id: u64, w: u32, h: u32, rgba: &[u8]) {
+        self.assert_unprotected_image_mutation(texture_id, "RGBA8 registration");
         let expected =
             image_rgba8_byte_count(w, h).expect("SPEC-HAL-263: RGBA8 byte count overflow");
         assert_eq!(
@@ -7413,6 +7467,190 @@ impl WgpuRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sdf_protected_image_registrar_rejects_unauthenticated_mutations() {
+        use crate::renderer::custom_render_pass::{CustomRenderPass, PhysicalRect};
+        use crate::renderer::image_binding::ImageBindingFailure;
+        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+        fn rejected(operation: impl FnOnce()) {
+            let error = catch_unwind(AssertUnwindSafe(operation))
+                .expect_err("protected mutation must synchronously panic");
+            let message = error
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| error.downcast_ref::<&str>().copied())
+                .unwrap_or("");
+            assert!(message.contains("protected SDF texture ID"), "{message}");
+        }
+        fn texture(device: &wgpu::Device) -> wgpu::Texture {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("registrar collision fixture"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        }
+
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let protected = 4_202_610_305;
+        let ordinary = 4_202_610_306;
+        let mut producer = Some(
+            CustomRenderPass::new(protected, gpu.clone(), PhysicalRect::new(0, 0, 1, 1)).unwrap(),
+        );
+        renderer.drain_pending_image_registrations();
+        let binding = renderer.admit_image(protected).unwrap();
+        let identity = binding.identity();
+        renderer.protect_sdf_image_for_test(protected);
+        let still_current = |renderer: &mut WgpuRenderer| {
+            assert_eq!(binding.availability(), Ok(()));
+            assert_eq!(
+                renderer.admit_image(protected).unwrap().identity(),
+                identity
+            );
+        };
+
+        // Cleanup is outside the assertion unwind so producer Drop cannot cause
+        // a secondary panic or release a queued front before unregister.
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            rejected(|| renderer.register_image_texture(protected, texture(&gpu.device)));
+            still_current(&mut renderer);
+            rejected(|| {
+                renderer.register_image_from_view(
+                    protected,
+                    texture(&gpu.device).create_view(&Default::default()),
+                )
+            });
+            still_current(&mut renderer);
+            rejected(|| {
+                renderer.register_image_from_view_nearest(
+                    protected,
+                    texture(&gpu.device).create_view(&Default::default()),
+                )
+            });
+            still_current(&mut renderer);
+            rejected(|| renderer.register_image_rgba8_srgb(protected, 1, 1, &[255; 4]));
+            still_current(&mut renderer);
+            rejected(|| renderer.unregister_image(protected));
+            still_current(&mut renderer);
+            rejected(|| {
+                let _ = producer.as_ref().unwrap().register_front_now(&mut renderer);
+            });
+            still_current(&mut renderer);
+
+            renderer.register_image_rgba8_srgb(ordinary, 1, 1, &[255; 4]);
+            let first = renderer.admit_image(ordinary).unwrap();
+            renderer.register_image_texture(ordinary, texture(&gpu.device));
+            assert_eq!(first.availability(), Err(ImageBindingFailure::Replaced));
+            let ordinary_binding = renderer.admit_image(ordinary).unwrap();
+
+            // Even an earlier ordinary removal must remain unapplied when a
+            // different mutation queue contains a protected conflict.
+            gpu.pending_unregistrations
+                .lock()
+                .unwrap()
+                .push(PendingImageUnregistration {
+                    texture_id: ordinary,
+                    retained_textures: Vec::new(),
+                });
+            gpu.pending_registrations
+                .lock()
+                .unwrap()
+                .push(PendingImageRegistration {
+                    texture_id: protected,
+                    view: texture(&gpu.device).create_view(&Default::default()),
+                    nearest: false,
+                });
+            rejected(|| renderer.drain_pending_image_registrations());
+            still_current(&mut renderer);
+            assert_eq!(ordinary_binding.availability(), Ok(()));
+            assert_eq!(gpu.pending_unregistrations.lock().unwrap().len(), 1);
+            assert_eq!(gpu.pending_registrations.lock().unwrap().len(), 1);
+            gpu.pending_registrations.lock().unwrap().clear();
+            gpu.pending_registrations
+                .lock()
+                .unwrap()
+                .push(PendingImageRegistration {
+                    texture_id: ordinary,
+                    view: texture(&gpu.device).create_view(&Default::default()),
+                    nearest: true,
+                });
+            renderer.drain_pending_image_registrations();
+            assert_eq!(
+                ordinary_binding.availability(),
+                Err(ImageBindingFailure::Unregistered)
+            );
+            let ordinary_binding = renderer.admit_image(ordinary).unwrap();
+
+            let ordinary_request = gpu
+                .queue_image_rgba8_srgb(ordinary, 1, 1, vec![255; 4])
+                .unwrap();
+            let protected_request = gpu
+                .queue_image_rgba8_srgb(protected, 1, 1, vec![255; 4])
+                .unwrap();
+            rejected(|| renderer.drain_pending_image_registrations());
+            still_current(&mut renderer);
+            assert_eq!(ordinary_binding.availability(), Ok(()));
+            assert_eq!(ordinary_request.try_resolve().unwrap(), None);
+            assert_eq!(protected_request.try_resolve().unwrap(), None);
+            assert_eq!(
+                renderer.pending_image_rgba8_registrations_for_test(),
+                Some(2)
+            );
+            // Explicit test recovery removes only its rejected unauthenticated
+            // request; the normal request is then consumed by the real drain.
+            renderer
+                .pending_rgba8_registrations
+                .get()
+                .unwrap()
+                .pending
+                .lock()
+                .unwrap()
+                .items
+                .as_mut()
+                .unwrap()
+                .retain(|entry| entry.admission.texture_id != protected);
+            renderer.drain_pending_image_registrations();
+            assert_eq!(
+                ordinary_binding.availability(),
+                Err(ImageBindingFailure::Replaced)
+            );
+            assert!(ordinary_request.try_resolve().unwrap().is_some());
+            still_current(&mut renderer);
+
+            producer.take().unwrap().destroy_deferred().unwrap();
+            rejected(|| renderer.drain_pending_image_registrations());
+            still_current(&mut renderer);
+            let removals = gpu.pending_unregistrations.lock().unwrap();
+            assert_eq!(removals.len(), 1);
+            assert_eq!(removals[0].texture_id, protected);
+            assert_eq!(removals[0].retained_textures.len(), 2);
+            assert_eq!(removals[0].retained_textures[0].width(), 1);
+            drop(removals);
+        }));
+        renderer.protected_sdf_texture_ids.remove(&protected);
+        if let Some(producer) = producer.take() {
+            producer.destroy(&mut renderer);
+        }
+        renderer.drain_pending_image_registrations();
+        assert_eq!(
+            binding.availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+        if let Err(error) = outcome {
+            resume_unwind(error);
+        }
+    }
 
     #[test]
     fn window_surface_configuration_keeps_one_frame_queued() {
