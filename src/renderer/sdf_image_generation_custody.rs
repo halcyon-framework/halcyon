@@ -9,7 +9,9 @@ use super::custom_render_pass::CustomRenderPass;
 use super::image_binding::{
     ImageAdmissionError, ImageBinding, ImageBindingFailure, ImageBindingIdentity,
 };
-use super::wgpu_renderer::{GpuResources, WgpuRenderer};
+use super::wgpu_renderer::{
+    GpuResources, SdfReservationError, SdfTextureReservation, WgpuRenderer,
+};
 
 #[derive(Debug)]
 pub(super) enum SdfImageCustodyError {
@@ -22,6 +24,7 @@ pub(super) enum SdfImageCustodyError {
     CounterOverflow,
     Uncertified,
     PollFailed,
+    Reservation(SdfReservationError),
 }
 
 #[derive(Clone)]
@@ -47,6 +50,7 @@ pub(super) struct SdfImageGenerationCustody {
     queue: Arc<wgpu::Queue>,
     uses: Arc<SamplingUses>,
     retirement_requested: bool,
+    reservation: Option<SdfTextureReservation>,
 }
 
 impl SdfImageGenerationCustody {
@@ -64,7 +68,19 @@ impl SdfImageGenerationCustody {
             queue: gpu.queue.clone(),
             uses: Arc::new(SamplingUses::default()),
             retirement_requested: false,
+            reservation: None,
         }
+    }
+
+    pub(super) fn new_reserved(
+        producer: CustomRenderPass,
+        binding: ImageBinding,
+        gpu: &GpuResources,
+        reservation: SdfTextureReservation,
+    ) -> Self {
+        let mut generation = Self::new(producer, binding, gpu);
+        generation.reservation = Some(reservation);
+        generation
     }
 
     pub(super) fn identity(&self) -> ImageBindingIdentity {
@@ -148,11 +164,32 @@ impl SdfImageGenerationCustody {
         if current.identity() != self.identity() {
             return Err(SdfImageCustodyError::IdentityMismatch);
         }
+        if let Some(reservation) = self.reservation.as_ref() {
+            let certificate = SdfImageRetirementCertificate {
+                identity: self.identity(),
+            };
+            renderer
+                .retire_reserved_sdf_generation(reservation, &certificate, &mut self.producer)
+                .map_err(SdfImageCustodyError::Reservation)?;
+            self.reservation = None;
+            return Ok(true);
+        }
         self.producer
             .take()
             .expect("validated retained producer")
             .destroy(renderer);
         Ok(true)
+    }
+}
+
+/// Constructed only after this module has certified zero CPU and pending GPU uses.
+pub(super) struct SdfImageRetirementCertificate {
+    identity: ImageBindingIdentity,
+}
+
+impl SdfImageRetirementCertificate {
+    pub(super) fn identity(&self) -> ImageBindingIdentity {
+        self.identity
     }
 }
 
@@ -195,6 +232,18 @@ impl SdfMaterialProducerRecord {
     ) -> Result<Self, (SdfMaterialProducerRecordError, SdfImageGenerationCustody)> {
         use super::sdf_material_status::{SdfMaterialPublication, SdfMaterialStatus};
 
+        if generation
+            .reservation
+            .as_ref()
+            .is_some_and(|reservation| reservation.key() != &prepared_key)
+        {
+            return Err((
+                SdfMaterialProducerRecordError::Publication(
+                    super::sdf_material_status::SdfMaterialRejection::KeyMismatch,
+                ),
+                generation,
+            ));
+        }
         if generation.retirement_requested {
             return Err((
                 SdfMaterialProducerRecordError::Custody(SdfImageCustodyError::Retiring),

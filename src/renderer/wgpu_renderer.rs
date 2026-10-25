@@ -51,6 +51,10 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[allow(dead_code)] // Explicit resource capability; canonical App invocation is not wired.
+mod sdf_image_reservation;
+pub(super) use sdf_image_reservation::{SdfReservationError, SdfTextureReservation};
+
 /// SPEC-HAL-359: Build one immutable execution schedule from the three
 /// individually Z-ordered pipeline streams.
 pub(crate) fn build_surface_draw_commands(
@@ -1129,8 +1133,11 @@ pub struct WgpuRenderer {
     /// Each entry owns Texture + TextureView + BindGroup.
     /// Invariant: image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
-    // Protection only; production reservation issuance is a separate gate.
+    // Unauthenticated registration and removal paths must reject these IDs.
     protected_sdf_texture_ids: std::collections::HashSet<u64>,
+    sdf_texture_reservations:
+        std::collections::HashMap<u64, sdf_image_reservation::SdfReservationState>,
+    next_sdf_texture_id: Option<u64>,
     /// Shared registration queue (same Arc as GpuResources clones)
     pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
     /// Shared unregistration queue (same Arc as GpuResources clones)
@@ -1856,6 +1863,8 @@ impl WgpuRenderer {
             nearest_sampler,
             image_textures: std::collections::HashMap::new(),
             protected_sdf_texture_ids: std::collections::HashSet::new(),
+            sdf_texture_reservations: std::collections::HashMap::new(),
+            next_sdf_texture_id: Some(1),
             pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_unregistrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             pending_rgba8_registrations: std::sync::OnceLock::new(),

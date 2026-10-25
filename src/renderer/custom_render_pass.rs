@@ -592,7 +592,12 @@ impl CustomRenderPass {
         pending.retain(|entry| entry.texture_id != self.texture_id);
     }
 
-    fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
+    pub(super) fn uses_baseline_resources(&self, gpu: &GpuResources) -> bool {
+        std::sync::Arc::ptr_eq(&self.gpu.device, &gpu.device)
+            && std::sync::Arc::ptr_eq(&self.gpu.queue, &gpu.queue)
+    }
+
+    pub(super) fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
         let front_texture = self
             .front_texture
             .as_ref()
