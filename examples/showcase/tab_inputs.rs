@@ -442,9 +442,9 @@ impl ShowcaseScreen {
                 Container::new(tip, 0.0).with_width(120.0).with_height(30.0)
             );
             let profile = if cx.app.theme.is_dark() {
-                halcyon::widgets::button::ButtonSdfRestingProfile::DarkV2
+                halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
             } else {
-                halcyon::widgets::button::ButtonSdfRestingProfile::LightV2
+                halcyon::widgets::button::ButtonSdfRestingProfile::LightV3
             };
             stage
                 .request_sdf_material(Some(profile))

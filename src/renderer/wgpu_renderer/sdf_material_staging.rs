@@ -23,6 +23,7 @@ pub(crate) struct SdfMaterialFrameInput {
     pub(crate) key: SdfMaterialKey,
     pub(crate) dark: bool,
     pub(crate) v2: bool,
+    pub(crate) v3: bool,
     pub(crate) pressed: bool,
 }
 
@@ -100,7 +101,9 @@ impl MaterialMapping {
         );
         let half_size = [face.width * 0.5, face.height * 0.5];
         let center = [left + half_size[0], top + half_size[1]];
-        let material = if input.v2 {
+        let material = if input.v3 {
+            StaticSdfMaterial::v3(input.dark, scale, half_size, center, input.pressed)
+        } else if input.v2 {
             StaticSdfMaterial::v2(input.dark, scale, half_size, center, input.pressed)
         } else {
             StaticSdfMaterial::resting(input.dark, scale, half_size, center)
@@ -221,11 +224,12 @@ impl StagedMaterial {
 pub(crate) struct SdfMaterialStaging {
     pipelines: Option<StaticSdfPipelines>,
     v2_pipelines: Option<StaticSdfPipelines>,
+    v3_pipelines: Option<StaticSdfPipelines>,
     materials: Vec<StagedMaterial>,
 }
 
 impl SdfMaterialStaging {
-    /// Continuation of a still-selected V2 state, not admission of a new K.
+    /// Continuation within one still-selected stateful profile, never a new K.
     pub(crate) fn can_continue_selection(
         &self,
         prospective: &SdfMaterialFrameInput,
@@ -233,8 +237,9 @@ impl SdfMaterialStaging {
     ) -> bool {
         self.materials.iter().any(|material| {
             &material.input.key == selected
-                && prospective.v2
-                && material.input.v2
+                && (prospective.v2 || prospective.v3)
+                && prospective.v2 == material.input.v2
+                && prospective.v3 == material.input.v3
                 && prospective.dark == material.input.dark
                 && prospective.key.same_owner_target(selected)
         })
@@ -390,7 +395,7 @@ impl SdfMaterialStaging {
             {
                 continue;
             }
-            if !input.v2 && obsolete {
+            if !(input.v2 || input.v3) && obsolete {
                 continue;
             }
             // One selected front plus one preparing/retiring generation. Rapid
@@ -434,7 +439,10 @@ impl SdfMaterialStaging {
                     Ok(reservation) => {
                         front.reservation = Some(reservation);
                         let gpu = renderer.gpu_resources();
-                        let pipelines = if input.v2 {
+                        let pipelines = if input.v3 {
+                            self.v3_pipelines
+                                .get_or_insert_with(|| StaticSdfPipelines::new_v3(&gpu))
+                        } else if input.v2 {
                             self.v2_pipelines
                                 .get_or_insert_with(|| StaticSdfPipelines::new_v2(&gpu))
                         } else {

@@ -4589,6 +4589,7 @@ impl RetainedSceneCache {
                     key: qualified.key.clone(),
                     dark: qualified.request.request().profile.is_dark(),
                     v2: qualified.request.request().profile.is_v2(),
+                    v3: qualified.request.request().profile.is_v3(),
                     pressed: qualified.request.request().pressed,
                 },
             )

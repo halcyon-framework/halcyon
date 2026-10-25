@@ -143,22 +143,32 @@ fn appearance_layer_z_index(role: AppearanceRole) -> ZIndex {
     }
 }
 
-/// Explicit SDF profile; V1 is static and V2 follows the existing pressed lifetime.
+/// Explicit SDF profile; V2/V3 follow the existing pressed lifetime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonSdfRestingProfile {
     Light,
     Dark,
     LightV2,
     DarkV2,
+    LightV3,
+    DarkV3,
 }
 
 impl ButtonSdfRestingProfile {
     pub(crate) fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::DarkV2)
+        matches!(self, Self::Dark | Self::DarkV2 | Self::DarkV3)
     }
 
     pub(crate) fn is_v2(self) -> bool {
         matches!(self, Self::LightV2 | Self::DarkV2)
+    }
+
+    pub(crate) fn is_v3(self) -> bool {
+        matches!(self, Self::LightV3 | Self::DarkV3)
+    }
+
+    fn follows_press(self) -> bool {
+        self.is_v2() || self.is_v3()
     }
 }
 
@@ -221,7 +231,9 @@ impl ButtonSdfRequestState {
     ) -> Result<(), ButtonSdfRequestError> {
         self.prepared_style_controls = prepared_style_controls;
         let pressed = !prepared_style_controls
-            && self.prospective.is_some_and(ButtonSdfRestingProfile::is_v2)
+            && self
+                .prospective
+                .is_some_and(ButtonSdfRestingProfile::follows_press)
             && pressed;
         if !self.pending && pressed == self.published_pressed {
             return Ok(());
@@ -783,7 +795,7 @@ impl Widget for Button {
             && [previous_sdf, next_sdf]
                 .into_iter()
                 .flatten()
-                .any(|input| input.profile.is_v2())
+                .any(|input| input.profile.follows_press())
         {
             cx.invalidate_paint();
         }

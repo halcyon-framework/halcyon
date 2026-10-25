@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Optional reference-E Button V3 (0.224.0-beta)** — Add a separate Stage-only light/dark trial with a thin material perimeter, deterministic filtered satin grain, gentle raised face and finite contact shadow, plus a concave pressed endpoint. V1/V2 sources, default controls, geometry, typography, focus and exact-generation transition custody remain unchanged; JC visual acceptance stays open.
+
 - **Optional 4E Button V2 continuity (0.223.1-beta)** — Keep the authentic committed V2 state while its next generation prepares, then switch Image and custody atomically in retained Paint. Two generations per owner bound overlap; withdrawal and resource failure remain fail-closed. Static material endpoints, default styling and interaction semantics are unchanged.
 
 - **Optional 4E Button V2 (0.223.0-beta)** — Add separately selected light/dark sculpted resting and concave pressed material endpoints driven by the existing pointer/keyboard lifecycle, with checked revisions and exact-generation custody. Showcase Stage uses V2; V1, universal Button styling, 30px geometry, 13px text and independent focus remain unchanged. Native visual acceptance remains open.

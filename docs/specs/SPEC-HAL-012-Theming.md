@@ -214,6 +214,35 @@ content/focus remain above it, and no default/last-good fallback is introduced.
 JC native visual acceptance remains OPEN; this is not a claim of rendered 4E
 conformance or an individual verbatim JC approval sentence.
 
+**Reference-E V3 extension — Adopted / Binding, JC visual direction relayed by
+Daedalus, 2026-10-25:** a separately selected V3 light/dark Button profile may
+reconcile the actual nine-design reference's E (middle of its second row). V1
+and V2 shader bytes, material endpoints and existing proofs SHALL remain intact.
+This admits a thin continuous dark material perimeter, independent of FocusCue;
+very low-amplitude deterministic satin/brushed face luminance with a gentle broad
+gradient; subtle upper-left/lower-right relief; and a more legible small external
+contact shadow. It admits neither a heavy frame nor a strong bevel. The reference
+is owner-supplied artwork for comparison, not a runtime image asset or a claim of
+pixel identity.
+
+V3 retains the radius-3 canonical face F, existing 1x/2x finite E/UV bounds,
+linear-premultiplied alpha, label typography/placement and independent focus above
+the material. Fine grain SHALL be anchored to material coordinates, filtered at
+the actual target scale, invariant with frame/time and incapable of publishing
+new revisions merely because another frame occurs. Its real pressed endpoint
+SHALL remain visibly concave and change the same perimeter/shadow material,
+through the existing pointer/keyboard release/cancel lifetime. No input, focus,
+capture, Timeline or layout authority is added.
+
+Existing prepared product selection retains priority. Only Showcase Stage is an
+opt-in trial; the universal default and other controls remain unchanged. The
+existing resource-owned staged admission, exact-generation custody and bounded
+committed-selection continuity apply within the same V3 profile/target only;
+Unavailable and withdrawal SHALL NOT use a last-good fallback. Real light/dark
+1x/2x resting/pressed GPU samples and comparison to the supplied E are required.
+Native subjective acceptance remains JC-owned and OPEN; this authorization does
+not declare gates 2/3 closed or V1/V2 visually accepted.
+
 `SurfaceFill<Source>` is the shared, geometry-independent rectangular fill value:
 Solid, the existing bounded Gradient, Image, or validated Stretch NinePatch. The
 Image source parameter preserves the source owner's typed address/binding

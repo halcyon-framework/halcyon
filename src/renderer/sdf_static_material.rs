@@ -113,6 +113,32 @@ impl StaticSdfMaterial {
     pub(super) fn as_bytes(&self) -> &[u8] {
         bytemuck::bytes_of(self)
     }
+
+    /// Separate reference-E profile; the V1/V2 constructors remain reproducible.
+    pub(super) fn v3(
+        dark: bool,
+        scale: f32,
+        half_size: [f32; 2],
+        center: [f32; 2],
+        pressed: bool,
+    ) -> Result<Self, &'static str> {
+        let mut material = Self::resting(dark, scale, half_size, center)?;
+        let srgb: f32 = if dark { 72.0 / 255.0 } else { 210.0 / 255.0 };
+        let base = Color::from_srgb(srgb, srgb, srgb, 1.0);
+        let deltas: [f32; 4] = [0.020, 0.035, 0.060, 0.045];
+        let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
+        material.base_linear = [base.r, base.g, base.b, 1.0];
+        material.light_linear = [
+            linear((srgb + deltas[0]).min(1.0)) - base.r,
+            base.r - linear((srgb - deltas[1]).max(0.0)),
+            linear((srgb + deltas[2]).min(1.0)) - base.r,
+            base.r - linear((srgb - deltas[3]).max(0.0)),
+        ];
+        material.shadow[3] = if dark { 0.30 } else { 0.24 };
+        material.press_progress = if pressed { 1.0 } else { 0.0 };
+        material.validate()?;
+        Ok(material)
+    }
 }
 
 pub(super) struct StaticSdfPipelines {
@@ -128,6 +154,10 @@ impl StaticSdfPipelines {
 
     pub(super) fn new_v2(gpu: &GpuResources) -> Self {
         Self::from_source(gpu, include_str!("shaders/button_4e_sdf_v2.wgsl"))
+    }
+
+    pub(super) fn new_v3(gpu: &GpuResources) -> Self {
+        Self::from_source(gpu, include_str!("shaders/button_4e_sdf_v3.wgsl"))
     }
 
     fn from_source(gpu: &GpuResources, source: &str) -> Self {

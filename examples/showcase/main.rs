@@ -1342,9 +1342,9 @@ impl Screen for ShowcaseScreen {
                 .and_then(|node| node.widget.as_any_mut().downcast_mut::<Button>())
             {
                 let profile = if want_dark {
-                    halcyon::widgets::button::ButtonSdfRestingProfile::DarkV2
+                    halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
                 } else {
-                    halcyon::widgets::button::ButtonSdfRestingProfile::LightV2
+                    halcyon::widgets::button::ButtonSdfRestingProfile::LightV3
                 };
                 button
                     .request_sdf_material(Some(profile))
