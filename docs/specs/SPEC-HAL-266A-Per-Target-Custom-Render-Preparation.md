@@ -176,6 +176,16 @@ invariant.
 
 ## 4. Boundary Ordering
 
+**Static opt-in ingress/source execution admission — Daedalus, 2026-10-25 (P6):**
+The scoped SPEC-HAL-012 §7.1 admission lifts only P5's Button request-ingress and
+static shader-source STOPs. An explicit request is published in the one ordinary
+Update; it cannot activate selection post-layout. Promotion of the exact tested
+private WGSL/Material ABI does not supply Frame A/B dispatch or an admitted Ready
+commit. The staged post-Paint registration and next-Update consumption below are
+unchanged, as are the post-preparation/pre-Paint commitment, P2 live-mount check,
+strict late-failure validation and independent content/focus geometry. Actual
+resource/frame/consumer execution proof and JC native visual acceptance remain OPEN.
+
 For the retained WidgetTree target being built by canonical `App::run` (the base
 surface in the live runtime):
 

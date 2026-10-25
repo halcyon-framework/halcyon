@@ -112,6 +112,15 @@ to renderer-private state.
 
 ### 3.3 Publication Boundary
 
+**Static 4E source admission — Adopted / Binding execution scope, Daedalus
+2026-10-25 (P6):** SPEC-HAL-012 §7.1 now admits the explicit Button-owned static
+opt-in request and exact tested WGSL/Material ABI as a private renderer source.
+The experimental source remains intact; promotion grants no generic shader API,
+Widget GPU ownership or ordinary Button CustomRenderParticipant admission.
+Existing reservation, authenticated generation, frozen-front, dual custody and
+failure rules remain mandatory. App staging/resource wiring and actual consumer
+proof remain gates 2/3 STOPs; neither source promotion nor compilation closes them.
+
 The only legal renderer-visible result of an offscreen producer is a registered
 sampled texture view referenced by `texture_id` from an ordinary `ImageNode`.
 Registration establishes sampling availability; the `ImageNode` establishes

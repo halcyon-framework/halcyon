@@ -162,6 +162,33 @@ Coordinates and device conversion remain governed by SPEC-HAL-024. Pipeline-spec
 
 ### 7.1 SurfaceFill value and initial execution profile
 
+**Static opt-in ingress and shader admission — Adopted / Binding contract and
+execution admission, Daedalus delegated architecture decision, 2026-10-25 (P6):**
+Only the P5 request-ingress and shader-source STOPs are lifted. The static 4E SDF
+profile is an explicit typed Button-owned appearance request, never the default
+or a general SurfaceFill. Existing prepared product-style and selection precedence
+remain controlling. The Button publishes its immutable request in its single
+ordinary Update; identical input retains its checked material revision, changed
+input increments it, and overflow rejects without wrapping. The engine qualifies
+the request with current mount lifetime/TreeWidgetId, SurfaceId and exact 266A
+target metrics. No GPU resource or second application consumer API belongs to Button.
+
+The exact selected WGSL in the isolated 4E proof and its f32 Material ABI are
+admitted for promotion to a private renderer-owned static source: unchanged light/
+dark resting colours, radius 3, finite 3-sigma shadow tail and the already selected
+1x/2x outsets, premultiplied-linear output and baseline-queue ownership. Both hover
+and press progress remain zero. This admits no animation, new shader API, default
+recipe change or alteration of the retained experimental source.
+
+This dated exception qualifies the earlier contract-only header; it does not
+close gates 2/3. Actual App Frame A/B dispatch, authenticated resource/failure
+transport, pre-Paint commitment and the Button E-image consumer still require
+their scoped implementation and proof. Only admitted Ready/Unavailable may drive
+that eventual contribution: face F stays canonical, shadow coverage E is derived,
+content/focus remain above it, and no default/last-good fallback is introduced.
+JC native visual acceptance remains OPEN; this is not a claim of rendered 4E
+conformance or an individual verbatim JC approval sentence.
+
 `SurfaceFill<Source>` is the shared, geometry-independent rectangular fill value:
 Solid, the existing bounded Gradient, Image, or validated Stretch NinePatch. The
 Image source parameter preserves the source owner's typed address/binding
