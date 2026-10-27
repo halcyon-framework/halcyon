@@ -1,7 +1,7 @@
 // SPEC-HAL-108 §13: Text Editing Policy Enforcement
 //
 // Centralized policy decision function for TextField and TextArea.
-// Widgets call this for focused Key/Text events only.
+// Widgets call this before ordinary event side effects; lifecycle cleanup is separate.
 
 use crate::core::event::{Event, KeyCode, KeyEvent};
 
@@ -100,23 +100,46 @@ pub fn decide_text_edit_policy(policy: &TextEditPolicy, event: &Event) -> Policy
     PolicyDecision::Allow
 }
 
-/// Check if an event represents a mutation (insert/delete/enter/text).
-/// Note: IME is explicitly out of scope for policy (separate lifecycle).
+pub(crate) fn is_primary_shortcut(modifiers: crate::core::event::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.meta
+    } else {
+        modifiers.ctrl
+    }
+}
+
+fn is_mutating_shortcut(text: &str) -> bool {
+    ["x", "v", "z", "y"]
+        .iter()
+        .any(|key| text.eq_ignore_ascii_case(key))
+}
+
+/// Classify edits before clipboard, history, composition or caret side effects.
 fn is_mutation_event(event: &Event) -> bool {
     match event {
         Event::Key(KeyEvent {
             key_code,
+            modifiers,
             is_down: true,
             ..
-        }) => matches!(
-            key_code,
-            KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter
-        ),
-        Event::Text(text_event) => {
-            // Text input is mutation unless it's a shortcut (ctrl/meta held)
-            // Shortcuts like Ctrl+C (copy) are not mutations
-            !text_event.modifiers.ctrl && !text_event.modifiers.meta
+        }) => {
+            matches!(
+                key_code,
+                KeyCode::Backspace | KeyCode::Delete | KeyCode::Enter | KeyCode::Space
+            ) || (is_primary_shortcut(*modifiers)
+                && matches!(key_code, KeyCode::Character(ch) if matches!(ch.to_ascii_lowercase(), 'x' | 'v' | 'z' | 'y')))
         }
+        Event::Text(text_event) => {
+            if is_primary_shortcut(text_event.modifiers) {
+                is_mutating_shortcut(&text_event.text)
+            } else {
+                !text_event.modifiers.ctrl && !text_event.modifiers.meta
+            }
+        }
+        Event::Ime(
+            crate::core::event::ImeEvent::PreEdit { .. }
+            | crate::core::event::ImeEvent::Commit { .. },
+        ) => true,
         _ => false,
     }
 }

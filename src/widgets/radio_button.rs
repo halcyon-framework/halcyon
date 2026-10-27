@@ -8,7 +8,6 @@ use crate::core::math::{RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, RoundedCorners};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -50,6 +49,7 @@ pub struct RadioButton {
     hover_t: f32,
     hover_target: f32,
     hover_anim: Option<TransitionHandle>,
+    hover_retiring: Option<TransitionHandle>,
 }
 
 impl RadioButton {
@@ -62,6 +62,7 @@ impl RadioButton {
             hover_t: 0.0,
             hover_target: 0.0,
             hover_anim: None,
+            hover_retiring: None,
         }
     }
 
@@ -74,6 +75,7 @@ impl RadioButton {
             hover_t: 0.0,
             hover_target: 0.0,
             hover_anim: None,
+            hover_retiring: None,
         }
     }
 
@@ -115,16 +117,23 @@ impl RadioButton {
     }
 
     fn animate_hover(&mut self, cx: &mut EventContext, target: f32, easing: Easing) {
-        if let Some(previous) = self.hover_anim.take() {
-            cx.cancel_animation(previous);
-        }
         self.hover_target = target;
-        self.hover_anim = cx.start_animation(Animation {
-            from: self.hover_t,
-            to: target,
-            duration: 0.08,
-            easing,
-        });
+        if cx.has_animation() {
+            for handle in [self.hover_retiring.take(), self.hover_anim.take()]
+                .into_iter()
+                .flatten()
+            {
+                cx.cancel_animation(handle);
+            }
+            self.hover_anim = cx.start_animation(Animation {
+                from: self.hover_t,
+                to: target,
+                duration: 0.08,
+                easing,
+            });
+        } else if let Some(handle) = self.hover_anim.take() {
+            self.hover_retiring = Some(handle);
+        }
         if self.hover_anim.is_none() && self.hover_t != target {
             self.hover_t = target;
             cx.invalidate_paint();
@@ -147,7 +156,7 @@ pub(crate) fn paint_radio_button(
     label: Option<&str>,
     state: &RadioButtonState,
     hover_t: f32,
-    focus_t: f32,
+    _focus_t: f32,
 ) {
     let theme = cx.theme;
     let geom = &theme.geometry.checkbox; // Reuse checkbox geometry for radio
@@ -157,10 +166,12 @@ pub(crate) fn paint_radio_button(
     let circle_y = rect.y + (rect.height - circle_size) / 2.0;
     let circle_rect = RectF::new(rect.x, circle_y, circle_size, circle_size);
 
-    // Colors based on projected state — focus changes border color instead of adding ring
+    let focused = !state.disabled && state.focused && cx.has_focus_cue();
+
+    // Pressed tint remains independent of the framework's focus-cue eligibility.
     let (bg_color, border_color) = if state.disabled {
         (theme.colors.surfaces.content, theme.colors.borders.default)
-    } else if state.active || (state.focused && !state.disabled) {
+    } else if state.active || focused {
         (theme.colors.surfaces.content, theme.colors.borders.focus)
     } else {
         let hover_border = theme
@@ -175,8 +186,7 @@ pub(crate) fn paint_radio_button(
     let outer_radius = circle_size * geom.checkmark_leg_ratio;
     let border_thickness = geom.border_thickness;
 
-    // Build decoration stack with border (focus is painted separately as
-    // a hairline stroke below — no shadow ring).
+    // The existing circle border carries the qualified indicator tint.
     let stack = DecorationStack::background(bg_color, outer_radius).with_border(BorderStyle::new(
         border_thickness,
         border_color,
@@ -192,31 +202,6 @@ pub(crate) fn paint_radio_button(
 
     // BorderStyle emits the outer border and inset fill at base_z=2.
     stack.paint(cx.scene, circle_rect, deco_state, 2);
-
-    // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke around the
-    // indicator circle (ControlFocusStyle::IndicatorStroke), never a glow.
-    if state.focused && !state.disabled {
-        let effective_focus_t = if focus_t > 0.001 { focus_t } else { 1.0 };
-        let chrome = theme.control_chrome(
-            ControlChromeCategory::BinarySelector,
-            if state.active {
-                ControlChromeState::Captured
-            } else {
-                ControlChromeState::Focused
-            },
-            ControlValidationState::Neutral,
-        );
-        let ring_radius =
-            theme.chrome_radius(ControlChromeCategory::BinarySelector, outer_radius, true);
-        cx.scene.push_border_rounded_rect(
-            circle_rect,
-            chrome.focus_color.with_alpha(effective_focus_t),
-            chrome.focus_width,
-            RoundedCorners::uniform(ring_radius),
-            crate::core::paint::LAYER_FOCUS,
-            None,
-        );
-    }
 
     // Draw selection dot if checked (widget-specific glyph)
     if state.checked {
@@ -335,6 +320,18 @@ impl Widget for RadioButton {
     }
 
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if let Some(handle) = self.hover_retiring {
+            match cx.sample_animation::<f32>(handle) {
+                Some(AnimationSample::TypeMismatch) => {
+                    panic!("RadioButton presentation handle must contain f32");
+                }
+                Some(_) => {
+                    cx.cancel_animation(handle);
+                    self.hover_retiring = None;
+                }
+                None => {}
+            }
+        }
         let Some(handle) = self.hover_anim else {
             return;
         };
@@ -348,8 +345,13 @@ impl Widget for RadioButton {
                 self.hover_anim = None;
                 self.hover_t
             }
-            Some(AnimationSample::Missing) | None => {
+            Some(AnimationSample::Missing) => {
                 self.hover_anim = None;
+                self.hover_target
+            }
+            None => {
+                self.hover_anim = None;
+                self.hover_retiring = Some(handle);
                 self.hover_target
             }
             Some(AnimationSample::TypeMismatch) => {
@@ -363,19 +365,21 @@ impl Widget for RadioButton {
     }
 
     fn needs_update(&self) -> bool {
-        self.hover_anim.is_some()
+        self.hover_anim.is_some() || self.hover_retiring.is_some()
     }
 
     fn on_mount(&mut self) {
         self.hover_t = 0.0;
         self.hover_target = 0.0;
         self.hover_anim = None;
+        self.hover_retiring = None;
     }
 
     fn on_unmount(&mut self) {
         self.hover_t = 0.0;
         self.hover_target = 0.0;
         self.hover_anim = None;
+        self.hover_retiring = None;
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -558,11 +562,84 @@ pub(crate) mod tests {
         assert!(!button.needs_update());
 
         button.on_hover_leave(&mut radio_event(Some(&mut timeline)));
+        let unavailable = button.hover_anim.unwrap();
+        assert_eq!(
+            timeline.sample::<f32>(unavailable),
+            AnimationSample::Active(1.0)
+        );
         assert_eq!(update(&mut button, None), (true, false, false));
         assert_eq!(button.hover_t, 0.0);
+        assert_eq!(
+            timeline.sample::<f32>(unavailable),
+            AnimationSample::Active(1.0)
+        );
+        assert!(
+            button.needs_update(),
+            "unavailable Update must retain custody while the admitted Timeline ID is still Active"
+        );
+        assert_eq!(update(&mut button, None), (false, false, false));
+        assert!(button.needs_update());
+        assert_eq!(button.hover_t, 0.0);
+        assert_eq!(
+            timeline.sample::<f32>(unavailable),
+            AnimationSample::Active(1.0)
+        );
+        assert_eq!(
+            update(&mut button, Some(&mut timeline)),
+            (false, false, false)
+        );
+        assert_eq!(
+            timeline.sample::<f32>(unavailable),
+            AnimationSample::Cancelled
+        );
         assert!(!button.needs_update());
+
         button.on_hover_enter(&mut radio_event(None));
         assert_eq!(button.hover_t, 1.0);
+        assert!(!button.needs_update());
+
+        button.on_hover_leave(&mut radio_event(Some(&mut timeline)));
+        let event_retiring = button.hover_anim.unwrap();
+        button.on_hover_enter(&mut radio_event(None));
+        assert_eq!(button.hover_t, 1.0);
+        assert!(button.hover_anim.is_none());
+        assert!(button.needs_update());
+        button.on_hover_leave(&mut radio_event(None));
+        assert_eq!(button.hover_t, 0.0);
+        button.on_hover_enter(&mut radio_event(None));
+        assert_eq!(button.hover_t, 1.0);
+        assert_eq!(update(&mut button, None), (false, false, false));
+        assert_eq!(
+            timeline.sample::<f32>(event_retiring),
+            AnimationSample::Active(1.0)
+        );
+        assert!(button.needs_update());
+        button.on_hover_leave(&mut radio_event(Some(&mut timeline)));
+        let replacement = button.hover_anim.unwrap();
+        assert_ne!(replacement, event_retiring);
+        assert_eq!(
+            timeline.sample::<f32>(event_retiring),
+            AnimationSample::Cancelled
+        );
+        assert_eq!(
+            timeline.sample::<f32>(replacement),
+            AnimationSample::Active(1.0)
+        );
+        assert_eq!(update(&mut button, None), (true, false, false));
+        assert_eq!(button.hover_t, 0.0);
+        assert!(button.needs_update());
+        assert_eq!(
+            timeline.sample::<f32>(replacement),
+            AnimationSample::Active(1.0)
+        );
+        assert_eq!(
+            update(&mut button, Some(&mut timeline)),
+            (false, false, false)
+        );
+        assert_eq!(
+            timeline.sample::<f32>(replacement),
+            AnimationSample::Cancelled
+        );
         assert!(!button.needs_update());
         button.on_unmount();
         assert_eq!(
@@ -611,6 +688,7 @@ pub(crate) mod tests {
             };
             assert_eq!(border.rect, circle);
             assert_eq!(border.z_index, 2);
+            assert_eq!(border.color, theme.colors.borders.default.into());
             assert_eq!(
                 border.radius,
                 size * theme.geometry.checkbox.checkmark_leg_ratio
@@ -670,11 +748,10 @@ pub(crate) mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(focus.len(), usize::from(focused && !disabled));
-            if let Some(focus) = focus.first() {
-                assert_eq!(focus.rect, circle);
-                assert_eq!(focus.border_color.a, 1.0);
-            }
+            assert!(
+                focus.is_empty(),
+                "projected member focus requires a current framework owner"
+            );
             if let Some(label) = label.filter(|label| !label.is_empty()) {
                 let text = nodes
                     .iter()

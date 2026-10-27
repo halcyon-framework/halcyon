@@ -44,10 +44,21 @@ pub fn paint_trigger_chrome(
     let font_size = cx.theme.typography.font_size;
     let padding_x = cx.theme.list_geom.padding_x;
     let list_colors = &cx.theme.colors.list;
+    let content_color = if flags.enabled {
+        list_colors.text
+    } else {
+        cx.theme.colors.typography.muted
+    };
+
+    let background_color = if flags.enabled && flags.hovered {
+        list_colors.row_hover
+    } else {
+        list_colors.row_background
+    };
 
     // Background
     cx.scene
-        .push_rect(rect, list_colors.row_background, LAYER_CONTENT, None);
+        .push_rect(rect, background_color, LAYER_CONTENT, None);
 
     // Border
     cx.scene.push_border_rect(
@@ -66,7 +77,7 @@ pub fn paint_trigger_chrome(
         &label_run,
         label_x,
         label_y,
-        list_colors.text,
+        content_color,
         vec![],
         LAYER_CONTENT + 1,
         None,
@@ -81,7 +92,7 @@ pub fn paint_trigger_chrome(
             &caret_run,
             caret_x,
             caret_y,
-            list_colors.text,
+            content_color,
             vec![],
             LAYER_CONTENT + 1,
             None,
@@ -90,12 +101,8 @@ pub fn paint_trigger_chrome(
 
     // Focus ring
     if flags.focused {
-        cx.scene.push_border_rect(
-            rect,
-            cx.theme.colors.borders.default,
-            2.0,
-            LAYER_FOCUS,
-            None,
-        );
+        let (focus_color, focus_width) = cx.theme.control_border(true, false, false);
+        cx.scene
+            .push_border_rect(rect, focus_color, focus_width, LAYER_FOCUS, None);
     }
 }

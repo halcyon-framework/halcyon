@@ -4,6 +4,16 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **V3 hover outline rounding (0.227.3-beta)** — Keep the Stage trial's existing hover/pressed border rounded to the same radius-3 face and focus cue. Colours, shadow, geometry, input and authenticated endpoint-pair custody are unchanged; other Button appearances retain their existing radii.
+
+- **Stage E finishing (0.227.2-beta)** — Shorten the Intermediate30 opt-in Stage trial to 84×30 with unchanged 13px caption metrics, round its existing V3 focus cue to the radius-3 face, and strengthen only LightV3's finite external contact shadow. Face tones, grain, material edge, DarkV3 material, V1/V2, other Buttons, endpoint-pair admission and input/custody behavior remain unchanged. Native visual acceptance stays open.
+
+- **LightV3 reference-E tone (0.227.1-beta)** — Lighten only the opt-in LightV3 face toward the owner-selected pale satin reference, retaining the darker concave pressed endpoint. DarkV3, V1/V2, shared shader, perimeter, grain, shadow, paired admission and input/custody behavior remain unchanged. Native visual acceptance remains open.
+
+- **Preadmitted V3 Button endpoints (0.227.0-beta)** — Prepare the existing Stage-only Rest and Pressed materials in two cells of one authenticated texture. Ordinary Update keeps a separate checked press revision; the first affected retained Paint selects its endpoint UV without another GPU preparation/admission cycle. Cold or changed-basis admission, exact-generation custody, certified retirement, colours, typography, focus and on-release activation remain unchanged.
+
+- **Atomic widget availability (0.226.0-beta)** — Add mount-qualified deferred enable/disable requests for Button and the three ordinary editors, plus independent editor read-only requests. The engine settles owner-only input cancellation and scoped focus transfer before Update; read-only retains selection/copy/navigation while rejecting document/history/IME mutation. Construction defaults, typography, geometry and prepared appearance precedence remain unchanged.
+
 - **Showcase idle telemetry (0.225.1-beta)** — Keep status telemetry on update-only demand so unchanged readouts reuse retained paint and skip rendering. Changed readings still invalidate their owner; display-paced updates, input, caret and real animations keep their existing cadence. Optional render-audit output separates updates from actual surface submissions/present calls, and the existing profiler counts local paints.
 
 - **Editable value typography (0.225.0-beta)** — Add the theme's separate 14px input-value token, increasing single-line, password, multiline and editable numeric values from 13px while captions, buttons, popup options and general UI remain 13px. Existing density heights, line height, baseline correction and editing/selection ownership are preserved.
@@ -13,6 +23,60 @@ All notable changes to the Halcyon UI framework.
 - **Optional 4E Button V2 continuity (0.223.1-beta)** — Keep the authentic committed V2 state while its next generation prepares, then switch Image and custody atomically in retained Paint. Two generations per owner bound overlap; withdrawal and resource failure remain fail-closed. Static material endpoints, default styling and interaction semantics are unchanged.
 
 - **Optional 4E Button V2 (0.223.0-beta)** — Add separately selected light/dark sculpted resting and concave pressed material endpoints driven by the existing pointer/keyboard lifecycle, with checked revisions and exact-generation custody. Showcase Stage uses V2; V1, universal Button styling, 30px geometry, 13px text and independent focus remain unchanged. Native visual acceptance remains open.
+
+- **Button satin resting face (0.222.26-beta)** — Default light and dark Buttons use the approved four-stop vertical gradient without an ordinary stroked border at rest. Focus styling, other state recipes, Intermediate30 metrics and 13px typography are unchanged; shadows and gradual hover/press lighting remain outside this slice.
+
+- **Intermediate30 density trial (0.222.25-beta)** — Add JC's scoped fourth density recipe under binding SPEC-HAL-091A and make it the framework/Showcase default, with nominal 30 logical px controls. Showcase accepts explicit Compact, Regular, Comfortable and Intermediate flags in that order of priority. The original three recipes, typography, UI scale and interaction policy are unchanged.
+
+- **Comfortable default density (0.222.24-beta)** — Halcyon and Showcase now default to the existing Comfortable preset with nominal 32 logical px controls for JC's visual trial. Explicit `--regular-density` selects Regular 28 and `--compact-density` selects Compact 24, with Compact taking precedence when both are supplied. Preset recipes and UI scale are unchanged.
+
+- **Regular default density (0.222.23-beta)** — Halcyon now defaults to the existing Regular preset with nominal 28 logical px controls. Showcase accepts `--compact-density` for the unchanged Compact preset; it takes precedence over the still-supported `--regular-density` flag. Density recipes and UI scale are unchanged.
+
+- **TextArea idle and scroll demand (0.222.22-beta)** — Caret animation demand follows current keyboard Capture during ordinary Update, while independent scrolling remains active through its final displayed position. Changed visual scroll offsets invalidate only the owner's paint; retained focus, editor behavior and the legacy no-publication fallback are preserved.
+
+- **TextField caret demand (0.222.21-beta)** — Standalone editors derive caret animation demand from current keyboard Capture during ordinary Update, so retained focus after release settles without unnecessary repaint. Captured blinking, editor behavior and the legacy focused fallback without appearance publication remain unchanged.
+
+- **Resting Button contrast and density preview (0.222.20-beta)** — Default Buttons retain the existing RaisedClickable resting surface and border without Compact canvas attenuation. Showcase accepts an optional `--regular-density` startup flag using the existing Regular recipe; its default density and control interactions remain unchanged.
+
+- **JC selector outlines (0.222.19-beta)** — Remove the additional enclosing focus rectangles from Checkbox, RadioButton/RadioGroup options and Switch under JC's scoped default-selector ruling. Existing indicators, labels, focus ownership, interactions and animation custody remain unchanged.
+
+- **DropdownMenu static hover (0.222.18-beta)** — Enabled triggers use the existing row-hover background immediately through owner-local hover callbacks. Focus styling, disabled content, geometry and menu actions remain unchanged, with no animation or continuing frame demand.
+
+- **DropdownMenu disabled content (0.222.17-beta)** — Disabled triggers use the existing muted typography tint for both label and caret. Enabled text, ordinary chrome, focus styling, geometry and action behavior remain unchanged.
+
+- **DropdownMenu configured focus style (0.222.16-beta)** — The existing navigation-focus border consumes the theme's focus tint and stroke width through the current border adapter, preserving focus eligibility, ordinary trigger chrome and menu behavior.
+
+- **DropdownMenu framework focus (0.222.15-beta)** — The existing trigger focus border follows current framework ownership and construction-time cue policy, suppressing false PointerDriven and stale-owner cues while preserving trigger appearance and menu behavior.
+
+- **Checkbox press handle custody (0.222.14-beta)** — Existing press replacements and keyboard clears cancel admitted playback when capability is available, otherwise retaining one displaced handle until Update can cancel it. Press visuals, legacy Paint sampling, timing and input semantics are unchanged.
+
+- **Checkbox check publication (0.222.13-beta)** — Checked visuals publish and settle in Update before retained Paint. Pointer preview, release/cancel behavior and silent programmatic sync preserve their semantics, while unavailable animation capability retains admitted check handles until actual cancellation. Press presentation is unchanged.
+
+- **SegmentedControl hover publication (0.222.12-beta)** — Hover progresses and settles through ordinary Update and retained Paint while the pointer is stationary. Paint reads published progress; replacement and unavailable-capability paths retain admitted handle custody without changing selection, focus, geometry or existing hover timing.
+
+- **SegmentedControl framework focus (0.222.11-beta)** — The existing segment ring follows current framework ownership and navigation-cue eligibility. PointerDriven and owner loss suppress false keyboard cues while segment geometry, selection, callbacks and input behavior remain unchanged.
+
+- **RadioButton hover custody** — Unavailable animation capability keeps admitted hover handles pending until Event or Update actually cancels them. Static fallback, normal hover timing, read-only Paint and projected semantics remain unchanged.
+
+- **TabBar keyboard demand (0.222.10-beta)** — Keyboard activation requests a frame only when it emits a selection intent. Active-tab and unavailable-target no-ops stay idle, while external selection ownership and pointer handling remain unchanged.
+
+- **Checkbox hover settlement (0.222.9-beta)** — Hover publishes and settles during Update, with owner-local invalidation and retained cancellation custody when animation capability is unavailable. Existing press/check presentation, active-press hover pin, activation, labels and focus enclosure remain unchanged.
+
+- **TabBar disabled navigation boundaries (0.222.8-beta)** — Left/Right skips disabled tabs without wrapping and retains the enabled target when no candidate exists in that direction. Existing reveal scrolling, external selection, input consumption and focus appearance remain unchanged.
+
+- **TabBar framework focus (0.222.7-beta)** — The current enabled tab gets one immediate theme-driven focus border from framework ownership and cue eligibility, including when selected. External content selection keeps its separate stripe; PointerDriven suppresses the navigation cue, with unchanged tab geometry and input behavior.
+
+- **TabBar retained hover (0.222.6-beta)** — Moving between tabs immediately invalidates the bar's changed hover paint without requesting continuous frames. Same-tab motion stays clean; tab selection, keyboard handling, geometry and scrolling remain unchanged.
+
+- **Switch presentation settlement (0.222.5-beta)** — Hover and thumb transitions publish and settle during Update, leaving Paint read-only. Retargeting cancels owned effects, missed completion and unavailable capability use explicit endpoint policies, and settled controls release local update demand without changing binary activation, label geometry or focus appearance.
+
+- **Selector focus enclosures (0.222.4-beta)** — Checkbox, Switch and the current RadioGroup member immediately show one framework-qualified focus perimeter around the complete indicator, gap and owned label. Owner loss and PointerDriven policy remove the cue without stale fades or duplicate radio rings; selection, activation, hit bounds and ordinary appearance remain unchanged.
+
+- **Switch inset thumb (0.222.3-beta)** — Switch draws a circular movable thumb using the theme's diameter and inset, with a thin neutral border and restrained track corners. Existing track placement, labels, hit bounds, state colors and activation behavior are preserved.
+
+- **ScrollArea resize allocation (0.222.2-beta)** — Bounded Flex allocations use the engine's full-constraint-aware child dispatcher, so nested ScrollAreas receive final tight constraints even when their dimensions match a loose measurement. Retained two-axis resize reversals, collapse and restore keep viewport, scrollbar and fitting-axis scroll geometry current; unchanged settled frames reuse completed geometry.
+
+- **TextField narrow resize (0.222.1-beta)** — Horizontal scrolling uses the existing caret-inclusive extent and clamps before visibility shortcuts. Tight aligned allocations, including widths smaller than the caret and zero, preserve editor state without asserting impossible containment; restoring width settles visibility through normal Layout. The existing mixed-editor regression covers shrink, restore, idempotence and callback preservation.
 
 - **Opt-in full-width SegmentedControl (0.222.0-beta)** — Added `with_fill_width` to distribute finite offered width across equal segments while preserving measured label minima and reporting narrow logical overflow. Intrinsic defaults and `with_equal_width` retain their behavior. Showcase Execution Flags opts in for Live/Replay/Canary/Locked; SPEC-HAL-274 records the scoped JC-approved layout extension.
 

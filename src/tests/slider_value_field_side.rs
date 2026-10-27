@@ -1254,6 +1254,9 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     };
     use crate::core::event_router::EventRouter;
     use crate::runtime::binding_registry::BindingRegistry;
+    use crate::widgets::text_widget_test_harness::{
+        TextWidgetTestHarness, TextWidgetTestHarnessRead,
+    };
     use crate::widgets::{ComboBox, ControlAlignmentGroup, ControlCaption, text_field::TextField};
     use std::time::Instant;
 
@@ -1275,12 +1278,17 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
     );
     let tip = tree.add_child(root, Box::new(TooltipHost::new("Node")), None, 1);
     let caption = tree.add_child(tip, Box::new(ControlCaption::new("Target node")), None, 0);
-    let field = tree.add_child(
-        caption,
-        Box::new(TextField::new().with_text("node")),
-        None,
-        0,
-    );
+    let changes = Rc::new(Cell::new(0));
+    let submits = Rc::new(Cell::new(0));
+    let cancels = Rc::new(Cell::new(0));
+    let mut editor = TextField::new().with_text("node");
+    let calls = Rc::clone(&changes);
+    editor.set_on_change(move |_| calls.set(calls.get() + 1));
+    let calls = Rc::clone(&submits);
+    editor.set_on_submit(move |_| calls.set(calls.get() + 1));
+    let calls = Rc::clone(&cancels);
+    editor.set_on_cancel(move || calls.set(calls.get() + 1));
+    let field = tree.add_child(caption, Box::new(editor), None, 0);
     let combo_row = tree.add_child(root, Box::new(ControlCaption::new("Target fleet")), None, 2);
     let combo = tree.add_child(
         combo_row,
@@ -1390,6 +1398,98 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
             .text(),
         "noXde"
     );
+    assert_eq!((changes.get(), submits.get(), cancels.get()), (1, 0, 0));
+    let (cursor, selection) = {
+        let editor = tree
+            .node_mut(field)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<TextField>()
+            .unwrap();
+        editor.set_cursor_pos_for_test(editor.text().len());
+        (
+            (editor.cursor_ref().pos, editor.cursor_ref().preferred_x),
+            (editor.selection().anchor, editor.selection().head),
+        )
+    };
+    let reserved_width = constraints.max_width - field_rect.width;
+    let padding_width = theme.geometry.text_field.padding_x * 2.0;
+    let caret_width = theme.typography.caret_thickness;
+    for (stage, width) in [
+        constraints.max_width,
+        reserved_width + padding_width + caret_width * 2.0,
+        reserved_width + padding_width + caret_width * 0.5,
+        reserved_width,
+        constraints.max_width,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut previous_scroll = None;
+        for _ in 0..2 {
+            tree.mark_layout_dirty(field);
+            test_begin_frame_layout_tracking();
+            {
+                let _guard = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+                layout_tree(
+                    &mut tree,
+                    root,
+                    Constraints::new(width, width, 0.0, f32::INFINITY),
+                    &theme,
+                    &mut text,
+                    None,
+                );
+            }
+            let actual = tree.get_absolute_paint_rect(field).unwrap();
+            let viewport = (actual.width - padding_width).max(0.0);
+            let editor = tree
+                .node_mut(field)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<TextField>()
+                .unwrap();
+            assert_eq!(editor.text(), "noXde");
+            assert_eq!(
+                (editor.cursor_ref().pos, editor.cursor_ref().preferred_x),
+                cursor
+            );
+            assert_eq!(
+                (editor.selection().anchor, editor.selection().head),
+                selection
+            );
+            let scroll = editor.scroll_x_for_test();
+            let cache = editor.layout_cache_mut();
+            let target = cache.boundaries().last().unwrap().x_logical;
+            let extent = cache.content_width();
+            let caret = cache.caret_thickness();
+            match stage {
+                1 => assert!(
+                    viewport >= caret
+                        && viewport < theme.typography.caret_margin * 2.0 + caret
+                        && viewport < extent
+                ),
+                2 => assert!(viewport > 0.0 && viewport < caret),
+                3 => assert_eq!(actual.width, 0.0),
+                _ => assert!(viewport >= extent),
+            }
+            assert!(scroll.is_finite());
+            assert!(scroll >= 0.0 && scroll <= (extent - viewport).max(0.0));
+            if viewport >= caret {
+                assert!(target >= scroll && target + caret <= scroll + viewport);
+            }
+            if let Some(previous) = previous_scroll {
+                assert_eq!(scroll, previous, "unchanged Layout must be idempotent");
+            }
+            previous_scroll = Some(scroll);
+            assert_eq!(tree.widget_id_for_node(field), Some(field_owner));
+            assert_eq!(domains.focus_manager.focused(), Some(field_owner));
+            assert_eq!(domains.keyboard_mode, KeyboardAuthorityMode::Capture);
+            assert_eq!((changes.get(), submits.get(), cancels.get()), (1, 0, 0));
+        }
+    }
+    assert_eq!(tree.get_absolute_paint_rect(field).unwrap(), field_rect);
     let mut harness = RetainedSceneTestHarness::new();
     let icons = IconRegistry::new(&[]);
     harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);

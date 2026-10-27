@@ -206,6 +206,7 @@ pub struct TextArea {
     id: WidgetInternalId,
     state: TextAreaState,
     focused: bool,
+    caret_animation_demand: Option<bool>,
     hover: bool,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
@@ -302,11 +303,57 @@ impl TextArea {
         }
     }
 
+    /// Select initial policy before mounting. Runtime changes use WidgetTree requests.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.config.is_enabled = enabled;
+        self
+    }
+
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.config.is_read_only = read_only;
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.config.is_enabled
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.config.is_read_only
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
+        if !enabled || (!self.config.is_read_only && read_only) {
+            delegate::handle_ime_cancel(
+                &mut self.state.ime_pre_composition_snapshot,
+                &mut self.state.undo_history,
+            );
+            self.state.clear_composition();
+        }
+        self.config.is_enabled = enabled;
+        self.config.is_read_only = read_only;
+        if !enabled {
+            self.state.drag_mode = TextAreaDragMode::None;
+            self.blink_caret_visible.set(false);
+            self.caret_animation_demand = Some(false);
+            self.auto_scroll_velocity_x.set(0.0);
+            self.auto_scroll_velocity_y.set(0.0);
+            self.scrollbar_v_dragging = false;
+            self.scrollbar_h_dragging = false;
+            let mut scroll = self.state.scroll.borrow_mut();
+            let visible = scroll.visual_offset();
+            scroll.end_drag();
+            scroll.set_force_animate(false);
+            scroll.jump_to_offset(visible);
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
             state: TextAreaState::new(),
             focused: false,
+            caret_animation_demand: None,
             hover: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
@@ -1403,7 +1450,12 @@ impl Widget for TextArea {
     ///
     /// Handles auto-scroll during drag-selection and scroll visual animation.
     /// This is the single authority for time-based scroll mutation.
-    fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
+        self.caret_animation_demand = cx.appearance_facts().map(|facts| facts.keyboard_captured());
+        if !self.config.is_enabled {
+            return;
+        }
+        let scroll_before = self.state.scroll.borrow().visual_offset();
         // Auto-scroll: apply stored velocity if drag-selection is active outside viewport
         let velocity_x = self.auto_scroll_velocity_x.get();
         let velocity_y = self.auto_scroll_velocity_y.get();
@@ -1422,6 +1474,9 @@ impl Widget for TextArea {
 
         // Animate scroll visual toward target with real dt
         self.state.scroll.borrow_mut().update_visual(dt);
+        if self.state.scroll.borrow().visual_offset() != scroll_before {
+            cx.invalidate_paint();
+        }
 
         // Store dt for next frame's selection hit-test anticipation
         self.last_frame_dt.set(dt);
@@ -2000,6 +2055,22 @@ impl Widget for TextArea {
             return false;
         }
 
+        if matches!(event, Event::Key(_) | Event::Text(_) | Event::Ime(_))
+            && cx.keyboard_mode != KeyboardAuthorityMode::Capture
+        {
+            return false;
+        }
+
+        let policy = TextEditPolicy {
+            enabled: self.config.is_enabled,
+            read_only: self.config.is_read_only,
+        };
+        match decide_text_edit_policy(&policy, event) {
+            PolicyDecision::Allow => {}
+            PolicyDecision::DenyConsume => return true,
+            PolicyDecision::DenyBubble => return false,
+        }
+
         // Request continuous frames while focused to ensure caret blink updates
         // This must be called every frame (flag is per-frame and reset by event router)
         if self.focused {
@@ -2008,21 +2079,6 @@ impl Widget for TextArea {
 
         // Reset caret to visible on any user activity (event phase, not paint phase)
         self.reset_caret_blink_on_activity(cx);
-
-        // SPEC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
-        if cx.keyboard_mode == KeyboardAuthorityMode::Capture
-            && matches!(event, Event::Key(_) | Event::Text(_))
-        {
-            let policy = TextEditPolicy {
-                enabled: self.config.is_enabled,
-                read_only: self.config.is_read_only,
-            };
-            match decide_text_edit_policy(&policy, event) {
-                PolicyDecision::Allow => {}
-                PolicyDecision::DenyConsume => return true,
-                PolicyDecision::DenyBubble => return false,
-            }
-        }
 
         match event {
             Event::Pointer(pe) => {
@@ -2813,10 +2869,8 @@ impl Widget for TextArea {
                 cursor_moved
             }
             Event::Text(text_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
-                #[cfg(target_os = "macos")]
-                let shortcut_mod = text_event.modifiers.meta;
-                #[cfg(not(target_os = "macos"))]
-                let shortcut_mod = text_event.modifiers.ctrl;
+                let shortcut_mod =
+                    crate::core::text_edit_policy::is_primary_shortcut(text_event.modifiers);
 
                 // Select All: Cmd/Ctrl + A
                 if shortcut_mod && (text_event.text == "a" || text_event.text == "A") {
@@ -3058,11 +3112,12 @@ impl Widget for TextArea {
     }
 
     fn needs_animation(&self) -> bool {
-        self.focused || self.state.scroll.borrow().needs_animation()
+        (self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused))
+            || (self.config.is_enabled && self.state.scroll.borrow().needs_animation())
     }
 
     fn wants_scroll(&self) -> bool {
-        true
+        self.config.is_enabled
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -3112,7 +3167,7 @@ impl Widget for TextArea {
     }
 
     fn capture_eligible(&self) -> bool {
-        self.config.is_enabled && !self.config.is_read_only
+        self.config.is_enabled
     }
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
@@ -3699,6 +3754,391 @@ mod tests {
     use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
     use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
     use crate::core::theme::Theme;
+
+    #[test]
+    fn text_area_caret_demand_settles_after_release_without_stalling_scroll() {
+        use crate::core::app::{FrameReason, FrameTime, RetainedSceneTestHarness};
+        use crate::core::event::{
+            InteractionDomains, PointerDevice, RawInputEvent, WheelDelta, WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::icons::builtin_registry;
+        use crate::core::input_fusion::InputFusion;
+        use crate::core::rect_authority::UpdateAuthorityGuard;
+        use crate::core::scene::{SceneNode, TextNode};
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::runtime::actions::ActionId;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::{flex::Flex, label::Label};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        fn area(tree: &WidgetTree, node: NodeId) -> &TextArea {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+        fn output<'a>(
+            nodes: &'a [SceneNode],
+            texts: &mut Vec<&'a TextNode>,
+            carets: &mut Vec<RectF>,
+            clips: &mut Vec<RectF>,
+        ) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) => texts.push(text),
+                    SceneNode::Rect(rect) if rect.z_index == crate::core::paint::LAYER_OVERLAY => {
+                        carets.push(rect.rect)
+                    }
+                    SceneNode::Clip(clip) => {
+                        clips.push(clip.rect);
+                        output(&clip.children, texts, carets, clips);
+                    }
+                    SceneNode::RetainedFragment(fragment) => {
+                        output(&fragment.children, texts, carets, clips)
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let content = (0..32)
+            .map(|i| format!("Line {i:02}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_spacing(12.0)), None, 0);
+        let node = tree.add_child(
+            root,
+            Box::new(TextArea::new().with_fixed_height(100.0).with_text(&content)),
+            None,
+            0,
+        );
+        let peer = tree.add_child(root, Box::new(Label::new("Stable peer")), None, 1);
+        let [root_id, owner, peer_id] = [root, node, peer].map(|id| tree.node(id).unwrap().id);
+        let theme = Theme::default();
+        let icons = builtin_registry();
+        let mut text = FontManagerTextEngine::new();
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let mut fusion = InputFusion::new();
+        let mut bindings = BindingRegistry::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let started = Instant::now();
+        let mut elapsed = Duration::ZERO;
+        let mut frame_index = 0;
+        macro_rules! frame {
+            ($millis:expr) => {{
+                let dt = Duration::from_millis($millis);
+                elapsed += dt;
+                frame_index += 1;
+                harness.frame_with_gesture_sessions(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(320.0, 160.0)),
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &FrameTime {
+                        now: started + elapsed,
+                        dt,
+                        frame_index,
+                        reason: FrameReason::Animation,
+                    },
+                    None,
+                    &mut domains,
+                    WindowId::PRIMARY,
+                    &mut router,
+                    &mut fusion,
+                )
+            }};
+        }
+        let state = |tree: &WidgetTree| {
+            let value = area(tree, node);
+            (
+                value.text().to_owned(),
+                value.state.cursor.pos,
+                value.state.selection.anchor,
+                value.state.selection.head,
+            )
+        };
+        let geometry = |tree: &WidgetTree| {
+            [root, node, peer].map(|id| {
+                let entry = tree.node(id).unwrap();
+                (
+                    entry.id,
+                    entry.widget.id(),
+                    tree.get_absolute_paint_rect(id).unwrap(),
+                    entry.layout_epoch,
+                )
+            })
+        };
+        let projection =
+            |nodes: &[SceneNode], expected_carets: usize, viewport: RectF, bounds: RectF| {
+                let mut texts = Vec::new();
+                let mut carets = Vec::new();
+                let mut clips = Vec::new();
+                output(nodes, &mut texts, &mut carets, &mut clips);
+                assert_eq!(clips, vec![viewport, bounds]);
+                assert_eq!(carets.len(), expected_carets);
+                assert!(!texts.is_empty());
+                for text in &texts {
+                    assert_eq!(text.font_size, theme.typography.font_size);
+                    assert_eq!(text.color, theme.colors.typography.primary.into());
+                    assert_eq!(text.z_index, LAYER_CONTENT + 2);
+                    assert!(text.backgrounds.is_empty());
+                }
+                for caret in carets {
+                    assert_eq!(caret.width, theme.typography.caret_thickness);
+                    assert!(caret.height > 0.0);
+                }
+                texts
+                    .iter()
+                    .map(|text| (text.text.clone(), text.position))
+                    .collect::<Vec<_>>()
+            };
+
+        frame!(16);
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        frame!(16);
+        router.reset_continuous_frames_request();
+        let original_state = state(&tree);
+        let original_geometry = geometry(&tree);
+        let rect = original_geometry[1].2;
+        let hit = |tree: &WidgetTree| {
+            let hit = tree.hit_test(rect.x + 10.0, rect.y + 20.0).unwrap();
+            (hit.widget_id, hit.local_pos, hit.absolute_bounds)
+        };
+        let original_hit = hit(&tree);
+        assert_eq!(original_hit.0, owner);
+        let viewport = area(&tree, node).clip_rect_for_test();
+        assert!(area(&tree, node).state.scroll.borrow().max_scroll().1 > 24.51);
+        assert_eq!(
+            area(&tree, node).state.scroll.borrow().target_offset(),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            area(&tree, node).state.scroll.borrow().visual_offset(),
+            (0.0, 0.0)
+        );
+        let peer_local = harness.local_fragment(peer_id).unwrap();
+        let root_local = harness.local_fragment(root_id).unwrap();
+
+        for _ in 0..2 {
+            router.set_frame_time_ms(elapsed.as_millis() as u64);
+            assert!(router.handle_engine_action(
+                &mut tree,
+                ActionId::ENTER_WIDGET,
+                Some(root),
+                domains.primary_state_mut(),
+                &mut text,
+                None
+            ));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Capture
+            );
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            router.reset_continuous_frames_request();
+            frame!(16);
+            projection(&harness.local_fragment(owner).unwrap(), 1, viewport, rect);
+            assert!(tree.node(node).unwrap().widget.needs_animation());
+            assert!(tree.any_widget_needs_animation());
+            frame!(530);
+            projection(&harness.local_fragment(owner).unwrap(), 0, viewport, rect);
+            assert!(tree.node(node).unwrap().widget.needs_animation());
+            router.set_frame_time_ms(elapsed.as_millis() as u64);
+            assert!(router.handle_engine_action(
+                &mut tree,
+                ActionId::RELEASE_CAPTURE,
+                Some(root),
+                domains.primary_state_mut(),
+                &mut text,
+                None
+            ));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert!(area(&tree, node).focused);
+            assert_eq!(state(&tree), original_state);
+            frame!(16);
+            assert!(!area(&tree, node).state.scroll.borrow().needs_animation());
+            assert!(area(&tree, node).focused);
+            assert!(
+                !tree.node(node).unwrap().widget.needs_animation(),
+                "released TextArea retains focus but must settle caret animation demand"
+            );
+            assert!(!tree.any_widget_needs_animation());
+            projection(&harness.local_fragment(owner).unwrap(), 0, viewport, rect);
+            assert!(router.continuous_frames_requested());
+            router.reset_continuous_frames_request();
+            let settled = harness.local_fragment(owner).unwrap();
+            let settled_geometry = geometry(&tree);
+            let idle = frame!(16);
+            assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
+            assert!(Arc::ptr_eq(
+                &settled,
+                &harness.local_fragment(owner).unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                &peer_local,
+                &harness.local_fragment(peer_id).unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                &root_local,
+                &harness.local_fragment(root_id).unwrap()
+            ));
+            assert_eq!(geometry(&tree), settled_geometry);
+            assert!(!router.continuous_frames_requested());
+        }
+
+        let resting = projection(&harness.local_fragment(owner).unwrap(), 0, viewport, rect);
+        let scroll_geometry = geometry(&tree);
+        let mut events = Vec::new();
+        fusion.process_raw(
+            RawInputEvent::PointerWheel {
+                window_id: WindowId::PRIMARY,
+                time: started + elapsed,
+                device: PointerDevice::Mouse,
+                delta: WheelDelta::Pixels(0.0, -24.51),
+                position: Point::new(rect.x + 30.0, rect.y + 30.0),
+            },
+            &mut events,
+        );
+        fusion.flush(&mut events);
+        assert_eq!(events.len(), 1);
+        router.set_frame_time_ms(elapsed.as_millis() as u64);
+        for event in events {
+            router.route_input_event(
+                &mut tree,
+                event,
+                Some(root),
+                &mut text,
+                None,
+                domains.primary_state_mut(),
+                &mut bindings,
+            );
+        }
+        assert_eq!(
+            area(&tree, node).state.scroll.borrow().target_offset(),
+            (0.0, 24.51)
+        );
+        assert_eq!(
+            area(&tree, node).state.scroll.borrow().visual_offset(),
+            (0.0, 0.0)
+        );
+        assert!(area(&tree, node).state.scroll.borrow().needs_animation());
+        assert!(tree.node(node).unwrap().widget.needs_animation());
+        assert!(tree.any_widget_needs_animation());
+        assert!(router.continuous_frames_requested());
+        router.reset_continuous_frames_request();
+        let mut terminal_seen = false;
+        for step in 0..64 {
+            let before = area(&tree, node).state.scroll.borrow().visual_offset();
+            let old_local = harness.local_fragment(owner).unwrap();
+            let painted = frame!(16);
+            let after = area(&tree, node).state.scroll.borrow().visual_offset();
+            assert!(after.1 > before.1);
+            assert!(painted.scene_built);
+            let current = harness.local_fragment(owner).unwrap();
+            assert!(!Arc::ptr_eq(&old_local, &current));
+            let displayed = projection(&current, 0, viewport, rect);
+            assert_eq!(displayed.len(), resting.len());
+            for ((actual_text, actual), (expected_text, initial)) in displayed.iter().zip(&resting)
+            {
+                assert_eq!(actual_text, expected_text);
+                assert_eq!(actual.x, initial.x);
+                assert_eq!(
+                    actual.y,
+                    initial.y - after.1.round(),
+                    "retained text must consume the current snapped visual offset, including its terminal frame"
+                );
+            }
+            assert!(Arc::ptr_eq(
+                &peer_local,
+                &harness.local_fragment(peer_id).unwrap()
+            ));
+            assert!(Arc::ptr_eq(
+                &root_local,
+                &harness.local_fragment(root_id).unwrap()
+            ));
+            assert_eq!(geometry(&tree), scroll_geometry);
+            assert_eq!(hit(&tree), original_hit);
+            assert_eq!(area(&tree, node).clip_rect_for_test(), viewport);
+            assert_eq!(state(&tree), original_state);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(
+                domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            if !area(&tree, node).state.scroll.borrow().needs_animation() {
+                assert_eq!(after, (0.0, 24.51));
+                assert_ne!(before.1.round(), after.1.round());
+                assert!(!tree.node(node).unwrap().widget.needs_animation());
+                assert!(!tree.any_widget_needs_animation());
+                terminal_seen = true;
+                break;
+            }
+            assert!(tree.node(node).unwrap().widget.needs_animation());
+            assert!(tree.any_widget_needs_animation());
+            if step == 0 {
+                assert!(after.1 > 0.0 && after.1 < 24.51);
+            }
+        }
+        assert!(
+            terminal_seen,
+            "ordinary Update frames must reach the real scroll target"
+        );
+        let terminal = harness.local_fragment(owner).unwrap();
+        let idle = frame!(16);
+        assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
+        assert!(Arc::ptr_eq(
+            &terminal,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(!router.continuous_frames_requested());
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            let mut cx = UpdateContext::new(None);
+            cx.begin_widget_update_for_owner(owner);
+            tree.node_mut(node).unwrap().widget.update(0.0, &mut cx);
+            assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+        }
+        assert!(tree.node(node).unwrap().widget.needs_animation());
+        assert!(tree.any_widget_needs_animation());
+        let republished = frame!(16);
+        assert!(!republished.scene_built && !republished.needs_next_frame);
+        assert!(!tree.node(node).unwrap().widget.needs_animation());
+        assert!(!tree.any_widget_needs_animation());
+        assert!(Arc::ptr_eq(
+            &terminal,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &peer_local,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &root_local,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+        assert_eq!(geometry(&tree), scroll_geometry);
+        assert_eq!(hit(&tree), original_hit);
+        assert_eq!(state(&tree), original_state);
+        assert_eq!(
+            area(&tree, node).state.scroll.borrow().visual_offset(),
+            (0.0, 24.51)
+        );
+        assert_eq!(
+            area(&tree, node).state.scroll.borrow().target_offset(),
+            (0.0, 24.51)
+        );
+    }
 
     struct NonFiniteMetricsEngine;
 

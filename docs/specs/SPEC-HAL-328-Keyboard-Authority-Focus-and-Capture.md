@@ -70,6 +70,27 @@ Inactive/background domains, rebuilds, focus loss and modal suspension retain
 their existing lifecycle; policy restores neither focus nor Capture and creates
 no second state stack. No stale key or presentation state survives those owners.
 
+**Scoped adopted execution — 2026-10-26:** Daedalus's delegated decision in
+SPEC-HAL-108 §13.5 admits one engine-owned deferred availability transition.
+Construction-time UiInteractionPolicy and static interaction capabilities remain
+unchanged; effective disabledness gates delivery through that operation. Enabled
+read-only Category-D editors remain explicitly Capture-eligible for selection,
+navigation and Copy, while the editing policy denies every mutation. No focus-only
+keyboard delivery, parallel authority or lifecycle bypass is admitted.
+
+**Button material contract and implementation admission.**
+Contract adoption does not establish source conformance. The existing renderer
+and resource owners must verify producer identity, typed request/publication and
+commit transport, precise failure causes, generation protection and the actual
+Button content/focus/retained integration before execution is claimed.
+Unresolved implementation admission remains unresolved and requires Daedalus/JC
+resolution, not executor invention. This correction selects no new source, ABI,
+target, runtime, material default or consumer behavior and adopts no Proposed
+SPEC-HAL-363/364 clauses.
+Verification establishes conformance and evidence; it does not admit another
+source, ABI, target, runtime, capability or consumer, or lift an unresolved
+admission. Such extensions require a separate governing-owner decision.
+
 ## 1. The Two States
 
 A widget can be in one of four interaction states:
@@ -923,7 +944,7 @@ Retained replacement and any existing culling/damage calculation MUST include ac
 
 ### 12.4 Visibility, enclosure and transition truth
 
-**INV-FC-2:** When navigation cues are eligible, the current Navigation-mode focused widget MUST have a visible focus indication wherever its accepted contract requires indication. A composite's current internal target MUST be identifiable while the composite holds framework focus. PointerDriven suppresses navigation cues without falsifying focus.
+**INV-FC-2:** When navigation cues are eligible, the current Navigation-mode focused widget MUST have a visible focus indication wherever its accepted contract requires indication. A composite's current internal target MUST be identifiable while the composite holds framework focus, subject to 208 INV-D3's 2026-10-24 default-selector exception for Checkbox, RadioButton/RadioGroup options and Switch. That exception requires no substitute navigation-focus ornament and does not equate selection with focus or change the actual internal target. PointerDriven suppresses navigation cues without falsifying focus.
 
 **INV-FC-3:** In Capture mode, the current keyboard-capture owner MUST have a visible indication distinguishable from that same owner's focus-only state. A skin may choose admitted color, width, material, intensity or decoration differences; the distinction is no longer restricted to one color and width modulation.
 
@@ -941,7 +962,7 @@ A finite outgoing decorative tail is allowed only when all of these conditions h
 
 This permission does not require outgoing tails and does not authorize infinite tails.
 
-**INV-FC-ENCLOSURE:** For a labeled control governed by SPEC-HAL-208, the focus treatment MUST cover its indicator, label and intervening gap as one control. An indicator-only ring is insufficient. The component may supply its unified target rect or an equivalent coordinated complete treatment; it MUST NOT split semantic ownership or introduce label widgets. Indicator-before-label content ordering and existing typography restrictions remain binding.
+**INV-FC-ENCLOSURE:** Except for the default selectors under SPEC-HAL-208 INV-D3's 2026-10-24 ruling, a labeled control governed by SPEC-HAL-208 MUST have focus treatment covering its indicator, label and intervening gap as one control; an indicator-only ring is insufficient where enclosure is required. The component may supply its unified target rect or an equivalent coordinated complete treatment; it MUST NOT split semantic ownership or introduce label widgets. The scoped exception does not relax Capture or other controls' requirements. Indicator-before-label content ordering and existing typography restrictions remain binding.
 
 Required indication remains subject to accepted clipping and visibility eligibility. Enclosure is defined against the full logical labeled-control target and clipped by the existing owner; it is not permission to escape a viewport, reveal a hidden target or change scroll behavior.
 
@@ -985,7 +1006,7 @@ Examples, not new widget policies:
 
 - Text fields may modulate their existing border or use another admitted complete treatment; text/editing/capture behavior stays unchanged.
 - Buttons may modulate their resting surface or add admitted decoration without acquiring keyboard capture.
-- Checkbox/radio/switch treatment must obey the applicable labeled-control enclosure and semantic contract.
+- Default checkbox/radio/switch treatment follows 208 INV-D3's 2026-10-24 no-additional-enclosure ruling; value indicators and existing indicator modulation remain, with no substitute navigation ornament required. Their semantic contract and other controls' focus/capture requirements remain unchanged.
 - Slider/range and other genuinely interactive controls retain their existing input contract. A radial gauge or other display-only widget does not become focusable because it can consume appearance.
 - A composite may project its own focused member/row/tab through the selected skin while the framework focus owner remains the composite.
 - Popup hover/highlight and list/tree state remain distinct from framework focus and capture; a skin cannot reinterpret them as ownership.
@@ -1018,6 +1039,14 @@ replaces active presentation control; immutable same-frame admission rejects
 stale cue-bearing history before publication. Authoritative teardown and
 deferred-focus semantics remain with their current owners.
 
+**Scoped optional Button SDF requirements — 2026-10-25:**
+
+Optional SDF material status under 012/266A changes no focus/capture owner,
+eligibility, domain, lifecycle or activation rule. Material unavailability is
+neither semantic disabledness nor optional absence. Required current FocusCue
+remains independent, immediate, canonically positioned and correctly clipped/
+ordered even when the material Image is unavailable; no extra cue is appended.
+
 ### 12.7 Rendering capability boundary
 
 The permission to author richer focus/capture appearance creates no rendering capability. Every requested effect MUST have an admitted primitive/material, clip behavior, ordering, color/alpha treatment and resource binding for the actual path.
@@ -1042,11 +1071,11 @@ A helper or Draft renderer/style document is evidence of available code, not ado
 
 **INV-FC-CLIP-Z:** All projection obeys existing clip/scroll/surface/composition scope and admitted explicit Z; appearance owns none of them.
 
-**INV-FC-2:** Eligible Navigation-mode focus is visibly indicated as required by §12.4, including the current internal target of a focused composite; application policy supplies eligibility independently of focus truth.
+**INV-FC-2:** Eligible Navigation-mode focus is visibly indicated as required by §12.4, subject to 208 INV-D3's scoped default-selector exception; application policy supplies eligibility independently of focus truth.
 
 **INV-FC-3:** Current keyboard capture is visibly distinguishable from focus-only state as required by §12.4, including through simultaneous states and permitted transitions.
 
-**INV-FC-ENCLOSURE:** Labeled-control focus treatment covers indicator, label and gap under 208, subject to existing clip/visibility authority.
+**INV-FC-ENCLOSURE:** Required labeled-control focus treatment covers indicator, label and gap under 208, including its scoped default-selector exception, subject to existing clip/visibility authority.
 
 **INV-FC-LIFECYCLE:** Existing 021/042/354 ownership governs timing, invalidation, cancellation, replacement and unmount; no stale decoration or orphaned frame demand survives.
 
@@ -1120,7 +1149,7 @@ text_engine.
 
 Composite widgets (ListView, TreeView, RadioGroup, TabBar, SegmentedControl) hold framework focus on a single widget per INV-F0 — the composite itself. Internal navigation among items mutates internal state (focused row, active tab, focused member) without violating the focus singleton.
 
-Visual indication for an internal target follows §12: the composite supplies its existing owner-authorized target and geometry, and the selected skin provides one coordinated complete projection while the composite holds framework focus. The skin may modulate existing emphasis or add admitted decoration; it cannot choose the target, create a child focus owner or conflate internal selected/focused/active identities. Required labeled-control enclosure remains binding. There is no second composite focus authority.
+Visual indication for an internal target follows §12: the composite supplies its existing owner-authorized target and geometry, and the selected skin provides one coordinated complete projection while the composite holds framework focus. The skin may modulate existing emphasis or add admitted decoration; it cannot choose the target, create a child focus owner or conflate internal selected/focused/active identities. Required labeled-control enclosure remains binding subject to 208 INV-D3's 2026-10-24 default-selector exception, including RadioGroup options. There is no second composite focus authority.
 
 Composite-specific rules unchanged from prior versions of this section:
 

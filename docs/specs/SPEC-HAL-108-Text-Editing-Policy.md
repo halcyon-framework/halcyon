@@ -397,3 +397,82 @@ Getter APIs (e.g., `cursor_byte_pos_for_test`) MUST be pure reads:
 
 Harness APIs MUST NOT be called from non-test code paths.
 The `test-harness` feature MUST NOT be enabled in production builds.
+
+### 13.5 Atomic runtime availability — adopted execution, 2026-10-26
+
+Daedalus's architectural decision under JC's delegated approval admits this
+scoped execution contract for ordinary Button, TextField, TextArea and TextEdit.
+The document's existing status and all unrelated constraints remain unchanged.
+This adopts no Proposed 363/364 or Draft cadence/typography clauses.
+
+The existing App deferred executor owns one shared private
+`apply_pending_widget_availability` operation with the live WidgetTree,
+EventRouter, InputFusion/binding state and that tree's actual interaction domain.
+The current canonical mounted tree remains PRIMARY under SPEC-HAL-151. Effective
+editor policy remains solely in existing editor config; Button owns one private
+enabled value. TextEdit forwards to its actual inner TextArea. There is no second
+effective policy in App, appearance, renderer or a global registry.
+
+`WidgetTree::request_widget_enabled(NodeId, bool)` and
+`request_widget_read_only(NodeId, bool)` enqueue only. ScreenContext and
+ScreenFrameContext delegate to that same lane when a tree exists; EventContext
+requests are self-only. Resolve a live mount at enqueue and qualify the lazy
+tree-owned lane by its dedicated tree-lifetime token and TreeWidgetId. Revalidate
+at execution. Dead, foreign, unavailable or unsupported targets, including
+read-only Button requests, are typed rejections without state changes. One
+coalesced record per owner retains final authored fields before the cutoff;
+equivalent effective policy is a no-op. Removal evicts pending work. A replacement
+tree cannot accept a prior tree's numeric identity. Construction builders may
+select initial policy before mounting; getters return effective policy, never
+queued intent. Production code SHALL NOT use harness setters or an immediate
+writable effective-policy bypass.
+
+Complete the current dispatch before applying policy. If it enqueues availability,
+end semantic intake at the normal between-event boundary and retain every
+remaining original qualified envelope in order for the next legal intake. Settle
+at the legal deferred/pre-Update cutoff before another semantic event, framework
+appearance/focus snapshot or retained reuse. Screen update/build and deferred
+callback requests join their legal cutoff. Lifecycle-produced requests remain
+for a subsequent legal boundary, never recursive application; pending settlement
+cannot be crossed by further input. No reentrant routing, second Widget Update,
+layout, Paint-time or SDF-prePaint application is admitted.
+
+Prevalidate the complete desired policy. Disabling terminates only that owner's
+old pointer/gesture/keyboard/scroll/hover/IME interaction before enabled=false is
+published atomically. Reuse tree-aware SystemCancel for actual captured sessions;
+removing a losing candidate cannot cancel another owner's winner. Other pointers
+and domains survive. Normal lifecycle role notifications occur once. A mounted
+widget is not destroyed: neither `on_widgets_destroyed` nor cancel-all is legal.
+The focus owner resolves the next eligible widget in the current scope, or None,
+without implicit wrap, scope escape or neighbor auto-Capture; release old keyboard
+Capture before transfer. Retire queued activation/IME ownership so later release
+cannot activate a disabled/re-enabled owner. Re-enable never restores focus,
+Capture or input. Transient IME cleanup preserves committed document and history.
+
+An enabled read-only editor remains focusable and explicitly Capture-eligible
+for selection, navigation, Copy and admitted scrolling. A read-only-only change
+may retain focus/Capture and allowed selection/scroll. Settle mutating IME before
+read-only takes effect; late commits cannot mutate document/history. Returning
+editable manufactures no input, focus, Capture or replay. Allowed undo/redo
+navigation never authorizes a document/history-mutating undo/redo operation.
+
+Both editors SHALL call the one `decide_text_edit_policy` gate before ordinary
+event-side effects, caret reset, clipboard, snapshots, history or mutation.
+Disabled denies pointer/key/text/IME/scroll with DenyBubble; engine lifecycle
+cleanup remains distinct. Read-only DenyConsume covers mutating Key and modifier
+Text Cut/Paste/Undo/Redo, insertion/deletion/newline and mutating IME entry/commit.
+Preserve Select All, Copy, navigation, harmless lifecycle cleanup and password
+copy restrictions. Reuse established modifier classification; no blanket shortcut
+denial, platform-policy fork or duplicated widget policy. Rejected operations
+preserve document/history/cursor/selection/clipboard as applicable.
+
+Effective eligibility, caret/scroll demand and existing appearance enabled facts
+must agree with policy. Clear Button press through existing Update/Timeline
+ownership without click. Only changed owner, old/new focus projections and
+necessary ancestor composition invalidate before first affected scene. Layout,
+unrelated LOCAL fragments, equal and rejected requests remain unchanged. No
+per-frame whole-tree availability discovery or replacement scheduler is admitted.
+Mounted canonical tests under both UiInteractionPolicy values SHALL use the
+public requests and this same production executor, covering cutoff preservation,
+capture/press cancellation, read-only commands/IME, next/None focus, fresh re-enable,
+obsolete mounts and first retained output/peer reuse.

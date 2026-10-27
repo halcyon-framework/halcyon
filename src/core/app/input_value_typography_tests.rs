@@ -268,3 +268,664 @@ fn input_value_typography_preserves_control_geometry_and_editor_alignment() {
         );
     }
 }
+
+fn export_compact_input_scene(
+    renderer: &mut WgpuRenderer,
+    compositor: &crate::compositor::Compositor,
+    surface: crate::compositor::SurfaceId,
+    nodes: Vec<SceneNode>,
+    theme: &Theme,
+    scale: f32,
+    name: &str,
+) {
+    use std::io::Write;
+    let mut scene = crate::core::scene::SceneGraph::new();
+    scene.root = nodes;
+    scene.clear_color = theme.colors.surfaces.base0.into();
+    let mut scenes = HashMap::new();
+    scenes.insert(surface, scene);
+    let plan = crate::renderer::DrawPlanBuilder::new().build_multi(
+        &scenes,
+        compositor.snapshot_multi(),
+        &mut crate::renderer::mesh_cache::MeshCache::new(),
+        |_| scale,
+        0,
+    );
+    renderer.advance_frame();
+    let compiled = renderer.compile_multi(&plan).unwrap().unwrap();
+    assert!(!matches!(
+        compiled.text_realization(surface).unwrap().outcome(),
+        crate::renderer::TextRealizationOutcome::Unavailable(_)
+    ));
+    let gpu = renderer.gpu_resources();
+    let (width, height) = compiled.get_target(surface).unwrap().physical_size;
+    let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("compact input evidence"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: gpu.format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let render = renderer
+        .encode_compiled_target_for_test(
+            &compiled,
+            surface,
+            &output.create_view(&Default::default()),
+        )
+        .unwrap();
+    let stride = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("compact input readback"),
+        size: u64::from(stride * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut copy = gpu.device.create_command_encoder(&Default::default());
+    copy.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &output,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([render, copy.finish()]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            sender.send(result).unwrap()
+        });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        gpu.device.poll(wgpu::PollType::Poll).unwrap();
+        match receiver.try_recv() {
+            Ok(result) => {
+                result.unwrap();
+                break;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "compact input GPU readback deadline"
+                );
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("compact input readback: {error}"),
+        }
+    }
+    let directory = std::path::Path::new("target/compact-input-appearance");
+    std::fs::create_dir_all(directory).unwrap();
+    let path = directory.join(format!("{name}.ppm"));
+    let mut file = std::fs::File::create(&path).unwrap();
+    write!(file, "P6\n{width} {height}\n255\n").unwrap();
+    let mapped = buffer.slice(..).get_mapped_range();
+    for row in mapped.chunks_exact(stride as usize).take(height as usize) {
+        for pixel in row[..(width * 4) as usize].chunks_exact(4) {
+            let rgb = match gpu.format {
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
+                    [pixel[2], pixel[1], pixel[0]]
+                }
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => {
+                    [pixel[0], pixel[1], pixel[2]]
+                }
+                format => panic!("unsupported compact input evidence format {format:?}"),
+            };
+            file.write_all(&rgb).unwrap();
+        }
+    }
+    drop(mapped);
+    buffer.unmap();
+    println!("actual GPU output: {} ({width}x{height})", path.display());
+}
+
+#[test]
+fn standard_inputs_preserve_metrics_and_routed_ownership() {
+    use crate::core::event::{FusedInputEvent, Modifiers, PointerButton, PointerDevice};
+    use crate::core::theme::DensityMode;
+    use crate::runtime::binding_registry::BindingRegistry;
+    for dark in [false, true] {
+        for scale in [1.0, 2.0] {
+            for (density, density_name) in [
+                (DensityMode::Compact, "compact24"),
+                (DensityMode::Regular, "regular28"),
+                (DensityMode::Intermediate30, "intermediate30"),
+                (DensityMode::Comfortable, "comfortable32"),
+            ] {
+                let theme = if dark {
+                    Theme::dark_with_density(density)
+                } else {
+                    Theme::light_with_density(density)
+                };
+                let mut renderer =
+                    pollster::block_on(WgpuRenderer::new_headless()).expect("real GPU required");
+                let bounds = RectF::new(0.0, 0.0, 320.0, 240.0);
+                let mut compositor = crate::compositor::Compositor::new(bounds);
+                let surface =
+                    compositor.create_surface(0, bounds, crate::compositor::SceneKey::BASE);
+                renderer
+                    .register_headless_render_target(
+                        surface,
+                        ((320.0 * scale) as u32, (240.0 * scale) as u32),
+                        scale,
+                    )
+                    .unwrap();
+                let target = renderer.custom_render_target_snapshot(surface).unwrap();
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(
+                    Box::new(
+                        Flex::column()
+                            .with_padding(EdgeInsets::all(12.0))
+                            .with_spacing(8.0),
+                    ),
+                    None,
+                    0,
+                );
+                let changes = Rc::new(Cell::new(0));
+                let observed = changes.clone();
+                let mut field = TextField::new().with_text("Node name");
+                field.set_select_all_on_capture(true);
+                field.set_on_change(move |_| observed.set(observed.get() + 1));
+                let field = tree.add_child(root, Box::new(field), None, 0);
+                let mut combo = ComboBox::simple(vec!["Canary".into(), "Stable".into()]);
+                combo.set_input_text("Canary".into());
+                let editable = tree.add_child(root, Box::new(combo), None, 0);
+                let mut combo = ComboBox::simple(vec!["Canary".into(), "Stable".into()]);
+                combo.set_input_text("Stable".into());
+                combo.set_text_input_enabled(false);
+                let selection = tree.add_child(root, Box::new(combo), None, 0);
+                let peer = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 0);
+                let mut domains = InteractionDomains::new();
+                let mut router = EventRouter::new();
+                let mut bindings = BindingRegistry::new();
+                let mut harness = RetainedSceneTestHarness::new();
+                harness.advance_transition_time(0.0);
+                let mut time_ms = 0_u64;
+                macro_rules! advance {
+                    ($elapsed:expr) => {{
+                        time_ms += $elapsed;
+                        harness.advance_transition_time(time_ms as f64 / 1000.0);
+                        router.set_frame_time_ms(time_ms);
+                    }};
+                }
+                let icons = crate::core::icons::builtin_registry();
+                let constraints = Constraints::tight(Size::new(320.0, 240.0));
+                macro_rules! frame {
+                    () => {
+                        harness.frame_with_scene_inputs(
+                            &mut tree,
+                            root,
+                            constraints,
+                            &theme,
+                            renderer.text_engine_mut(),
+                            &icons,
+                            Some(target),
+                            Some((&domains, WindowId::PRIMARY)),
+                            TooltipSceneInput::Explicit(None),
+                        )
+                    };
+                }
+                let first = frame!();
+                let peer_owner = tree.node(peer).unwrap().id;
+                let rects = [field, editable, selection]
+                    .map(|node| tree.get_absolute_paint_rect(node).unwrap());
+                for node in [field, editable, selection] {
+                    let rect = tree.get_absolute_paint_rect(node).unwrap();
+                    assert_eq!(rect.height, theme.geometry.text_field.height);
+                    let output =
+                        texts(&harness.local_fragment(tree.node(node).unwrap().id).unwrap());
+                    assert!(!output.is_empty());
+                    for text in output {
+                        let metrics = renderer.text_engine_mut().font_metrics(text.font_size);
+                        assert!(text.position.y >= rect.y);
+                        assert!(
+                            text.position.y + metrics.ascent + metrics.descent <= rect.bottom()
+                        );
+                    }
+                }
+                let prefix = format!(
+                    "{}-{}x-{density_name}",
+                    if dark { "dark" } else { "light" },
+                    scale as u32,
+                );
+                export_compact_input_scene(
+                    &mut renderer,
+                    &compositor,
+                    surface,
+                    first.scene_root,
+                    &theme,
+                    scale,
+                    &format!("{prefix}-rest"),
+                );
+                let owner = tree.node(field).unwrap().id;
+                router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+                assert!(router.handle_engine_action(
+                    &mut tree,
+                    ActionId::ENTER_WIDGET,
+                    Some(root),
+                    domains.primary_state_mut(),
+                    renderer.text_engine_mut(),
+                    None
+                ));
+                let captured = frame!();
+                assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Capture
+                );
+                assert_eq!(changes.get(), 0);
+                export_compact_input_scene(
+                    &mut renderer,
+                    &compositor,
+                    surface,
+                    captured.scene_root,
+                    &theme,
+                    scale,
+                    &format!("{prefix}-capture"),
+                );
+                router.route_input_event(
+                    &mut tree,
+                    FusedInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        text: "Canary".into(),
+                        modifiers: Modifiers::default(),
+                    },
+                    Some(root),
+                    renderer.text_engine_mut(),
+                    None,
+                    domains.primary_state_mut(),
+                    &mut bindings,
+                );
+                frame!();
+                let value = tree
+                    .node(field)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .unwrap();
+                assert_eq!(value.text(), "Canary");
+                assert_eq!(value.cursor_pos(), "Canary".len());
+                assert_eq!(value.selection().anchor, value.selection().head);
+                assert_eq!(changes.get(), 1);
+                for node in [editable, selection] {
+                    advance!(100);
+                    let owner = tree.node(node).unwrap().id;
+                    let before = tree
+                        .node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ComboBox>()
+                        .unwrap()
+                        .input_text()
+                        .to_owned();
+                    let rect = tree.get_absolute_paint_rect(node).unwrap();
+                    let pos = crate::core::math::Point::new(
+                        rect.right() - 4.0,
+                        rect.y + rect.height * 0.5,
+                    );
+                    router.route_input_event(
+                        &mut tree,
+                        FusedInputEvent::PointerDown {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            pos,
+                            device: PointerDevice::Mouse,
+                            button: PointerButton::Primary,
+                            click_count: 1,
+                        },
+                        Some(root),
+                        renderer.text_engine_mut(),
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    );
+                    let opening = frame!();
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        opening.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-opening-start",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    advance!(10);
+                    let opening = frame!();
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        opening.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-opening-interior",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    advance!(40);
+                    let opened = frame!();
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                    assert_eq!(
+                        domains.primary_state().keyboard_mode,
+                        KeyboardAuthorityMode::Capture
+                    );
+                    assert!(!harness.overlay_fragment(owner).unwrap().is_empty());
+                    assert_eq!(
+                        tree.node(node)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<ComboBox>()
+                            .unwrap()
+                            .input_text(),
+                        before
+                    );
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        opened.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-open",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    assert!(router.handle_engine_action(
+                        &mut tree,
+                        ActionId::RELEASE_CAPTURE,
+                        Some(root),
+                        domains.primary_state_mut(),
+                        renderer.text_engine_mut(),
+                        Some(harness.animation_context())
+                    ));
+                    frame!();
+                    advance!(50);
+                    let cancelled = frame!();
+                    assert!(harness.overlay_fragment(owner).unwrap().is_empty());
+                    assert_eq!(
+                        domains.primary_state().keyboard_mode,
+                        KeyboardAuthorityMode::Navigation
+                    );
+                    assert!(
+                        tree.node_mut(node)
+                            .unwrap()
+                            .widget
+                            .as_any_mut()
+                            .downcast_mut::<ComboBox>()
+                            .unwrap()
+                            .take_committed()
+                            .is_none()
+                    );
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        cancelled.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-cancelled-settled",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    assert_eq!(
+                        tree.node(node)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<ComboBox>()
+                            .unwrap()
+                            .input_text(),
+                        before
+                    );
+                    advance!(50);
+                    router.route_input_event(
+                        &mut tree,
+                        FusedInputEvent::PointerDown {
+                            window_id: WindowId::PRIMARY,
+                            time: Instant::now(),
+                            pos,
+                            device: PointerDevice::Mouse,
+                            button: PointerButton::Primary,
+                            click_count: 1,
+                        },
+                        Some(root),
+                        renderer.text_engine_mut(),
+                        Some(harness.animation_context()),
+                        domains.primary_state_mut(),
+                        &mut bindings,
+                    );
+                    frame!();
+                    advance!(50);
+                    frame!();
+                    let index = if node == editable { 1.0 } else { 0.0 };
+                    let row = crate::core::math::Point::new(
+                        rect.x + 20.0,
+                        rect.bottom() + index * 24.0 + 12.0,
+                    );
+                    for down in [true, false] {
+                        let event = if down {
+                            FusedInputEvent::PointerDown {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                pos: row,
+                                device: PointerDevice::Mouse,
+                                button: PointerButton::Primary,
+                                click_count: 1,
+                            }
+                        } else {
+                            FusedInputEvent::PointerUp {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                pos: row,
+                                device: PointerDevice::Mouse,
+                                button: PointerButton::Primary,
+                            }
+                        };
+                        router.route_input_event(
+                            &mut tree,
+                            event,
+                            Some(root),
+                            renderer.text_engine_mut(),
+                            Some(harness.animation_context()),
+                            domains.primary_state_mut(),
+                            &mut bindings,
+                        );
+                    }
+                    let closing = frame!();
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                    assert_eq!(
+                        domains.primary_state().keyboard_mode,
+                        KeyboardAuthorityMode::Navigation
+                    );
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        closing.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-committed-start",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    advance!(10);
+                    let closing = frame!();
+                    assert!(!harness.overlay_fragment(owner).unwrap().is_empty());
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        closing.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-committed-interior",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    advance!(40);
+                    let committed = frame!();
+                    assert!(committed.scene_built);
+                    assert!(harness.overlay_fragment(owner).unwrap().is_empty());
+                    assert!(!tree.node(node).unwrap().widget.needs_animation());
+                    assert_eq!(
+                        tree.node(node)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<ComboBox>()
+                            .unwrap()
+                            .input_text(),
+                        if node == editable { "Stable" } else { "Canary" }
+                    );
+                    let settled_scene = committed.scene_root.clone();
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        committed.scene_root,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-committed",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    let settled_local = harness.local_fragment(owner).unwrap();
+                    let settled_peer = harness.local_fragment(peer_owner).unwrap();
+                    let value = tree
+                        .node_mut(node)
+                        .unwrap()
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<ComboBox>()
+                        .unwrap();
+                    assert_eq!(
+                        value.committed_value_string().as_deref(),
+                        Some(if node == editable { "Stable" } else { "Canary" })
+                    );
+                    assert!(value.take_committed().is_some());
+                    advance!(50);
+                    let quiet = frame!();
+                    assert!(
+                        !quiet.scene_built,
+                        "settled close must not demand a repair frame"
+                    );
+                    assert!(Arc::ptr_eq(
+                        &settled_local,
+                        &harness.local_fragment(owner).unwrap()
+                    ));
+                    assert!(Arc::ptr_eq(
+                        &settled_peer,
+                        &harness.local_fragment(peer_owner).unwrap()
+                    ));
+                    assert!(
+                        tree.node_mut(node)
+                            .unwrap()
+                            .widget
+                            .as_any_mut()
+                            .downcast_mut::<ComboBox>()
+                            .unwrap()
+                            .take_committed()
+                            .is_none()
+                    );
+                    // An idle frame reuses the last presented root; its empty work result is not a scene.
+                    export_compact_input_scene(
+                        &mut renderer,
+                        &compositor,
+                        surface,
+                        settled_scene,
+                        &theme,
+                        scale,
+                        &format!(
+                            "{prefix}-{}-committed-quiet",
+                            if node == editable {
+                                "editable"
+                            } else {
+                                "selection"
+                            }
+                        ),
+                    );
+                    tree.mark_paint_dirty(node);
+                    frame!();
+                    assert_eq!(
+                        format!("{settled_local:?}"),
+                        format!("{:?}", harness.local_fragment(owner).unwrap()),
+                        "terminal main projection must equal a fresh closed-owner repaint",
+                    );
+                }
+                assert_eq!(
+                    [field, editable, selection]
+                        .map(|node| tree.get_absolute_paint_rect(node).unwrap()),
+                    rects
+                );
+                let settled_peer = harness.local_fragment(peer_owner).unwrap();
+                frame!();
+                assert!(Arc::ptr_eq(
+                    &settled_peer,
+                    &harness.local_fragment(peer_owner).unwrap()
+                ));
+            }
+        }
+    }
+}

@@ -27,6 +27,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::core::widget_availability::PendingWidgetAvailability;
+pub use crate::core::widget_availability::WidgetAvailabilityError;
+
 /// Opaque engine snapshot identity; equality does not establish live membership.
 #[derive(Debug, Clone)]
 pub(crate) struct WidgetTreeLifetimeToken(Arc<()>);
@@ -337,6 +340,8 @@ pub struct OverlayHitRegion {
 /// The widget tree - manages all widgets and their relationships
 pub struct WidgetTree {
     tree_lifetime: WidgetTreeLifetimeToken,
+    pending_widget_availability: Option<Vec<PendingWidgetAvailability>>,
+    availability_targets: HashMap<TreeWidgetId, bool>,
     pending_sdf_requests: Option<Box<HashMap<TreeWidgetId, CapturedButtonSdfRequest>>>,
     geometry_lifetime: Rc<()>,
     geometry_sequence: u64,
@@ -406,6 +411,84 @@ pub struct WidgetTree {
 }
 
 impl WidgetTree {
+    /// Enqueue a mount-qualified request; effective policy changes only at the engine cutoff.
+    pub fn request_widget_enabled(
+        &mut self,
+        node: NodeId,
+        enabled: bool,
+    ) -> Result<(), WidgetAvailabilityError> {
+        self.enqueue_widget_availability(node, Some(enabled), None)
+    }
+
+    pub fn request_widget_read_only(
+        &mut self,
+        node: NodeId,
+        read_only: bool,
+    ) -> Result<(), WidgetAvailabilityError> {
+        self.enqueue_widget_availability(node, None, Some(read_only))
+    }
+
+    fn enqueue_widget_availability(
+        &mut self,
+        node: NodeId,
+        enabled: Option<bool>,
+        read_only: Option<bool>,
+    ) -> Result<(), WidgetAvailabilityError> {
+        let owner = self
+            .node(node)
+            .ok_or(WidgetAvailabilityError::TargetUnavailable)?
+            .id;
+        self.request_owner_availability(owner, enabled, read_only)
+    }
+
+    pub(crate) fn request_owner_availability(
+        &mut self,
+        owner: TreeWidgetId,
+        enabled: Option<bool>,
+        read_only: Option<bool>,
+    ) -> Result<(), WidgetAvailabilityError> {
+        if !self.id_to_node.contains_key(&owner) {
+            return Err(WidgetAvailabilityError::TargetUnavailable);
+        }
+        let supports_read_only = *self
+            .availability_targets
+            .get(&owner)
+            .ok_or(WidgetAvailabilityError::UnsupportedWidget)?;
+        if read_only.is_some() && !supports_read_only {
+            return Err(WidgetAvailabilityError::ReadOnlyUnsupported);
+        }
+        let lifetime = self.snapshot_tree_lifetime();
+        let pending = self
+            .pending_widget_availability
+            .get_or_insert_with(Vec::new);
+        if let Some(entry) = pending.iter_mut().find(|entry| entry.owner == owner) {
+            if enabled.is_some() {
+                entry.enabled = enabled;
+            }
+            if read_only.is_some() {
+                entry.read_only = read_only;
+            }
+        } else {
+            pending.push(PendingWidgetAvailability {
+                tree_lifetime: lifetime,
+                owner,
+                enabled,
+                read_only,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_pending_widget_availability(&self) -> bool {
+        self.pending_widget_availability
+            .as_ref()
+            .is_some_and(|pending| !pending.is_empty())
+    }
+
+    pub(crate) fn take_pending_widget_availability(&mut self) -> Vec<PendingWidgetAvailability> {
+        self.pending_widget_availability.take().unwrap_or_default()
+    }
+
     /// Clone only into engine-owned immutable snapshots; no tree borrow escapes.
     pub(crate) fn snapshot_tree_lifetime(&self) -> WidgetTreeLifetimeToken {
         self.tree_lifetime.clone()
@@ -706,6 +789,8 @@ impl WidgetTree {
     pub fn new() -> Self {
         Self {
             tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
+            pending_widget_availability: None,
+            availability_targets: HashMap::new(),
             pending_sdf_requests: None,
             geometry_lifetime: Rc::new(()),
             geometry_sequence: 0,
@@ -852,6 +937,10 @@ impl WidgetTree {
         // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+        if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
+            self.availability_targets
+                .insert(widget_id, policy.read_only.is_some());
+        }
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.widget.on_mount();
@@ -899,6 +988,10 @@ impl WidgetTree {
         // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+        if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
+            self.availability_targets
+                .insert(widget_id, policy.read_only.is_some());
+        }
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
         node.parent = Some(parent_id);
@@ -1023,6 +1116,10 @@ impl WidgetTree {
                 removed_any = true;
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
+                self.availability_targets.remove(&node.id);
+                if let Some(pending) = self.pending_widget_availability.as_mut() {
+                    pending.retain(|entry| entry.owner != node.id);
+                }
                 self.remove_button_sdf_request(node.id);
 
                 // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
@@ -2807,6 +2904,14 @@ impl WidgetTree {
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
         self.record_geometry_origin(node_id);
         let is_custom_render_participant = widget.custom_render_admission().is_some();
+        if let Some(owner) = self.node(node_id).map(|node| node.id) {
+            if let Some(policy) = crate::core::widget_availability::effective(widget.as_ref()) {
+                self.availability_targets
+                    .insert(owner, policy.read_only.is_some());
+            } else {
+                self.availability_targets.remove(&owner);
+            }
+        }
         let parts_replaced = self
             .node(node_id)
             .and_then(|n| n.control_parts_cache.as_ref())
@@ -3518,6 +3623,9 @@ impl WidgetTree {
     /// Animation also implies update work, but update-only widgets do not
     /// imply per-frame paint invalidation.
     pub fn any_widget_needs_update(&self) -> bool {
+        if self.has_pending_widget_availability() {
+            return true;
+        }
         for idx in 0..self.nodes.len() {
             if let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) {
                 if node.widget.needs_update() || node.widget.needs_animation() {

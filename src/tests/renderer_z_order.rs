@@ -2454,6 +2454,16 @@ fn combo_joined_capture_perimeter_gpu_preserves_contact_and_ledges() {
                     domains.primary_state().focus_manager.focused(),
                     Some(tree.node(combo_node).unwrap().id)
                 );
+                harness.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    constraints,
+                    &theme,
+                    renderer.text_engine_mut(),
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                );
                 harness.advance_transition_time(0.05);
                 harness.frame_with_appearance(
                     &mut tree,

@@ -929,6 +929,7 @@ pub struct FocusManager {
     /// Survives clear_focus (ESC, window deactivation clear, etc.).
     /// Used to restore focus position on TAB entry when no widget is currently focused.
     last_user_focused: Option<TreeWidgetId>,
+    availability_cleared_focus: Option<Option<NodeId>>,
 }
 
 impl FocusManager {
@@ -948,6 +949,7 @@ impl FocusManager {
             focus_scope_stack: Vec::new(),
             last_focused_before_deactivate: None,
             last_user_focused: None,
+            availability_cleared_focus: None,
         }
     }
 
@@ -956,6 +958,9 @@ impl FocusManager {
     }
 
     pub fn set_focus(&mut self, new_focus: Option<TreeWidgetId>) {
+        if new_focus.is_some() {
+            self.availability_cleared_focus = None;
+        }
         self.focused = new_focus;
     }
 
@@ -976,6 +981,7 @@ impl FocusManager {
         &mut self,
         id: TreeWidgetId,
     ) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
+        self.availability_cleared_focus = None;
         if self.focused == Some(id) {
             (None, None)
         } else {
@@ -992,6 +998,14 @@ impl FocusManager {
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
     pub fn clear_focus(&mut self) -> Option<TreeWidgetId> {
         self.focused.take()
+    }
+
+    pub(crate) fn retain_availability_focus_clear(&mut self) {
+        self.availability_cleared_focus = Some(self.active_scope());
+    }
+
+    pub(crate) fn availability_keeps_focus_empty(&self) -> bool {
+        self.availability_cleared_focus == Some(self.active_scope()) && self.focused.is_none()
     }
 
     // ========================================================================
@@ -1128,7 +1142,7 @@ impl FocusManager {
         let effective_root = self.active_scope().unwrap_or(root);
 
         self.focus_chain.clear();
-        self.collect_focusables_dfs(tree, effective_root);
+        Self::collect_focusables_dfs(tree, effective_root, None, &mut self.focus_chain);
 
         // If current focused widget is no longer in chain, clear focus
         if let Some(focused_id) = self.focused {
@@ -1138,22 +1152,40 @@ impl FocusManager {
         }
     }
 
+    pub(crate) fn next_after_availability_change(
+        &self,
+        tree: &crate::core::widget_tree::WidgetTree,
+        root: NodeId,
+        previous: TreeWidgetId,
+    ) -> Option<TreeWidgetId> {
+        let mut chain = Vec::new();
+        Self::collect_focusables_dfs(
+            tree,
+            self.active_scope().unwrap_or(root),
+            Some(previous),
+            &mut chain,
+        );
+        let index = chain.iter().position(|owner| *owner == previous)?;
+        chain.get(index + 1).copied()
+    }
+
     /// DFS helper to collect focusable widgets
     fn collect_focusables_dfs(
-        &mut self,
         tree: &crate::core::widget_tree::WidgetTree,
         node_id: NodeId,
+        previous: Option<TreeWidgetId>,
+        chain: &mut Vec<TreeWidgetId>,
     ) {
         if let Some(node) = tree.node(node_id) {
             // Check if this widget is focusable
-            if node.widget.focusable() {
-                self.focus_chain.push(node.id);
+            if node.widget.focusable() || previous == Some(node.id) {
+                chain.push(node.id);
             }
 
             // Recurse into children
             let children = tree.children(node_id);
             for child_id in children {
-                self.collect_focusables_dfs(tree, child_id);
+                Self::collect_focusables_dfs(tree, child_id, previous, chain);
             }
         }
     }

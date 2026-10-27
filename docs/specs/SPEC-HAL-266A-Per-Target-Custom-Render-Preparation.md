@@ -34,6 +34,19 @@ custom-render participant.
 
 ---
 
+**Button material contract and implementation admission.**
+Contract adoption does not establish source conformance. The existing renderer
+and resource owners must verify producer identity, typed request/publication and
+commit transport, precise failure causes, generation protection and the actual
+Button content/focus/retained integration before execution is claimed.
+Unresolved implementation admission remains unresolved and requires Daedalus/JC
+resolution, not executor invention. This correction selects no new source, ABI,
+target, runtime, material default or consumer behavior and adopts no Proposed
+SPEC-HAL-363/364 clauses.
+Verification establishes conformance and evidence; it does not admit another
+source, ABI, target, runtime, capability or consumer, or lift an unresolved
+admission. Such extensions require a separate governing-owner decision.
+
 ## 1. Purpose
 
 SPEC-HAL-266 correctly makes DPR a per-surface renderer authority and forbids
@@ -158,6 +171,27 @@ state is required, the owning widget samples SPEC-HAL-021 during the earlier
 Widget update phase and publishes a complete immutable value/revision that
 preparation consumes as an already-authorized input.
 
+**Scoped optional Button SDF requirements — 2026-10-25:**
+
+Section 4's scoped material commit belongs to the engine/resource publication
+owner, not the participant's preparation capability. It grants no additional
+Widget Update, semantic mutation, Timeline access or ordinary Button participant
+status.
+
+**Button material resource producer.**
+SPEC-HAL-295A §3.3 assigns this existing non-Widget producer to the canonical
+App-runtime/renderer-resource owner, qualified by atomic K and the Button's
+TreeWidgetId mount lifetime. It does not use the WidgetTree participant marker or
+§3.5's node index. Preparation consumes the same immutable renderer-owned target
+basis and already-published inputs under §4's staged order and material-commit
+requirements.
+
+Ordinary Button gains no custom-render participant status, second Update,
+Timeline access, Paint-time resource work or all-Widget discovery. Generation
+protection, explicit unregister-before-drop and certified retirement remain
+mandatory. No additional producer mechanism, GPU lease/fence API, runtime or
+execution admission is supplied by this ownership contract.
+
 ### 3.5 Registered Participant Set
 
 The `WidgetTree` maintains a typed `NodeId` index of admitted custom-render
@@ -176,16 +210,13 @@ invariant.
 
 ## 4. Boundary Ordering
 
-**Static opt-in ingress/source execution admission — Daedalus, 2026-10-25 (P6):**
-The scoped SPEC-HAL-012 §7.1 admission lifts only P5's Button request-ingress and
-static shader-source STOPs. An explicit request is published in the one ordinary
-Update; it cannot activate selection post-layout. Promotion of the exact tested
-private WGSL/Material ABI does not supply Frame A/B dispatch or an admitted Ready
-commit. The staged post-Paint registration and next-Update consumption below are
-unchanged, as are the post-preparation/pre-Paint commitment, P2 live-mount check,
-strict late-failure validation and independent content/focus geometry. Actual
-resource/frame/consumer execution proof and JC native visual acceptance remain OPEN.
-
+**Button material ingress and execution.**
+The existing material request is published in the one ordinary Update; it cannot
+activate selection post-layout. Private source/ABI admission is separate from
+resource dispatch and current Ready evidence. Staged post-Paint registration,
+next-Update consumption, the post-preparation/pre-Paint commitment, live-mount
+checks, strict late-failure validation and independent content/focus geometry
+remain unchanged. Neither source availability nor compilation proves execution.
 For the retained WidgetTree target being built by canonical `App::run` (the base
 surface in the live runtime):
 
@@ -253,6 +284,65 @@ custom resources there. Runtime child-window modal scenes are not additional
 WidgetTree targets and are not swept by this callback.
 
 ---
+
+**Button material publication and commitment.**
+
+Existing registration draining remains after retained Paint. Frame A's ordinary
+Update supplies prospective material inputs; authorized final-target preparation
+queues a front and admission request. Paint A SHALL NOT consume queued evidence
+as Ready. The existing post-Paint drain registers, admits the actual generation
+and notifies completion, without splicing it into that assembled scene. Frame B's
+single ordinary Update consumes and validates completed evidence before requested
+selection admission. Final layout and per-target preparation then verify the
+same K/front; changed target/revision or re-registration requires fresh evidence.
+
+A NEW scoped engine-owned commit boundary SHALL follow that preparation and
+precede retained Paint, atomically freezing K plus Ready/Unavailable into the
+owning Button's paint-facing snapshot. It projects the already Update-admitted
+request; it SHALL NOT activate selection post-layout, rerun Widget Update,
+mutate semantic/control state, sample Timeline, prepare in Paint or assume an
+ordinary Button is a CustomRenderParticipant. This bridge is not supplied by
+the current preparation outcome or texture-ID table and requires explicit
+implementation admission. Stable inputs reuse their valid front, not re-register
+it each frame.
+
+Failure known by the commit cutoff SHALL commit Unavailable, never stale Ready.
+Failure discovered after cutoff SHALL NOT rewrite the frozen snapshot, trigger
+late Update or introduce Paint-time resource polling. Existing final Compile
+generation/availability validation remains strict: Debug INV-IMG-005 and Release
+rejection/logging are unchanged, with no substitution or visual-success claim;
+owner-visible settlement occurs in the next authorized publication cycle.
+
+**Generation custody across the frame lifecycle.**
+The Button material obeys SPEC-HAL-295A §3.3's dual CPU/GPU generation custody.
+Retained scene/draw-plan assembly begins CPU custody; only terminal no-submit
+cancellation or actual sampling submission hands it off. The post-submit callback
+certificate governs eventual retirement. Compile, encoding, presentation and
+frame advancement are not substitutes for that certificate. The post-Paint
+registration drain SHALL NOT revoke a generation under either custody.
+
+The existing phase order and staged publication remain unchanged. No second
+Update, Paint-time resource poll or additional execution admission follows.
+Uncertified old-front swap, failure transport, integration or bounded shutdown
+retirement cannot be reported complete.
+
+**Prepared endpoint execution.**
+The existing endpoint-pair mechanism uses atomic K with the stable material-basis
+revision independently of the current checked press request revision. Both
+complete endpoints are rendered in the same authorized preparation into one
+bounded two-cell target. Neither cell is Ready before the whole frozen front has
+genuine completed admission. Post-Paint draining and cold frame commitment remain
+unchanged.
+
+An unchanged current K/binding needs no producer, registration or GPU-completion
+cycle for a press transition. Pre-Paint consumes the current ordinary Update
+snapshot and freezes its exact endpoint UV plus checked request revision into
+owner-local paint input. Changed UV/request projection invalidates only that
+owner and necessary ancestor composition. An interaction revision alone does
+not change the resource basis. Changed profile/theme, mount, surface or actual
+target/geometry basis requires fresh admission with no stale continuation.
+Late-failure/strict Compile rules, one Update, participant absence, Paint purity
+and whole-generation custody remain.
 
 ## 5. Renderer-Owned Pixel-Coverage Conversion
 

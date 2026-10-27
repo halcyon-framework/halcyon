@@ -4518,6 +4518,171 @@ impl Widget for LayoutScrollSyncProbe {
 }
 
 #[test]
+fn scrollarea_resize_final_allocation_reaches_nested_viewport() {
+    use crate::core::app::{FrameReason, FrameTime};
+    use crate::core::event::{InteractionDomains, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::core::input_fusion::InputFusion;
+    use crate::core::layout::FlexParams;
+    use crate::core::scene::SceneNode;
+    use crate::widgets::button::Button;
+    use crate::widgets::fixed_spacer::FixedSpacer;
+    use crate::widgets::flex::Flex;
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    tree.add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
+    let nested = tree.add_child(root, Box::new(Flex::column()), None, 1);
+    tree.set_flex(nested, FlexParams::flexible(1.0));
+    let scroll = tree.add_child(
+        nested,
+        Box::new(ScrollArea::new_unwired().enable_horizontal_scrollbar(true)),
+        None,
+        0,
+    );
+    tree.set_flex(scroll, FlexParams::flexible(1.0));
+    let content = tree.add_child(scroll, Box::new(Flex::column()), None, 0);
+    tree.add_child(content, Box::new(Button::with_text("Run")), None, 0);
+    tree.add_child(content, Box::new(FixedSpacer::vertical(600.0)), None, 1);
+    tree.node_mut(scroll)
+        .unwrap()
+        .widget
+        .as_any_mut()
+        .downcast_mut::<ScrollArea>()
+        .unwrap()
+        .wire_content(content);
+
+    let theme = Theme::default();
+    let icons = IconRegistry::new(&[]);
+    let mut text = FontManagerTextEngine::new();
+    let mut harness = RetainedSceneTestHarness::new();
+    let scroll_widget = tree.node(scroll).unwrap().id;
+    let sizes = [
+        Size::new(320.0, 180.0),
+        Size::new(260.0, 120.0),
+        Size::new(300.0, 200.0),
+        Size::new(208.0, 24.0),
+        Size::new(320.0, 180.0),
+    ];
+    for size in sizes {
+        // Catch only to report the completed Layout state if the real overlay panics.
+        let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            harness.frame(
+                &mut tree,
+                root,
+                Constraints::tight(size),
+                &theme,
+                &mut text,
+                &icons,
+            )
+        }));
+        let rect = tree.get_rect(scroll).unwrap();
+        let absolute = tree.get_absolute_paint_rect(scroll).unwrap();
+        let area = tree
+            .node(scroll)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ScrollArea>()
+            .unwrap();
+        let container = area.clip_bounds().unwrap();
+        let domain = area.scroll_container().unwrap();
+        eprintln!(
+            "resize={size:?} root={root:?} nested={nested:?} nested_rect={:?} nested_constraints={:?} scroll={scroll:?} rect={rect:?} absolute={absolute:?} scroll_constraints={:?} container={container:?} viewport={:?} content={:?} max={:?} overlay_ok={}",
+            tree.get_rect(nested),
+            tree.node(nested).unwrap().last_constraints,
+            tree.node(scroll).unwrap().last_constraints,
+            domain.viewport_size,
+            domain.content_size,
+            domain.max_scroll(),
+            painted.is_ok(),
+        );
+        assert!(
+            painted.is_ok(),
+            "real retained ScrollArea overlay must complete"
+        );
+        assert!(painted.unwrap().scene_built);
+        for node_id in [nested, scroll] {
+            let rect = tree.get_rect(node_id).unwrap();
+            assert_eq!(
+                tree.node(node_id).unwrap().last_constraints,
+                Some(Constraints::tight(Size::new(rect.width, rect.height))),
+                "final allocation must reach {node_id:?}"
+            );
+        }
+        assert_eq!(absolute.width, rect.width);
+        assert_eq!(absolute.height, rect.height);
+        assert_eq!(container.width, rect.width);
+        assert_eq!(container.height, rect.height);
+        assert_eq!(domain.viewport_size, Size::new(rect.width, rect.height));
+        assert!(domain.content_size.width <= rect.width);
+        assert!(domain.content_size.height > rect.height);
+        assert_eq!(domain.max_scroll().0, 0.0);
+        assert_eq!(area.target_scroll_x(), 0.0);
+        assert_eq!(area.horizontal_scroll_offset(), 0.0);
+        let overlay = harness.overlay_fragment(scroll_widget).unwrap();
+        assert!(
+            overlay.iter().any(|node| matches!(
+                node,
+                SceneNode::Rect(thumb)
+                    if thumb.rect.x + thumb.rect.width == absolute.x + absolute.width
+            )),
+            "painted scrollbar must use the current container edge"
+        );
+    }
+
+    // Normal update frames finish the scrollbar hide/fade before testing reuse.
+    let mut domains = InteractionDomains::new();
+    let mut router = EventRouter::new();
+    let mut fusion = InputFusion::new();
+    let now = Instant::now();
+    for frame_index in 1..=2 {
+        test_begin_frame_layout_tracking();
+        harness.frame_with_gesture_sessions(
+            &mut tree,
+            root,
+            Constraints::tight(*sizes.last().unwrap()),
+            &theme,
+            &mut text,
+            &icons,
+            &FrameTime {
+                now: now + Duration::from_secs(2 * frame_index),
+                dt: Duration::from_secs(2),
+                frame_index,
+                reason: FrameReason::Animation,
+            },
+            None,
+            &mut domains,
+            WindowId::PRIMARY,
+            &mut router,
+            &mut fusion,
+        );
+    }
+    assert!(!tree.node(scroll).unwrap().widget.needs_animation());
+    let epoch = current_layout_epoch();
+    let completed_rect = tree.get_absolute_paint_rect(scroll).unwrap();
+    let overlay = harness.overlay_fragment(scroll_widget).unwrap();
+    let settled = harness.frame_with_appearance(
+        &mut tree,
+        root,
+        Constraints::tight(*sizes.last().unwrap()),
+        &theme,
+        &mut text,
+        &icons,
+        &domains,
+        WindowId::PRIMARY,
+    );
+    assert!(!settled.scene_built);
+    assert!(!settled.visual_changed);
+    assert_eq!(current_layout_epoch(), epoch);
+    assert_eq!(tree.get_absolute_paint_rect(scroll), Some(completed_rect));
+    assert!(Arc::ptr_eq(
+        &overlay,
+        &harness.overlay_fragment(scroll_widget).unwrap()
+    ));
+}
+
+#[test]
 fn clean_root_and_paint_only_invalidation_reuse_completed_layout_geometry() {
     let layouts = Rc::new(Cell::new(0));
     let mut tree = WidgetTree::new();
@@ -4869,12 +5034,374 @@ fn retained_scene_repaints_only_the_dirty_widget_and_recomposes_its_ancestors() 
     assert_eq!(sibling_paints.get(), 1);
 }
 
+fn selector_focus_projection(
+    nodes: &[crate::core::scene::SceneNode],
+) -> (
+    Vec<(crate::core::scene::BorderRectNode, Vec<RectF>)>,
+    Vec<(crate::core::scene::TextNode, Vec<RectF>)>,
+    Vec<RectF>,
+) {
+    use crate::core::scene::SceneNode;
+
+    fn visit(
+        nodes: &[SceneNode],
+        clips: &mut Vec<RectF>,
+        borders: &mut Vec<(crate::core::scene::BorderRectNode, Vec<RectF>)>,
+        labels: &mut Vec<(crate::core::scene::TextNode, Vec<RectF>)>,
+        indicators: &mut Vec<RectF>,
+    ) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => {
+                    visit(&fragment.children, clips, borders, labels, indicators);
+                }
+                SceneNode::Clip(clip) => {
+                    clips.push(clip.rect);
+                    visit(&clip.children, clips, borders, labels, indicators);
+                    clips.pop();
+                }
+                SceneNode::BorderRect(border)
+                    if border.z_index == crate::core::paint::LAYER_FOCUS =>
+                {
+                    borders.push((border.clone(), clips.clone()));
+                }
+                SceneNode::Text(label) => labels.push((label.clone(), clips.clone())),
+                SceneNode::Rect(indicator) if indicator.z_index == 2 => {
+                    indicators.push(indicator.rect);
+                }
+                SceneNode::RoundedRect(indicator) if indicator.z_index == 2 => {
+                    indicators.push(indicator.rect);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut borders = Vec::new();
+    let mut labels = Vec::new();
+    let mut indicators = Vec::new();
+    visit(
+        nodes,
+        &mut Vec::new(),
+        &mut borders,
+        &mut labels,
+        &mut indicators,
+    );
+    (borders, labels, indicators)
+}
+
+#[test]
+fn selector_indicator_only_appearance_preserves_focus_and_values() {
+    use crate::core::event::{InteractionDomains, UiInteractionPolicy, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::core::layout::{Alignment, EdgeInsets};
+    use crate::core::widget_tree::OverflowMode;
+    use crate::widgets::checkbox::Checkbox;
+    use crate::widgets::flex::Flex;
+    use crate::widgets::label::Label;
+    use crate::widgets::switch::{LabelSide, Switch};
+
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(
+        Box::new(
+            Flex::column()
+                .with_align_items(Alignment::Stretch)
+                .with_spacing(16.0)
+                .with_padding(EdgeInsets::new(8.0, 8.0, 8.0, 8.0)),
+        ),
+        None,
+        0,
+    );
+    tree.set_overflow(root, OverflowMode::Clip);
+    let changes = Rc::new(Cell::new(0));
+    let checkbox_changes = changes.clone();
+    let checkbox = tree.add_child(
+        root,
+        Box::new(
+            Checkbox::checked(true)
+                .with_label("Audit trail")
+                .on_toggle_changed(move |_| checkbox_changes.set(checkbox_changes.get() + 1)),
+        ),
+        None,
+        0,
+    );
+    let switch_changes = changes.clone();
+    let switch = tree.add_child(
+        root,
+        Box::new(
+            Switch::on(true)
+                .with_label("Dark")
+                .with_label_side(LabelSide::Leading)
+                .on_toggle_changed(move |_| switch_changes.set(switch_changes.get() + 1)),
+        ),
+        None,
+        1,
+    );
+    let sibling = tree.add_child(root, Box::new(Label::new("Unchanged peer")), None, 2);
+    let nodes = [root, checkbox, switch, sibling];
+    let owners = nodes.map(|node| tree.node(node).unwrap().id);
+    let geometry = |tree: &WidgetTree| {
+        nodes.map(|id| {
+            let node = tree.node(id).unwrap();
+            (
+                node.id,
+                node.widget.id(),
+                tree.get_absolute_paint_rect(id).unwrap(),
+                node.layout_epoch,
+            )
+        })
+    };
+    let semantic = |tree: &WidgetTree| {
+        let checkbox = tree
+            .node(checkbox)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Checkbox>()
+            .unwrap()
+            .state();
+        let switch = tree
+            .node(switch)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Switch>()
+            .unwrap()
+            .state();
+        (checkbox.clone(), switch.clone())
+    };
+    let theme = Theme::dark();
+    let mut text = FontManagerTextEngine::new();
+    let icons = IconRegistry::new(&[]);
+    let mut harness = RetainedSceneTestHarness::new();
+    let mut domains = InteractionDomains::new();
+    let mut router = EventRouter::new();
+    let frame = |tree: &mut WidgetTree,
+                 harness: &mut RetainedSceneTestHarness,
+                 text: &mut FontManagerTextEngine,
+                 domains: &InteractionDomains| {
+        harness.frame_with_appearance(
+            tree,
+            root,
+            Constraints::tight(Size::new(320.0, 180.0)),
+            &theme,
+            text,
+            &icons,
+            domains,
+            WindowId::PRIMARY,
+        )
+    };
+    let local = |harness: &RetainedSceneTestHarness, index: usize| {
+        harness.local_fragment(owners[index]).unwrap()
+    };
+    let labels = |nodes: &[crate::core::scene::SceneNode]| {
+        selector_focus_projection(nodes)
+            .1
+            .into_iter()
+            .map(|(label, clips)| (label.text, label.position, label.font_size, clips))
+            .collect::<Vec<_>>()
+    };
+    let initial = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(initial.scene_built && !initial.needs_next_frame);
+    let projection = selector_focus_projection(&initial.scene_root);
+    assert!(projection.0.is_empty());
+    assert_eq!(projection.2.len(), 2);
+    let labels_before = labels(&initial.scene_root);
+    let geometry_before = geometry(&tree);
+    let root_local = local(&harness, 0);
+    let sibling_local = local(&harness, 3);
+    let local_before = [local(&harness, 1), local(&harness, 2)];
+    let hit_points = [checkbox, switch].map(|node| {
+        let rect = tree.get_absolute_paint_rect(node).unwrap();
+        (rect.x + 2.0, rect.y + rect.height * 0.5)
+    });
+    let hits = |tree: &WidgetTree| {
+        hit_points.map(|(x, y)| {
+            let hit = tree.hit_test(x, y).unwrap();
+            (hit.widget_id, hit.local_pos, hit.absolute_bounds)
+        })
+    };
+    let hits_before = hits(&tree);
+    assert_eq!(hits_before.map(|hit| hit.0), [owners[1], owners[2]]);
+    let indicator_primitives = |nodes: &[crate::core::scene::SceneNode]| {
+        use crate::core::scene::SceneNode;
+        (
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Rect(value) => Some((value.rect, value.color, value.z_index)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::RoundedRect(value) => {
+                        Some((value.rect, value.color, value.radius, value.z_index))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::BorderRect(value) => Some((
+                        value.rect,
+                        value.fill_color,
+                        value.border_color,
+                        value.border_width,
+                        value.radius,
+                        value.z_index,
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Circle(value) => {
+                        Some((value.center, value.radius, value.color, value.z_index))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Line(value) => {
+                        Some((value.a, value.b, value.width, value.color, value.z_index))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let indicators_before = local_before
+        .each_ref()
+        .map(|nodes| indicator_primitives(nodes));
+    assert_eq!(indicators_before[0].4.len(), 2);
+    assert_eq!(indicators_before[1].3.len(), 1);
+    assert_eq!(indicators_before[1].2.len(), 1);
+    let check_indicators = |harness: &RetainedSceneTestHarness| {
+        for (index, expected) in indicators_before.iter().enumerate() {
+            assert_eq!(indicator_primitives(&local(harness, index + 1)), *expected);
+        }
+    };
+    router.request_focus_for_widget(&mut tree, owners[1], domains.primary_state_mut());
+    assert_eq!(
+        domains.primary_state().focus_manager.focused(),
+        Some(owners[1])
+    );
+    let before_paint = semantic(&tree);
+    let entered = frame(&mut tree, &mut harness, &mut text, &domains);
+    let cues = selector_focus_projection(&entered.scene_root).0;
+    assert!(entered.scene_built && !entered.needs_next_frame);
+    assert!(cues.is_empty());
+    check_indicators(&harness);
+    assert_eq!(semantic(&tree), before_paint);
+    assert_eq!(labels(&entered.scene_root), labels_before);
+    assert!(!Arc::ptr_eq(&local_before[0], &local(&harness, 1)));
+    assert!(Arc::ptr_eq(&local_before[1], &local(&harness, 2)));
+    let focused_checkbox = local(&harness, 1);
+    let settled = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(!settled.scene_built && !settled.needs_next_frame);
+    assert!(Arc::ptr_eq(&focused_checkbox, &local(&harness, 1)));
+
+    router.request_focus_for_widget(&mut tree, owners[2], domains.primary_state_mut());
+    assert_eq!(
+        domains.primary_state().focus_manager.focused(),
+        Some(owners[2])
+    );
+    let before_paint = semantic(&tree);
+    let moved = frame(&mut tree, &mut harness, &mut text, &domains);
+    let cues = selector_focus_projection(&moved.scene_root).0;
+    assert!(moved.scene_built && !moved.needs_next_frame);
+    assert!(cues.is_empty());
+    check_indicators(&harness);
+    assert_eq!(semantic(&tree), before_paint);
+    assert_eq!(labels(&moved.scene_root), labels_before);
+    assert!(!Arc::ptr_eq(&focused_checkbox, &local(&harness, 1)));
+    assert!(!Arc::ptr_eq(&local_before[1], &local(&harness, 2)));
+    assert!(selector_focus_projection(&local(&harness, 1)).0.is_empty());
+    let focused_switch = local(&harness, 2);
+    tree.mark_paint_dirty(switch);
+    let repainted = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(repainted.scene_built && !repainted.needs_next_frame);
+    assert!(
+        selector_focus_projection(&repainted.scene_root)
+            .0
+            .is_empty()
+    );
+    check_indicators(&harness);
+    assert_eq!(semantic(&tree), before_paint);
+    assert_eq!(labels(&repainted.scene_root), labels_before);
+    assert!(!Arc::ptr_eq(&focused_switch, &local(&harness, 2)));
+    let focused_switch = local(&harness, 2);
+    let unfocused_checkbox = local(&harness, 1);
+    let settled = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(!settled.scene_built && !settled.needs_next_frame);
+    assert!(Arc::ptr_eq(&focused_switch, &local(&harness, 2)));
+
+    router.clear_focus(&mut tree, domains.primary_state_mut());
+    assert_eq!(domains.primary_state().focus_manager.focused(), None);
+    let lost = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(lost.scene_built && !lost.needs_next_frame);
+    assert!(selector_focus_projection(&lost.scene_root).0.is_empty());
+    check_indicators(&harness);
+    assert_eq!(labels(&lost.scene_root), labels_before);
+    assert!(Arc::ptr_eq(&unfocused_checkbox, &local(&harness, 1)));
+    assert!(!Arc::ptr_eq(&focused_switch, &local(&harness, 2)));
+    let lost_switch = local(&harness, 2);
+    let settled = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(!settled.scene_built && !settled.needs_next_frame);
+    assert!(Arc::ptr_eq(&lost_switch, &local(&harness, 2)));
+
+    let mut pointer_domains =
+        InteractionDomains::with_ui_interaction_policy(UiInteractionPolicy::PointerDriven);
+    router.request_focus_for_widget(&mut tree, owners[2], pointer_domains.primary_state_mut());
+    let pointer = frame(&mut tree, &mut harness, &mut text, &pointer_domains);
+    assert!(pointer.scene_built && !pointer.needs_next_frame);
+    assert_eq!(
+        pointer_domains.primary_state().focus_manager.focused(),
+        Some(owners[2])
+    );
+    assert!(selector_focus_projection(&pointer.scene_root).0.is_empty());
+    check_indicators(&harness);
+    assert_eq!(labels(&pointer.scene_root), labels_before);
+    for node in [checkbox, switch] {
+        assert!(!tree.node(node).unwrap().widget.needs_update());
+        assert!(!tree.node(node).unwrap().widget.needs_animation());
+    }
+    assert_eq!(geometry(&tree), geometry_before);
+    assert_eq!(hits(&tree), hits_before);
+    assert!(
+        tree.node(checkbox)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Checkbox>()
+            .unwrap()
+            .is_checked()
+    );
+    assert!(
+        tree.node(switch)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<Switch>()
+            .unwrap()
+            .is_on()
+    );
+    assert_eq!(changes.get(), 0);
+    assert!(Arc::ptr_eq(&root_local, &local(&harness, 0)));
+    assert!(Arc::ptr_eq(&sibling_local, &local(&harness, 3)));
+}
+
 #[test]
 fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_frames() {
-    use crate::core::event::{InteractionDomains, KeyboardAuthorityMode, WindowId};
+    use crate::core::event::{InteractionDomains, WindowId};
     use crate::core::event_router::EventRouter;
     use crate::core::scene::SceneNode;
-    use crate::core::widget::EventContext;
     use crate::widgets::radio_button::RadioButton;
     use crate::widgets::radio_group::RadioId;
     use crate::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
@@ -4894,12 +5421,17 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
         None,
         0,
     );
+    let changes = Rc::new(Cell::new(0));
+    let selection_changes = changes.clone();
     let group = tree.add_child(
         root,
-        Box::new(RadioGroup::with_labeled_options(
-            RadioGroupId(1),
-            &[(RadioId(1), "First"), (RadioId(2), "Second")],
-        )),
+        Box::new(
+            RadioGroup::with_labeled_options(
+                RadioGroupId(1),
+                &[(RadioId(1), "First"), (RadioId(2), "Second")],
+            )
+            .on_selection_changed(move |_, _| selection_changes.set(selection_changes.get() + 1)),
+        ),
         None,
         0,
     );
@@ -4962,48 +5494,93 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     let geometry_before = geometry(&tree);
     let root_local = local(&harness, 0);
     let sibling_local = local(&harness, 3);
-    {
-        let mut cx = EventContext::new(
-            owners[1],
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            None,
-            Some(harness.animation_context()),
-            false,
-            false,
-            KeyboardAuthorityMode::Navigation,
-        );
-        tree.node_mut(group).unwrap().widget.on_focus(&mut cx);
-    }
-    domains
-        .primary_state_mut()
-        .focus_manager
-        .set_focus(Some(owners[1]));
-    let entered = frame(&mut tree, &mut harness, &mut text, &domains);
-    assert!(entered.scene_built);
-    let group_before = local(&harness, 1);
+    let group_idle = local(&harness, 1);
     let standalone_before = local(&harness, 2);
-    let entered_composition = composition(&entered);
-    assert!(tree.node(group).unwrap().widget.needs_update());
-
-    harness.advance_transition_time(0.04);
-    let changed = frame(&mut tree, &mut harness, &mut text, &domains);
-    assert!(changed.scene_built && changed.visual_changed);
-    assert!(!Arc::ptr_eq(&group_before, &local(&harness, 1)));
-    assert!(!Arc::ptr_eq(&entered_composition, &composition(&changed)));
+    let indicator_borders = |nodes: &[SceneNode]| {
+        nodes
+            .iter()
+            .filter_map(|node| match node {
+                SceneNode::RoundedRect(circle)
+                    if circle.z_index == 2 && circle.rect.width == theme.geometry.checkbox.size =>
+                {
+                    Some((circle.rect, circle.color))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let resting_borders = indicator_borders(&group_idle);
+    assert_eq!(resting_borders.len(), 2);
+    assert!(
+        resting_borders
+            .iter()
+            .all(|(_, color)| *color == theme.colors.borders.default.into())
+    );
+    router.request_focus_for_widget(&mut tree, owners[1], domains.primary_state_mut());
+    assert_eq!(
+        domains.primary_state().focus_manager.focused(),
+        Some(owners[1])
+    );
+    let group_state = |tree: &WidgetTree| {
+        let state = tree
+            .node(group)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<RadioGroup>()
+            .unwrap()
+            .state();
+        (state.selected, state.disabled, state.focused, state.active)
+    };
+    let state_before_paint = group_state(&tree);
+    let entered = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(entered.scene_built && entered.visual_changed && !entered.needs_next_frame);
+    assert_eq!(group_state(&tree), state_before_paint);
+    let cues = selector_focus_projection(&entered.scene_root).0;
+    assert!(cues.is_empty());
+    let focused_borders = indicator_borders(&local(&harness, 1));
+    assert_eq!(
+        focused_borders,
+        vec![
+            (resting_borders[0].0, theme.colors.borders.focus.into()),
+            resting_borders[1],
+        ]
+    );
+    assert!(!tree.node(group).unwrap().widget.needs_update());
+    assert!(!Arc::ptr_eq(&group_idle, &local(&harness, 1)));
     assert!(Arc::ptr_eq(&standalone_before, &local(&harness, 2)));
     assert!(Arc::ptr_eq(&root_local, &local(&harness, 0)));
     assert!(Arc::ptr_eq(&sibling_local, &local(&harness, 3)));
     assert_eq!(geometry(&tree), geometry_before);
-
-    harness.advance_transition_time(0.08);
-    assert!(frame(&mut tree, &mut harness, &mut text, &domains).visual_changed);
-    assert!(!tree.node(group).unwrap().widget.needs_update());
-    harness.advance_transition_time(0.09);
+    let focused_group = local(&harness, 1);
     let settled = frame(&mut tree, &mut harness, &mut text, &domains);
-    assert!(!settled.scene_built && !settled.visual_changed);
+    assert!(!settled.scene_built && !settled.visual_changed && !settled.needs_next_frame);
+    assert!(Arc::ptr_eq(&focused_group, &local(&harness, 1)));
+    tree.mark_paint_dirty(group);
+    let repainted = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(repainted.scene_built && !repainted.needs_next_frame);
+    assert_eq!(group_state(&tree), state_before_paint);
+    assert!(
+        selector_focus_projection(&repainted.scene_root)
+            .0
+            .is_empty()
+    );
+    assert_eq!(indicator_borders(&local(&harness, 1)), focused_borders);
+    let focused_group = local(&harness, 1);
+    router.clear_focus(&mut tree, domains.primary_state_mut());
+    assert_eq!(domains.primary_state().focus_manager.focused(), None);
+    let lost = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(lost.scene_built && !lost.needs_next_frame);
+    assert!(selector_focus_projection(&lost.scene_root).0.is_empty());
+    assert_eq!(indicator_borders(&local(&harness, 1)), resting_borders);
+    assert!(!Arc::ptr_eq(&focused_group, &local(&harness, 1)));
+    assert!(Arc::ptr_eq(&standalone_before, &local(&harness, 2)));
+    assert_eq!(group_state(&tree), (None, false, None, None));
+    assert!(!tree.node(group).unwrap().widget.needs_update());
     let settled_group = local(&harness, 1);
+    let settled = frame(&mut tree, &mut harness, &mut text, &domains);
+    assert!(!settled.scene_built && !settled.visual_changed && !settled.needs_next_frame);
+    assert!(Arc::ptr_eq(&settled_group, &local(&harness, 1)));
 
     harness.advance_transition_time(0.10);
     router.update_hover(
@@ -5035,6 +5612,17 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     assert!(Arc::ptr_eq(&terminal_button, &local(&harness, 2)));
     assert_eq!(geometry(&tree), geometry_before);
     assert_eq!(sibling_paints.get(), 1);
+    assert_eq!(group_state(&tree), (None, false, None, None));
+    assert_eq!(changes.get(), 0);
+    let standalone = tree
+        .node(button)
+        .unwrap()
+        .widget
+        .as_any()
+        .downcast_ref::<RadioButton>()
+        .unwrap();
+    assert_eq!(standalone.radio_id(), RadioId(3));
+    assert_eq!(standalone.label(), Some("Standalone"));
 }
 
 #[test]
@@ -7893,25 +8481,23 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
     let fills: Vec<_> = nodes
         .iter()
         .filter_map(|node| match node {
-            SceneNode::RoundedRect(value) => Some(value),
+            SceneNode::GradientRect(value) => Some(value),
             _ => None,
         })
         .collect();
-    let AppearanceSurface::Solid(fill) = expected.surface else {
+    let AppearanceSurface::Gradient(fill) = expected.surface else {
         unreachable!()
     };
     assert_eq!(fills.len(), 1);
-    assert_eq!(fills[0].color, fill.into());
+    assert_eq!(&fills[0].gradient, fill.definition());
     assert_eq!(fills[0].radius, expected.radius);
-    let border = nodes
-        .iter()
-        .find_map(|node| match node {
-            SceneNode::BorderRect(value) => Some(value),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(border.border_color, expected.border.unwrap().color.into());
-    assert_eq!(border.border_width, expected.border.unwrap().width);
+    assert_eq!(fills[0].z_index, crate::core::paint::LAYER_CONTENT);
+    assert!(expected.border.is_none());
+    assert!(
+        nodes
+            .iter()
+            .all(|node| !matches!(node, SceneNode::BorderRect(_)))
+    );
     let text = nodes
         .iter()
         .find_map(|node| match node {

@@ -185,6 +185,12 @@ When disabled, a button:
 
 Disabled state overrides all other interaction rules.
 
+**Scoped adopted execution — 2026-10-26:** Daedalus's JC-delegated decision in
+SPEC-HAL-108 §13.5 governs ordinary Button's private enabled policy and deferred
+runtime requests. Disable cancels its pending activation/captures without click;
+re-enable requires fresh activation. No writable effective bypass, skin-only
+disable or changed UiInteractionPolicy is admitted. Existing status is retained.
+
 ---
 
 ## 8. Hover and Press States

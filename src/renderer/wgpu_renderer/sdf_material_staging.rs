@@ -18,13 +18,26 @@ use crate::renderer::sdf_static_material::{
 };
 use wgpu::util::DeviceExt;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct SdfMaterialFrameInput {
     pub(crate) key: SdfMaterialKey,
+    pub(crate) request_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
     pub(crate) dark: bool,
     pub(crate) v2: bool,
     pub(crate) v3: bool,
     pub(crate) pressed: bool,
+}
+
+impl PartialEq for SdfMaterialFrameInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.dark == other.dark
+            && self.v2 == other.v2
+            && self.v3 == other.v3
+            && (self.v3
+                || (self.pressed == other.pressed
+                    && self.request_revision == other.request_revision))
+    }
 }
 
 /// Exact logical E and its source subrect; texture cell rounding never scales F.
@@ -33,6 +46,8 @@ struct MaterialMapping {
     uv: RectF,
     extent: PhysicalRect,
     material: StaticSdfMaterial,
+    pressed_material: Option<StaticSdfMaterial>,
+    cell_width: u32,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -89,31 +104,63 @@ impl MaterialMapping {
                 Some(extent)
             }
         };
-        let width =
+        let contained_width =
             contain(extent.width, coverage.width).ok_or(PreparationError::InvalidCoverage)?;
+        // Match the original cell's 2x2 derivative-quad alignment in both cells.
+        // Extra source storage is excluded by UVs and does not enlarge E.
+        let width = if input.v3 {
+            contained_width
+                .checked_add(contained_width & 1)
+                .ok_or(PreparationError::InvalidCoverage)?
+        } else {
+            contained_width
+        };
         let height =
             contain(extent.height, coverage.height).ok_or(PreparationError::InvalidCoverage)?;
+        let texture_width = if input.v3 {
+            width
+                .checked_mul(2)
+                .ok_or(PreparationError::InvalidCoverage)?
+        } else {
+            width
+        };
         let uv = RectF::new(
             0.0,
             0.0,
-            coverage.width * scale / width as f32,
+            coverage.width * scale / texture_width as f32,
             coverage.height * scale / height as f32,
         );
         let half_size = [face.width * 0.5, face.height * 0.5];
         let center = [left + half_size[0], top + half_size[1]];
         let material = if input.v3 {
-            StaticSdfMaterial::v3(input.dark, scale, half_size, center, input.pressed)
+            StaticSdfMaterial::v3(input.dark, scale, half_size, center, false)
         } else if input.v2 {
             StaticSdfMaterial::v2(input.dark, scale, half_size, center, input.pressed)
         } else {
             StaticSdfMaterial::resting(input.dark, scale, half_size, center)
         }
         .map_err(PreparationError::Material)?;
+        let pressed_material = if input.v3 {
+            Some(
+                StaticSdfMaterial::v3(
+                    input.dark,
+                    scale,
+                    half_size,
+                    [center[0] + width as f32 / scale, center[1]],
+                    true,
+                )
+                .map_err(PreparationError::Material)?,
+            )
+        } else {
+            None
+        };
         Ok(Self {
             coverage,
             uv,
-            extent: PhysicalRect::new(0, 0, width, height),
+            extent: PhysicalRect::new(0, 0, texture_width, height),
             material,
+            pressed_material,
+            cell_width: width,
         })
     }
 }
@@ -241,6 +288,7 @@ impl SdfMaterialStaging {
                 && prospective.v2 == material.input.v2
                 && prospective.v3 == material.input.v3
                 && prospective.dark == material.input.dark
+                && (!prospective.v3 || prospective.key == *selected)
                 && prospective.key.same_owner_target(selected)
         })
     }
@@ -306,6 +354,7 @@ impl SdfMaterialStaging {
         &self,
         current: &SdfMaterialKey,
         identity: ImageBindingIdentity,
+        pressed: bool,
     ) -> Option<(RectF, RectF)> {
         let material = self
             .materials
@@ -318,7 +367,11 @@ impl SdfMaterialStaging {
             return None;
         }
         let mapping = material.mapping.as_ref()?;
-        Some((mapping.coverage, mapping.uv))
+        let mut uv = mapping.uv;
+        if pressed && mapping.pressed_material.is_some() {
+            uv.x = 0.5;
+        }
+        Some((mapping.coverage, uv))
     }
 
     pub(crate) fn needs_followup(&self) -> bool {
@@ -479,6 +532,23 @@ impl SdfMaterialStaging {
                                     resource: uniform.as_entire_binding(),
                                 }],
                             });
+                            let pressed_group = mapping.pressed_material.as_ref().map(|material| {
+                                let uniform = gpu.device.create_buffer_init(
+                                    &wgpu::util::BufferInitDescriptor {
+                                        label: Some("4E immutable Pressed endpoint"),
+                                        contents: material.as_bytes(),
+                                        usage: wgpu::BufferUsages::UNIFORM,
+                                    },
+                                );
+                                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                                    label: Some("4E Pressed endpoint binding"),
+                                    layout: &pipelines.bindings,
+                                    entries: &[wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: uniform.as_entire_binding(),
+                                    }],
+                                })
+                            });
                             let mut frame = producer
                                 .begin_frame(Some("4E canonical pre-Paint preparation"))
                                 .map_err(PreparationError::Producer)?;
@@ -503,11 +573,48 @@ impl SdfMaterialStaging {
                                         occlusion_query_set: None,
                                         timestamp_writes: None,
                                     });
+                                if pressed_group.is_some() {
+                                    pass.set_viewport(
+                                        0.0,
+                                        0.0,
+                                        mapping.cell_width as f32,
+                                        mapping.extent.height as f32,
+                                        0.0,
+                                        1.0,
+                                    );
+                                    pass.set_scissor_rect(
+                                        0,
+                                        0,
+                                        mapping.cell_width,
+                                        mapping.extent.height,
+                                    );
+                                }
                                 pass.set_bind_group(0, &group, &[]);
                                 pass.set_pipeline(&pipelines.shadow);
                                 pass.draw(0..3, 0..1);
                                 pass.set_pipeline(&pipelines.face);
                                 pass.draw(0..3, 0..1);
+                                if let Some(group) = &pressed_group {
+                                    pass.set_viewport(
+                                        mapping.cell_width as f32,
+                                        0.0,
+                                        mapping.cell_width as f32,
+                                        mapping.extent.height as f32,
+                                        0.0,
+                                        1.0,
+                                    );
+                                    pass.set_scissor_rect(
+                                        mapping.cell_width,
+                                        0,
+                                        mapping.cell_width,
+                                        mapping.extent.height,
+                                    );
+                                    pass.set_bind_group(0, group, &[]);
+                                    pass.set_pipeline(&pipelines.shadow);
+                                    pass.draw(0..3, 0..1);
+                                    pass.set_pipeline(&pipelines.face);
+                                    pass.draw(0..3, 0..1);
+                                }
                             }
                             producer
                                 .submit_and_swap_deferred_registration(frame)

@@ -424,8 +424,8 @@ Producer-boundary acceptance additionally requires:
 10. representative composite paint graphs prove text strictly above their
     overlapping owner-local backgrounds or fills, including Property Editor,
     Order Book, and Console; and
-11. native Showcase inspection covers the affected tabs without reverting
-    strict cross-pipeline execution.
+11. native inspection of representative integrations covers the affected
+    producer compositions without reverting strict cross-pipeline execution.
 
 Proof MUST exercise the real DrawPlan -> Compile -> RenderGraph Execute path.
 Source-string guards and consumer-side rearrangement are insufficient.

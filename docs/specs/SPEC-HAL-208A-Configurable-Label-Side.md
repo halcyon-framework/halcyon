@@ -18,27 +18,18 @@ detail, not an invariant.
 
 This amendment makes label side an **explicit policy** and brings Switch and
 Toggle into active scope, so a label may sit before or after the indicator while
-remaining a single owned, hit-testable, focus-enclosed unit.
+remaining a single owned, hit-testable unit with focus presentation governed by
+SPEC-HAL-208 INV-D3, including its 2026-10-24 default-selector exception.
 
 ---
 
 ## 1. Motivation
 
-The Showcase theme toggle requires the word "Dark" to the **left** of the track.
-The only construction available today is a detached sibling:
-
-```rust
-Label::new("Dark"); Switch::on(...)
-```
-
-This is a direct violation of SPEC-HAL-208 INV-A2 (no external label coupling)
-and INV-G1 (no external labels): the label is a separate widget with no tie to
-the control, so it does not participate in the toggle's hit region — clicking it
-does nothing. The control cannot place its **own** label on the leading side
-because the widget hardcodes trailing placement.
-
-The fix is not a workaround on the application side (forbidden by INV-G3) but a
-control-owned, configurable label side.
+A label placed before its indicator must remain part of the control's single
+owned layout and hit-testable unit. A detached sibling label is not a substitute
+for owned-label semantics or a reason to forward events between widgets.
+Control-owned LabelSide supplies the placement policy without changing label
+ownership, default placement or the unified interaction contract.
 
 ---
 
@@ -75,10 +66,12 @@ control changes appearance or behavior without opting in.
 
 ### INV-H3: Side-Invariant Layout & Interaction
 SPEC-HAL-208 INV-B1 (unified layout box), INV-D1 (unified hit region), and
-INV-D3 (focus enclosure) hold **identically** for both sides. The indicator–label
+INV-D3 (focus presentation, including its 2026-10-24 default-selector exception)
+hold **identically** for both sides. The indicator–label
 gap (INV-B4) is placed on the indicator-facing edge of the label. The reported
-bounding rectangle, the full-area hit region, and the focus enclosure cover
-indicator + gap + label regardless of side.
+bounding rectangle and full-area hit region cover indicator + gap + label
+regardless of side. Any required focus enclosure covers that same span; the
+default-selector exception applies equally to Leading and Trailing labels.
 
 ### INV-H4: Paint Order Independent of Side
 SPEC-HAL-208 INV-C1 (indicator painted first, label second) governs paint
@@ -108,8 +101,6 @@ It gains Class H (label side). Trailing remains its default.
 
 ## 5. Migration (Non-Normative)
 
-- The Showcase theme toggle (`Label::new("Dark")` + `Switch`) is an INV-A2 /
-  INV-G1 violation and is replaced by a Switch owning a `Leading` label.
 - No other control requires change; all default to `Trailing`.
 - Checkbox / RadioButton / RadioGroup inherit Class H by scope but are unaffected
   unless a `Leading` label is explicitly requested.

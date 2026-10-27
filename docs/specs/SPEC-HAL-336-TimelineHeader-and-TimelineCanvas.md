@@ -189,9 +189,10 @@ Vertical scroll: HTS-owned, both panels follow (INV-335-R2). Horizontal: TimeGeo
 - Free mode renders without a RowSource
 - All three policy tiers enforce their FORBIDs
 
-# 10. Demo Law
+# 10. Framework Input Authority
 
-Showcase/demo consumers drive data programmatically, never consume Escape, never call `request_exit` on ESC: `fn handle_input(&mut self, _event, _cx) -> bool { false }`.
+Keyboard authority and Escape semantics remain governed by SPEC-HAL-328.
+This contract adds no consumer-specific input override.
 
 # 11. Non-Goals
 

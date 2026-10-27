@@ -1590,6 +1590,8 @@ impl<'a> PaintContext<'a> {
 /// Context provided during event handling (SPEC-HAL-009)
 /// Allows widgets to request pointer capture and keyboard focus
 pub struct EventContext<'a> {
+    availability_transition: bool,
+    availability_owner: TreeWidgetId,
     pub widget_id: TreeWidgetId,
     capture_requested: Option<crate::core::event::PointerButton>,
     /// SPEC-HAL-079: Capture mode for requested capture.
@@ -1699,6 +1701,8 @@ impl<'a> EventContext<'a> {
         keyboard_mode: crate::core::event::KeyboardAuthorityMode,
     ) -> Self {
         Self {
+            availability_transition: false,
+            availability_owner: widget_id,
             widget_id,
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
@@ -1755,6 +1759,8 @@ impl<'a> EventContext<'a> {
         modifiers: Option<crate::core::event::Modifiers>,
     ) -> Self {
         Self {
+            availability_transition: false,
+            availability_owner: widget_id,
             widget_id,
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
@@ -1848,6 +1854,37 @@ impl<'a> EventContext<'a> {
     pub fn request_keyboard_capture(&mut self) {
         self.focus_requested = true;
         self.keyboard_capture_requested = true;
+    }
+
+    pub(crate) fn is_availability_transition(&self) -> bool {
+        self.availability_transition
+    }
+
+    pub(crate) fn set_availability_transition(&mut self) {
+        self.availability_transition = true;
+    }
+
+    pub fn request_enabled(
+        &mut self,
+        enabled: bool,
+    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+        if self.tree.is_null() {
+            return Err(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable);
+        }
+        // The existing event context owns only an ephemeral self-qualified tree access.
+        let tree = unsafe { &mut *self.tree };
+        tree.request_owner_availability(self.availability_owner, Some(enabled), None)
+    }
+
+    pub fn request_read_only(
+        &mut self,
+        read_only: bool,
+    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+        if self.tree.is_null() {
+            return Err(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable);
+        }
+        let tree = unsafe { &mut *self.tree };
+        tree.request_owner_availability(self.availability_owner, None, Some(read_only))
     }
 
     pub fn is_keyboard_capture_requested(&self) -> bool {

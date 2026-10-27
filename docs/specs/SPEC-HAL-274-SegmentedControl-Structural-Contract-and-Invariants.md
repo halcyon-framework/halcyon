@@ -129,8 +129,6 @@ are unchanged.
 - Layout publishes one width/offset cache for painting, pointer hit-testing,
   hover, separators and keyboard focus. Relayout recomputes that geometry without
   changing selection, focus, enabled state, activation or stable identity.
-- The Showcase Execution Flags Live/Replay/Canary/Locked selector opts in. Other
-  instances retain their existing declaration and sizing.
 - Focused proof must cover intrinsic and legacy equal widths, finite equal fill
   including separators, hit boundaries, narrow logical overflow and the actual
   constrained GroupBox/Flex/TooltipHost placement. Existing keyboard activation

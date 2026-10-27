@@ -19,6 +19,28 @@ pub struct TextEdit {
 }
 
 impl TextEdit {
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.inner = self.inner.with_enabled(enabled);
+        self
+    }
+
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.inner = self.inner.with_read_only(read_only);
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.inner.is_enabled()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.inner.is_read_only()
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
+        self.inner.apply_availability_policy(enabled, read_only);
+    }
+
     /// Create a new empty TextEdit.
     pub fn new() -> Self {
         Self {

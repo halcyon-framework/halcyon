@@ -29,6 +29,19 @@
 
 ---
 
+**Button material contract and implementation admission.**
+Contract adoption does not establish source conformance. The existing renderer
+and resource owners must verify producer identity, typed request/publication and
+commit transport, precise failure causes, generation protection and the actual
+Button content/focus/retained integration before execution is claimed.
+Unresolved implementation admission remains unresolved and requires Daedalus/JC
+resolution, not executor invention. This correction selects no new source, ABI,
+target, runtime, material default or consumer behavior and adopts no Proposed
+SPEC-HAL-363/364 clauses.
+Verification establishes conformance and evidence; it does not admit another
+source, ABI, target, runtime, capability or consumer, or lift an unresolved
+admission. Such extensions require a separate governing-owner decision.
+
 ## 1. Problem and Authority Decision
 
 Halcyon owns frame timing, layout, composition, draw order, and rendering semantics. An application may publish data at any
@@ -309,6 +322,16 @@ work is required or to reuse a completed immutable result.
 
 ### 4.1 Update phase
 
+**Scoped adopted execution — 2026-10-26:** Daedalus's JC-delegated availability
+decision in SPEC-HAL-108 §13.5 settles through the existing App deferred executor
+before ordinary Widget Update and framework appearance/focus publication. Pending
+availability cuts semantic intake between events, preserving original qualified
+envelopes for the next legal boundary. Lifecycle-generated work is not recursively
+applied. Availability is never applied during layout/Paint/SDF-prePaint or through
+a second Widget Update. Changed policy invalidates only its owner, old/new focus
+projections and required ancestor composition before retained reuse; equal or
+rejected requests stay clean and layout/unrelated LOCAL fragments survive.
+
 Cross-thread and asynchronous data enters through synchronized queues. Widgets and screens consume bounded/coalesced
 state during Halcyon's update authority. An attached receiver uses `needs_update`; `needs_animation` remains reserved for
 an actually unsettled visual effect. Update code reports the narrowest correct invalidation class and emits no paint
@@ -348,6 +371,19 @@ coherence, not the global frame order: no second Update, Timeline/timer advance,
 late semantic callback or repair frame. Implemented in 0.208.0-beta and
 independently source-accepted on 2026-10-08; HAL-128's R4/RV1 subsection records the
 completed owner-target proof. Native and product integration remain separate.
+
+**Scoped optional Button SDF requirements — 2026-10-25:**
+
+The scoped 266A SDF material commit qualifies phase publication only for a
+separate engine-owned immutable resource-status snapshot after preparation and
+before retained Paint. It does not revise WidgetTree/application semantic state,
+repeat Update/layout, mutate focus/capture facts or advance/sample Timeline.
+A changed committed identity, status, mapping or coverage invalidates only the
+consuming owner's local Paint and required ancestor composition before reuse,
+retiring old E and consumed Image dependencies. Equal commitments create no
+continuing work. Unavailable suppresses only the stale material contribution;
+content and independent focus output persist. Ordinary non-material paths and
+engine cadence remain unchanged.
 
 ### 4.2 Layout phase
 
@@ -483,6 +519,12 @@ clean siblings do not. Projection/focus/capture alone SHALL NOT dirty layout.
 Current-style metrics enter layout through their existing owner.
 
 ---
+
+**Scoped optional Button SDF requirements — 2026-10-25:**
+
+Section 4.1's admitted SDF material commitment and removal use the same bounded
+owner-local dependency rule, including retirement of old E and Image dependencies;
+neither status publication alone nor new frame admission permits global dirtiness.
 
 ## 6. Public Consumer Contract
 

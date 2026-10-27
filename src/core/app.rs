@@ -1538,6 +1538,21 @@ fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
     }
 }
 
+pub(crate) fn next_qualified_widget_input(
+    tree: &WidgetTree,
+    intake: &mut std::vec::IntoIter<crate::core::event::SessionQualifiedInput>,
+    deferred: &mut Vec<crate::core::event::SessionQualifiedInput>,
+) -> Option<crate::core::event::SessionQualifiedInput> {
+    let next = intake.next()?;
+    if tree.has_pending_widget_availability() {
+        deferred.push(next);
+        deferred.extend(intake.by_ref());
+        None
+    } else {
+        Some(next)
+    }
+}
+
 /// SPEC-HAL-131C: Populates input projection snapshots for virtualizing containers.
 ///
 /// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
@@ -2764,6 +2779,13 @@ fn prepare_scene_paint(
     retained_cache: &mut RetainedSceneCache,
     mut gesture_source: Option<GestureSceneAccess<'_>>,
 ) -> SceneBuildContinuation {
+    if widget_tree.has_pending_widget_availability() {
+        return SceneBuildContinuation::Deferred(SceneBuildOutcome {
+            scene: None,
+            visual_changed: false,
+            needs_next_frame: true,
+        });
+    }
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
     if let Some(access) = gesture_source.as_mut() {
         if let Some(state) = access.domains.resolve_window_mut(access.window) {
@@ -2780,6 +2802,13 @@ fn prepare_scene_paint(
             widget_tree.geometry_protected_owners.is_empty(),
             "INV-ABSOLUTE-GEOMETRY-QUALIFIED-SCENE-HOST"
         );
+    }
+    if widget_tree.has_pending_widget_availability() {
+        return SceneBuildContinuation::Deferred(SceneBuildOutcome {
+            scene: None,
+            visual_changed: false,
+            needs_next_frame: true,
+        });
     }
     let mut appearance = gesture_source
         .as_ref()
@@ -2867,6 +2896,18 @@ fn prepare_scene_paint(
                 let gate = EventRouter::relative_ingress_gate(state);
                 access.fusion.reconcile_relative_ingress(gate.as_ref());
                 any_pointer_captured = state.pointer_capture_manager.is_any_captured();
+            }
+            if widget_tree.has_pending_widget_availability() {
+                retained_cache.qualified_sdf_requests = None;
+                if let Some(runtime) = &mut presentation {
+                    runtime.expire_frame();
+                }
+                retained_cache.presentation = presentation;
+                return SceneBuildContinuation::Deferred(SceneBuildOutcome {
+                    scene: None,
+                    visual_changed: false,
+                    needs_next_frame: true,
+                });
             }
             appearance =
                 FrameworkAppearanceSnapshot::capture(access.domains, access.window, widget_tree);
@@ -2990,7 +3031,7 @@ fn prepare_scene_paint(
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_ended();
 
-    if post_layout_scroll_sync.layout_deferred {
+    if post_layout_scroll_sync.layout_deferred || widget_tree.has_pending_widget_availability() {
         retained_cache.qualified_sdf_requests = None;
         if let Some(runtime) = &mut presentation {
             runtime.expire_frame();
@@ -4408,7 +4449,7 @@ impl RetainedSceneCache {
                 continue;
             }
             let mut input = ButtonSdfPaintInput {
-                requested_revision: current.key.revision(),
+                requested_revision: current.request_revision,
                 key: publication
                     .map(|publication| publication.key().clone())
                     .unwrap_or(current.key),
@@ -4428,7 +4469,9 @@ impl RetainedSceneCache {
                         }
                     }
                     if self.sdf_scene_custody.has_reference(&input.key, identity) {
-                        if let Some((coverage, uv)) = staging.paint_mapping(&input.key, identity) {
+                        if let Some((coverage, uv)) =
+                            staging.paint_mapping(&input.key, identity, current.pressed)
+                        {
                             input.image = Some(ButtonSdfPaintImage {
                                 binding: binding.clone(),
                                 coverage,
@@ -4596,6 +4639,7 @@ impl RetainedSceneCache {
             .map(
                 |qualified| crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
                     key: qualified.key.clone(),
+                    request_revision: qualified.request.request().revision,
                     dark: qualified.request.request().profile.is_dark(),
                     v2: qualified.request.request().profile.is_v2(),
                     v3: qualified.request.request().profile.is_v3(),
@@ -4657,7 +4701,11 @@ impl RetainedSceneCache {
                 request.tree_lifetime().clone(),
                 request.owner(),
                 metrics.surface_id,
-                request.request().revision,
+                if request.request().profile.is_v3() {
+                    request.request().basis_revision
+                } else {
+                    request.request().revision
+                },
                 metrics,
             ) else {
                 continue;
@@ -6124,12 +6172,14 @@ fn dispatch_engine_action(
     animation: Option<crate::core::animation::AnimationContext<'_>>,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
+    crate::core::widget_availability::observe_keyboard_boundary(widget_tree, domain_state, event);
     // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
     if let FusedInputEvent::KeyDown {
         time,
         key_code,
         physical_key,
         modifiers,
+        repeat,
         ..
     } = event
     {
@@ -6178,6 +6228,25 @@ fn dispatch_engine_action(
                     return false;
                 }
                 match action_id {
+                    // INV-112-K3: a held key cannot arm a newly focused Button.
+                    Some(id)
+                        if *repeat
+                            && matches!(
+                                id,
+                                crate::runtime::actions::ActionId::ACTIVATE
+                                    | crate::runtime::actions::ActionId::ENTER_WIDGET
+                            )
+                            && domain_state
+                                .focus_manager
+                                .focused()
+                                .and_then(|owner| widget_tree.find_node_by_widget_id(owner))
+                                .and_then(|node| widget_tree.node(node))
+                                .is_some_and(|node| {
+                                    node.widget.as_any().is::<crate::widgets::button::Button>()
+                                }) =>
+                    {
+                        true
+                    }
                     // SPEC-HAL-328 §3.7: Spatial navigation (FOCUS_LEFT/
                     // RIGHT/UP/DOWN) is routed widget-first via
                     // route_input_event so widgets can override arrow
@@ -6578,7 +6647,10 @@ fn run_ui_loop_with_cursor_output<F>(
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
         let mut default_cursor_event = false;
-        for qualified in fused_events.drain(..) {
+        let mut availability_intake = std::mem::take(&mut fused_events).into_iter();
+        while let Some(qualified) =
+            next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events)
+        {
             publish_ui_cursor(
                 cursor_output.as_ref(),
                 &mut event_router,
@@ -7006,8 +7078,22 @@ fn run_ui_loop_with_cursor_output<F>(
             event_router.ensure_focus_within_active_scope(&mut widget_tree, domain_state);
         }
 
+        if widget_tree.has_pending_widget_availability() {
+            crate::core::widget_availability::apply_pending_widget_availability(
+                &mut widget_tree,
+                &mut event_router,
+                &mut input_fusion,
+                interaction_domains.primary_state_mut(),
+                &mut app_root.context.registry.binding_registry,
+                text_engine.as_mut(),
+            );
+        }
+
         // 9. Check throttling - sleep to avoid busy-spinning when idle
         // SPEC-HAL-041: Use frame_time.now, not a separate Instant::now() call
+        if !fused_events.is_empty() {
+            ticker.notify_reason(FrameReason::Input);
+        }
         if ticker.should_throttle(frame_time.now) {
             // Sleep briefly instead of busy-spinning. 4ms keeps input latency low
             // while reducing idle CPU from 100% to ~1%.
@@ -7487,6 +7573,30 @@ pub struct ScreenContext<'a> {
     pub tree: Option<&'a mut WidgetTree>,
 }
 
+impl ScreenContext<'_> {
+    pub fn request_widget_enabled(
+        &mut self,
+        node: NodeId,
+        enabled: bool,
+    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+        self.tree
+            .as_deref_mut()
+            .ok_or(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable)?
+            .request_widget_enabled(node, enabled)
+    }
+
+    pub fn request_widget_read_only(
+        &mut self,
+        node: NodeId,
+        read_only: bool,
+    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+        self.tree
+            .as_deref_mut()
+            .ok_or(crate::core::widget_tree::WidgetAvailabilityError::TreeUnavailable)?
+            .request_widget_read_only(node, read_only)
+    }
+}
+
 // SPEC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
 impl<'a> ScreenContext<'a> {
     /// Queue a push_screen navigation command.
@@ -7644,6 +7754,22 @@ pub struct ScreenFrameContext<'a> {
 }
 
 impl<'a> ScreenFrameContext<'a> {
+    pub fn request_widget_enabled(
+        &mut self,
+        node: NodeId,
+        enabled: bool,
+    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+        self.tree.request_widget_enabled(node, enabled)
+    }
+
+    pub fn request_widget_read_only(
+        &mut self,
+        node: NodeId,
+        read_only: bool,
+    ) -> Result<(), crate::core::widget_tree::WidgetAvailabilityError> {
+        self.tree.request_widget_read_only(node, read_only)
+    }
+
     /// SPEC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
     ///
     /// Called by Screen::build() implementations to add their root widget
@@ -10643,6 +10769,801 @@ pub(crate) mod app_root_overlay_input_tests {
                 state,
                 &mut app.context.registry.binding_registry,
             );
+        }
+    }
+
+    struct AvailabilityCutoffScreen {
+        host: ScreenHost,
+        nodes: Rc<Cell<Option<(NodeId, NodeId)>>>,
+        seen: Rc<RefCell<Vec<FusedInputEvent>>>,
+        clicks: Rc<Cell<u32>>,
+        requested: bool,
+    }
+
+    impl Screen for AvailabilityCutoffScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let column = cx.mount_child(Box::new(
+                crate::widgets::flex::Flex::column().with_spacing(8.0),
+            ));
+            let clicks = Rc::clone(&self.clicks);
+            let button = cx.tree.add_child(
+                column,
+                Box::new(
+                    crate::widgets::button::Button::with_text("Apply")
+                        .on_click(move || clicks.set(clicks.get() + 1)),
+                ),
+                None,
+                0,
+            );
+            let field = cx.tree.add_child(
+                column,
+                Box::new(crate::widgets::text_field::TextField::new().with_text("field")),
+                None,
+                0,
+            );
+            self.nodes.set(Some((button, field)));
+            &mut self.host
+        }
+
+        fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+            self.seen.borrow_mut().push(event.clone());
+            if matches!(
+                event,
+                FusedInputEvent::KeyDown {
+                    key_code: KeyCode::Character('i'),
+                    repeat: false,
+                    ..
+                }
+            ) && !self.requested
+            {
+                self.requested = true;
+                cx.request_widget_enabled(self.nodes.get().unwrap().0, false)
+                    .unwrap();
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn atomic_availability_preserves_paired_text_across_deferred_cutoff() {
+        use crate::core::event::{KeyState, PhysicalKeyCode, RawButtonState, UiInteractionPolicy};
+        use crate::core::widget_availability::apply_pending_widget_availability;
+        use crate::runtime::actions::ActionId;
+        use crate::widgets::{button::Button, text_field::TextField};
+
+        for policy in [
+            UiInteractionPolicy::NavigationAndCapture,
+            UiInteractionPolicy::PointerDriven,
+        ] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let nodes = Rc::new(Cell::new(None));
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let clicks = Rc::new(Cell::new(0));
+            let theme = Theme::light();
+            let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+            app.push_screen(Box::new(AvailabilityCutoffScreen {
+                host: ScreenHost::new(),
+                nodes: Rc::clone(&nodes),
+                seen: Rc::clone(&seen),
+                clicks: Rc::clone(&clicks),
+                requested: false,
+            }));
+            app.rebuild_active_view(&mut tree);
+            let (button, field) = nodes.get().unwrap();
+            let button_owner = tree.widget_id_for_node(button).unwrap();
+            let field_owner = tree.widget_id_for_node(field).unwrap();
+            let mut text = FontManagerTextEngine::new();
+            test_begin_frame_layout_tracking();
+            {
+                let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+                layout_tree(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(320.0, 160.0)),
+                    &theme,
+                    &mut text,
+                    None,
+                );
+            }
+            let mut router = EventRouter::new();
+            let mut state = InteractionDomainState::with_ui_interaction_policy(policy);
+            let mut fusion = InputFusion::new();
+            router.request_focus_for_widget(&mut tree, button_owner, &mut state);
+            assert_eq!(
+                app.context.registry.binding_registry.lookup_key(
+                    KeyCode::Character('i'),
+                    PhysicalKeyCode::KeyI,
+                    Modifiers::default()
+                ),
+                Some(ActionId::ENTER_WIDGET)
+            );
+
+            let time = Instant::now();
+            let fresh_time = time + Duration::from_millis(1);
+            let mut events = Vec::new();
+            for raw in [
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code: KeyCode::Character('i'),
+                    physical_key: PhysicalKeyCode::KeyI,
+                    reservation: None,
+                    state: KeyState::Down,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    text: "i".into(),
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: fresh_time,
+                    text: "fresh".into(),
+                    modifiers: Modifiers::default(),
+                },
+                RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time: time + Duration::from_millis(2),
+                    key_code: KeyCode::Character('i'),
+                    physical_key: PhysicalKeyCode::KeyI,
+                    reservation: None,
+                    state: KeyState::Up,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                },
+            ] {
+                fusion.process_raw_with_gesture_sessions(
+                    raw,
+                    state.focus_manager.interaction_domain_id(),
+                    &mut state.gesture_registry,
+                    &tree,
+                    None,
+                    &mut events,
+                );
+            }
+            fusion.flush_with_gesture_sessions(&mut events);
+            assert_eq!(events.len(), 4);
+            let originals: Vec<_> = events.iter().skip(1).cloned().collect();
+            let mut intake = events.into_iter();
+            let mut deferred = Vec::new();
+            let key = next_qualified_widget_input(&tree, &mut intake, &mut deferred).unwrap();
+            assert!(!dispatch_session_input_to_app_root(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &key,
+                &mut text
+            ));
+            assert!(tree.has_pending_widget_availability());
+            let input_root = app.active_input_root_node();
+            let engine_consumed = dispatch_engine_action(
+                key.event(),
+                &mut app.context.registry.binding_registry,
+                &mut router,
+                &mut tree,
+                input_root,
+                &mut state,
+                &mut text,
+                None,
+            );
+            assert_eq!(
+                engine_consumed,
+                policy == UiInteractionPolicy::NavigationAndCapture
+            );
+            if !engine_consumed {
+                router.route_session_input_event(
+                    &mut tree,
+                    key,
+                    Some(input_root),
+                    &mut text,
+                    None,
+                    &mut state,
+                    &mut app.context.registry.binding_registry,
+                );
+            }
+            assert_eq!(
+                state.swallow_text_at,
+                Some(time),
+                "real engine/router consumption arms evidence"
+            );
+            assert_eq!(
+                tree.node(button)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<Button>()
+                    .unwrap()
+                    .keyboard_pulse_active
+                    .get(),
+                engine_consumed
+            );
+            assert!(next_qualified_widget_input(&tree, &mut intake, &mut deferred).is_none());
+            assert_eq!(deferred.len(), originals.len());
+            for (parked, original) in deferred.iter().zip(&originals) {
+                assert!(
+                    std::ptr::eq(parked.event(), original.event()),
+                    "original envelope retained in order"
+                );
+            }
+            let settlement = apply_pending_widget_availability(
+                &mut tree,
+                &mut router,
+                &mut fusion,
+                &mut state,
+                &mut app.context.registry.binding_registry,
+                &mut text,
+            );
+            assert!(settlement.rejected.is_empty());
+            assert_eq!(settlement.changed, vec![button_owner]);
+            assert_eq!(state.focus_manager.focused(), Some(field_owner));
+            assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert!(
+                !tree
+                    .node(button)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<Button>()
+                    .unwrap()
+                    .keyboard_pulse_active
+                    .get()
+            );
+            assert_eq!(
+                state.swallow_text_at,
+                Some(time),
+                "availability does not own paired consumption"
+            );
+            assert_eq!(clicks.get(), 0);
+
+            let mut intake = deferred.into_iter();
+            let mut deferred = Vec::new();
+            let residue = next_qualified_widget_input(&tree, &mut intake, &mut deferred).unwrap();
+            assert!(std::ptr::eq(residue.event(), originals[0].event()));
+            assert!(
+                matches!(residue.event(), FusedInputEvent::TextInput { time: paired, text, .. }
+                if *paired == time && text == "i")
+            );
+            assert!(
+                dispatch_session_input_to_app_root(
+                    &mut app,
+                    &mut tree,
+                    &mut router,
+                    &mut state,
+                    &residue,
+                    &mut text
+                ),
+                "residue consumed before Screen/engine/widget"
+            );
+            assert_eq!(
+                seen.borrow().len(),
+                1,
+                "Screen saw only the original KeyDown"
+            );
+            assert_eq!(
+                state.swallow_text_at, None,
+                "the authoritative Text consumer retires evidence"
+            );
+            while let Some(input) = next_qualified_widget_input(&tree, &mut intake, &mut deferred) {
+                if dispatch_session_input_to_app_root(
+                    &mut app,
+                    &mut tree,
+                    &mut router,
+                    &mut state,
+                    &input,
+                    &mut text,
+                ) {
+                    continue;
+                }
+                if dispatch_engine_action(
+                    input.event(),
+                    &mut app.context.registry.binding_registry,
+                    &mut router,
+                    &mut tree,
+                    input_root,
+                    &mut state,
+                    &mut text,
+                    None,
+                ) {
+                    continue;
+                }
+                router.route_session_input_event(
+                    &mut tree,
+                    input,
+                    Some(input_root),
+                    &mut text,
+                    None,
+                    &mut state,
+                    &mut app.context.registry.binding_registry,
+                );
+            }
+            assert!(deferred.is_empty());
+            assert_eq!(seen.borrow().len(), 3);
+            assert!(
+                matches!(&seen.borrow()[1], FusedInputEvent::TextInput { time, text, .. }
+                if *time == fresh_time && text == "fresh")
+            );
+            assert!(matches!(
+                &seen.borrow()[2],
+                FusedInputEvent::KeyUp {
+                    key_code: KeyCode::Character('i'),
+                    ..
+                }
+            ));
+            assert_eq!(
+                tree.node(field)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .unwrap()
+                    .text(),
+                "field"
+            );
+            assert_eq!(
+                clicks.get(),
+                0,
+                "late old KeyUp cannot activate the disabled owner"
+            );
+
+            let field_rect = tree.get_absolute_paint_rect(field).unwrap();
+            let position = Point::new(
+                field_rect.x + field_rect.width * 0.5,
+                field_rect.y + field_rect.height * 0.5,
+            );
+            let fresh_press = time + Duration::from_secs(1);
+            for (offset, button_state) in
+                [(0, RawButtonState::Pressed), (1, RawButtonState::Released)]
+            {
+                dispatch_physical_raw(
+                    &mut app,
+                    &mut tree,
+                    &mut router,
+                    &mut state,
+                    &mut fusion,
+                    &mut text,
+                    RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY,
+                        time: fresh_press + Duration::from_millis(offset),
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        state: button_state,
+                        position,
+                    },
+                );
+            }
+            assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Capture);
+            dispatch_physical_raw(
+                &mut app,
+                &mut tree,
+                &mut router,
+                &mut state,
+                &mut fusion,
+                &mut text,
+                RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: fresh_press + Duration::from_millis(2),
+                    text: "Z".into(),
+                    modifiers: Modifiers::default(),
+                },
+            );
+            assert_eq!(
+                tree.node(field)
+                    .unwrap()
+                    .widget
+                    .as_any()
+                    .downcast_ref::<TextField>()
+                    .unwrap()
+                    .text(),
+                "fieldZ"
+            );
+            println!(
+                "ATOMIC PAIRED TEXT {policy:?}: original pair survives cutoff; residue suppressed before Screen; fresh text/pointer/keyboard PASS"
+            );
+        }
+    }
+
+    struct HeldKeyButtonScreen {
+        host: ScreenHost,
+        nodes: Rc<Cell<Option<[NodeId; 3]>>>,
+        clicks: [Rc<Cell<u32>>; 2],
+        seen: Rc<RefCell<Vec<FusedInputEvent>>>,
+    }
+
+    impl Screen for HeldKeyButtonScreen {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            let column = cx.mount_child(Box::new(
+                crate::widgets::flex::Flex::column().with_spacing(8.0),
+            ));
+            let buttons = [0, 1].map(|index| {
+                let clicks = Rc::clone(&self.clicks[index]);
+                cx.tree.add_child(
+                    column,
+                    Box::new(
+                        crate::widgets::button::Button::with_text(if index == 0 {
+                            "Original"
+                        } else {
+                            "Successor"
+                        })
+                        .on_click(move || clicks.set(clicks.get() + 1)),
+                    ),
+                    None,
+                    0,
+                )
+            });
+            let peer = cx.tree.add_child(
+                column,
+                Box::new(crate::widgets::label::Label::new("retained peer")),
+                None,
+                0,
+            );
+            self.nodes.set(Some([buttons[0], buttons[1], peer]));
+            &mut self.host
+        }
+
+        fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            self.seen.borrow_mut().push(event.clone());
+            false
+        }
+    }
+
+    #[test]
+    fn atomic_availability_held_key_cannot_arm_focus_successor() {
+        use crate::core::event::{
+            InteractionDomains, KeyState, PhysicalKeyCode, RawButtonState, UiInteractionPolicy,
+        };
+        use crate::core::widget_availability::apply_pending_widget_availability;
+        use crate::runtime::actions::ActionId;
+        use crate::widgets::button::Button;
+
+        let pulse = |tree: &WidgetTree, node| {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref::<Button>()
+                .unwrap()
+                .keyboard_pulse_active
+                .get()
+        };
+        for policy in [
+            UiInteractionPolicy::NavigationAndCapture,
+            UiInteractionPolicy::PointerDriven,
+        ] {
+            for (key_code, physical_key, paired_text, action) in [
+                (
+                    KeyCode::Space,
+                    PhysicalKeyCode::Space,
+                    Some(" "),
+                    ActionId::ACTIVATE,
+                ),
+                (
+                    KeyCode::Enter,
+                    PhysicalKeyCode::Enter,
+                    None,
+                    ActionId::ENTER_WIDGET,
+                ),
+                (
+                    KeyCode::Character('i'),
+                    PhysicalKeyCode::KeyI,
+                    Some("i"),
+                    ActionId::ENTER_WIDGET,
+                ),
+            ] {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+                let nodes = Rc::new(Cell::new(None));
+                let clicks = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+                let seen = Rc::new(RefCell::new(Vec::new()));
+                let theme = Theme::light();
+                let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+                app.push_screen(Box::new(HeldKeyButtonScreen {
+                    host: ScreenHost::new(),
+                    nodes: Rc::clone(&nodes),
+                    clicks: clicks.clone(),
+                    seen: Rc::clone(&seen),
+                }));
+                app.rebuild_active_view(&mut tree);
+                let [original, successor, peer] = nodes.get().unwrap();
+                let original_owner = tree.widget_id_for_node(original).unwrap();
+                let successor_owner = tree.widget_id_for_node(successor).unwrap();
+                let peer_owner = tree.widget_id_for_node(peer).unwrap();
+                let root_owner = tree.widget_id_for_node(root).unwrap();
+                let mut text = FontManagerTextEngine::new();
+                let mut router = EventRouter::new();
+                let mut domains = InteractionDomains::with_ui_interaction_policy(policy);
+                let mut fusion = InputFusion::new();
+                let mut retained = RetainedSceneTestHarness::new();
+                let mut frame_index = 0;
+                let time = Instant::now();
+                macro_rules! frame {
+                    () => {{
+                        test_begin_frame_layout_tracking();
+                        frame_index += 1;
+                        retained.frame_with_gesture_sessions(
+                            &mut tree,
+                            root,
+                            Constraints::tight(Size::new(320.0, 160.0)),
+                            &theme,
+                            &mut text,
+                            &crate::core::icons::builtin_registry(),
+                            &FrameTime {
+                                now: time + Duration::from_millis(frame_index * 16),
+                                dt: Duration::from_millis(16),
+                                frame_index,
+                                reason: FrameReason::Input,
+                            },
+                            None,
+                            &mut domains,
+                            WindowId::PRIMARY,
+                            &mut router,
+                            &mut fusion,
+                        )
+                    }};
+                }
+                macro_rules! raw {
+                    ($event:expr) => {
+                        dispatch_physical_raw(
+                            &mut app,
+                            &mut tree,
+                            &mut router,
+                            domains.primary_state_mut(),
+                            &mut fusion,
+                            &mut text,
+                            $event,
+                        )
+                    };
+                }
+                let key = |time, state, repeat| RawInputEvent::Key {
+                    window_id: WindowId::PRIMARY,
+                    time,
+                    key_code,
+                    physical_key,
+                    reservation: None,
+                    state,
+                    repeat,
+                    modifiers: Modifiers::default(),
+                };
+                frame!();
+                router.request_focus_for_widget(
+                    &mut tree,
+                    original_owner,
+                    domains.primary_state_mut(),
+                );
+                frame!();
+                assert_eq!(
+                    app.context.registry.binding_registry.lookup_key(
+                        key_code,
+                        physical_key,
+                        Modifiers::default()
+                    ),
+                    Some(action)
+                );
+                let keyboard_allowed = policy == UiInteractionPolicy::NavigationAndCapture;
+
+                raw!(key(time, KeyState::Down, false));
+                assert_eq!(pulse(&tree, original), keyboard_allowed);
+                for offset in [1, 2] {
+                    raw!(key(
+                        time + Duration::from_millis(offset),
+                        KeyState::Down,
+                        true
+                    ));
+                    assert_eq!(pulse(&tree, original), keyboard_allowed);
+                    assert_eq!(clicks[0].get(), 0);
+                }
+                raw!(key(time + Duration::from_millis(3), KeyState::Up, false));
+                assert_eq!(clicks[0].get(), u32::from(keyboard_allowed));
+                assert!(!pulse(&tree, original));
+
+                raw!(key(time + Duration::from_secs(1), KeyState::Down, false));
+                assert_eq!(pulse(&tree, original), keyboard_allowed);
+                tree.request_widget_enabled(original, false).unwrap();
+                let repeat_time = time + Duration::from_secs(2);
+                let mut pending_raw = vec![key(repeat_time, KeyState::Down, true)];
+                if let Some(value) = paired_text {
+                    pending_raw.push(RawInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY,
+                        time: repeat_time,
+                        text: value.into(),
+                        modifiers: Modifiers::default(),
+                    });
+                }
+                pending_raw.push(key(
+                    repeat_time + Duration::from_millis(1),
+                    KeyState::Up,
+                    false,
+                ));
+                pending_raw.push(RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: repeat_time + Duration::from_millis(2),
+                    text: "fresh".into(),
+                    modifiers: Modifiers::default(),
+                });
+                let mut events = Vec::new();
+                for raw in pending_raw {
+                    let state = domains.primary_state_mut();
+                    fusion.process_raw_with_gesture_sessions(
+                        raw,
+                        state.focus_manager.interaction_domain_id(),
+                        &mut state.gesture_registry,
+                        &tree,
+                        None,
+                        &mut events,
+                    );
+                }
+                fusion.flush_with_gesture_sessions(&mut events);
+                let originals = events.clone();
+                let mut intake = events.into_iter();
+                let mut deferred = Vec::new();
+                assert!(next_qualified_widget_input(&tree, &mut intake, &mut deferred).is_none());
+                assert_eq!(deferred.len(), originals.len());
+                for (parked, original) in deferred.iter().zip(&originals) {
+                    assert!(std::ptr::eq(parked.event(), original.event()));
+                }
+                let settlement = apply_pending_widget_availability(
+                    &mut tree,
+                    &mut router,
+                    &mut fusion,
+                    domains.primary_state_mut(),
+                    &mut app.context.registry.binding_registry,
+                    &mut text,
+                );
+                assert!(settlement.rejected.is_empty());
+                assert_eq!(settlement.changed, vec![original_owner]);
+                assert_eq!(
+                    domains.primary_state().focus_manager.focused(),
+                    Some(successor_owner)
+                );
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Navigation
+                );
+                assert!(!pulse(&tree, original) && !pulse(&tree, successor));
+                assert_eq!(clicks[1].get(), 0);
+                frame!();
+                frame!();
+                let owners = [root_owner, original_owner, successor_owner, peer_owner];
+                let locals = owners.map(|owner| retained.local_fragment(owner).unwrap());
+                let geometry = [root, original, successor, peer].map(|node| {
+                    (
+                        tree.get_absolute_paint_rect(node).unwrap(),
+                        tree.node(node).unwrap().layout_epoch,
+                    )
+                });
+                assert!([root, original, successor, peer].iter().all(|node| {
+                    let node = tree.node(*node).unwrap();
+                    !node.dirty_layout && !node.dirty_paint && !node.dirty_composition
+                }));
+                let trace_start = seen.borrow().len();
+                let mut intake = deferred.into_iter();
+                let mut deferred = Vec::new();
+                let mut delivered = 0;
+                while let Some(input) =
+                    next_qualified_widget_input(&tree, &mut intake, &mut deferred)
+                {
+                    assert!(std::ptr::eq(input.event(), originals[delivered].event()));
+                    delivered += 1;
+                    if dispatch_session_input_to_app_root(
+                        &mut app,
+                        &mut tree,
+                        &mut router,
+                        domains.primary_state_mut(),
+                        &input,
+                        &mut text,
+                    ) {
+                        continue;
+                    }
+                    let input_root = app.active_input_root_node();
+                    let consumed = dispatch_engine_action(
+                        input.event(),
+                        &mut app.context.registry.binding_registry,
+                        &mut router,
+                        &mut tree,
+                        input_root,
+                        domains.primary_state_mut(),
+                        &mut text,
+                        None,
+                    );
+                    if matches!(input.event(), FusedInputEvent::KeyDown { repeat: true, .. }) {
+                        assert_eq!(consumed, keyboard_allowed);
+                        assert!(
+                            !pulse(&tree, successor),
+                            "repeat must never arm focus successor"
+                        );
+                        if keyboard_allowed {
+                            assert_eq!(domains.primary_state().swallow_text_at, Some(repeat_time));
+                        }
+                    }
+                    if !consumed {
+                        router.route_session_input_event(
+                            &mut tree,
+                            input,
+                            Some(input_root),
+                            &mut text,
+                            None,
+                            domains.primary_state_mut(),
+                            &mut app.context.registry.binding_registry,
+                        );
+                    }
+                }
+                assert_eq!(delivered, originals.len());
+                assert!(deferred.is_empty());
+                assert!(!pulse(&tree, successor));
+                assert_eq!(clicks[0].get(), u32::from(keyboard_allowed));
+                assert_eq!(clicks[1].get(), 0);
+                let trace = seen.borrow();
+                assert!(!trace[trace_start..].iter().any(|event| {
+                    matches!(event, FusedInputEvent::TextInput { time, .. } if *time == repeat_time)
+                }));
+                assert!(trace[trace_start..].iter().any(|event| {
+                    matches!(event, FusedInputEvent::TextInput { text, .. } if text == "fresh")
+                }));
+                drop(trace);
+                assert!(
+                    [root, original, successor, peer].iter().all(|node| {
+                        let node = tree.node(*node).unwrap();
+                        !node.dirty_layout && !node.dirty_paint && !node.dirty_composition
+                    }),
+                    "skipped repeat adds no owner or composition dirtiness"
+                );
+                let repeated_frame = frame!();
+                assert!(!repeated_frame.scene_built);
+                for (owner, local) in owners.into_iter().zip(locals) {
+                    assert!(Arc::ptr_eq(
+                        &local,
+                        &retained.local_fragment(owner).unwrap()
+                    ));
+                }
+                assert_eq!(
+                    geometry,
+                    [root, original, successor, peer].map(|node| (
+                        tree.get_absolute_paint_rect(node).unwrap(),
+                        tree.node(node).unwrap().layout_epoch,
+                    ))
+                );
+
+                let fresh_time = time + Duration::from_secs(4);
+                raw!(key(fresh_time, KeyState::Down, false));
+                assert_eq!(pulse(&tree, successor), keyboard_allowed);
+                raw!(key(
+                    fresh_time + Duration::from_millis(1),
+                    KeyState::Up,
+                    false
+                ));
+                assert_eq!(clicks[1].get(), u32::from(keyboard_allowed));
+                if !keyboard_allowed {
+                    let rect = tree.get_absolute_paint_rect(successor).unwrap();
+                    let position =
+                        Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+                    for (offset, state) in
+                        [(0, RawButtonState::Pressed), (1, RawButtonState::Released)]
+                    {
+                        raw!(RawInputEvent::PointerButton {
+                            window_id: WindowId::PRIMARY,
+                            time: fresh_time
+                                + Duration::from_secs(1)
+                                + Duration::from_millis(offset),
+                            device: PointerDevice::Mouse,
+                            button: PointerButton::Primary,
+                            state,
+                            position,
+                        });
+                    }
+                    assert_eq!(clicks[1].get(), 1);
+                }
+                assert_eq!(
+                    domains.primary_state().keyboard_mode,
+                    KeyboardAuthorityMode::Navigation
+                );
+                println!(
+                    "ATOMIC HELD KEY {policy:?} {key_code:?}: same-owner hold, successor repeat/pair cutoff, retained reuse and fresh activation PASS"
+                );
+            }
         }
     }
 
@@ -15795,7 +16716,10 @@ impl App {
 
                         // Route events through AppRoot first
                         let mut default_cursor_event = false;
-                        for qualified in fused_events.drain(..) {
+                        let mut availability_intake = std::mem::take(&mut fused_events).into_iter();
+                        while let Some(qualified) = next_qualified_widget_input(
+            &widget_tree, &mut availability_intake, &mut fused_events,
+        ) {
                             // Settle the preceding admitted event even if it took an early exit.
                             apply_window_cursor(
                                 window.as_ref(),
@@ -16162,6 +17086,10 @@ impl App {
                         // SPEC-HAL-021: Keep engine active while timeline animations run.
                         // Must be BEFORE should_throttle — otherwise throttled frames
                         // never reach the animation_needed check, starving the animation.
+                        if !fused_events.is_empty() {
+                            pending_render = true;
+                            ticker.notify_reason(FrameReason::Input);
+                        }
                         if transition_layer.has_active_animations()
                             || retained_scene_cache.presentation.as_ref().is_some_and(|runtime| runtime.needs_reconciliation()) {
                             ticker.notify_reason(FrameReason::Animation);
@@ -16955,6 +17883,19 @@ impl App {
                                     },
                                 );
                             }
+                        }
+
+                        if widget_tree.has_pending_widget_availability() {
+                            debug_assert!(interaction_domains.active_window() == Some(WindowId::PRIMARY)
+                                || interaction_domains.active_window().is_none());
+                            crate::core::widget_availability::apply_pending_widget_availability(
+                                &mut widget_tree,
+                                &mut event_router,
+                                &mut input_fusion,
+                                interaction_domains.primary_state_mut(),
+                                &mut app_root.context.registry.binding_registry,
+                                renderer.text_engine_mut(),
+                            );
                         }
 
                         // Build and render scene

@@ -184,12 +184,11 @@ Visual affordance may change, semantics must not.
 
 ### INV-E2: Focus Is Visual Only
 
-Focus changes:
+Focus determines keyboard eligibility. Visual emphasis is recipe-defined under
+SPEC-HAL-208 INV-D3, including JC's 2026-10-24 default-selector exception: the
+default Switch has no additional enclosing focus ornament.
 
-- visual emphasis
-- keyboard eligibility
-
-Focus must never mutate state.
+Focus must never mutate state or be equated with the binary value.
 
 ---
 

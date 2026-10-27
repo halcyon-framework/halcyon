@@ -477,28 +477,21 @@ impl Flex {
         {
             for it in &items {
                 if let Some(rect) = cx.tree.get_rect(it.node) {
-                    // PERF: Skip Pass-3 when the rect already matches Pass-1's
-                    // measured size. Pass-3 exists to propagate the final tight
-                    // allocation to descendants; when nothing about the size
-                    // changed between Pass-1 measure and final assignment, the
-                    // child's internal layout from Pass-1 is already correct
-                    // for these dimensions, and Pass-3 is a no-op.
-                    //
-                    // Skip requires ALL of:
-                    //  - basis did not materially override measured_main,
-                    //  - grow/shrink did not materially change final_main,
-                    //  - align_items did not stretch the cross-axis,
-                    //  - the child does NOT declare needs_viewport_constraint
-                    //    (ScrollArea, SplitPane, virtualizing widgets branch
-                    //    on constraint tightness internally — virtualization
-                    //    realization, viewport-bounded behavior — and must
-                    //    always receive the tight Pass-3 constraint).
-                    //
-                    // Tolerance 0.5 matches the intermediate Pass-2 skip at
-                    // line ~344: sub-pixel deltas are noise, not real changes.
-                    //
-                    // Measured baseline before this skip: 288 relayout_child
-                    // calls per drag tick (capture frames 739-746).
+                    if bounded_main {
+                        // HAL-026: equal dimensions do not make loose measurement
+                        // equivalent to final allocation for nested viewport owners.
+                        let size = cx.layout_child(
+                            it.node,
+                            Constraints::new(rect.width, rect.width, rect.height, rect.height),
+                        );
+                        cx.set_child_rect(
+                            it.node,
+                            RectF::new(rect.x, rect.y, size.width, size.height),
+                        );
+                        continue;
+                    }
+
+                    // Natural main-axis probes retain the existing Stretch path.
                     let allocated_cross = match self.axis {
                         Axis::Horizontal => rect.height,
                         Axis::Vertical => rect.width,
@@ -514,19 +507,15 @@ impl Flex {
                     if basis_neutral && main_unchanged && cross_unchanged && !needs_viewport {
                         continue;
                     }
-                    let constraints = if bounded_main {
-                        Constraints::new(rect.width, rect.width, rect.height, rect.height)
-                    } else {
-                        if cross_unchanged {
-                            continue;
+                    if cross_unchanged {
+                        continue;
+                    }
+                    let constraints = match self.axis {
+                        Axis::Horizontal => {
+                            Constraints::new(0.0, f32::INFINITY, rect.height, rect.height)
                         }
-                        match self.axis {
-                            Axis::Horizontal => {
-                                Constraints::new(0.0, f32::INFINITY, rect.height, rect.height)
-                            }
-                            Axis::Vertical => {
-                                Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
-                            }
+                        Axis::Vertical => {
+                            Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY)
                         }
                     };
                     cx.relayout_child_with_constraints(it.node, constraints);

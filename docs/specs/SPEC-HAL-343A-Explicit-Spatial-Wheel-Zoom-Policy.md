@@ -146,9 +146,12 @@ session state remain with their existing owners.
 
 # 5. Consumer Migration and Reduction Audit
 
-The implementation following adoption has this exact migration:
+The following table records the at-adoption consumer baseline and its use of
+§3.3's migration map. It is non-normative source-audit evidence, not an ongoing
+application policy or a claim that migration has completed. Normative wheel
+policy, legacy mapping and preserved behavior remain defined by §§3–4.
 
-| Surface | Live behavior | Required policy/migration | Behavior change |
+| Surface | Live behavior | Baseline mapped policy/migration | Behavior change |
 |---|---|---|---|
 | `NodeFlowSurface` | Ctrl/Meta+wheel zoom; plain wheel rejected | Keep default `ControlOrMeta`; replace the private boolean branch with `wheel_zoom_requested` | None |
 | Showcase node graph | Ctrl/Meta+wheel zoom; plain wheel rejected | Keep default `ControlOrMeta`; use the shared resolver | None |
@@ -203,6 +206,9 @@ Implementation is complete only when focused evidence proves:
    migrated, and no `zoom_scroll_requires_control` reference remains; and
 9. examples and the affected package tests compile and pass.
 
+Named examples in the proof above are controlled compatibility fixtures. They
+do not prescribe application configurations.
+
 The reduction scan must find no generic gesture enum redesign, event-router
 change, new scroll-routing mode, viewport-math change, animation change, Plot
 migration, serialization layer, compatibility boolean, or domain-specific
@@ -213,9 +219,9 @@ variant in `SpatialWheelZoomPolicy`.
 # 8. Out of Scope and Review Gate
 
 This amendment does not authorize implementation while its status is `Draft`.
-After adoption, implementation is limited to the type replacement, exact
-consumer migration, tests, public-version/changelog work, and dependent SPEC row
-reconciliation named above.
+After adoption, implementation is limited to the type replacement, migration
+through §3.3's exact legacy mapping, tests, public-version/changelog work, and
+dependent SPEC row reconciliation named above.
 
 Touch, trackpad gesture taxonomy, axis-specific wheel policy, scroll-container
 behavior, wheel acceleration, zoom animation, pan policy, a generic gesture

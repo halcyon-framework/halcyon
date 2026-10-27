@@ -213,6 +213,13 @@ If currently focused widget becomes disabled:
 
 * focus MUST move to next eligible widget
 
+**Scoped adopted execution — 2026-10-26:** SPEC-HAL-108 §13.5's JC-delegated
+Daedalus decision applies availability atomically through the existing engine
+deferred executor. The focus owner selects next eligible within the current
+scope, or None, with no implicit wrap, scope escape, neighbor auto-Capture or
+focus resurrection. Release old Capture before transfer under SPEC-HAL-328 §3.9.
+This selects no new traversal rule and preserves this document's existing status.
+
 ---
 
 ## 9. Dynamic Tree Changes

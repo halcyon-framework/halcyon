@@ -705,6 +705,17 @@ After any operation that changes `cursor.pos`:
    scroll_x = scroll_x.clamp(0.0, max_scroll);
    ```
 
+**Resize boundary clarification — JC incident contract, 2026-10-24:** Section
+7.1 uses the existing layout-cache scroll extent, which already includes trailing
+caret space; the glyph-boundary width used for text placement is unchanged.
+Visibility considers the complete caret interval and is settled after viewport
+resize as well as cursor movement. Clamp to the current extent before early
+returns; optional margins remain best-effort within that bound. Full containment
+is required whenever the text viewport is at least as wide as the caret. Below
+that width, including zero, scrolling remains finite, nonnegative and bounded,
+without claiming impossible full visibility. Shrink and restoration do not change
+text, cursor, selection, focus, Capture or callbacks.
+
 ### 7.4 Hit-Testing with Scroll
 
 Reminder: hit-test uses `x_for_hit = tx + scroll_x`.

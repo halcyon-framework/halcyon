@@ -47,7 +47,6 @@ use crate::core::style::StyleSpec;
 pub enum DensityMode {
     /// EnterpriseGrid anchor: 24px controls, 13px text, 2px radius.
     /// Maximum density for power users and data-heavy layouts.
-    #[default]
     Compact,
     /// Balanced desktop: 28px controls, 13px text, 2px radius.
     /// General-purpose desktop use.
@@ -55,6 +54,9 @@ pub enum DensityMode {
     /// Relaxed spacing: 32px controls.
     /// Accessibility-friendly, touch-compatible.
     Comfortable,
+    /// JC-authorized 30px trial (SPEC-HAL-091A).
+    #[default]
+    Intermediate30,
 }
 
 // ============================================================================
@@ -763,6 +765,136 @@ impl GeometrySpec {
                         radius: 3.0,
                     },
                     root_inset: 12.0, // SPEC-HAL-090 edge padding via ScrollArea
+                }
+            }
+            DensityMode::Intermediate30 => {
+                let padding_y = 5.0;
+                let control_height = (line_height + 2.0 * padding_y).ceil();
+                Self {
+                    text_field: TextFieldGeometry {
+                        height: control_height,
+                        padding_x: 7.0,
+                        padding_y,
+                        radius: 2.0,
+                        icon_size: 17.0,
+                        min_hit_size: control_height,
+                    },
+                    button: ButtonGeometry {
+                        height: control_height,
+                        padding_x: 11.0,
+                        padding_y,
+                        radius: 0.0,
+                    },
+                    checkbox: CheckboxGeometry {
+                        size: 17.0,
+                        radius: 1.0,
+                        border_thickness: 1.0,
+                        focus_ring_thickness: 2.0,
+                        focus_ring_padding: 2.0,
+                        checkmark_inset: 4.25,
+                        checkmark_thickness: 2.5,
+                        checkmark_leg_ratio: 0.5,
+                        label_gap: 8.0,
+                    },
+                    icon: IconGeometry {
+                        size_small: 15.0,
+                        size_regular: 17.0,
+                        size_large: 22.0,
+                    },
+                    palette: PaletteGeometry {
+                        width: 600.0,
+                        height: 400.0,
+                    },
+                    text_area: TextAreaGeometry { min_height: 100.0 },
+                    combo_box: ComboBoxGeometry {
+                        affordance_width: 26.0,
+                        radius: 2.0,
+                    },
+                    switch: SwitchGeometry {
+                        track_width: 41.0,
+                        track_height: 20.0,
+                        thumb_diameter: 16.0,
+                        thumb_inset: 2.0,
+                        border_thickness: 1.0,
+                        label_gap: 8.0,
+                    },
+                    slider: SliderGeometry {
+                        track_length: 165.0,
+                        track_thickness: 5.0,
+                        thumb_diameter: 16.0,
+                        border_thickness: 1.0,
+                        label_gap: 8.0,
+                    },
+                    progress_bar: ProgressBarGeometry {
+                        track_length: 165.0,
+                        track_thickness: 14.0,
+                        border_thickness: 1.0,
+                        radius: 2.5,
+                        label_gap: 8.0,
+                    },
+                    busy_indicator: BusyIndicatorGeometry {
+                        track_length: 165.0,
+                        track_thickness: 5.0,
+                        border_thickness: 1.0,
+                        radius: 2.5,
+                        indicator_ratio: 0.3,
+                        label_gap: 8.0,
+                    },
+                    spin_box: SpinBoxGeometry {
+                        height: control_height,
+                        value_width: 52.0,
+                        button_width: 26.0,
+                        border_thickness: 1.0,
+                        radius: 2.0,
+                        label_gap: 8.0,
+                    },
+                    divider: DividerGeometry { thickness: 1.0 },
+                    color_picker: ColorPickerGeometry {
+                        sv_size: 210.0,
+                        hue_strip_height: 15.0,
+                        strip_gap: 9.0,
+                        hex_field_width: 92.0,
+                        swatch_height: 26.0,
+                        swatch_width: 38.0,
+                        radius: 2.5,
+                        swatch_radius: 2.5,
+                        popup_padding: 11.0,
+                    },
+                    segmented_control: SegmentedControlGeometry {
+                        height: 30.0,
+                        min_segment_width: 60.0,
+                        padding_x: 11.0,
+                        radius: 2.5,
+                        separator_width: 1.0,
+                    },
+                    time_picker: TimePickerGeometry {
+                        column_width: 30.0,
+                        column_height: 30.0,
+                        ampm_width: 30.0,
+                        separator_width: 9.0,
+                        radius: 2.5,
+                        field_height: 30.0,
+                        field_padding_x: 9.0,
+                        popup_padding: 8.0,
+                    },
+                    tag_input: TagInputGeometry {
+                        chip_height: 23.0,
+                        chip_padding_x: 7.0,
+                        chip_gap: 4.5,
+                        chip_radius: 2.5,
+                        chip_close_size: 13.0,
+                        checkbox_size: 15.0,
+                        checkbox_gap: 7.0,
+                        popup_max_visible_rows: 9,
+                        radius: 2.5,
+                    },
+                    track_bar: TrackBarGeometry {
+                        bar_height: 22.0,
+                        handle_hit_width: 11.0,
+                        handle_visual_width: 3.5,
+                        radius: 2.5,
+                    },
+                    root_inset: 11.0,
                 }
             }
         }
@@ -1514,6 +1646,15 @@ impl SpacingSpec {
                 xl: 16.0,
                 x2l: 16.0,
             },
+            DensityMode::Intermediate30 => Self {
+                xxs: 2.0,
+                xs: 4.5,
+                s: 7.0,
+                m: 9.0,
+                l: 11.5,
+                xl: 14.0,
+                x2l: 16.0,
+            },
         }
     }
 
@@ -1732,6 +1873,11 @@ impl ListGeometrySpec {
                 row_height_min: 28.0,
                 row_height: 32.0,
                 padding_x: 12.0,
+            },
+            DensityMode::Intermediate30 => Self {
+                row_height_min: 26.0,
+                row_height: 30.0,
+                padding_x: 10.0,
             },
         }
     }
@@ -1990,6 +2136,17 @@ pub struct ControlChromeSpec {
     pub focus_width: f32,
 }
 
+/// Solid TextField/ComboBox appearance under SPEC-HAL-012; no metric inputs.
+#[derive(Clone, Copy)]
+pub(crate) struct InputChrome {
+    pub chrome: ControlChromeSpec,
+    pub inner_edge: Color,
+    pub affordance: Color,
+    pub browsing: Color,
+    pub selection: Color,
+    pub caret: Color,
+}
+
 // ============================================================================
 // Theme: The single authoritative theme struct
 // ============================================================================
@@ -2033,6 +2190,41 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub(crate) fn input_chrome(&self, state: ControlChromeState) -> InputChrome {
+        let (surface, edge, inner, affordance, focus, capture, selection) = if self.is_dark() {
+            (
+                0x272829, 0x141516, 0x464749, 0x343537, 0x9b9d9f, 0xc0c1c2, 0x929598,
+            )
+        } else {
+            (
+                0xfafafa, 0x96989b, 0xe7e8e9, 0xe9eaeb, 0x55585b, 0x222528, 0x727679,
+            )
+        };
+        let surface = Color::from_hex(surface);
+        let affordance = Color::from_hex(affordance);
+        let mut chrome = self.control_chrome(
+            ControlChromeCategory::RecessedEditable,
+            state,
+            ControlValidationState::Neutral,
+        );
+        chrome.fill = Some(surface);
+        chrome.border_color = Color::from_hex(match state {
+            ControlChromeState::Captured => capture,
+            ControlChromeState::Focused => focus,
+            ControlChromeState::Disabled => inner,
+            _ => edge,
+        });
+        chrome.focus_color = chrome.border_color;
+        InputChrome {
+            chrome,
+            inner_edge: Color::from_hex(inner),
+            affordance,
+            browsing: surface.lerp(affordance, 0.5),
+            selection: Color::from_hex(selection),
+            caret: self.colors.typography.primary,
+        }
+    }
+
     /// Default padding and paint inputs for the pure Button appearance contract.
     /// This adapter does not publish a skin, change existing chrome, or admit a
     /// paint consumer.
@@ -2045,24 +2237,14 @@ impl Theme {
             ButtonPaintValues,
         };
         use crate::core::layout::Padding;
+        use crate::core::paint::{ColorStop, GradientDef, GradientKind, SurfaceGradient};
 
         let paint = |state| {
-            let mut chrome = self.control_chrome(
+            let chrome = self.control_chrome(
                 ControlChromeCategory::RaisedClickable,
                 state,
                 ControlValidationState::Neutral,
             );
-            if self.density == DensityMode::Compact && state == ControlChromeState::Idle {
-                // Reduce resting mass without changing metrics or active-state cues.
-                let canvas = self.colors.surfaces.base0;
-                chrome.fill = chrome
-                    .fill
-                    .map(|fill| fill.lerp(canvas, 0.5).with_alpha(fill.a));
-                chrome.border_color = chrome
-                    .border_color
-                    .lerp(canvas, 0.5)
-                    .with_alpha(chrome.border_color.a);
-            }
             chrome.fill.map(|fill| ButtonPaintValues {
                 surface: AppearanceSurface::Solid(fill),
                 radius: chrome.radius,
@@ -2075,6 +2257,31 @@ impl Theme {
                 overlay: None,
             })
         };
+        let resting = paint(ControlChromeState::Idle).map(|mut paint| {
+            let colors = if self.is_dark {
+                [0x454545, 0x404040, 0x393939, 0x323232]
+            } else {
+                [0xF1F1F1, 0xEAEAEA, 0xE4E4E4, 0xD5D5D5]
+            };
+            paint.surface = AppearanceSurface::Gradient(
+                SurfaceGradient::new(GradientDef {
+                    kind: GradientKind::Linear,
+                    stops: [0.0, 0.18, 0.74, 1.0]
+                        .into_iter()
+                        .zip(colors)
+                        .map(|(offset, color)| ColorStop {
+                            offset,
+                            color: Color::from_hex(color),
+                        })
+                        .collect(),
+                    p0: (0.5, 0.0),
+                    p1: (0.5, 1.0),
+                })
+                .expect("default Button satin gradient is valid"),
+            );
+            paint.border = None;
+            paint
+        });
         let focused = self.control_chrome(
             ControlChromeCategory::RaisedClickable,
             ControlChromeState::Focused,
@@ -2087,7 +2294,7 @@ impl Theme {
                     self.geometry.button.padding_y,
                 ),
             }),
-            resting: paint(ControlChromeState::Idle),
+            resting,
             hovered: paint(ControlChromeState::Hovered),
             pressed: paint(ControlChromeState::Pressed),
             disabled: paint(ControlChromeState::Disabled),
@@ -2103,7 +2310,7 @@ impl Theme {
 
     /// Create a dark theme with the given density
     pub fn dark() -> Self {
-        Self::dark_with_density(DensityMode::Compact)
+        Self::dark_with_density(DensityMode::Intermediate30)
     }
 
     /// Create a dark theme with specific density
@@ -2131,7 +2338,7 @@ impl Theme {
 
     /// Create a light theme with the given density
     pub fn light() -> Self {
-        Self::light_with_density(DensityMode::Compact)
+        Self::light_with_density(DensityMode::Intermediate30)
     }
 
     /// Create a light theme with specific density

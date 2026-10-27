@@ -48,7 +48,287 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::tip::Tip;
 
+#[cfg(test)]
+mod stage_e_tests {
+    use super::*;
+    use halcyon::core::app::{AppContext, EngineTicker, build_scene_with_appearance};
+    use halcyon::core::event::{
+        InteractionDomains, PointerButton, PointerDevice, UiInteractionPolicy, WindowId,
+    };
+    use halcyon::core::event_router::EventRouter;
+    use halcyon::core::layout::Constraints;
+    use halcyon::core::layout_transition::ActiveLayoutTransitions;
+    use halcyon::core::math::{Point, RectF, Size};
+    use halcyon::core::paint::LAYER_FOCUS;
+    use halcyon::core::scene::SceneNode;
+    use halcyon::core::text_engine::TextEngine;
+    use halcyon::core::transition::TransitionLayer;
+    use halcyon::core::widget_tree::WidgetTree;
+    use halcyon::renderer::wgpu_renderer::WgpuRenderer;
+    use halcyon::runtime::binding_registry::BindingRegistry;
+
+    fn leaves(nodes: &[SceneNode]) -> Vec<SceneNode> {
+        nodes
+            .iter()
+            .flat_map(|node| match node {
+                SceneNode::RetainedFragment(n) => leaves(&n.children),
+                SceneNode::Clip(n) => leaves(&n.children),
+                SceneNode::Layer(n) => leaves(&n.children),
+                SceneNode::Scroll(n) => leaves(&n.children),
+                _ => vec![node.clone()],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stage_v3_trial_layout_and_focus_match_face() {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        for dark in [false, true] {
+            for scale in [1.0, 2.0] {
+                for policy in [
+                    UiInteractionPolicy::NavigationAndCapture,
+                    UiInteractionPolicy::PointerDriven,
+                ] {
+                    let theme = if dark { Theme::dark() } else { Theme::light() };
+                    let mut app = AppContext::new(theme.clone());
+                    let mut tree = WidgetTree::new();
+                    let root = tree.create_root(
+                        Box::new(
+                            Flex::row()
+                                .with_spacing(6.0)
+                                .with_padding(EdgeInsets::all(20.0))
+                                .with_align_items(Alignment::Start),
+                        ),
+                        None,
+                        0,
+                    );
+                    let selected = Cell::new(None);
+                    let stage = ShowcaseScreen::add_stage_button(
+                        &mut ScreenFrameContext {
+                            app: &mut app,
+                            tree: &mut tree,
+                            parent_node: root,
+                        },
+                        root,
+                        &selected,
+                    );
+                    assert_eq!(selected.get(), Some(stage));
+                    let apply = tree.add_child(root, Box::new(Button::with_text("Apply")), None, 1);
+                    let rollback =
+                        tree.add_child(root, Box::new(Button::with_text("Rollback")), None, 2);
+                    let mut domains = InteractionDomains::with_ui_interaction_policy(policy);
+                    let mut router = EventRouter::new();
+                    let mut bindings = BindingRegistry::new();
+                    let mut ticker = EngineTicker::new(Instant::now());
+                    let mut layer = TransitionLayer::default();
+                    let mut transitions = ActiveLayoutTransitions::default();
+                    let mut draw =
+                        |tree: &mut WidgetTree,
+                         domains: &InteractionDomains,
+                         renderer: &mut WgpuRenderer| {
+                            ticker.begin_frame();
+                            let mut triggers = Vec::new();
+                            let scene = build_scene_with_appearance(
+                                tree,
+                                root,
+                                Constraints::tight(Size::new(360.0, 100.0)),
+                                &theme,
+                                renderer.text_engine_mut(),
+                                &halcyon::core::icons::builtin_registry(),
+                                0,
+                                0.0,
+                                &mut layer,
+                                &mut transitions,
+                                None,
+                                scale,
+                                None,
+                                None,
+                                false,
+                                &mut triggers,
+                                None,
+                                domains,
+                                WindowId::PRIMARY,
+                            );
+                            assert_eq!(triggers.len(), 1);
+                            leaves(&scene.root)
+                        };
+                    let before = draw(&mut tree, &domains, &mut renderer);
+                    let face = tree.get_absolute_paint_rect(stage).unwrap();
+                    assert_eq!(face, RectF::new(20.0, 20.0, 84.0, 30.0));
+                    let peers = [
+                        tree.get_absolute_paint_rect(apply),
+                        tree.get_absolute_paint_rect(rollback),
+                    ];
+                    let run = renderer
+                        .text_engine_mut()
+                        .shape_styled("Stage", None, 13.0)
+                        .unwrap();
+                    assert!(run.width + 2.0 * theme.geometry.button.padding_x <= face.width);
+                    let caption = before
+                        .iter()
+                        .find_map(|node| match node {
+                            SceneNode::Text(text) if text.text == "Stage" => Some(text.clone()),
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert_eq!(caption.font_size, 13.0);
+                    assert!(
+                        (caption.position.x - (face.x + (face.width - run.width) * 0.5)).abs()
+                            < 0.001
+                    );
+                    assert!(!before.iter().any(|node| matches!(node, SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS + 1)));
+                    let owner = tree.node(stage).unwrap().id;
+                    let position =
+                        Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+                    for down in [true, false] {
+                        let time = Instant::now();
+                        let event = if down {
+                            FusedInputEvent::PointerDown {
+                                window_id: WindowId::PRIMARY,
+                                time,
+                                pos: position,
+                                device: PointerDevice::Mouse,
+                                button: PointerButton::Primary,
+                                click_count: 1,
+                            }
+                        } else {
+                            FusedInputEvent::PointerUp {
+                                window_id: WindowId::PRIMARY,
+                                time,
+                                pos: position,
+                                device: PointerDevice::Mouse,
+                                button: PointerButton::Primary,
+                            }
+                        };
+                        router.route_input_event(
+                            &mut tree,
+                            event,
+                            Some(root),
+                            renderer.text_engine_mut(),
+                            None,
+                            domains.primary_state_mut(),
+                            &mut bindings,
+                        );
+                        let after = draw(&mut tree, &domains, &mut renderer);
+                        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                        let cue: Vec<_> = after
+                            .iter()
+                            .filter_map(|node| match node {
+                                SceneNode::BorderRect(border)
+                                    if border.z_index == LAYER_FOCUS + 1 =>
+                                {
+                                    Some(border)
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        assert_eq!(
+                            cue.len(),
+                            usize::from(policy == UiInteractionPolicy::NavigationAndCapture)
+                        );
+                        for cue in cue {
+                            assert_eq!(cue.rect, face);
+                            assert_eq!(cue.radius, 3.0);
+                            assert!(cue.z_index > caption.z_index);
+                        }
+                        let current_caption = after
+                            .iter()
+                            .find_map(|node| match node {
+                                SceneNode::Text(text) if text.text == "Stage" => Some(text),
+                                _ => None,
+                            })
+                            .unwrap();
+                        assert_eq!(current_caption.position, caption.position);
+                        assert_eq!(tree.get_absolute_paint_rect(stage), Some(face));
+                        assert_eq!(
+                            [
+                                tree.get_absolute_paint_rect(apply),
+                                tree.get_absolute_paint_rect(rollback)
+                            ],
+                            peers
+                        );
+                    }
+                    println!(
+                        "actual Showcase Stage {dark:?}/{scale}x/{policy:?}: F={face:?}, glyph_width={}, padding=11+11, focus and PointerDriven truth PASS",
+                        run.width
+                    );
+                }
+            }
+        }
+        for density in [
+            halcyon::core::theme::DensityMode::Compact,
+            halcyon::core::theme::DensityMode::Regular,
+            halcyon::core::theme::DensityMode::Comfortable,
+        ] {
+            let mut theme = Theme::light();
+            theme.set_density(density);
+            let mut app = AppContext::new(theme);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::row()), None, 0);
+            let selected = Cell::new(None);
+            let stage = ShowcaseScreen::add_stage_button(
+                &mut ScreenFrameContext {
+                    app: &mut app,
+                    tree: &mut tree,
+                    parent_node: root,
+                },
+                root,
+                &selected,
+            );
+            assert_eq!(selected.get(), None);
+            let tip = tree.node(stage).unwrap().parent.unwrap();
+            assert_eq!(tree.node(tip).unwrap().parent, Some(root));
+        }
+    }
+}
+
 impl ShowcaseScreen {
+    fn add_stage_button(
+        cx: &mut ScreenFrameContext<'_>,
+        parent: NodeId,
+        stage_sdf_button: &Cell<Option<NodeId>>,
+    ) -> NodeId {
+        let sdf_trial = cx.app.theme.density == halcyon::core::theme::DensityMode::Intermediate30;
+        let stage_host = if sdf_trial {
+            cx.tree
+                .add_child(parent, Box::new(Container::empty()), None, 0)
+        } else {
+            parent
+        };
+        let button = Self::add_tipped(
+            cx,
+            stage_host,
+            0,
+            "Stage the pending configuration without applying",
+            Box::new(Button::new(NodeId(0))),
+        );
+        let label = cx
+            .tree
+            .add_child(button, Box::new(Label::new("Stage")), None, 0);
+        let mut stage = Button::new(label).on_click(|| {
+            println!("Stage clicked");
+        });
+        if sdf_trial {
+            let tip = cx.tree.node(button).unwrap().parent.unwrap();
+            halcyon::replace_widget!(
+                cx.tree,
+                stage_host,
+                Container::new(tip, 0.0).with_width(84.0).with_height(30.0)
+            );
+            let profile = if cx.app.theme.is_dark() {
+                halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
+            } else {
+                halcyon::widgets::button::ButtonSdfRestingProfile::LightV3
+            };
+            stage
+                .request_sdf_material(Some(profile))
+                .expect("Showcase SDF revision exhausted");
+            stage_sdf_button.set(Some(button));
+        }
+        halcyon::replace_widget!(cx.tree, button, stage);
+        button
+    }
+
     fn compact_input_groupbox(content: NodeId, label: &str) -> GroupBox {
         GroupBox::new(content, label)
             .with_padding(6.0)
@@ -412,46 +692,7 @@ impl ShowcaseScreen {
             0,
         );
 
-        // This one authored opt-in fixture uses the admitted 120x30 face.
-        // Other explicit density presets retain their existing command buttons.
-        let sdf_trial = cx.app.theme.density == halcyon::core::theme::DensityMode::Intermediate30;
-        let stage_host = if sdf_trial {
-            cx.tree
-                .add_child(btn_row, Box::new(Container::empty()), None, 0)
-        } else {
-            btn_row
-        };
-        let b1 = Self::add_tipped(
-            cx,
-            stage_host,
-            0,
-            "Stage the pending configuration without applying",
-            Box::new(Button::new(NodeId(0))),
-        );
-        let b1_label = cx
-            .tree
-            .add_child(b1, Box::new(Label::new("Stage")), None, 0);
-        let mut stage = Button::new(b1_label).on_click(|| {
-            println!("Stage clicked");
-        });
-        if sdf_trial {
-            let tip = cx.tree.node(b1).unwrap().parent.unwrap();
-            halcyon::replace_widget!(
-                cx.tree,
-                stage_host,
-                Container::new(tip, 0.0).with_width(120.0).with_height(30.0)
-            );
-            let profile = if cx.app.theme.is_dark() {
-                halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
-            } else {
-                halcyon::widgets::button::ButtonSdfRestingProfile::LightV3
-            };
-            stage
-                .request_sdf_material(Some(profile))
-                .expect("Showcase SDF revision exhausted");
-            self.stage_sdf_button.set(Some(b1));
-        }
-        halcyon::replace_widget!(cx.tree, b1, stage);
+        Self::add_stage_button(cx, btn_row, &self.stage_sdf_button);
 
         let b2 = Self::add_tipped(
             cx,

@@ -1546,10 +1546,188 @@ mod tests {
     fn showcase_defaults_three_d_navigation_to_fly() {
         assert!(ShowcaseScreen::new().viewport_3d_fly);
     }
+
+    #[test]
+    fn showcase_density_defaults_to_intermediate_with_explicit_presets() {
+        use halcyon::core::event::UiInteractionPolicy;
+        use halcyon::core::theme::DensityMode;
+        use std::ffi::OsString;
+
+        let default = showcase_app_config(std::iter::empty::<OsString>());
+        let compact = showcase_app_config([OsString::from("--compact-density")]);
+        let regular = showcase_app_config([OsString::from("--regular-density")]);
+        let comfortable = showcase_app_config([OsString::from("--comfortable-density")]);
+        let intermediate = showcase_app_config([OsString::from("--intermediate-density")]);
+        let ignored = showcase_app_config([OsString::from("unrelated")]);
+        let compact_then_regular = showcase_app_config([
+            OsString::from("--compact-density"),
+            OsString::from("--regular-density"),
+        ]);
+        let regular_then_compact = showcase_app_config([
+            OsString::from("--regular-density"),
+            OsString::from("--compact-density"),
+        ]);
+        assert_eq!(default.theme.density, DensityMode::Intermediate30);
+        assert_eq!(compact.theme.density, DensityMode::Compact);
+        assert_eq!(regular.theme.density, DensityMode::Regular);
+        assert_eq!(comfortable.theme.density, DensityMode::Comfortable);
+        assert_eq!(intermediate.theme.density, DensityMode::Intermediate30);
+        assert_eq!(default.theme.geometry.text_field.padding_x, 7.0);
+        assert_eq!(default.theme.geometry.text_field.height, 30.0);
+        assert_eq!(compact.theme.geometry.text_field.padding_x, 3.0);
+        assert_eq!(compact.theme.geometry.text_field.height, 24.0);
+        assert_eq!(regular.theme.geometry.text_field.padding_x, 6.0);
+        assert_eq!(regular.theme.geometry.text_field.height, 28.0);
+        assert_eq!(comfortable.theme.geometry.text_field.padding_x, 8.0);
+        assert_eq!(comfortable.theme.geometry.text_field.height, 32.0);
+
+        for (config, density) in [
+            (&default, DensityMode::Intermediate30),
+            (&compact, DensityMode::Compact),
+            (&regular, DensityMode::Regular),
+            (&comfortable, DensityMode::Comfortable),
+            (&intermediate, DensityMode::Intermediate30),
+            (&ignored, DensityMode::Intermediate30),
+            (&compact_then_regular, DensityMode::Compact),
+            (&regular_then_compact, DensityMode::Compact),
+        ] {
+            let recipe = Theme::light_with_density(density);
+            assert_eq!(config.theme.density, density);
+            assert_eq!(config.title, "Halcyon \u{2014} Showcase");
+            assert_eq!((config.width, config.height), (780.0, 900.0));
+            assert!(!config.fullscreen);
+            assert!(!config.theme.is_dark());
+            assert_eq!(
+                config.ui_interaction_policy,
+                UiInteractionPolicy::NavigationAndCapture
+            );
+            assert_eq!(config.ui_scale.get(), 1.0);
+            assert_eq!(config.theme.typography.font_size, 13.0);
+            assert_eq!(
+                config.theme.typography.font_size,
+                recipe.typography.font_size
+            );
+            assert_eq!(
+                config.theme.colors.controls.background,
+                recipe.colors.controls.background
+            );
+            assert_eq!(
+                config.theme.colors.surfaces.content,
+                recipe.colors.surfaces.content
+            );
+            let button = &config.theme.geometry.button;
+            let expected_button = &recipe.geometry.button;
+            assert_eq!(
+                (
+                    button.height,
+                    button.padding_x,
+                    button.padding_y,
+                    button.radius
+                ),
+                (
+                    expected_button.height,
+                    expected_button.padding_x,
+                    expected_button.padding_y,
+                    expected_button.radius
+                ),
+            );
+            let field = &config.theme.geometry.text_field;
+            let expected_field = &recipe.geometry.text_field;
+            assert_eq!(
+                (
+                    field.height,
+                    field.padding_x,
+                    field.padding_y,
+                    field.radius,
+                    field.icon_size,
+                    field.min_hit_size
+                ),
+                (
+                    expected_field.height,
+                    expected_field.padding_x,
+                    expected_field.padding_y,
+                    expected_field.radius,
+                    expected_field.icon_size,
+                    expected_field.min_hit_size
+                ),
+            );
+        }
+
+        for (flags, density) in [
+            (
+                vec!["--regular-density", "--comfortable-density"],
+                DensityMode::Regular,
+            ),
+            (
+                vec!["--comfortable-density", "--regular-density"],
+                DensityMode::Regular,
+            ),
+            (
+                vec!["--comfortable-density", "--intermediate-density"],
+                DensityMode::Comfortable,
+            ),
+            (
+                vec!["--intermediate-density", "--comfortable-density"],
+                DensityMode::Comfortable,
+            ),
+            (
+                vec![
+                    "--compact-density",
+                    "--regular-density",
+                    "--comfortable-density",
+                    "--intermediate-density",
+                ],
+                DensityMode::Compact,
+            ),
+            (
+                vec![
+                    "--intermediate-density",
+                    "--comfortable-density",
+                    "--regular-density",
+                    "--compact-density",
+                ],
+                DensityMode::Compact,
+            ),
+        ] {
+            let config = showcase_app_config(flags.into_iter().map(OsString::from));
+            assert_eq!(config.theme.density, density);
+            assert_eq!(config.ui_scale.get(), 1.0);
+        }
+    }
+}
+
+fn showcase_app_config(args: impl IntoIterator<Item = std::ffi::OsString>) -> AppConfig {
+    let config = AppConfig::new("Halcyon \u{2014} Showcase").with_size(780.0, 900.0);
+    let mut density = None;
+    for arg in args {
+        let candidate = match arg.to_str() {
+            Some("--compact-density") => Some((4, halcyon::core::theme::DensityMode::Compact)),
+            Some("--regular-density") => Some((3, halcyon::core::theme::DensityMode::Regular)),
+            Some("--comfortable-density") => {
+                Some((2, halcyon::core::theme::DensityMode::Comfortable))
+            }
+            Some("--intermediate-density") => {
+                Some((1, halcyon::core::theme::DensityMode::Intermediate30))
+            }
+            _ => None,
+        };
+        if let Some((priority, mode)) = candidate {
+            if density.is_none_or(|(current_priority, _)| priority > current_priority) {
+                density = Some((priority, mode));
+            }
+        }
+    }
+    if let Some((_, density)) = density {
+        let mut theme = Theme::default();
+        theme.set_density(density);
+        config.with_theme(theme)
+    } else {
+        config
+    }
 }
 
 fn main() {
-    let app = App::new(AppConfig::new("Halcyon \u{2014} Showcase").with_size(780.0, 900.0));
+    let app = App::new(showcase_app_config(std::env::args_os().skip(1)));
     let screen = ShowcaseScreen::new();
     #[cfg(feature = "render-audit")]
     let screen = {

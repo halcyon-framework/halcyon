@@ -2411,6 +2411,80 @@ impl EventRouter {
         );
     }
 
+    pub(crate) fn cancel_widget_interaction_for_availability(
+        &mut self,
+        tree: &mut WidgetTree,
+        owner: TreeWidgetId,
+        state: &mut InteractionDomainState,
+    ) {
+        let mut pointers = state.gesture_registry.pointers_for_widget(owner);
+        pointers.extend(
+            state
+                .pointer_capture_manager
+                .active_pointers()
+                .into_iter()
+                .filter(|pointer| {
+                    state.pointer_capture_manager.current_capture(*pointer) == Some(owner)
+                }),
+        );
+        pointers.sort_by_key(|pointer| pointer.0);
+        pointers.dedup();
+        let mut candidate_only = Vec::new();
+        for pointer in pointers {
+            let owns_session = state.pointer_capture_manager.current_capture(pointer)
+                == Some(owner)
+                || state
+                    .gesture_registry
+                    .committed_candidate(pointer)
+                    .is_some_and(|candidate| candidate.widget_id == owner);
+            if owns_session {
+                self.cancel_pointer_session_with_tree(
+                    tree,
+                    pointer,
+                    CancellationReason::SystemCancel,
+                    state,
+                );
+            } else {
+                candidate_only.extend(
+                    state
+                        .gesture_registry
+                        .candidates(pointer)
+                        .iter()
+                        .filter(|candidate| candidate.widget_id == owner)
+                        .map(|candidate| candidate.kind),
+                );
+            }
+        }
+        let tree_ptr = tree as *mut WidgetTree;
+        for kind in candidate_only {
+            if let Some(node_id) = tree.find_node_by_widget_id(owner) {
+                if let Some(node) = tree.node_mut(node_id) {
+                    let mut cx = crate::core::widget::EventContext::new(
+                        owner,
+                        tree_ptr,
+                        self.frame_time_ms,
+                        self.clipboard_ptr(),
+                        None,
+                        None,
+                        false,
+                        false,
+                        state.keyboard_mode,
+                    );
+                    cx.set_availability_transition();
+                    node.widget.on_gesture_cancel(&mut cx, kind);
+                    self.process_lifecycle_requests(owner, &cx, state);
+                }
+            }
+        }
+        state.gesture_registry.remove_candidates_for_widget(owner);
+        if state.scroll_capture_owner == Some(owner) {
+            state.scroll_capture_owner = None;
+        }
+        if state.hovered_widget == Some(owner) {
+            self.clear_hover(tree, state);
+        }
+    }
+
     /// SPEC-HAL-128 Stage 4: Cancel session without tree access (no callbacks).
     ///
     /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
@@ -2889,6 +2963,15 @@ impl EventRouter {
     ) {
         use crate::core::widget::EventContext;
 
+        if tree
+            .find_node_by_widget_id(widget_id)
+            .and_then(|node| tree.node(node))
+            .and_then(|node| crate::core::widget_availability::effective(node.widget.as_ref()))
+            .is_some_and(|policy| !policy.enabled)
+        {
+            return;
+        }
+
         let (old_focus, new_focus) = domain_state.focus_manager.request_focus(widget_id);
 
         // If no change, nothing to do
@@ -3087,6 +3170,13 @@ impl EventRouter {
     ) {
         use crate::core::widget::EventContext;
 
+        if !tree
+            .node(node_id)
+            .is_some_and(|node| node.id == widget_id && node.widget.capture_eligible())
+        {
+            return;
+        }
+
         domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
 
         let tree_ptr = tree as *mut WidgetTree;
@@ -3122,7 +3212,7 @@ impl EventRouter {
         self.clear_focus_with_text_engine(tree, domain_state, None);
     }
 
-    fn clear_focus_with_text_engine(
+    pub(crate) fn clear_focus_with_text_engine(
         &mut self,
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
@@ -3218,6 +3308,9 @@ impl EventRouter {
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
     ) {
+        if domain_state.focus_manager.availability_keeps_focus_empty() {
+            return;
+        }
         let Some(scope_root) = domain_state.focus_manager.active_scope() else {
             return;
         };
@@ -3245,6 +3338,16 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
+        self.notify_capture_leave_with_availability(tree, domain_state, text_engine, false);
+    }
+
+    pub(crate) fn notify_capture_leave_with_availability(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        availability: bool,
+    ) {
         use crate::core::widget::EventContext;
 
         let Some(focused_id) = domain_state.focus_manager.focused() else {
@@ -3269,6 +3372,9 @@ impl EventRouter {
                 false,
                 domain_state.keyboard_mode,
             );
+            if availability {
+                cx.set_availability_transition();
+            }
             node.widget.on_capture_leave(&mut cx);
             self.process_lifecycle_requests(focused_id, &cx, domain_state);
             tree.mark_paint_dirty(node_id);
@@ -4132,6 +4238,13 @@ impl EventRouter {
         use crate::core::widget::EventContext;
 
         // Check scope boundary: if new_hovered is outside active scope, treat as None
+        let new_hovered = new_hovered.filter(|owner| {
+            !tree
+                .find_node_by_widget_id(*owner)
+                .and_then(|node| tree.node(node))
+                .and_then(|node| crate::core::widget_availability::effective(node.widget.as_ref()))
+                .is_some_and(|policy| !policy.enabled)
+        });
         let effective_new = if let Some(widget_id) = new_hovered {
             if let Some(scope_root) = domain_state.focus_manager.active_scope() {
                 // Check if widget is descendant of scope root
@@ -4804,6 +4917,7 @@ impl EventRouter {
         _binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
         qualified_press: Option<std::rc::Rc<crate::core::event::PhysicalGesturePress>>,
     ) {
+        crate::core::widget_availability::observe_keyboard_boundary(tree, domain_state, &event);
         let (input_pointer_id, input_pointer_type) = match &event {
             FusedInputEvent::TouchDown { pointer_id, .. }
             | FusedInputEvent::TouchMove { pointer_id, .. }
@@ -7868,3 +7982,7 @@ mod tests {
         router.exit_phase(InputPipelinePhase::PreHitTest, PointerId::MOUSE, "test2");
     }
 }
+
+#[cfg(test)]
+#[path = "event_router/availability_atomic_tests.rs"]
+mod availability_atomic_tests;

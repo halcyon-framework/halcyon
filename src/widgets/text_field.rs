@@ -36,15 +36,17 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, TextBackgroundSpan};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::text_document::TextDocument;
@@ -163,6 +165,7 @@ pub struct TextField {
     id: WidgetInternalId,
     state: TextFieldState,
     focused: bool,
+    caret_animation_demand: Option<bool>,
     hover: bool,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
@@ -226,11 +229,48 @@ pub struct TextField {
 }
 
 impl TextField {
+    /// Select initial policy before mounting. Runtime changes use WidgetTree requests.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.config.is_enabled = enabled;
+        self
+    }
+
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.config.is_read_only = read_only;
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.config.is_enabled
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.config.is_read_only
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool, read_only: bool) {
+        if !enabled || (!self.config.is_read_only && read_only) {
+            delegate::handle_ime_cancel(
+                &mut self.state.ime_pre_composition_snapshot,
+                &mut self.state.undo_history,
+            );
+            self.state.clear_composition();
+        }
+        self.config.is_enabled = enabled;
+        self.config.is_read_only = read_only;
+        if !enabled {
+            self.state.drag_mode = TextFieldDragMode::None;
+            self.blink_caret_visible.set(false);
+            self.caret_animation_demand = Some(false);
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
             state: TextFieldState::new(),
             focused: false,
+            caret_animation_demand: None,
             hover: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
@@ -393,6 +433,380 @@ impl TextField {
     /// SPEC-HAL-319: Read placeholder (used by tree snapshot for diff reporting).
     pub fn placeholder(&self) -> Option<&str> {
         self.config.placeholder.as_deref()
+    }
+
+    // Embedded hosts supply value colors while retaining ownership of their shell.
+    pub(crate) fn paint_with_value_colors(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        caret_color: Color,
+        selection_color: Color,
+    ) {
+        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
+
+        self.cached_paint_rect_width.set(rect.width);
+
+        let t = cx.theme;
+        let geom = t.geometry.text_field;
+        let chrome_state = if !self.config.is_enabled {
+            ControlChromeState::Disabled
+        } else if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let style = t.input_chrome(chrome_state);
+
+        // Paint background + border (skip when embedded in host control like ComboBox)
+        if !self.embedded {
+            let chrome = style.chrome;
+            let bg_color = chrome.fill.unwrap_or(t.colors.surfaces.content);
+
+            // SPEC-HAL-332 ControlChrome: recessed/editable inputs use a flat
+            // border-shift shell, not a sculpted highlight/shadow bevel.
+            let scale = cx.scale_factor;
+            let one_px = cx.one_px();
+            let bx = snap_to_physical(rect.x, scale);
+            let by = snap_to_physical(rect.y, scale);
+            let br = snap_to_physical(rect.x + rect.width, scale);
+            let bb = snap_to_physical(rect.y + rect.height, scale);
+            let bw = br - bx;
+            let bh = bb - by;
+            let snapped = RectF::new(bx, by, bw, bh);
+
+            let edge_thick = if cx.has_focus_cue() || cx.has_capture() {
+                // Snap the focus-border width to a whole number of physical
+                // pixels so all four edges land on the pixel grid and rasterize
+                // crisply and evenly. A raw logical width is fractional in
+                // physical pixels at non-integer DPI scales, which smears the
+                // vertical edges and makes the sides look uneven (the resting
+                // border avoids this by using `one_px`).
+                (chrome.border_width * scale).round().max(1.0) / scale
+            } else {
+                one_px
+            };
+
+            let radius =
+                t.chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false);
+            cx.scene.push_rounded_rect(
+                snapped,
+                chrome.border_color,
+                RoundedCorners::uniform(radius),
+                2,
+                None,
+            );
+            let inset_rect = RectF::new(
+                bx + edge_thick,
+                by + edge_thick,
+                (bw - edge_thick * 2.0).max(0.0),
+                (bh - edge_thick * 2.0).max(0.0),
+            );
+            cx.scene.push_rounded_rect(
+                inset_rect,
+                style.inner_edge,
+                RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+                3,
+                cx.scene_key,
+            );
+            let inset = edge_thick + one_px;
+            cx.scene.push_rounded_rect(
+                RectF::new(
+                    bx + inset,
+                    by + inset,
+                    (bw - 2.0 * inset).max(0.0),
+                    (bh - 2.0 * inset).max(0.0),
+                ),
+                bg_color,
+                RoundedCorners::uniform((radius - inset).max(0.0)),
+                4,
+                None,
+            );
+        }
+
+        let padding_x = geom.padding_x;
+        let padding_y = geom.padding_y;
+        let baseline_offset = t.typography.baseline_offset;
+        let font_size = t.typography.input_font_size;
+        let ascent = self.ascent;
+        let descent = self.descent;
+
+        let text_viewport = self.text_viewport(rect, padding_x, padding_y);
+        // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
+        // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
+        // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
+        let baseline_y =
+            rect.y + compute_control_text_baseline_y(rect.height, ascent, descent, baseline_offset);
+        // draw() takes top-of-text-box, so subtract ascent from baseline
+        let text_top_y = baseline_y - ascent;
+
+        // Get current caret position (for rendering)
+        let caret_idx = self.state.cursor.pos;
+
+        // SPEC-HAL-141: ensure_focus_visible is now called from layout, not paint.
+        // Paint only reads scroll_x, never writes it.
+
+        let viewport_width = text_viewport.width;
+        let scroll_x = self.state.scroll_x;
+        let text_align = self.text_align;
+        // Alignment helper: when text fits the viewport, honor text_align;
+        // otherwise (overflow), keep the existing left-anchored scroll behavior.
+        let align_x_for = |text_width: f32| -> f32 {
+            if text_width <= viewport_width {
+                match text_align {
+                    TextAlign::Left => text_viewport.x,
+                    TextAlign::Center => text_viewport.x + (viewport_width - text_width) / 2.0,
+                    TextAlign::Right => text_viewport.x + viewport_width - text_width,
+                }
+            } else {
+                text_viewport.x - scroll_x
+            }
+        };
+
+        // Begin clip
+        cx.scene.begin_clip(text_viewport, None);
+
+        // Selection color (semi-transparent like TextArea for consistency)
+        let mut sel_color = selection_color;
+        sel_color.a = t.typography.selection_alpha;
+
+        let caret_height = ascent + descent;
+
+        // Draw text or placeholder with integrated selection/caret backgrounds
+        let text = self.state.document.text();
+        if !text.is_empty() {
+            if self.layout_dirty.get() {
+                // Cache is stale (mutation between layout and paint, or a
+                // freshly-constructed TextField whose ascent/descent are
+                // still 0). Recompute metrics + text position from the text
+                // engine directly. No boundary reads. Selection/caret skip
+                // one frame (layout rebuilds cache next frame).
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let fresh_ascent = metrics.ascent;
+                let fresh_descent = metrics.descent;
+                let fresh_baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        fresh_ascent,
+                        fresh_descent,
+                        baseline_offset,
+                    );
+                let fresh_text_top_y = fresh_baseline_y - fresh_ascent;
+                if self.config.is_password {
+                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+                    let mask_advance =
+                        Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
+                    self.password_mask_advance.set(mask_advance);
+                    let mask_count = text.chars().count();
+                    let fresh_text_width = mask_count as f32 * mask_advance;
+                    let fresh_text_x =
+                        snap_to_physical(align_x_for(fresh_text_width), cx.scale_factor);
+                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
+                    for index in 0..mask_count {
+                        cx.text_engine.draw(
+                            &mask_run,
+                            fresh_text_x + index as f32 * mask_advance,
+                            fresh_text_top_y,
+                            t.colors.typography.primary,
+                            LAYER_CONTENT + 2,
+                            cx.scene,
+                        );
+                    }
+                } else {
+                    let (fresh_text_width, _) = cx.text_engine.measure(text, font_size);
+                    let fresh_text_x = align_x_for(fresh_text_width);
+                    let run = cx.text_engine.shape(text, font_size);
+                    cx.text_engine.draw(
+                        &run,
+                        fresh_text_x,
+                        fresh_text_top_y,
+                        t.colors.typography.primary,
+                        LAYER_CONTENT + 2,
+                        cx.scene,
+                    );
+                }
+            } else {
+                // Normal path — cache is fresh, full rendering with
+                // selection highlights and caret.
+                if self.config.is_password {
+                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
+                    let mask_advance =
+                        Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
+                    self.password_mask_advance.set(mask_advance);
+                    let text_width = self.text_width_from_boundaries();
+                    let text_x = snap_to_physical(align_x_for(text_width), cx.scale_factor);
+                    let mut backgrounds = Vec::new();
+
+                    if self.focused && self.state.selection.anchor != self.state.selection.head {
+                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                        let x0_logical = self.x_for_selection_start(sel_start);
+                        let x1_logical = self.x_for_selection_end(sel_end);
+                        let sel_width = x1_logical - x0_logical;
+                        if sel_width > 0.01 {
+                            backgrounds.push(TextBackgroundSpan {
+                                x_offset: x0_logical,
+                                y_offset: 0.0,
+                                width: sel_width,
+                                height: caret_height,
+                                color: sel_color,
+                            });
+                        }
+                    }
+
+                    if !backgrounds.is_empty() {
+                        let background_run = cx.text_engine.shape("", font_size);
+                        cx.text_engine.draw_with_backgrounds(
+                            &background_run,
+                            text_x,
+                            text_top_y,
+                            t.colors.typography.primary,
+                            backgrounds,
+                            LAYER_CONTENT + 2,
+                            cx.scene,
+                        );
+                    }
+
+                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
+                    for index in 0..self.password_cluster_count() {
+                        cx.text_engine.draw(
+                            &mask_run,
+                            text_x + index as f32 * mask_advance,
+                            text_top_y,
+                            t.colors.typography.primary,
+                            LAYER_CONTENT + 3,
+                            cx.scene,
+                        );
+                    }
+
+                    if cx.has_capture() && self.blink_caret_visible.get() {
+                        let caret_x = snap_to_physical(
+                            text_x + self.caret_x_from_boundaries(caret_idx),
+                            cx.scale_factor,
+                        );
+                        cx.scene.push_rect(
+                            RectF::new(
+                                caret_x,
+                                text_top_y,
+                                t.typography.caret_thickness,
+                                caret_height,
+                            ),
+                            caret_color,
+                            LAYER_CONTENT + 4,
+                            None,
+                        );
+                    }
+                } else {
+                    let text_width = self.text_width_from_boundaries();
+                    let text_x = align_x_for(text_width);
+                    let mut backgrounds = Vec::new();
+
+                    if self.focused && self.state.selection.anchor != self.state.selection.head {
+                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                        let x0_logical = self.x_for_selection_start(sel_start);
+                        let x1_logical = self.x_for_selection_end(sel_end);
+                        let sel_width = x1_logical - x0_logical;
+                        if sel_width > 0.01 {
+                            backgrounds.push(TextBackgroundSpan {
+                                x_offset: x0_logical,
+                                y_offset: 0.0,
+                                width: sel_width,
+                                height: caret_height,
+                                color: sel_color,
+                            });
+                        }
+                    }
+
+                    if cx.has_capture() && self.blink_caret_visible.get() {
+                        let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
+                        backgrounds.push(TextBackgroundSpan {
+                            x_offset: caret_x_logical,
+                            y_offset: 0.0,
+                            width: t.typography.caret_thickness,
+                            height: caret_height,
+                            color: caret_color,
+                        });
+                    }
+
+                    let run = cx.text_engine.shape(text, font_size);
+                    cx.text_engine.draw_with_backgrounds(
+                        &run,
+                        text_x,
+                        text_top_y,
+                        t.colors.typography.primary,
+                        backgrounds,
+                        LAYER_CONTENT + 2,
+                        cx.scene,
+                    );
+                }
+            }
+        } else if let Some(ref placeholder) = self.config.placeholder {
+            if !placeholder.is_empty() {
+                let (ph_width, _) = cx.text_engine.measure(placeholder, font_size);
+                let placeholder_x = align_x_for(ph_width);
+                let run = cx.text_engine.shape(placeholder, font_size);
+                let mut color = t.colors.typography.muted;
+                color.a = t.typography.placeholder_opacity;
+                cx.text_engine.draw(
+                    &run,
+                    placeholder_x,
+                    text_top_y,
+                    color,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
+            }
+
+            // Draw caret via text pipeline for cross-pipeline z-order
+            if cx.has_capture() && self.blink_caret_visible.get() {
+                let caret_x = align_x_for(0.0);
+                let caret_bg = vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: caret_color,
+                }];
+                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
+                cx.text_engine.draw_with_backgrounds(
+                    &empty_run,
+                    caret_x,
+                    text_top_y,
+                    t.colors.typography.primary,
+                    caret_bg,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
+            }
+        } else {
+            // No text and no placeholder - just draw caret if captured
+            if cx.has_capture() && self.blink_caret_visible.get() {
+                let caret_x = align_x_for(0.0);
+                let caret_bg = vec![TextBackgroundSpan {
+                    x_offset: 0.0,
+                    y_offset: 0.0,
+                    width: t.typography.caret_thickness,
+                    height: caret_height,
+                    color: caret_color,
+                }];
+                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
+                cx.text_engine.draw_with_backgrounds(
+                    &empty_run,
+                    caret_x,
+                    text_top_y,
+                    t.colors.typography.primary,
+                    caret_bg,
+                    LAYER_CONTENT + 2,
+                    cx.scene,
+                );
+            }
+        }
+
+        // End clip
+        cx.scene.end_clip();
     }
 
     /// Mark this TextField as embedded inside a host control (e.g. ComboBox).
@@ -800,25 +1214,31 @@ impl TextField {
     }
 
     // =========================================================================
-    // Horizontal scroll visibility (SPEC-HAL-109 Stage H.1)
+    // Horizontal scroll visibility (SPEC-HAL-101 section 7)
     // =========================================================================
 
     /// Ensure focus target is visible within text viewport.
     /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
-    /// SPEC-HAL-109 Stage H.1: Uses unified focus target (INV-H.FOCUS1).
+    /// SPEC-HAL-101 section 7: Scroll extent includes the trailing caret footprint.
     /// SPEC-HAL-141: Takes &mut self - called from layout/event phase only, not paint.
     fn ensure_focus_visible(&mut self, text_viewport: RectF, caret_margin: f32) {
         let viewport_width = text_viewport.width;
 
-        // Guard: zero-width viewport during intermediate layout passes
-        // (e.g. rapid composition while the tree is still being built).
-        // Scrolling is meaningless in a zero-width viewport, and the
-        // post-condition assertion below cannot hold.
-        if viewport_width < 1.0 {
+        let target_w = self.state.layout_cache.caret_thickness();
+        let content_width = if self.config.is_password {
+            self.text_width_from_boundaries() + target_w
+        } else {
+            self.state.layout_cache.content_width()
+        };
+        let max_scroll = (content_width - viewport_width).max(0.0);
+        self.state.scroll_x = self.state.scroll_x.clamp(0.0, max_scroll);
+
+        // Tight alignment may allocate less than one caret, including zero.
+        // Keep scrolling bounded; full containment is physically impossible here.
+        if viewport_width < target_w {
             return;
         }
 
-        let content_width = self.text_width_from_boundaries();
         let scroll_x_before = self.state.scroll_x;
 
         // INV-H.VIS4: No scroll when content fits viewport
@@ -829,7 +1249,6 @@ impl TextField {
 
         // INV-H.FOCUS1: Single focus target (selection.head or caret)
         let target_x = self.focus_target_content_x();
-        let target_w = self.state.layout_cache.caret_thickness();
 
         // Visibility bounds with margin
         let effective_margin = if viewport_width < caret_margin * 2.0 + target_w + 1.0 {
@@ -855,7 +1274,6 @@ impl TextField {
         };
 
         // INV-H.VIS4: Clamp to valid range (no overscroll)
-        let max_scroll = (content_width - viewport_width + effective_margin * 2.0).max(0.0);
         let clamped_scroll_x = new_scroll_x.clamp(0.0, max_scroll);
 
         self.state.scroll_x = clamped_scroll_x;
@@ -1234,365 +1652,37 @@ impl Widget for TextField {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
-
-        self.cached_paint_rect_width.set(rect.width);
-
-        let t = cx.theme;
-        let geom = t.geometry.text_field;
-
-        // Paint background + border (skip when embedded in host control like ComboBox)
-        if !self.embedded {
-            let chrome_state = if !self.config.is_enabled {
-                ControlChromeState::Disabled
-            } else if cx.has_capture() {
-                ControlChromeState::Captured
-            } else if cx.has_focus_cue() {
-                ControlChromeState::Focused
-            } else {
-                ControlChromeState::Idle
-            };
-            let chrome = t.control_chrome(
-                ControlChromeCategory::RecessedEditable,
-                chrome_state,
-                ControlValidationState::Neutral,
-            );
-            let bg_color = chrome.fill.unwrap_or(t.colors.surfaces.content);
-
-            // SPEC-HAL-332 ControlChrome: recessed/editable inputs use a flat
-            // border-shift shell, not a sculpted highlight/shadow bevel.
-            let scale = cx.scale_factor;
-            let one_px = cx.one_px();
-            let bx = snap_to_physical(rect.x, scale);
-            let by = snap_to_physical(rect.y, scale);
-            let br = snap_to_physical(rect.x + rect.width, scale);
-            let bb = snap_to_physical(rect.y + rect.height, scale);
-            let bw = br - bx;
-            let bh = bb - by;
-            let snapped = RectF::new(bx, by, bw, bh);
-
-            let edge_thick = if cx.has_focus_cue() {
-                // Snap the focus-border width to a whole number of physical
-                // pixels so all four edges land on the pixel grid and rasterize
-                // crisply and evenly. A raw logical width is fractional in
-                // physical pixels at non-integer DPI scales, which smears the
-                // vertical edges and makes the sides look uneven (the resting
-                // border avoids this by using `one_px`).
-                (chrome.border_width * scale).round().max(1.0) / scale
-            } else {
-                one_px
-            };
-
-            let radius =
-                t.chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false);
-            cx.scene.push_rounded_rect(
-                snapped,
-                chrome.border_color,
-                RoundedCorners::uniform(radius),
-                2,
-                None,
-            );
-            let inset_rect = RectF::new(
-                bx + edge_thick,
-                by + edge_thick,
-                (bw - edge_thick * 2.0).max(0.0),
-                (bh - edge_thick * 2.0).max(0.0),
-            );
-            cx.scene.push_rounded_rect(
-                inset_rect,
-                bg_color,
-                RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-                3,
-                cx.scene_key,
-            );
-        }
-
-        let padding_x = geom.padding_x;
-        let padding_y = geom.padding_y;
-        let baseline_offset = t.typography.baseline_offset;
-        let font_size = t.typography.input_font_size;
-        let ascent = self.ascent;
-        let descent = self.descent;
-
-        let text_viewport = self.text_viewport(rect, padding_x, padding_y);
-        // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
-        // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
-        // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
-        let baseline_y =
-            rect.y + compute_control_text_baseline_y(rect.height, ascent, descent, baseline_offset);
-        // draw() takes top-of-text-box, so subtract ascent from baseline
-        let text_top_y = baseline_y - ascent;
-
-        // Get current caret position (for rendering)
-        let caret_idx = self.state.cursor.pos;
-
-        // SPEC-HAL-141: ensure_focus_visible is now called from layout, not paint.
-        // Paint only reads scroll_x, never writes it.
-
-        let viewport_width = text_viewport.width;
-        let scroll_x = self.state.scroll_x;
-        let text_align = self.text_align;
-        // Alignment helper: when text fits the viewport, honor text_align;
-        // otherwise (overflow), keep the existing left-anchored scroll behavior.
-        let align_x_for = |text_width: f32| -> f32 {
-            if text_width <= viewport_width {
-                match text_align {
-                    TextAlign::Left => text_viewport.x,
-                    TextAlign::Center => text_viewport.x + (viewport_width - text_width) / 2.0,
-                    TextAlign::Right => text_viewport.x + viewport_width - text_width,
-                }
-            } else {
-                text_viewport.x - scroll_x
-            }
-        };
-
-        // Begin clip
-        cx.scene.begin_clip(text_viewport, None);
-
-        // Selection color (semi-transparent like TextArea for consistency)
-        let mut sel_color = t.colors.accents.muted;
-        sel_color.a = t.typography.selection_alpha;
-
-        let caret_height = ascent + descent;
-
-        // Draw text or placeholder with integrated selection/caret backgrounds
-        let text = self.state.document.text();
-        if !text.is_empty() {
-            if self.layout_dirty.get() {
-                // Cache is stale (mutation between layout and paint, or a
-                // freshly-constructed TextField whose ascent/descent are
-                // still 0). Recompute metrics + text position from the text
-                // engine directly. No boundary reads. Selection/caret skip
-                // one frame (layout rebuilds cache next frame).
-                let metrics = cx.text_engine.font_metrics(font_size);
-                let fresh_ascent = metrics.ascent;
-                let fresh_descent = metrics.descent;
-                let fresh_baseline_y = rect.y
-                    + compute_control_text_baseline_y(
-                        rect.height,
-                        fresh_ascent,
-                        fresh_descent,
-                        baseline_offset,
-                    );
-                let fresh_text_top_y = fresh_baseline_y - fresh_ascent;
-                if self.config.is_password {
-                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
-                    let mask_advance =
-                        Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
-                    self.password_mask_advance.set(mask_advance);
-                    let mask_count = text.chars().count();
-                    let fresh_text_width = mask_count as f32 * mask_advance;
-                    let fresh_text_x =
-                        snap_to_physical(align_x_for(fresh_text_width), cx.scale_factor);
-                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
-                    for index in 0..mask_count {
-                        cx.text_engine.draw(
-                            &mask_run,
-                            fresh_text_x + index as f32 * mask_advance,
-                            fresh_text_top_y,
-                            t.colors.typography.primary,
-                            LAYER_CONTENT + 2,
-                            cx.scene,
-                        );
-                    }
-                } else {
-                    let (fresh_text_width, _) = cx.text_engine.measure(text, font_size);
-                    let fresh_text_x = align_x_for(fresh_text_width);
-                    let run = cx.text_engine.shape(text, font_size);
-                    cx.text_engine.draw(
-                        &run,
-                        fresh_text_x,
-                        fresh_text_top_y,
-                        t.colors.typography.primary,
-                        LAYER_CONTENT + 2,
-                        cx.scene,
-                    );
-                }
-            } else {
-                // Normal path — cache is fresh, full rendering with
-                // selection highlights and caret.
-                if self.config.is_password {
-                    let natural_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
-                    let mask_advance =
-                        Self::password_mask_advance_for_scale(natural_advance, cx.scale_factor);
-                    self.password_mask_advance.set(mask_advance);
-                    let text_width = self.text_width_from_boundaries();
-                    let text_x = snap_to_physical(align_x_for(text_width), cx.scale_factor);
-                    let mut backgrounds = Vec::new();
-
-                    if self.focused && self.state.selection.anchor != self.state.selection.head {
-                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                        let x0_logical = self.x_for_selection_start(sel_start);
-                        let x1_logical = self.x_for_selection_end(sel_end);
-                        let sel_width = x1_logical - x0_logical;
-                        if sel_width > 0.01 {
-                            backgrounds.push(TextBackgroundSpan {
-                                x_offset: x0_logical,
-                                y_offset: 0.0,
-                                width: sel_width,
-                                height: caret_height,
-                                color: sel_color,
-                            });
-                        }
-                    }
-
-                    if !backgrounds.is_empty() {
-                        let background_run = cx.text_engine.shape("", font_size);
-                        cx.text_engine.draw_with_backgrounds(
-                            &background_run,
-                            text_x,
-                            text_top_y,
-                            t.colors.typography.primary,
-                            backgrounds,
-                            LAYER_CONTENT + 2,
-                            cx.scene,
-                        );
-                    }
-
-                    let mask_run = cx.text_engine.shape(PASSWORD_MASK_TEXT, font_size);
-                    for index in 0..self.password_cluster_count() {
-                        cx.text_engine.draw(
-                            &mask_run,
-                            text_x + index as f32 * mask_advance,
-                            text_top_y,
-                            t.colors.typography.primary,
-                            LAYER_CONTENT + 3,
-                            cx.scene,
-                        );
-                    }
-
-                    if cx.has_capture() && self.blink_caret_visible.get() {
-                        let caret_x = snap_to_physical(
-                            text_x + self.caret_x_from_boundaries(caret_idx),
-                            cx.scale_factor,
-                        );
-                        cx.scene.push_rect(
-                            RectF::new(
-                                caret_x,
-                                text_top_y,
-                                t.typography.caret_thickness,
-                                caret_height,
-                            ),
-                            t.colors.accents.primary,
-                            LAYER_CONTENT + 4,
-                            None,
-                        );
-                    }
-                } else {
-                    let text_width = self.text_width_from_boundaries();
-                    let text_x = align_x_for(text_width);
-                    let mut backgrounds = Vec::new();
-
-                    if self.focused && self.state.selection.anchor != self.state.selection.head {
-                        let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                        let sel_end = self.state.selection.anchor.max(self.state.selection.head);
-                        let x0_logical = self.x_for_selection_start(sel_start);
-                        let x1_logical = self.x_for_selection_end(sel_end);
-                        let sel_width = x1_logical - x0_logical;
-                        if sel_width > 0.01 {
-                            backgrounds.push(TextBackgroundSpan {
-                                x_offset: x0_logical,
-                                y_offset: 0.0,
-                                width: sel_width,
-                                height: caret_height,
-                                color: sel_color,
-                            });
-                        }
-                    }
-
-                    if cx.has_capture() && self.blink_caret_visible.get() {
-                        let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
-                        backgrounds.push(TextBackgroundSpan {
-                            x_offset: caret_x_logical,
-                            y_offset: 0.0,
-                            width: t.typography.caret_thickness,
-                            height: caret_height,
-                            color: t.colors.accents.primary,
-                        });
-                    }
-
-                    let run = cx.text_engine.shape(text, font_size);
-                    cx.text_engine.draw_with_backgrounds(
-                        &run,
-                        text_x,
-                        text_top_y,
-                        t.colors.typography.primary,
-                        backgrounds,
-                        LAYER_CONTENT + 2,
-                        cx.scene,
-                    );
-                }
-            }
-        } else if let Some(ref placeholder) = self.config.placeholder {
-            if !placeholder.is_empty() {
-                let (ph_width, _) = cx.text_engine.measure(placeholder, font_size);
-                let placeholder_x = align_x_for(ph_width);
-                let run = cx.text_engine.shape(placeholder, font_size);
-                let mut color = t.colors.typography.muted;
-                color.a = t.typography.placeholder_opacity;
-                cx.text_engine.draw(
-                    &run,
-                    placeholder_x,
-                    text_top_y,
-                    color,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
-            }
-
-            // Draw caret via text pipeline for cross-pipeline z-order
-            if cx.has_capture() && self.blink_caret_visible.get() {
-                let caret_x = align_x_for(0.0);
-                let caret_bg = vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: t.typography.caret_thickness,
-                    height: caret_height,
-                    color: t.colors.accents.primary,
-                }];
-                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
-                cx.text_engine.draw_with_backgrounds(
-                    &empty_run,
-                    caret_x,
-                    text_top_y,
-                    t.colors.typography.primary,
-                    caret_bg,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
-            }
+        let (caret, selection) = if self.embedded {
+            (
+                cx.theme.colors.accents.primary,
+                cx.theme.colors.accents.muted,
+            )
         } else {
-            // No text and no placeholder - just draw caret if captured
-            if cx.has_capture() && self.blink_caret_visible.get() {
-                let caret_x = align_x_for(0.0);
-                let caret_bg = vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: t.typography.caret_thickness,
-                    height: caret_height,
-                    color: t.colors.accents.primary,
-                }];
-                let empty_run = cx.text_engine.shape("\u{200B}", font_size);
-                cx.text_engine.draw_with_backgrounds(
-                    &empty_run,
-                    caret_x,
-                    text_top_y,
-                    t.colors.typography.primary,
-                    caret_bg,
-                    LAYER_CONTENT + 2,
-                    cx.scene,
-                );
-            }
-        }
-
-        // End clip
-        cx.scene.end_clip();
+            let style = cx.theme.input_chrome(ControlChromeState::Idle);
+            (style.caret, style.selection)
+        };
+        self.paint_with_value_colors(cx, rect, caret, selection);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
+        }
+
+        if matches!(event, Event::Key(_) | Event::Text(_) | Event::Ime(_))
+            && cx.keyboard_mode != KeyboardAuthorityMode::Capture
+        {
+            return false;
+        }
+
+        let policy = TextEditPolicy {
+            enabled: self.config.is_enabled,
+            read_only: self.config.is_read_only,
+        };
+        match decide_text_edit_policy(&policy, event) {
+            PolicyDecision::Allow => {}
+            PolicyDecision::DenyConsume => return true,
+            PolicyDecision::DenyBubble => return false,
         }
 
         if !self.embedded && self.config.is_enabled && !self.config.is_read_only {
@@ -1609,21 +1699,6 @@ impl Widget for TextField {
 
         // Reset caret to visible on any user activity (event phase, not paint phase)
         self.reset_caret_blink_on_activity(cx);
-
-        // SPEC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
-        if cx.keyboard_mode == KeyboardAuthorityMode::Capture
-            && matches!(event, Event::Key(_) | Event::Text(_))
-        {
-            let policy = TextEditPolicy {
-                enabled: self.config.is_enabled,
-                read_only: self.config.is_read_only,
-            };
-            match decide_text_edit_policy(&policy, event) {
-                PolicyDecision::Allow => {}
-                PolicyDecision::DenyConsume => return true,
-                PolicyDecision::DenyBubble => return false,
-            }
-        }
 
         match event {
             Event::Pointer(pe) => {
@@ -1922,10 +1997,8 @@ impl Widget for TextField {
             // SPEC-HAL-107: Text input via substrate
             Event::Text(text_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 // Clipboard and selection shortcuts: Cmd (macOS) or Ctrl (Windows/Linux)
-                #[cfg(target_os = "macos")]
-                let shortcut_mod = text_event.modifiers.meta;
-                #[cfg(not(target_os = "macos"))]
-                let shortcut_mod = text_event.modifiers.ctrl;
+                let shortcut_mod =
+                    crate::core::text_edit_policy::is_primary_shortcut(text_event.modifiers);
 
                 // Select All: Cmd/Ctrl + A
                 if shortcut_mod && (text_event.text == "a" || text_event.text == "A") {
@@ -2185,8 +2258,12 @@ impl Widget for TextField {
         self.config.is_enabled
     }
 
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.caret_animation_demand = cx.appearance_facts().map(|facts| facts.keyboard_captured());
+    }
+
     fn needs_animation(&self) -> bool {
-        self.focused
+        (self.config.is_enabled && self.caret_animation_demand.unwrap_or(self.focused))
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -2219,7 +2296,7 @@ impl Widget for TextField {
     }
 
     fn capture_eligible(&self) -> bool {
-        self.config.is_enabled && !self.config.is_read_only
+        self.config.is_enabled
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
@@ -2262,7 +2339,9 @@ impl Widget for TextField {
         // Unconditional: on_capture_leave is only invoked on a real
         // capture release. Standalone TextField hosts pay one no-op
         // layout pass per release, which is acceptable.
-        cx.invalidate_layout();
+        if !cx.is_availability_transition() {
+            cx.invalidate_layout();
+        }
         // Keep focused — capture release doesn't blur.
     }
 
@@ -2347,5 +2426,331 @@ impl TextField {
         let viewport = self.text_viewport_for_test(viewport_width);
         // Use default caret_margin (4.0) for tests
         self.ensure_focus_visible(viewport, 4.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_field_caret_demand_stops_after_capture_release() {
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::event::{InteractionDomains, WindowId};
+        use crate::core::event_router::EventRouter;
+        use crate::core::icons::builtin_registry;
+        use crate::core::rect_authority::UpdateAuthorityGuard;
+        use crate::core::scene::{SceneNode, TextNode};
+        use crate::core::theme::Theme;
+        use crate::core::widget_tree::WidgetTree;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::runtime::actions::ActionId;
+        use crate::widgets::{flex::Flex, label::Label};
+        use std::rc::Rc;
+        use std::sync::Arc;
+
+        fn field(tree: &WidgetTree, node: NodeId) -> &TextField {
+            tree.node(node)
+                .unwrap()
+                .widget
+                .as_any()
+                .downcast_ref()
+                .unwrap()
+        }
+        fn text_nodes(nodes: &[SceneNode]) -> Vec<&TextNode> {
+            let mut result = Vec::new();
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) => result.push(text),
+                    SceneNode::Clip(clip) => result.extend(text_nodes(&clip.children)),
+                    SceneNode::RetainedFragment(fragment) => {
+                        result.extend(text_nodes(&fragment.children))
+                    }
+                    _ => {}
+                }
+            }
+            result
+        }
+
+        let changes = Rc::new(Cell::new(0));
+        let submits = Rc::new(Cell::new(0));
+        let cancels = Rc::new(Cell::new(0));
+        let mut control = TextField::new().with_text("Stable text");
+        let observed = changes.clone();
+        control.set_on_change(move |_| observed.set(observed.get() + 1));
+        let observed = submits.clone();
+        control.set_on_submit(move |_| observed.set(observed.get() + 1));
+        let observed = cancels.clone();
+        control.set_on_cancel(move || observed.set(observed.get() + 1));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_spacing(12.0)), None, 0);
+        let node = tree.add_child(root, Box::new(control), None, 0);
+        let peer = tree.add_child(root, Box::new(Label::new("Stable peer")), None, 1);
+        let [root_id, owner, peer_id] = [root, node, peer].map(|id| tree.node(id).unwrap().id);
+        let theme = Theme::default();
+        let icons = builtin_registry();
+        let mut text = FontManagerTextEngine::new();
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        let state = |tree: &WidgetTree| {
+            let value = field(tree, node);
+            (
+                value.state.document.text().to_owned(),
+                value.state.cursor.pos,
+                value.state.selection.anchor,
+                value.state.selection.head,
+                value.state.scroll_x,
+            )
+        };
+        let geometry = |tree: &WidgetTree| {
+            [root, node, peer].map(|id| {
+                let entry = tree.node(id).unwrap();
+                (
+                    entry.id,
+                    entry.widget.id(),
+                    tree.get_absolute_paint_rect(id).unwrap(),
+                    entry.layout_epoch,
+                )
+            })
+        };
+        let check_caret = |nodes: &[SceneNode], expected: usize| {
+            let output = text_nodes(nodes);
+            assert_eq!(output.len(), 1);
+            assert_eq!(output[0].text, "Stable text");
+            assert_eq!(output[0].backgrounds.len(), expected);
+            if expected == 1 {
+                let caret = &output[0].backgrounds[0];
+                assert_eq!(caret.width, theme.typography.caret_thickness);
+                assert!(caret.height > 0.0);
+                assert_eq!(
+                    caret.color,
+                    theme.input_chrome(ControlChromeState::Idle).caret.into()
+                );
+            }
+        };
+        macro_rules! frame {
+            () => {
+                harness.frame_with_appearance(
+                    &mut tree,
+                    root,
+                    Constraints::tight(Size::new(320.0, 100.0)),
+                    &theme,
+                    &mut text,
+                    &icons,
+                    &domains,
+                    WindowId::PRIMARY,
+                )
+            };
+        }
+        harness.advance_transition_time(0.0);
+        frame!();
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        frame!();
+        assert!(field(&tree, node).focused);
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        check_caret(&harness.local_fragment(owner).unwrap(), 0);
+        assert!(router.continuous_frames_requested());
+        router.reset_continuous_frames_request();
+        let initial_state = state(&tree);
+        let initial_geometry = geometry(&tree);
+        let origin = initial_geometry[1].2;
+        let hit = |tree: &WidgetTree| {
+            let hit = tree
+                .hit_test(origin.x + 5.0, origin.y + origin.height * 0.5)
+                .unwrap();
+            (hit.widget_id, hit.local_pos, hit.absolute_bounds)
+        };
+        let original_hit = hit(&tree);
+        assert_eq!(original_hit.0, owner);
+        let peer_local = harness.local_fragment(peer_id).unwrap();
+        let root_local = harness.local_fragment(root_id).unwrap();
+
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut text,
+            None
+        ));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Capture
+        );
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert!(router.continuous_frames_requested());
+        router.reset_continuous_frames_request();
+        assert!(frame!().scene_built);
+        let captured = harness.local_fragment(owner).unwrap();
+        check_caret(&captured, 1);
+        assert!(tree.node(node).unwrap().widget.needs_animation());
+        assert!(tree.any_widget_needs_animation());
+        harness.advance_transition_time(0.531);
+        assert!(frame!().scene_built);
+        let blinked = harness.local_fragment(owner).unwrap();
+        check_caret(&blinked, 0);
+        assert!(!Arc::ptr_eq(&captured, &blinked));
+        assert!(tree.node(node).unwrap().widget.needs_animation());
+        assert!(tree.any_widget_needs_animation());
+        assert!(Arc::ptr_eq(
+            &peer_local,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &root_local,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+
+        router.set_frame_time_ms(531);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut text,
+            None
+        ));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert!(field(&tree, node).focused);
+        assert_eq!(state(&tree), initial_state);
+        assert_eq!((changes.get(), submits.get(), cancels.get()), (0, 0, 1));
+        frame!();
+        assert!(field(&tree, node).focused);
+        assert!(
+            !tree.node(node).unwrap().widget.needs_animation(),
+            "focus retained after Capture release must not keep caret animation demand"
+        );
+        assert!(!tree.any_widget_needs_animation());
+        check_caret(&harness.local_fragment(owner).unwrap(), 0);
+        assert!(router.continuous_frames_requested());
+        router.reset_continuous_frames_request();
+        let released_geometry = geometry(&tree);
+        assert_eq!(
+            released_geometry.map(|(id, widget, rect, _)| (id, widget, rect)),
+            initial_geometry.map(|(id, widget, rect, _)| (id, widget, rect))
+        );
+        assert_eq!(hit(&tree), original_hit);
+        let released = harness.local_fragment(owner).unwrap();
+        let peer_released = harness.local_fragment(peer_id).unwrap();
+        let root_released = harness.local_fragment(root_id).unwrap();
+        harness.advance_transition_time(1.2);
+        let idle = frame!();
+        assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
+        assert!(!tree.node(node).unwrap().widget.needs_animation());
+        assert!(!tree.any_widget_needs_animation());
+        assert!(Arc::ptr_eq(
+            &released,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &peer_released,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &root_released,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+        assert_eq!(geometry(&tree), released_geometry);
+        assert!(!router.continuous_frames_requested());
+
+        router.set_frame_time_ms(1200);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::ENTER_WIDGET,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut text,
+            None
+        ));
+        router.reset_continuous_frames_request();
+        assert!(frame!().scene_built);
+        check_caret(&harness.local_fragment(owner).unwrap(), 1);
+        assert!(tree.node(node).unwrap().widget.needs_animation());
+        assert!(tree.any_widget_needs_animation());
+        harness.advance_transition_time(1.731);
+        frame!();
+        check_caret(&harness.local_fragment(owner).unwrap(), 0);
+        router.set_frame_time_ms(1731);
+        assert!(router.handle_engine_action(
+            &mut tree,
+            ActionId::RELEASE_CAPTURE,
+            Some(root),
+            domains.primary_state_mut(),
+            &mut text,
+            None
+        ));
+        frame!();
+        router.reset_continuous_frames_request();
+        assert!(!tree.node(node).unwrap().widget.needs_animation());
+        assert!(!tree.any_widget_needs_animation());
+        assert_eq!((changes.get(), submits.get(), cancels.get()), (0, 0, 2));
+        assert_eq!(state(&tree), initial_state);
+        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+        assert_eq!(
+            domains.primary_state().keyboard_mode,
+            KeyboardAuthorityMode::Navigation
+        );
+        assert!(field(&tree, node).focused);
+        let settled_geometry = geometry(&tree);
+        let settled = harness.local_fragment(owner).unwrap();
+        let settled_peer = harness.local_fragment(peer_id).unwrap();
+        let settled_root = harness.local_fragment(root_id).unwrap();
+        harness.advance_transition_time(2.4);
+        let idle = frame!();
+        assert!(!idle.scene_built && !idle.visual_changed && !idle.needs_next_frame);
+        assert!(Arc::ptr_eq(
+            &settled,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &settled_peer,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &settled_root,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+        assert_eq!(geometry(&tree), settled_geometry);
+        assert_eq!(hit(&tree), original_hit);
+
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            let mut cx = crate::core::widget::UpdateContext::new(None);
+            cx.begin_widget_update_for_owner(owner);
+            tree.node_mut(node).unwrap().widget.update(0.0, &mut cx);
+            assert_eq!(cx.take_widget_invalidations(), (false, false, false));
+        }
+        assert!(tree.node(node).unwrap().widget.needs_animation());
+        assert!(tree.any_widget_needs_animation());
+        let republished = frame!();
+        assert!(!republished.scene_built && !republished.needs_next_frame);
+        assert!(!tree.node(node).unwrap().widget.needs_animation());
+        assert!(!tree.any_widget_needs_animation());
+        assert!(!tree.node(node).unwrap().widget.needs_update());
+        assert_eq!(state(&tree), initial_state);
+        assert_eq!(geometry(&tree), settled_geometry);
+        assert!(Arc::ptr_eq(
+            &settled,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &settled_peer,
+            &harness.local_fragment(peer_id).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &settled_root,
+            &harness.local_fragment(root_id).unwrap()
+        ));
+        assert_eq!((changes.get(), submits.get(), cancels.get()), (0, 0, 2));
+        assert!(!router.continuous_frames_requested());
     }
 }

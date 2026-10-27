@@ -389,7 +389,10 @@ fn image_rgba8_deferred_registration_normalizes_and_resolves_reused_scene() {
         renderer.admit_image(IMAGE),
         Err(ImageAdmissionError::MissingRegistration(IMAGE))
     );
-    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), Some(1));
+    assert_eq!(
+        renderer.pending_image_rgba8_registrations_for_test(),
+        Some(1)
+    );
     assert!(renderer.has_pending_image_admissions());
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
 
@@ -439,7 +442,10 @@ fn image_rgba8_deferred_registration_normalizes_and_resolves_reused_scene() {
     assert_eq!(first.availability(), Ok(()));
     crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
     let second = replacement.try_resolve().unwrap().unwrap();
-    assert_ne!(first.identity().generation(), second.identity().generation());
+    assert_ne!(
+        first.identity().generation(),
+        second.identity().generation()
+    );
     assert_eq!(first.availability(), Err(ImageBindingFailure::Replaced));
     assert_eq!(second.availability(), Ok(()));
     assert_eq!(second, renderer.admit_image(IMAGE).unwrap());
@@ -524,7 +530,10 @@ fn image_rgba8_deferred_registration_retires_pixels_and_rejects_surviving_clones
 
     drop(renderer);
     assert_eq!(gpu.image_rgba8_ingress_state_for_test(), (true, None));
-    assert_eq!(pending.try_resolve(), Err(ImageAdmissionError::RequestCancelled));
+    assert_eq!(
+        pending.try_resolve(),
+        Err(ImageAdmissionError::RequestCancelled)
+    );
     assert!(!gpu.image_admission.has_pending());
     assert_eq!(wakes.load(Ordering::Relaxed), 2);
     assert_eq!(
@@ -551,14 +560,20 @@ fn image_rgba8_deferred_registration_pairs_same_id_calls_to_their_own_generation
     assert_eq!(first.try_resolve(), Ok(None));
     assert_eq!(second.try_resolve(), Ok(None));
     assert_eq!(legacy.try_resolve(), Ok(None));
-    assert_eq!(renderer.pending_image_rgba8_registrations_for_test(), Some(2));
+    assert_eq!(
+        renderer.pending_image_rgba8_registrations_for_test(),
+        Some(2)
+    );
 
     crate::core::app::drain_requested_images_for_reused_scene(&mut renderer);
     let first = first.try_resolve().unwrap().unwrap();
     let second = second.try_resolve().unwrap().unwrap();
     assert_eq!(first.identity().texture_id(), IMAGE);
     assert_eq!(second.identity().texture_id(), IMAGE);
-    assert_ne!(first.identity().generation(), second.identity().generation());
+    assert_ne!(
+        first.identity().generation(),
+        second.identity().generation()
+    );
     assert_eq!(first.availability(), Err(ImageBindingFailure::Replaced));
     assert_eq!(second.availability(), Ok(()));
     assert_eq!(renderer.admit_image(IMAGE).unwrap(), second);

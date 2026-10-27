@@ -1,3 +1,4 @@
+use crate::core::event::KeyCode;
 // SPEC-HAL-011: Button (Interactive Control)
 // SPEC-HAL-021: Hover animation support
 
@@ -191,6 +192,7 @@ pub(crate) struct ButtonSdfRequestSnapshot {
     pub(crate) profile: ButtonSdfRestingProfile,
     pub(crate) pressed: bool,
     pub(crate) revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
+    pub(crate) basis_revision: crate::renderer::sdf_material_status::SdfMaterialRevision,
 }
 
 #[derive(Default)]
@@ -199,6 +201,7 @@ struct ButtonSdfRequestState {
     published: Option<ButtonSdfRestingProfile>,
     published_pressed: bool,
     revision: Option<crate::renderer::sdf_material_status::SdfMaterialRevision>,
+    basis_revision: Option<crate::renderer::sdf_material_status::SdfMaterialRevision>,
     pending: bool,
     prepared_style_controls: bool,
 }
@@ -218,6 +221,15 @@ impl ButtonSdfRequestState {
                     .checked_increment()
                     .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
             }
+            if profile.is_some_and(ButtonSdfRestingProfile::is_v3)
+                || self.published.is_some_and(ButtonSdfRestingProfile::is_v3)
+            {
+                if let Some(basis) = self.basis_revision {
+                    basis
+                        .checked_increment()
+                        .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?;
+                }
+            }
         }
         self.prospective = profile;
         self.pending = true;
@@ -229,16 +241,22 @@ impl ButtonSdfRequestState {
         prepared_style_controls: bool,
         pressed: bool,
     ) -> Result<(), ButtonSdfRequestError> {
+        let v3 = self.prospective.is_some_and(ButtonSdfRestingProfile::is_v3)
+            || self.published.is_some_and(ButtonSdfRestingProfile::is_v3);
+        let basis_changed = v3
+            && (self.prospective != self.published
+                || prepared_style_controls != self.prepared_style_controls);
         self.prepared_style_controls = prepared_style_controls;
         let pressed = !prepared_style_controls
             && self
                 .prospective
                 .is_some_and(ButtonSdfRestingProfile::follows_press)
             && pressed;
-        if !self.pending && pressed == self.published_pressed {
+        if !self.pending && pressed == self.published_pressed && !basis_changed {
             return Ok(());
         }
-        if self.prospective != self.published || pressed != self.published_pressed {
+        if self.prospective != self.published || pressed != self.published_pressed || basis_changed
+        {
             let revision = match self.revision {
                 Some(revision) => revision
                     .checked_increment()
@@ -253,7 +271,19 @@ impl ButtonSdfRequestState {
                     return Err(error);
                 }
             };
+            let basis_revision = if v3 {
+                match self.basis_revision {
+                    Some(basis) if !basis_changed => basis,
+                    Some(basis) => basis
+                        .checked_increment()
+                        .map_err(|_| ButtonSdfRequestError::RevisionOverflow)?,
+                    None => crate::renderer::sdf_material_status::SdfMaterialRevision::initial(),
+                }
+            } else {
+                revision
+            };
             self.revision = Some(revision);
+            self.basis_revision = Some(basis_revision);
             self.published = self.prospective;
             self.published_pressed = pressed;
         }
@@ -269,6 +299,7 @@ impl ButtonSdfRequestState {
             profile: self.published?,
             pressed: self.published_pressed,
             revision: self.revision?,
+            basis_revision: self.basis_revision?,
         })
     }
 }
@@ -276,6 +307,8 @@ impl ButtonSdfRequestState {
 /// Interactive button widget with state machine
 pub struct Button {
     id: WidgetInternalId,
+    enabled: bool,
+    keyboard_activation_retired: bool,
     /// Child Label node (canonical pattern). `None` when constructed
     /// standalone via `Button::with_text` for SPEC-HAL-319 composition.
     pub child: Option<NodeId>,
@@ -411,6 +444,8 @@ impl Button {
     pub fn new(child: NodeId) -> Self {
         Self {
             id: WidgetInternalId::new(),
+            enabled: true,
+            keyboard_activation_retired: false,
             child: Some(child),
             text: None,
             typography: None,
@@ -444,6 +479,8 @@ impl Button {
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
             id: WidgetInternalId::new(),
+            enabled: true,
+            keyboard_activation_retired: false,
             child: None,
             text: Some(text.into()),
             typography: None,
@@ -468,6 +505,58 @@ impl Button {
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
             binding: None,
+        }
+    }
+
+    /// Select initial policy. Mounted changes use WidgetTree's deferred requests.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        self.appearance_pending = true;
+        if !enabled {
+            self.pointer_activation.cancel();
+            self.keyboard_activation_retired |= self.keyboard_pulse_active.get();
+            self.keyboard_pulse_active.set(false);
+            self.hovered = false;
+            self.state = ButtonState::Normal;
+            self.pending_hover_animation = None;
+            self.pending_pressed_animation = Some((
+                Animation {
+                    from: self.pressed_t.get(),
+                    to: 0.0,
+                    duration: 0.0,
+                    easing: Easing::EaseIn,
+                },
+                false,
+            ));
+        }
+    }
+
+    pub(crate) fn observe_availability_key_boundary(
+        &mut self,
+        event: &crate::core::event::FusedInputEvent,
+    ) {
+        use crate::core::event::FusedInputEvent;
+        if matches!(
+            event,
+            FusedInputEvent::KeyDown {
+                repeat: false,
+                key_code: KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'),
+                ..
+            } | FusedInputEvent::KeyUp {
+                key_code: KeyCode::Enter | KeyCode::Space | KeyCode::Character('i'),
+                ..
+            }
+        ) {
+            self.keyboard_activation_retired = false;
         }
     }
 
@@ -712,8 +801,7 @@ impl Button {
 
     fn appearance_facts(&self) -> ButtonAppearanceFacts {
         ButtonAppearanceFacts {
-            // Button currently exposes no disabling property or disabled input path.
-            enabled: true,
+            enabled: self.enabled,
             hovered: self.hovered,
             pressed: self.pointer_activation.eligible || self.keyboard_pulse_active.get(),
         }
@@ -781,10 +869,10 @@ impl Widget for Button {
     fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
         let previous_sdf = self.sdf_request.snapshot();
         let pressed = self.appearance_facts().pressed;
-        if let Err(error) = self
-            .sdf_request
-            .publish_with_press(self.requested_appearance.is_some(), pressed)
-        {
+        if let Err(error) = self.sdf_request.publish_with_press(
+            self.requested_appearance.is_some() || !self.enabled,
+            pressed,
+        ) {
             tracing::error!(
                 ?error,
                 "Button SDF prospective request rejected; prior request retained"
@@ -960,6 +1048,14 @@ impl Widget for Button {
             "Button paint must consume its update's framework publication"
         );
         let key = SceneNodeKey::from(self.id.0);
+        let outline_radius = if self
+            .sdf_request_snapshot()
+            .is_some_and(|request| request.profile.is_v3())
+        {
+            3.0
+        } else {
+            appearance.radius()
+        };
         let sdf = self
             .sdf_request_snapshot()
             .and_then(|request| cx.button_sdf_material(request.revision))
@@ -1022,11 +1118,19 @@ impl Widget for Button {
                         );
                     }
                     AppearancePrimitive::Stroke(stroke) => {
+                        let radius = if matches!(
+                            layer.role,
+                            AppearanceRole::Border | AppearanceRole::FocusCue
+                        ) {
+                            outline_radius
+                        } else {
+                            appearance.radius()
+                        };
                         cx.scene.push_border_rounded_rect(
                             rect,
                             stroke.color,
                             stroke.width,
-                            RoundedCorners::uniform(appearance.radius()),
+                            RoundedCorners::uniform(radius),
                             z,
                             None,
                         );
@@ -1116,6 +1220,17 @@ impl Widget for Button {
 
         // Only handle events in Target phase
         if phase != EventPhase::Target {
+            return false;
+        }
+
+        if self.keyboard_activation_retired
+            && matches!(event, Event::Key(key) if !key.is_down && matches!(key.key_code, KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')))
+        {
+            self.keyboard_activation_retired = false;
+            return false;
+        }
+
+        if !self.enabled {
             return false;
         }
 
@@ -1328,7 +1443,7 @@ impl Widget for Button {
     // ========================================================================
 
     fn focusable(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn paints_own_focus_indicator(&self) -> bool {
@@ -1393,10 +1508,13 @@ impl Widget for Button {
     // ========================================================================
 
     fn accepts_keyboard_activation(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
+        if !self.enabled || self.keyboard_activation_retired {
+            return;
+        }
         // SPEC-HAL-038 Stage 6 + SPEC-HAL-021-A: Paired keyboard press matching
         // mouse Down/Up. KeyDown engages the press visual (held); the paired
         // KeyUp event in handle_event releases the press and fires on_click.
@@ -1432,6 +1550,9 @@ impl Widget for Button {
     // ========================================================================
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        if !self.enabled {
+            return;
+        }
         self.hovered = true;
         // Only enter hover if not currently pressed (pressed state takes priority)
         if self.state != ButtonState::Pressed {
@@ -1468,6 +1589,7 @@ impl Widget for Button {
     // ========================================================================
 
     fn on_mount(&mut self) {
+        self.keyboard_activation_retired = false;
         // Reset all animation caches to neutral (zero) values.
         // This ensures no visual contamination from prior state or
         // uninitialized memory on first paint.

@@ -18,6 +18,19 @@
 **Scope:** Component/part appearance requests, independent owner-qualified facts, coherent resolution, finite decorative composition, runtime skin replacement and bounded inspection
 **Authority:** Subordinate to SPEC-HAL-002 and its amendment discipline in SPEC-HAL-002A; accepted semantic, layout, text, animation, resource and rendering owners retain their authority.
 
+**Button material contract and implementation admission.**
+Contract adoption does not establish source conformance. The existing renderer
+and resource owners must verify producer identity, typed request/publication and
+commit transport, precise failure causes, generation protection and the actual
+Button content/focus/retained integration before execution is claimed.
+Unresolved implementation admission remains unresolved and requires Daedalus/JC
+resolution, not executor invention. This correction selects no new source, ABI,
+target, runtime, material default or consumer behavior and adopts no Proposed
+SPEC-HAL-363/364 clauses.
+Verification establishes conformance and evidence; it does not admit another
+source, ABI, target, runtime, capability or consumer, or lift an unresolved
+admission. Such extensions require a separate governing-owner decision.
+
 ## 1. Purpose and authority
 
 **Adopted application-policy qualification (2026-10-14):** SPEC-HAL-328's
@@ -162,86 +175,64 @@ Coordinates and device conversion remain governed by SPEC-HAL-024. Pipeline-spec
 
 ### 7.1 SurfaceFill value and initial execution profile
 
-**4E V2 resting/pressed extension — Adopted / Binding, JC visual direction and
-delegated implementation decision, 2026-10-25:** a separately selected V2 Button
-profile is admitted alongside the reproducible P6/V1 profile. V1 shader bytes,
-uniform ABI, zero progress and existing proof remain unchanged. V2 may consume
-the ABI's press slot for a distinct depressed/concave material, with a softer
-sculpted resting silhouette present independently of FocusCue. It SHALL NOT draw
-a focus-style outline as a substitute resting face. Existing prepared product
-selection retains priority; the universal Button default is unchanged.
+**Procedural Button material ownership and publication.**
 
-V2 uses the existing Button-owned real press/activation lifecycle, never focus
-alone. Immediate endpoint changes are admitted; no new input owner, click,
-capture semantics, Timeline handle or continuous animation is implied. The one
-ordinary Update publishes changed material input with a checked revision only
-when that input actually changes; equivalent input remains stable. Pointer and
-keyboard release/cancellation must retire the corresponding pressed projection
-through the existing lifecycle. Hover remains independent and may retain its
-existing treatment. Resource preparation/publication and old-generation custody
-remain governed by the existing staged owner path, not Paint-time mutation.
+A procedural Button material is a typed paint projection supplied through the
+existing appearance and renderer/resource owners. Existing prepared product
+appearance and selection precedence remain controlling. Button owns no GPU
+resource or second application consumer API.
 
-The separate V2 source preserves the Material ABI, canonical radius-3 face F,
-finite shadow support, admitted 1x/2x E outsets/UV mapping, linear-premultiplied
-output, text placement/metrics and independent focus layer. It grants no general
-shader API, other-control change or global rollout. Resting/pressed GPU and real
-input proof are required; native subjective acceptance remains JC-owned and OPEN.
+The Button publishes immutable material input in its single ordinary Update.
+Equivalent input retains its checked request revision; changed input increments
+it, and overflow rejects without wrapping. The engine qualifies the request with
+the current owner/mount lifetime, SurfaceId and the immutable SPEC-HAL-266A target
+basis. Previously admitted private static sources and their material ABI remain
+under their existing renderer ownership and capability limits. This contract
+does not admit arbitrary shaders, additional targets or a new SurfaceFill family.
 
-**Static opt-in ingress and shader admission — Adopted / Binding contract and
-execution admission, Daedalus delegated architecture decision, 2026-10-25 (P6):**
-Only the P5 request-ingress and shader-source STOPs are lifted. The static 4E SDF
-profile is an explicit typed Button-owned appearance request, never the default
-or a general SurfaceFill. Existing prepared product-style and selection precedence
-remain controlling. The Button publishes its immutable request in its single
-ordinary Update; identical input retains its checked material revision, changed
-input increments it, and overflow rejects without wrapping. The engine qualifies
-the request with current mount lifetime/TreeWidgetId, SurfaceId and exact 266A
-target metrics. No GPU resource or second application consumer API belongs to Button.
+Material projection may consume real Button-owned press state, never focus as
+a substitute for press. Immediate endpoint changes use the existing pointer and
+keyboard press/release/cancellation lifecycle. No new input owner, activation,
+capture semantics, Timeline handle or continuous animation follows. Hover and
+required focus remain independently truthful. Equivalent input must not churn
+resources or request revisions merely because another frame occurs.
 
-The exact selected WGSL in the isolated 4E proof and its f32 Material ABI are
-admitted for promotion to a private renderer-owned static source: unchanged light/
-dark resting colours, radius 3, finite 3-sigma shadow tail and the already selected
-1x/2x outsets, premultiplied-linear output and baseline-queue ownership. Both hover
-and press progress remain zero. This admits no animation, new shader API, default
-recipe change or alteration of the retained experimental source.
+**Prepared material endpoints.**
 
-This dated exception qualifies the earlier contract-only header; it does not
-close gates 2/3. Actual App Frame A/B dispatch, authenticated resource/failure
-transport, pre-Paint commitment and the Button E-image consumer still require
-their scoped implementation and proof. Only admitted Ready/Unavailable may drive
-that eventual contribution: face F stays canonical, shadow coverage E is derived,
-content/focus remain above it, and no default/last-good fallback is introduced.
-JC native visual acceptance remains OPEN; this is not a claim of rendered 4E
-conformance or an individual verbatim JC approval sentence.
+These endpoint-pair requirements apply only where the existing mechanism is
+already admitted. They neither require nor admit endpoint pairs on other
+material paths.
 
-**Reference-E V3 extension — Adopted / Binding, JC visual direction relayed by
-Daedalus, 2026-10-25:** a separately selected V3 light/dark Button profile may
-reconcile the actual nine-design reference's E (middle of its second row). V1
-and V2 shader bytes, material endpoints and existing proofs SHALL remain intact.
-This admits a thin continuous dark material perimeter, independent of FocusCue;
-very low-amplitude deterministic satin/brushed face luminance with a gentle broad
-gradient; subtle upper-left/lower-right relief; and a more legible small external
-contact shadow. It admits neither a heavy frame nor a strong bevel. The reference
-is owner-supplied artwork for comparison, not a runtime image asset or a claim of
-pixel identity.
+For the existing preadmitted endpoint mechanism, the stable resource-material
+basis revision is distinct from the checked interaction request revision. Both
+are immutable and qualified by the same current mount/owner, SurfaceId and target
+basis. Ordinary Update still publishes each actual press/release/cancel change.
 
-V3 retains the radius-3 canonical face F, existing 1x/2x finite E/UV bounds,
-linear-premultiplied alpha, label typography/placement and independent focus above
-the material. Fine grain SHALL be anchored to material coordinates, filtered at
-the actual target scale, invariant with frame/time and incapable of publishing
-new revisions merely because another frame occurs. Its real pressed endpoint
-SHALL remain visibly concave and change the same perimeter/shadow material,
-through the existing pointer/keyboard release/cancel lifetime. No input, focus,
-capture, Timeline or layout authority is added.
+The resource owner prepares complete Rest and Pressed endpoints in two fixed,
+non-overlapping cells of one finite offscreen texture. Each cell preserves the
+canonical face F, derived finite effect domain, AA/shadow support and exact
+target-scale mapping. The existing authenticated admission and generation
+custody protect the whole texture's one current ImageBinding identity/generation.
 
-Existing prepared product selection retains priority. Only Showcase Stage is an
-opt-in trial; the universal default and other controls remain unchanged. The
-existing resource-owned staged admission, exact-generation custody and bounded
-committed-selection continuity apply within the same V3 profile/target only;
-Unavailable and withdrawal SHALL NOT use a last-good fallback. Real light/dark
-1x/2x resting/pressed GPU samples and comparison to the supplied E are required.
-Native subjective acceptance remains JC-owned and OPEN; this authorization does
-not declare gates 2/3 closed or V1/V2 visually accepted.
+At the ordinary pre-Paint cutoff, the current Update-published pressed value
+selects exactly the corresponding endpoint UV. This selection creates neither a
+new resource generation nor a new GPU admission. A warm current pair projects
+that endpoint in the first affected retained Paint without an intermediate old
+endpoint or a preparation/completion wait on the press transition.
+
+Withdrawal, revocation or a changed profile/theme, geometry, target or mount
+basis ceases stale Image projection and requires the existing fresh staged
+admission. No cross-basis last-good fallback or reassigned credential is allowed.
+Exact CPU/GPU custody and certified retirement apply to the whole pair, including
+old compiled and cancelled plans. Cold admission retains its staged frame order.
+Content, focus, canonical layout/hits, typography, on-release activation and
+strict late-failure checks remain with their existing owners.
+
+These are requirements on the existing admitted mechanism, not a material
+selection, default-style decision, generalized shader/cache API or new consumer
+admission. Appearance configuration, execution capability and actual resource
+availability remain distinct under §§1, 11 and 12.
+
 
 `SurfaceFill<Source>` is the shared, geometry-independent rectangular fill value:
 Solid, the existing bounded Gradient, Image, or validated Stretch NinePatch. The
@@ -287,6 +278,37 @@ material use. This amendment creates no Theme, ControlChromeSpec,
 DecorationStack, interaction or animation authority. NinePatch authority is
 supplied separately by adopted SPEC-R-019; its core lowering and initial square
 Button profile are implemented without generalized consumer admission.
+
+**Button material status.**
+
+The procedural Button material is a typed Button-owned paint projection,
+separate from its canonical allocation and explicit prepared product appearance,
+whose precedence remains unchanged. Let K be the atomic request key consisting
+of material-owner identity, SurfaceId, material revision and the same immutable
+SPEC-HAL-266A target-metrics basis used by its producer. The engine commits K
+together with exactly one outcome: Ready or Unavailable. These are contract
+meanings, not declarations of a Rust API.
+
+Ready carries the actual current ImageBinding identity/generation, verified
+availability and a resource-owner guarantee that its published front remains
+valid and unmodified for sampling. A queued texture ID or previous generation
+is not Ready. Unavailable carries an explicit resource-owned cause for K and,
+for revocation, the identical withdrawn image identity/generation. Existing
+Unregistered, Replaced, RendererDestroyed and DeviceLost meanings are preserved;
+a failure before binding issuance is not mislabeled as a binding revocation.
+Intentional optional absence lies outside this requested-material status and
+is not a third outcome.
+
+Initial activation without required current evidence SHALL reject atomically
+without replacing the previous valid requested selection. A current request
+committed as Unavailable SHALL omit its stale material Image and expose
+MATERIAL_UNAVAILABLE and its cause separately from intentional absence, while
+retaining Button content, independent FocusCue, input semantics and canonical
+layout/hit geometry. It SHALL NOT synthesize Solid/default/NinePatch, reuse a
+last-good Image, hide the Button or report material success. Preserving an old
+requested selection does not authorize its stale projection. Recovery requires
+a new successful producer publication and newly admitted current generation
+matching K; obsolete results/failures SHALL NOT replace a newer commitment.
 
 ## 8. Layout-affecting configured values
 
@@ -341,6 +363,26 @@ historical capture, group opacity, affine transformation, mask execution or
 resource lifetime. Canonical clips, layout metrics and required current cues
 remain governed by their existing owners.
 
+**Button material coverage.**
+
+The material face SHALL coincide exactly with allocated F without changing
+metrics, content baselines, child placement, hits, navigation or focus geometry.
+Its finite Image domain E=(x-L,y-T,w+L+R,h+T+B) is derived from F and the material's
+validated supported outsets. The renderer/resource owner supplies the admitted
+target mapping and validates execution limits; fixture sizes and experimental
+calibration values are not layout or appearance policy.
+
+Source UV spans SHALL preserve the exact face mapping. Stretching the padded
+texture into F or cropping away required effect coverage is forbidden. The
+ordinary Image quad has zero own radius; material pixels do not imply a new
+rounded-Image execution capability.
+
+All E coverage remains under existing ancestor clip, scroll, surface and viewport
+scopes, with strict shadow < face < content < focus order, including internal
+shadow/face order in a baked material Image. Replacement/removal SHALL account
+for old and new E in existing retained/culling/damage paths. No global dirtiness,
+clip escape, new layout extent or OS partial-damage guarantee is inferred.
+
 ## 10. Focus/capture appearance under the paired 328 amendment
 
 Under the paired SPEC-HAL-328 amendment, a selected skin MAY modulate existing primitives and add a finite admitted composition of halo, glow, ring, image treatment or decorative overlay for focus/capture. Primitive count, type, resting visibility and relative Z need not match resting appearance.
@@ -349,7 +391,7 @@ SPEC-HAL-328 remains the sole policy boundary for truthful focus/capture project
 
 The complete effect is one coordinated projection through the component's declared paint path, optionally using shared helpers. The framework MUST NOT append an independent default indicator over that complete projection. Multiple primitives are not multiple semantic owners.
 
-The current focused owner MUST remain visibly identifiable where 328 requires indication, and current capture MUST remain distinguishable from focus-only indication. Simultaneous error, hover, press or selection cannot suppress those guarantees. Required labeled-control enclosure under 208 covers indicator, label and gap.
+The current focused owner MUST remain visibly identifiable where 328 requires indication, and current capture MUST remain distinguishable from focus-only indication. Simultaneous error, hover, press or selection cannot suppress those guarantees. Required labeled-control enclosure covers indicator, label and gap subject to 208 INV-D3 and 328, including JC's 2026-10-24 default-selector exception.
 
 Presentation may use the existing Timeline under §14 and 328. It MUST NOT delay the only current-owner cue, display an old owner as still current, mutate semantic state or drive layout. Outgoing decorative tails are allowed only under 328's explicit truthfulness and lifetime rule.
 
@@ -414,6 +456,13 @@ SPEC-HAL-063 remains a Design/Not Implemented candidate for future generalized i
 historical content-generation binding are distinct. The resource owner supplies
 the latter under SPEC-HAL-364/040/263A/263B/295A; appearance SHALL NOT preserve a
 stale current registration number as a lease.
+
+**Button material binding.**
+
+The procedural Button material consumer follows §7.1's committed status and §9's
+derived coverage. It does not weaken ordinary Image/NinePatch admission profiles,
+current-generation checks or the pure-resolution ban on mutable availability
+polling.
 
 ## 13. Runtime skin replacement
 
@@ -507,7 +556,7 @@ A first implementation claim MUST declare its intended component/part/material/t
 1. a framework default and materially different product skin using the same component contract with preserved identity and semantic behavior;
 2. deterministic complete results and simultaneous owner-qualified facts on intended reachable cases, including required focus/capture plus another state;
 3. the custom one-widget/many-repeated-parts contract without additional widget/input/focus/layout identities;
-4. both intrinsic and additional-primitive focus/capture recipes under the adopted 328 amendment, with visible/distinct truthful ownership, required enclosure, admitted clipping/order and no semantic or layout mutation;
+4. both intrinsic and additional-primitive focus/capture recipes under the adopted 328 amendment, with visible/distinct truthful ownership, required enclosure subject to 208/328's scoped default-selector exception, admitted clipping/order and no semantic or layout mutation;
 5. paint-only replacement and metric-affecting replacement producing correct invalidation and retained reuse;
 6. the intended Image binding/color/alpha/order path and honest reporting of any unsupported material/clip requirement;
 7. intended animation retarget, exact completion, cancellation, theme replacement and unmount without stale ownership decoration or orphaned frame demand; and

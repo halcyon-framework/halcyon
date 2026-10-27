@@ -11,7 +11,7 @@
 //! Presentation snapshot (SPEC-HAL-188A): owned, inert, replace-only, authority-free
 //! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
+use crate::core::animation::{Animation, AnimationSample, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 
@@ -22,8 +22,10 @@ use crate::core::paint::{
     LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan, ZIndex,
 };
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::search_projection_harness::{
     MatchMode, ProjectionOutput, SearchProjectionHarness,
@@ -41,12 +43,87 @@ use std::cell::Cell;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
-/// SPEC-HAL-271 pattern: popup reveal duration in milliseconds.
-const POPUP_REVEAL_MS: f32 = 25.0;
+const POPUP_REVEAL_SECS: f32 = 0.025;
 const POPUP_SURFACE_LAYER: ZIndex = LAYER_OVERLAY + 1;
 const POPUP_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 2;
 const POPUP_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 3;
 const POPUP_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 4;
+
+#[derive(Default)]
+struct PopupPresentation {
+    reveal: f32,
+    target_open: bool,
+    snap_requested: bool,
+    animation: Option<TransitionHandle>,
+    retiring: Option<TransitionHandle>,
+}
+
+impl PopupPresentation {
+    fn update(&mut self, open: bool, cx: &mut UpdateContext) {
+        if let Some(handle) = self.retiring {
+            match cx.sample_animation::<f32>(handle) {
+                Some(AnimationSample::TypeMismatch) => {
+                    panic!("ComboBox popup handle must contain f32")
+                }
+                Some(_) => {
+                    cx.cancel_animation(handle);
+                    self.retiring = None;
+                }
+                None => {}
+            }
+        }
+        let previous = (self.reveal, self.target_open);
+        let endpoint = if open { 1.0 } else { 0.0 };
+        if let Some(handle) = self.animation {
+            self.reveal = match cx.sample_animation::<f32>(handle) {
+                Some(AnimationSample::Active(value)) => value,
+                Some(AnimationSample::Completed(value)) => {
+                    self.animation = None;
+                    value
+                }
+                Some(AnimationSample::Cancelled | AnimationSample::Missing) => {
+                    self.animation = None;
+                    if self.target_open { 1.0 } else { 0.0 }
+                }
+                None => {
+                    self.animation = None;
+                    self.retiring = Some(handle);
+                    if self.target_open { 1.0 } else { 0.0 }
+                }
+                Some(AnimationSample::TypeMismatch) => {
+                    panic!("ComboBox popup handle must contain f32")
+                }
+            };
+        }
+        if self.target_open != open || self.snap_requested {
+            if let Some(handle) = self.animation.take() {
+                cx.cancel_animation(handle);
+            }
+            self.target_open = open;
+            let snap = self.snap_requested && self.reveal == 0.0;
+            if !snap && self.reveal != endpoint {
+                self.animation = cx.start_animation(Animation::new(
+                    self.reveal,
+                    endpoint,
+                    POPUP_REVEAL_SECS,
+                    if open {
+                        Easing::EaseOut
+                    } else {
+                        Easing::EaseIn
+                    },
+                ));
+            }
+            if self.animation.is_none() {
+                self.reveal = endpoint;
+            }
+            self.snap_requested = false;
+        }
+        // HAL-354 / PM-018: the exact terminal sample still needs local repaint.
+        if previous != (self.reveal, self.target_open) {
+            cx.invalidate_paint();
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct PopupGeometry {
@@ -422,15 +499,7 @@ pub struct ComboBox {
     // nav keys no-op, Enter commits only if allow_custom_value.
     // Set externally via set_loading(). Cleared when results arrive.
     loading: bool,
-    popup_t: Cell<f32>,
-    /// Frame timestamp (ms) when popup opened. Same pattern as MenuSurfaceOverlay::hover_anim_start_ms.
-    popup_open_time_ms: Cell<u64>,
-    /// True while popup is animating closed. popup_open stays true during close animation
-    /// so paint_overlay continues running. Set to false when popup_t reaches 0.
-    popup_closing: Cell<bool>,
-    /// Last frame timestamp (ms) cached from paint_overlay. Used by close paths
-    /// that lack an EventContext (close_without_commit, handle_search_intent, set_loading).
-    last_frame_time_ms: Cell<u64>,
+    popup_presentation: PopupPresentation,
     /// Widest measured option label (logical px). Computed in layout, read in
     /// paint_overlay to size the popup so the longest option fits without truncation.
     widest_option_px: Cell<f32>,
@@ -456,24 +525,19 @@ pub struct ComboBox {
 }
 
 impl ComboBox {
-    fn popup_progress(&self, frame_time_ms: u64) -> f32 {
-        let t = (frame_time_ms.saturating_sub(self.popup_open_time_ms.get()) as f32
-            / POPUP_REVEAL_MS)
-            .min(1.0);
-        if self.popup_closing.get() {
-            (1.0 - t * t).max(0.0)
-        } else if self.popup_open_time_ms.get() > 0 {
-            1.0 - (1.0 - t) * (1.0 - t)
-        } else {
-            1.0
+    fn set_popup_open(&mut self, open: bool, animated: bool) {
+        if self.popup_open.replace(open) != open {
+            self.popup_presentation.snap_requested = !animated;
         }
     }
 
     fn popup_geometry(&self, cx: &PaintContext, rect: RectF) -> Option<PopupGeometry> {
-        if !self.popup_open.get() || self.visible_rows() == 0 {
+        if (!self.popup_open.get() && self.popup_presentation.reveal == 0.0)
+            || self.visible_rows() == 0
+        {
             return None;
         }
-        let progress = self.popup_progress(cx.frame_time_ms());
+        let progress = self.popup_presentation.reveal;
         let width = rect
             .width
             .max(cx.theme.geometry.text_field.padding_x * 2.0 + self.widest_option_px.get())
@@ -520,10 +584,7 @@ impl ComboBox {
             option_press_active: false,
             ghost_completion: None,
             loading: false,
-            popup_t: Cell::new(0.0),
-            popup_open_time_ms: Cell::new(0),
-            popup_closing: Cell::new(false),
-            last_frame_time_ms: Cell::new(0),
+            popup_presentation: PopupPresentation::default(),
             widest_option_px: Cell::new(0.0),
             popup_local_rect: Cell::new(RectF::default()),
             option_values: Vec::new(),
@@ -796,14 +857,8 @@ impl ComboBox {
     pub fn open_popup(&mut self) {
         self.focused = true;
         self.in_capture = true;
-        if self.popup_closing.get() {
-            self.popup_closing.set(false);
-            self.popup_open_time_ms.set(self.last_frame_time_ms.get());
-            self.focus_zone = PopupFocusZone::OptionList;
-        } else if !self.popup_open.get() && self.has_popup_content() {
-            self.popup_open.set(true);
-            self.popup_t.set(1.0);
-            self.popup_open_time_ms.set(0);
+        if !self.popup_open.get() && self.has_popup_content() {
+            self.set_popup_open(true, false);
             self.popup_scroll_row = 0;
             self.focus_zone = PopupFocusZone::OptionList;
         }
@@ -823,21 +878,15 @@ impl ComboBox {
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
         if loading {
-            if self.popup_open.get() && !self.popup_closing.get() {
-                self.popup_closing.set(true);
-                self.popup_open_time_ms.set(self.last_frame_time_ms.get());
+            if self.popup_open.get() {
+                self.set_popup_open(false, true);
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
             }
             self.ghost_completion = None;
         } else {
-            if self.popup_closing.get() {
-                self.popup_closing.set(false);
-                self.popup_open_time_ms.set(self.last_frame_time_ms.get());
-            } else if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
-                self.popup_open.set(true);
-                self.popup_t.set(1.0);
-                self.popup_open_time_ms.set(0);
+            if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
+                self.set_popup_open(true, false);
                 self.popup_scroll_row = 0;
             }
             let query = self.text_field.text().to_owned();
@@ -885,9 +934,8 @@ impl ComboBox {
         }
 
         // Zero results: collapse popup unconditionally. Input background is the sole signal.
-        if self.popup_open.get() && self.snapshot.items.is_empty() && !self.popup_closing.get() {
-            self.popup_closing.set(true);
-            self.popup_open_time_ms.set(self.last_frame_time_ms.get());
+        if self.popup_open.get() && self.snapshot.items.is_empty() {
+            self.set_popup_open(false, true);
         }
 
         self.ghost_completion = self.compute_ghost_completion(&intent.query);
@@ -954,10 +1002,7 @@ impl ComboBox {
                     cx.invalidate_layout();
                 }
                 self.committed_latch = Some(value);
-                if self.popup_open.get() && !self.popup_closing.get() {
-                    self.popup_closing.set(true);
-                    self.popup_open_time_ms.set(cx.frame_time_ms());
-                }
+                self.set_popup_open(false, true);
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
                 self.popup_scroll_row = 0;
@@ -980,10 +1025,9 @@ impl ComboBox {
     /// SPEC-HAL-201 §6.2: Close without commit.
     /// Triggered by: Escape (when open), blur/focus-loss.
     fn close_without_commit(&mut self) {
-        let was_open = self.popup_open.get() && !self.popup_closing.get();
+        let was_open = self.popup_open.get();
         if was_open {
-            self.popup_closing.set(true);
-            self.popup_open_time_ms.set(self.last_frame_time_ms.get());
+            self.set_popup_open(false, true);
         }
         self.highlighted_id = None; // popup-transient, cleared
         self.highlight_from_hover = false;
@@ -1324,7 +1368,7 @@ impl Widget for ComboBox {
         };
 
         let content_width = widest_option_width.max(input_width);
-        self.widest_option_px.set(content_width);
+        self.widest_option_px.set(widest_option_width);
 
         // Natural width = text padding (both sides) + widest text + affordance.
         // A dropdown fills the width its parent gives it. When the parent
@@ -1386,18 +1430,15 @@ impl Widget for ComboBox {
         } else {
             ControlChromeState::Idle
         };
-        let chrome = t.control_chrome(
-            ControlChromeCategory::RecessedEditable,
-            chrome_state,
-            ControlValidationState::Neutral,
-        );
+        let style = t.input_chrome(chrome_state);
+        let chrome = style.chrome;
 
         // 1. Unified background + flat recessed border-shift shell.
         // ComboBox keeps its semantic input-state fills as a documented
         // RecessedEditable exception.
         let bg_color = match self.input_background_state() {
             InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
-            InputBgState::Browsing => t.colors.combo_box_input.browsing,
+            InputBgState::Browsing => style.browsing,
             InputBgState::Custom => t.colors.combo_box_input.custom,
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
             InputBgState::Loading => t.colors.combo_box_input.loading,
@@ -1442,13 +1483,7 @@ impl Widget for ComboBox {
                 None,
             );
             if let Some(divider) = geometry.input_divider(edge_thick, one_px) {
-                let neutral = t
-                    .control_chrome(
-                        ControlChromeCategory::RecessedEditable,
-                        ControlChromeState::Idle,
-                        ControlValidationState::Neutral,
-                    )
-                    .border_color;
+                let neutral = t.input_chrome(ControlChromeState::Idle).chrome.border_color;
                 let mut path = Path::new();
                 path.move_to(divider.x, divider.y);
                 path.line_to(divider.right(), divider.y);
@@ -1474,12 +1509,50 @@ impl Widget for ComboBox {
             );
             cx.scene.push_rounded_rect(
                 inset_rect,
-                bg_color,
+                style.inner_edge,
                 RoundedCorners::uniform((radius - edge_thick).max(0.0)),
                 3,
                 cx.scene_key,
             );
+            let inset = edge_thick + one_px;
+            cx.scene.push_rounded_rect(
+                RectF::new(
+                    bx + inset,
+                    by + inset,
+                    (bw - 2.0 * inset).max(0.0),
+                    (bh - 2.0 * inset).max(0.0),
+                ),
+                bg_color,
+                RoundedCorners::uniform((radius - inset).max(0.0)),
+                4,
+                None,
+            );
         }
+
+        let inset = edge_thick + one_px;
+        let left = snap_to_physical(rect.right() - aw, scale);
+        let inner_radius = (radius - inset).max(0.0);
+        let affordance = RectF::new(
+            left,
+            by + inset,
+            (br - inset - left).max(0.0),
+            (bh - 2.0 * inset).max(0.0),
+        );
+        // Clip the supported uniform rounding to keep the joined left seam flush.
+        cx.scene.begin_clip(affordance, None);
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                left - inner_radius,
+                by + inset,
+                affordance.width + inner_radius,
+                (bh - 2.0 * inset).max(0.0),
+            ),
+            style.affordance,
+            RoundedCorners::uniform(inner_radius),
+            LAYER_CONTENT + 3,
+            None,
+        );
+        cx.scene.end_clip();
 
         // 2. Text area.
         let text_rect = RectF {
@@ -1488,7 +1561,8 @@ impl Widget for ComboBox {
         };
         if self.text_input_enabled {
             // Embedded TextField renders text/caret/selection, no border/bg.
-            self.text_field.paint(cx, text_rect, &[]);
+            self.text_field
+                .paint_with_value_colors(cx, text_rect, style.caret, style.selection);
         } else {
             let padding_x = t.geometry.text_field.padding_x;
             let text_viewport = RectF::new(
@@ -1551,21 +1625,19 @@ impl Widget for ComboBox {
         // 3. Subtle separator between text area and affordance
         // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
         //
-        // This must be path-painted above the inset rounded fill. A plain
-        // `push_rect` routes through the rect pipeline, which is rendered before
-        // the path fill used for the ComboBox shell; that made the separator and
-        // affordance vanish behind the field background.
-        let affordance_layer = LAYER_CONTENT + 2;
+        // The input face is at Z4, its compartment at Z5, and its details at Z6.
+        // Strict order keeps these visible across clip and pipeline boundaries.
+        let affordance_layer = LAYER_CONTENT + 4;
         let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
         // Keep the divider inside the editable body. When focused/captured,
         // the outer shell thickens; a full-height separator would cut through
-        // that blue focus edge and make the control look unfinished.
+        // that focus edge and make the control look unfinished.
         let sep_inset = edge_thick + 2.0 * one_px;
         let sep_top = by + sep_inset;
         let sep_bottom = bb - sep_inset;
         cx.scene.push_rounded_rect(
             RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
-            t.colors.borders.subtle,
+            style.inner_edge,
             RoundedCorners::uniform(0.5),
             affordance_layer,
             None,
@@ -1579,52 +1651,30 @@ impl Widget for ComboBox {
             height: rect.height,
         };
         let indicator_color = t.colors.typography.primary;
-        let bar_width = (aw * 0.45).round();
-        let bar_height = 1.5;
-        let bar_x = aff_rect.x + (aff_rect.width - bar_width) / 2.0;
-
-        // Indicator bars must use push_rounded_rect (non-zero radius) to route through
-        // the path pipeline. push_rect uses the rect pipeline which renders BEFORE the
-        // path pipeline, so the DecorationStack fill (push_rounded_rect) would overpaint.
-        let bar_radius = RoundedCorners::uniform(0.5);
-
-        if self.popup_open.get() {
-            // Open: single horizontal bar (collapse indicator)
-            let bar_y = aff_rect.y + (aff_rect.height - bar_height) / 2.0;
-            cx.scene.push_rounded_rect(
-                RectF::new(bar_x, bar_y, bar_width, bar_height),
-                indicator_color,
-                bar_radius,
-                affordance_layer,
-                None,
-            );
-        } else {
-            // Closed: two horizontal bars (options indicator)
-            let gap = 3.0;
-            let total_h = bar_height * 2.0 + gap;
-            let top_y = aff_rect.y + (aff_rect.height - total_h) / 2.0;
-            cx.scene.push_rounded_rect(
-                RectF::new(bar_x, top_y, bar_width, bar_height),
-                indicator_color,
-                bar_radius,
-                affordance_layer,
-                None,
-            );
-            cx.scene.push_rounded_rect(
-                RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
-                indicator_color,
-                bar_radius,
-                affordance_layer,
-                None,
-            );
-        }
+        let center_x = aff_rect.x + aff_rect.width * 0.5;
+        let center_y = aff_rect.y + aff_rect.height * 0.5;
+        let direction = if self.popup_open.get() { -1.0 } else { 1.0 };
+        let mut arrow = Path::new();
+        arrow.move_to(center_x - 3.0, center_y - direction * 1.5);
+        arrow.line_to(center_x, center_y + direction * 1.5);
+        arrow.line_to(center_x + 3.0, center_y - direction * 1.5);
+        cx.scene.push_stroked_path(
+            arrow,
+            StrokeParams {
+                width: 1.25,
+                ..Default::default()
+            },
+            indicator_color,
+            affordance_layer,
+            None,
+        );
 
         // Focus/capture is already represented by the recessed shell border
         // above via ControlChrome::BorderShift.
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if !self.popup_open.get() {
+        if !self.popup_open.get() && self.popup_presentation.reveal == 0.0 {
             return;
         }
         let visible_rows = self.visible_rows();
@@ -1632,17 +1682,6 @@ impl Widget for ComboBox {
             return;
         }
 
-        // Cache frame time for close_without_commit (which has no EventContext)
-        self.last_frame_time_ms.set(cx.frame_time_ms());
-
-        let popup_t = self.popup_progress(cx.frame_time_ms());
-        self.popup_t.set(popup_t);
-        if self.popup_closing.get() && popup_t <= 0.001 {
-            self.popup_open.set(false);
-            self.popup_closing.set(false);
-            self.popup_open_time_ms.set(0);
-            return;
-        }
         let Some(hit_geometry) = self.popup_geometry(cx, rect) else {
             return;
         };
@@ -1686,18 +1725,20 @@ impl Widget for ComboBox {
         // Backdrop: full-window overlay so any click outside popup routes to ComboBox for dismiss.
         // Registered BEFORE popup region — overlay regions are checked in reverse order,
         // so popup region (registered second) is tested first.
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: screen_rect,
-            widget_id: tree_widget_id,
-        });
+        if self.popup_open.get() {
+            cx.register_overlay_hit_region(OverlayHitRegion {
+                abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
+                owner_abs_rect: screen_rect,
+                widget_id: tree_widget_id,
+            });
 
-        // Popup region: clicks inside popup route to this widget with correct local coords.
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: popup_screen_rect,
-            owner_abs_rect: screen_rect,
-            widget_id: tree_widget_id,
-        });
+            // A closing presentation tail has no popup input authority.
+            cx.register_overlay_hit_region(OverlayHitRegion {
+                abs_rect: popup_screen_rect,
+                owner_abs_rect: screen_rect,
+                widget_id: tree_widget_id,
+            });
+        }
 
         if geometry.popup.height <= 0.0 {
             return;
@@ -1714,11 +1755,8 @@ impl Widget for ComboBox {
         } else {
             ControlChromeState::Idle
         };
-        let chrome = cx.theme.control_chrome(
-            ControlChromeCategory::RecessedEditable,
-            chrome_state,
-            ControlValidationState::Neutral,
-        );
+        let style = cx.theme.input_chrome(chrome_state);
+        let chrome = style.chrome;
         let edge = if cx.has_capture() || cx.has_focus_cue() {
             (chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
         } else {
@@ -1757,7 +1795,7 @@ impl Widget for ComboBox {
 
             // Row background as TextBackgroundSpan (rendered in text pass, before glyphs)
             let bg_color = if self.highlighted_id == Some(*id) {
-                list_colors.row_hover
+                style.affordance
             } else {
                 cx.theme.colors.surfaces.content
             };
@@ -1786,7 +1824,7 @@ impl Widget for ComboBox {
                         y_offset: -(text_y - row_y),
                         width: match_run.width,
                         height: ROW_HEIGHT,
-                        color: cx.theme.colors.accents.background,
+                        color: style.selection.with_alpha(0.25),
                     });
                 }
             }
@@ -1927,16 +1965,10 @@ impl Widget for ComboBox {
                         true
                     }
                     KeyCode::Enter => {
-                        if self.popup_closing.get() {
-                            self.popup_closing.set(false);
-                            self.popup_open_time_ms.set(cx.frame_time_ms());
-                            true
-                        } else if !self.popup_open.get() {
+                        if !self.popup_open.get() {
                             // Control surface focused + popup closed → open popup (if content exists)
                             if self.has_popup_content() {
-                                self.popup_open.set(true);
-                                self.popup_t.set(0.0);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                                self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
                             }
                             true
@@ -1961,15 +1993,9 @@ impl Widget for ComboBox {
                         }
                     }
                     KeyCode::Down => {
-                        if self.popup_closing.get() {
-                            self.popup_closing.set(false);
-                            self.popup_open_time_ms.set(cx.frame_time_ms());
-                            true
-                        } else if !self.popup_open.get() {
+                        if !self.popup_open.get() {
                             if self.has_popup_content() {
-                                self.popup_open.set(true);
-                                self.popup_t.set(0.0);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                                self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
                             }
                             true
@@ -2154,21 +2180,13 @@ impl Widget for ComboBox {
                             local_x >= (self.last_layout_width.get() - self.affordance_width);
                         if in_affordance {
                             // Click on affordance — toggle popup, do NOT forward to TextField
-                            if self.popup_open.get() && !self.popup_closing.get() {
-                                // Open + not yet closing → start close animation
-                                self.popup_closing.set(true);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                            if self.popup_open.get() {
+                                self.set_popup_open(false, true);
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
                                 self.ghost_completion = None;
-                            } else if self.popup_closing.get() {
-                                // Closing → cancel, reverse to open
-                                self.popup_closing.set(false);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
                             } else if self.has_popup_content() {
-                                self.popup_open.set(true);
-                                self.popup_t.set(0.0);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                                self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
                             }
                             if self.text_input_enabled {
@@ -2192,13 +2210,8 @@ impl Widget for ComboBox {
                                 // Click on text area — forward to TextField for cursor positioning
                                 self.text_field.handle_event(cx, event, phase);
                             }
-                            if self.popup_closing.get() {
-                                self.popup_closing.set(false);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
-                            } else if !self.popup_open.get() && self.has_popup_content() {
-                                self.popup_open.set(true);
-                                self.popup_t.set(0.0);
-                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                            if !self.popup_open.get() && self.has_popup_content() {
+                                self.set_popup_open(true, true);
                                 self.popup_scroll_row = 0;
                             }
                             if self.text_input_enabled {
@@ -2435,9 +2448,13 @@ impl Widget for ComboBox {
 
     fn needs_animation(&self) -> bool {
         self.loading
-            || (self.popup_open.get() && self.popup_t.get() < 1.0)
-            || self.popup_closing.get()
+            || self.popup_presentation.animation.is_some()
+            || self.popup_presentation.target_open != self.popup_open.get()
             || (self.text_input_enabled && self.text_field.needs_animation())
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        self.popup_presentation.update(self.popup_open.get(), cx);
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -2462,13 +2479,8 @@ impl Widget for ComboBox {
             self.focus_zone = PopupFocusZone::OptionList;
         }
         // SPEC-HAL-328 Category E: I/Enter (via enter_widget action) opens popup.
-        if self.popup_closing.get() {
-            self.popup_closing.set(false);
-            self.popup_open_time_ms.set(cx.frame_time_ms());
-        } else if !self.popup_open.get() && self.has_popup_content() {
-            self.popup_open.set(true);
-            self.popup_t.set(0.0);
-            self.popup_open_time_ms.set(cx.frame_time_ms());
+        if !self.popup_open.get() && self.has_popup_content() {
+            self.set_popup_open(true, true);
             self.popup_scroll_row = 0;
         }
     }
@@ -2801,6 +2813,16 @@ mod text_z_order_tests {
             domains.primary_state().keyboard_mode,
             KeyboardAuthorityMode::Capture
         );
+        harness.frame_with_appearance(
+            &mut tree,
+            root,
+            constraints,
+            &theme,
+            &mut engine,
+            &icons,
+            &domains,
+            WindowId::PRIMARY,
+        );
         harness.advance_transition_time(0.05);
         let opened = harness.frame_with_appearance(
             &mut tree,
@@ -2820,21 +2842,15 @@ mod text_z_order_tests {
             "both clip scopes must partition the very same perimeter"
         );
         let captured = theme
-            .control_chrome(
-                ControlChromeCategory::RecessedEditable,
-                ControlChromeState::Captured,
-                ControlValidationState::Neutral,
-            )
+            .input_chrome(ControlChromeState::Captured)
+            .chrome
             .border_color;
         assert!(paths.iter().all(|path| path.color == captured.into()));
         // JC10A: readable neutral attachment inside the unchanged captured union.
         // Existing joined-chrome proof did not distinguish a neutral divider from an orange cut.
         let neutral = theme
-            .control_chrome(
-                ControlChromeCategory::RecessedEditable,
-                ControlChromeState::Idle,
-                ControlValidationState::Neutral,
-            )
+            .input_chrome(ControlChromeState::Idle)
+            .chrome
             .border_color;
         let divider = |nodes: &[SceneNode]| {
             let mut texts = Vec::new();
@@ -3008,11 +3024,8 @@ mod text_z_order_tests {
         let paths = chrome_paths(&frame.scene_root);
         assert_eq!(paths.len(), 2);
         let idle = theme
-            .control_chrome(
-                ControlChromeCategory::RecessedEditable,
-                ControlChromeState::Idle,
-                ControlValidationState::Neutral,
-            )
+            .input_chrome(ControlChromeState::Idle)
+            .chrome
             .border_color;
         assert!(
             paths
@@ -3036,7 +3049,7 @@ mod text_z_order_tests {
         let mut combo = ComboBox::simple(vec!["Alpha".into(), "Beta".into()]);
         combo.set_text_input_enabled(false);
         combo.open_popup();
-        combo.popup_open_time_ms.set(100);
+        combo.popup_presentation.snap_requested = false;
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
             Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))),
@@ -3070,7 +3083,7 @@ mod text_z_order_tests {
             owner,
             "the first invisible reveal frame must retain its dismiss backdrop"
         );
-        harness.advance_transition_time(0.125);
+        harness.advance_transition_time(0.15);
         let opened = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
         assert_eq!(chrome_paths(&opened.scene_root).len(), 2);
         let combo = tree
@@ -3080,11 +3093,20 @@ mod text_z_order_tests {
             .as_any_mut()
             .downcast_mut::<ComboBox>()
             .unwrap();
-        combo.popup_closing.set(true);
-        combo.popup_open_time_ms.set(125);
-        tree.mark_paint_dirty(node);
-        harness.advance_transition_time(0.150);
+        combo.close_without_commit();
+        assert!(!combo.popup_open.get());
+        assert!(matches!(
+            combo.input_background_state(),
+            InputBgState::Default
+        ));
+        harness.advance_transition_time(0.2);
+        harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
+        harness.advance_transition_time(0.25);
         let closed = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
+        assert!(
+            closed.scene_built,
+            "terminal reveal change invalidates retained paint"
+        );
         assert!(chrome_paths(&closed.scene_root).is_empty());
         assert!(
             !tree
@@ -3101,5 +3123,228 @@ mod text_z_order_tests {
             tree.hit_test(230.0, 170.0).map(|hit| hit.widget_id),
             Some(owner)
         );
+        let local = harness.local_fragment(owner).unwrap();
+        let combo = tree
+            .node(node)
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref::<ComboBox>()
+            .unwrap();
+        assert_eq!(combo.popup_presentation.reveal, 0.0);
+        assert!(combo.popup_presentation.animation.is_none());
+        assert!(matches!(
+            combo.input_background_state(),
+            InputBgState::Default
+        ));
+        assert!(!combo.needs_animation());
+        harness.advance_transition_time(0.3);
+        let quiet = harness.frame(&mut tree, root, constraints, &theme, &mut engine, &icons);
+        assert!(!quiet.scene_built);
+        assert!(std::sync::Arc::ptr_eq(
+            &local,
+            &harness.local_fragment(owner).unwrap()
+        ));
+    }
+    #[test]
+    fn combo_popup_width_ignores_long_input_in_constrained_controls() {
+        use crate::compositor::SurfaceId;
+        use crate::core::event::{
+            FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, Modifiers, PointerDevice,
+            WindowId,
+        };
+        use crate::core::event_router::EventRouter;
+        use crate::core::layout::EdgeInsets;
+        use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+        use crate::renderer::pixel_coverage::PhysicalExtent;
+        use crate::runtime::actions::ActionId;
+        use crate::runtime::binding_registry::BindingRegistry;
+        use crate::widgets::flex::Flex;
+        use std::time::Instant;
+
+        let theme = Theme::light();
+        let icons = IconRegistry::new(&[]);
+        let long_input = "w".repeat(160);
+        for scale in [1.0, 2.0] {
+            for editable in [true, false] {
+                for (left, top, right, above) in
+                    [(20.0, 20.0, 440.0, false), (440.0, 310.0, 20.0, true)]
+                {
+                    let mut engine = FontManagerTextEngine::new();
+                    let mut harness = RetainedSceneTestHarness::new();
+                    let mut tree = WidgetTree::new();
+                    let root = tree.create_root(
+                        Box::new(Flex::column().with_padding(EdgeInsets {
+                            left,
+                            top,
+                            right,
+                            bottom: 0.0,
+                        })),
+                        None,
+                        0,
+                    );
+                    let mut combo =
+                        ComboBox::simple(vec!["Alpha".into(), "Beta".into(), "Gamma".into()]);
+                    combo.set_text_input_enabled(editable);
+                    if !editable {
+                        combo.set_input_text(long_input.clone());
+                    }
+                    let node = tree.add_child(root, Box::new(combo), None, 0);
+                    let owner = tree.node(node).unwrap().id;
+                    let constraints = Constraints::tight(Size::new(640.0, 360.0));
+                    let target = CustomRenderTargetSnapshot::new(
+                        SurfaceId::test_id(1),
+                        PhysicalExtent::new((640.0 * scale) as u32, (360.0 * scale) as u32),
+                        scale,
+                    )
+                    .unwrap();
+                    let mut domains = InteractionDomains::new();
+                    let mut router = EventRouter::new();
+                    let mut bindings = BindingRegistry::new();
+                    macro_rules! frame {
+                        () => {
+                            harness.frame_with_custom_render_target(
+                                &mut tree,
+                                root,
+                                constraints,
+                                &theme,
+                                &mut engine,
+                                &icons,
+                                target,
+                            )
+                        };
+                    }
+                    macro_rules! route {
+                        ($event:expr) => {
+                            router.route_input_event(
+                                &mut tree,
+                                $event,
+                                Some(root),
+                                &mut engine,
+                                None,
+                                domains.primary_state_mut(),
+                                &mut bindings,
+                            )
+                        };
+                    }
+                    frame!();
+                    let control = tree.get_absolute_paint_rect(node).unwrap();
+                    assert_eq!(control.width, 180.0);
+                    router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+                    assert!(router.handle_engine_action(
+                        &mut tree,
+                        ActionId::ENTER_WIDGET,
+                        Some(root),
+                        domains.primary_state_mut(),
+                        &mut engine,
+                        None,
+                    ));
+                    frame!();
+                    harness.advance_transition_time(0.05);
+                    frame!();
+                    let before = tree
+                        .node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<ComboBox>()
+                        .unwrap()
+                        .popup_local_rect
+                        .get();
+                    route!(FusedInputEvent::TextInput {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        text: if editable {
+                            long_input.clone()
+                        } else {
+                            "ignored".into()
+                        },
+                        modifiers: Modifiers::default(),
+                    });
+                    frame!();
+                    assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), control);
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+                    assert_eq!(
+                        domains.primary_state().keyboard_mode,
+                        KeyboardAuthorityMode::Capture
+                    );
+                    let popup = {
+                        let combo = tree
+                            .node(node)
+                            .unwrap()
+                            .widget
+                            .as_any()
+                            .downcast_ref::<ComboBox>()
+                            .unwrap();
+                        assert_eq!(combo.input_text(), long_input);
+                        assert!(combo.popup_open.get());
+                        assert_eq!(
+                            combo
+                                .snapshot
+                                .items
+                                .iter()
+                                .map(|(id, _)| *id)
+                                .collect::<Vec<_>>(),
+                            [
+                                OptionId::from_raw(0),
+                                OptionId::from_raw(1),
+                                OptionId::from_raw(2)
+                            ],
+                        );
+                        combo.popup_local_rect.get()
+                    };
+                    assert_eq!(
+                        popup.width, control.width,
+                        "long input must not resize the option popup: scale={scale}, editable={editable}, control={control:?}, popup={popup:?}",
+                    );
+                    assert_eq!(popup, before);
+                    assert_eq!(popup.x, 0.0);
+                    assert_eq!(popup.height, ROW_HEIGHT * 3.0);
+                    assert_eq!(popup.y, if above { -popup.height } else { control.height });
+                    let row = Point::new(
+                        control.x + popup.x + 20.0,
+                        control.y + popup.y + ROW_HEIGHT * 1.5,
+                    );
+                    route!(FusedInputEvent::PointerDown {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: row,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        click_count: 1,
+                    });
+                    assert!(
+                        tree.node_mut(node)
+                            .unwrap()
+                            .widget
+                            .as_any_mut()
+                            .downcast_mut::<ComboBox>()
+                            .unwrap()
+                            .take_committed()
+                            .is_none()
+                    );
+                    route!(FusedInputEvent::PointerUp {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        pos: row,
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                    });
+                    let combo = tree
+                        .node_mut(node)
+                        .unwrap()
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<ComboBox>()
+                        .unwrap();
+                    assert_eq!(
+                        combo.take_committed(),
+                        Some(CommittedValue::ExistingOption(OptionId::from_raw(1))),
+                    );
+                    assert_eq!(combo.input_text(), "Beta");
+                    assert!(!combo.popup_open.get());
+                }
+            }
+        }
     }
 }

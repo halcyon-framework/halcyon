@@ -182,12 +182,23 @@ There is no separate hit-testing for label vs indicator.
 
 ### INV-D3: Focus Enclosure
 
-Focus indication (ring, glow, highlight) must cover:
+Where enclosure is required, focus indication (ring, glow, highlight) must cover:
 - indicator,
 - label,
 - gap between them.
 
-Partial focus visuals are forbidden.
+Partial focus visuals are forbidden except under the scoped default-selector ruling below.
+
+**JC default-selector ruling — 2026-10-24:** The default presentation of Checkbox,
+RadioButton/RadioGroup options and Switch MUST NOT emit an additional focus
+enclosure around indicator, gap and label. Existing value indicators and existing
+indicator-border/hover/press modulation remain unchanged. No substitute
+navigation-focus ornament is required for this default selector presentation.
+This scope supersedes the previous full-label enclosure requirement for these
+controls only. It does not equate value selection with focus or change framework
+focus, current internal target, navigation, activation, capture, label ownership
+or unified hit geometry. Other control recipes retain applicable focus/capture
+requirements.
 
 ---
 

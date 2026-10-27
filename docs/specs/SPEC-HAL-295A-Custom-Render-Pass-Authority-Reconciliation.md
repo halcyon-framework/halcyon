@@ -24,6 +24,19 @@ mechanism. It does not adopt a new feature or authorize a 3D subsystem.
 
 ---
 
+**Button material contract and implementation admission.**
+Contract adoption does not establish source conformance. The existing renderer
+and resource owners must verify producer identity, typed request/publication and
+commit transport, precise failure causes, generation protection and the actual
+Button content/focus/retained integration before execution is claimed.
+Unresolved implementation admission remains unresolved and requires Daedalus/JC
+resolution, not executor invention. This correction selects no new source, ABI,
+target, runtime, material default or consumer behavior and adopts no Proposed
+SPEC-HAL-363/364 clauses.
+Verification establishes conformance and evidence; it does not admit another
+source, ABI, target, runtime, capability or consumer, or lift an unresolved
+admission. Such extensions require a separate governing-owner decision.
+
 ## 1. Purpose
 
 SPEC-HAL-295 implements an offscreen custom-render mechanism in which an
@@ -112,14 +125,12 @@ to renderer-private state.
 
 ### 3.3 Publication Boundary
 
-**Static 4E source admission — Adopted / Binding execution scope, Daedalus
-2026-10-25 (P6):** SPEC-HAL-012 §7.1 now admits the explicit Button-owned static
-opt-in request and exact tested WGSL/Material ABI as a private renderer source.
-The experimental source remains intact; promotion grants no generic shader API,
-Widget GPU ownership or ordinary Button CustomRenderParticipant admission.
-Existing reservation, authenticated generation, frozen-front, dual custody and
-failure rules remain mandatory. App staging/resource wiring and actual consumer
-proof remain gates 2/3 STOPs; neither source promotion nor compilation closes them.
+**Button material source admission.**
+The existing private static material source and ABI remain renderer-owned.
+Their admission grants no generic shader API, Widget GPU ownership or ordinary
+Button CustomRenderParticipant status. Reservation, authenticated generation,
+frozen-front, dual custody and failure rules remain mandatory. Source admission
+and compilation alone do not establish current resource or execution evidence.
 
 The only legal renderer-visible result of an offscreen producer is a registered
 sampled texture view referenced by `texture_id` from an ordinary `ImageNode`.
@@ -129,6 +140,91 @@ scene geometry, clip, z-order, tint, and compositor intent.
 Registration is a CPU publication boundary. It does not assert that producing
 commands have already completed on the GPU; execution visibility is provided by
 the per-publication ordering in INV-295A-008 on Halcyon's one baseline `Queue`.
+
+**Button material resource contract.**
+
+The concrete SDF producer SHALL be explicitly admitted under the existing
+renderer/custom-render resource infrastructure. Button owns no GPU device,
+queue, CustomRenderPass, global registry or historical lease. Its immutable
+Ready/Unavailable publication is CPU resource metadata; renderer-visible GPU
+output remains an admitted registered Image. Producer writes precede swap and
+publication on the same baseline queue; a registered sampled front SHALL NOT
+be overwritten. The resource owner protects sampling lifetime and unregisters
+before final drop. ImageBinding evidence neither supplies that protection nor
+grants recovery. Exact generation revocation is monotonic; re-registration never
+revives an old binding. Producer failure cause remains resource-owned.
+
+Generation protection SHALL cover the post-Paint registration drain as well as
+Compile and sampling: queued replacement SHALL NOT invalidate a generation
+already emitted by the assembled scene. A planned withdrawal known before the
+commit cutoff cannot be ignored merely because availability is still currently
+true. The concrete producer identity/protection policy requires owner admission;
+no new identity allocator, registry or lease is inferred.
+
+**Button material producer ownership.**
+The existing producer capability is explicit and belongs to the canonical
+App-runtime/renderer-resource authority, not a Widget, WidgetTree
+CustomRenderParticipant or global singleton. One owner-managed material record
+is keyed by the existing stable Button material-owner identity bound to its
+TreeWidgetId mount lifetime, SurfaceId, material revision and immutable target
+basis K, never a stable raw pointer.
+
+That record owns its CustomRenderPass front/back lifetime and immutable inputs
+using baseline GpuResources and the existing queue. It publishes only current
+ImageBinding identity/generation or an explicit Unavailable cause under K.
+WgpuRenderer remains registrar; Button consumes only the admitted immutable CPU
+snapshot. No universal material registry, shader graph or Button-owned GPU is
+admitted.
+
+Replacement SHALL NOT overwrite or re-register a sampled texture ID with live
+emitted Image uses. The owner retains the prior front and generation until all
+assembled Compile/sampling uses settle under existing queue ownership, or
+postpones replacement to a legal later frame without treating elapsed frames as
+settlement evidence. Retirement explicitly unregisters before drop; a Drop
+assertion is not cleanup proof. No GPU-completion prerequisite is added to
+publication. If the current owner cannot certify safe retirement, execution
+SHALL NOT proceed. This ownership contract admits no invented transport,
+failure mapping, producer, runtime or consumer integration.
+
+**Dual generation custody.**
+For each exact
+ImageBinding identity/generation under one admitted resource owner K, the frame
+owner SHALL acquire CPU custody when a scene/draw plan containing that Image is
+assembled. Each CPU token ends only on terminal cancellation with no future
+submission, or actual successful Queue::submit of the command buffer containing
+that generation's sampling commands. The submit handoff SHALL establish GPU
+pending custody without a retirement-eligible gap; its completion callback SHALL
+be registered through Queue::on_submitted_work_done AFTER that exact submission
+on the same baseline queue. Nonblocking Device::poll(Poll) observes completion.
+Explicit unregister-before-drop is eligible only when no CPU queued, assembled
+or compiled use tokens remain AND all submitted sampling completion tokens through
+the generation's last use have been observed. Multiple in-flight generations
+SHALL retain independent custody and resources. No texture ID with active CPU/GPU
+custody may be re-registered or overwritten. Frame counters, elapsed epochs,
+swaps, per-frame blocking Wait and ImageBinding itself are not retirement
+certificates. Error/device loss SHALL fail closed and retain uncertified resources,
+not assert retirement; safe bounded shutdown retirement requires separate source
+proof. This selects lifetime requirements, not a new GPU lease/fence API or
+production implementation. Uncertified integration cannot proceed. Publication
+ordering under INV-295A-008 is unchanged and acquires no GPU-completion
+prerequisite.
+
+**Prepared endpoint resource.**
+The existing material producer may own one immutable two-cell Rest/Pressed
+texture under its exact owner/mount, SurfaceId, stable material-basis revision
+and target metrics K. Both complete endpoints are prepared on the baseline queue
+before authenticated admission certifies the pair. One current ImageBinding
+identity/generation and its CPU/GPU custody cover both cells.
+
+Selecting UV from the current separately checked interaction request revision
+neither registers nor overwrites the texture and cannot manufacture a generation
+or Ready fact. The engine commits that current UV before retained Paint without
+new GPU work on a warm press/release/cancel. Basis withdrawal/change or revocation
+prevents stale projection and follows fresh admission and certified whole-texture
+retirement, protecting old compiled uses and bounded overlap. Registrar
+protection, completion certificates, failure/late-Compile checks, phase order and
+resource ownership remain unchanged. No generic shader/cache API or native
+visual/latency claim follows.
 
 ### 3.4 Rebuildable GPU State
 
@@ -410,27 +506,22 @@ Adoption was conditioned on source-grounded evidence for all of the following:
 7. an ordinary widget without `CustomRenderAdmission` cannot enter the typed
    participant registry or use the custom GPU lifecycle, even if it implements
    the preparation callback trait;
-8. a 2D-only Showcase tree creates none of the resources enumerated by
-   INV-295A-010 and preserves its existing graph/pass/submission topology;
+8. a runtime with no admitted producer creates none of the resources enumerated
+   by INV-295A-010 and preserves its ordinary graph/pass/submission topology;
 9. same-queue sampling observes producer output without a GPU completion wait,
    while resource-disjoint producer submits may be concurrent without a global
    serializer;
 10. no acceptance evidence relies on device recreation or the draft
     `SceneSwapchain` topology.
 
-The adoption proof is retained in `src/tests/custom_render_pass.rs`,
-`src/tests/custom_render_preparation.rs`, and
-`tests/showcase_custom_render_absence.rs`. It covers explicit admission,
-worker-thread direct and
-deferred publication ordering, same-Queue sampling without an intervening GPU
-completion wait, resource-disjoint concurrent producers, front/back and
-retirement behavior, the unchanged three-pass 2D RenderGraph topology, and lazy
-Showcase custom-render admission. The proof-only counters are thread-local, are
-compiled under `cfg(test)`, and are used only where the observed activity occurs
-on the asserting thread; they do not claim process-global absence. Showcase
-worker-pool absence is proven directly by the default screen's
-`plot_render_pool.is_none()` structural state. No proof instrumentation adds
-release-path state or work.
+The framework adoption proof is retained in `src/tests/custom_render_pass.rs`
+and `src/tests/custom_render_preparation.rs`. It covers explicit admission,
+worker-thread direct and deferred publication ordering, same-Queue sampling
+without an intervening GPU-completion wait, resource-disjoint concurrent
+producers, front/back retirement, the ordinary 2D RenderGraph topology and
+lazy producer admission. Proof-only counters are thread-local and compiled under
+`cfg(test)`; they cover only activity on the asserting thread and do not claim
+process-global absence. No proof instrumentation adds release-path state or work.
 
 ---
 

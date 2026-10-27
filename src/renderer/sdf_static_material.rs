@@ -123,7 +123,7 @@ impl StaticSdfMaterial {
         pressed: bool,
     ) -> Result<Self, &'static str> {
         let mut material = Self::resting(dark, scale, half_size, center)?;
-        let srgb: f32 = if dark { 72.0 / 255.0 } else { 210.0 / 255.0 };
+        let srgb: f32 = if dark { 72.0 / 255.0 } else { 224.0 / 255.0 };
         let base = Color::from_srgb(srgb, srgb, srgb, 1.0);
         let deltas: [f32; 4] = [0.020, 0.035, 0.060, 0.045];
         let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
@@ -134,7 +134,7 @@ impl StaticSdfMaterial {
             linear((srgb + deltas[2]).min(1.0)) - base.r,
             base.r - linear((srgb - deltas[3]).max(0.0)),
         ];
-        material.shadow[3] = if dark { 0.30 } else { 0.24 };
+        material.shadow[3] = if dark { 0.30 } else { 0.34 };
         material.press_progress = if pressed { 1.0 } else { 0.0 };
         material.validate()?;
         Ok(material)

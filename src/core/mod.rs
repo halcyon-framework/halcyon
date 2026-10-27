@@ -1,4 +1,5 @@
 mod scene_frame_guard;
+mod widget_availability;
 
 pub mod action_palette_modal;
 pub mod agent;
