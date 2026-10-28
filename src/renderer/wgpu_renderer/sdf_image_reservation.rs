@@ -376,6 +376,18 @@ impl SdfAuthenticatedAdmission {
         Ok((publication, Some(identity)))
     }
 
+    #[cfg(test)]
+    pub(super) fn hold_writer_observation_for_test(
+        &self,
+    ) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        self.generation.hold_writer_observation_for_test()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_sampling_observation_for_test(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.generation.hold_sampling_observation_for_test()
+    }
+
     pub(in crate::renderer) fn retire_if_ready(
         &mut self,
         renderer: &mut WgpuRenderer,
@@ -500,6 +512,39 @@ impl WgpuRenderer {
             return Err(SdfReservationError::KeyMismatch);
         }
         Ok(state)
+    }
+    /// Only the scoped active-size owner calls this after final preparation.
+    /// Initial cold callers retain the separate post-Paint completion gate.
+    pub(in crate::renderer) fn register_reserved_sdf_replacement_front(
+        &mut self,
+        reservation: &SdfTextureReservation,
+        current: &SdfMaterialKey,
+        prepared: &SdfMaterialKey,
+        producer: &mut Option<CustomRenderPass>,
+    ) -> Result<Option<SdfAuthenticatedAdmission>, SdfReservationError> {
+        self.checked_sdf_reservation(reservation, current)?;
+        if prepared != current
+            || prepared.metrics() != current.metrics()
+            || reservation.key().metrics() != current.metrics()
+        {
+            return Err(SdfReservationError::KeyMismatch);
+        }
+        let source = producer
+            .as_ref()
+            .ok_or(SdfReservationError::MissingProducer)?;
+        if source.texture_id() != reservation.texture_id()
+            || !source.uses_baseline_resources(&self.gpu_resources())
+        {
+            return Err(SdfReservationError::ProducerMismatch);
+        }
+        if !source
+            .submitted_preparation_ready()
+            .map_err(SdfReservationError::Preparation)?
+        {
+            return Ok(None);
+        }
+        self.register_reserved_sdf_front(reservation, current, prepared, producer)
+            .map(Some)
     }
 
     /// Resource-owner call at the admitted registrar boundary, after this front's
@@ -671,7 +716,7 @@ impl WgpuRenderer {
     }
 
     /// Only C1 can mint this certificate, after closing acquisition and observing
-    /// zero CPU custody and all submitted sampling completions.
+    /// zero CPU custody and all producer-write and sampling completions.
     pub(in crate::renderer) fn retire_reserved_sdf_generation(
         &mut self,
         reservation: &SdfTextureReservation,
@@ -995,7 +1040,14 @@ mod tests {
             Ok(record) => record,
             Err(_) => panic!("actual registered generation rejected"),
         };
-        assert!(record.retire_if_ready(&mut renderer).unwrap());
+        let retirement_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !record.retire_if_ready(&mut renderer).unwrap() {
+            assert!(
+                std::time::Instant::now() < retirement_deadline,
+                "actual writer-certified retirement was not observed"
+            );
+            std::thread::yield_now();
+        }
         assert_eq!(
             binding.availability(),
             Err(ImageBindingFailure::Unregistered)
@@ -1196,7 +1248,14 @@ mod tests {
         assert_eq!(binding.availability(), Ok(()));
         drop(scene);
         drop(usage);
-        assert!(record.retire_if_ready(&mut renderer).unwrap());
+        let retirement_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !record.retire_if_ready(&mut renderer).unwrap() {
+            assert!(
+                std::time::Instant::now() < retirement_deadline,
+                "actual writer-certified retirement was not observed"
+            );
+            std::thread::yield_now();
+        }
         assert_eq!(
             binding.availability(),
             Err(ImageBindingFailure::Unregistered)
@@ -1517,7 +1576,14 @@ mod tests {
         ));
         assert_eq!(admission.binding().availability(), Ok(()));
         drop(reference);
-        assert!(admission.retire_if_ready(&mut renderer).unwrap());
+        let retirement_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !admission.retire_if_ready(&mut renderer).unwrap() {
+            assert!(
+                std::time::Instant::now() < retirement_deadline,
+                "actual writer-certified retirement was not observed"
+            );
+            std::thread::yield_now();
+        }
         assert_eq!(
             admission.binding().availability(),
             Err(ImageBindingFailure::Unregistered)

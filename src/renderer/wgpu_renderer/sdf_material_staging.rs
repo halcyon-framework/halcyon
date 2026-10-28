@@ -241,6 +241,7 @@ impl StagingFailure {
 
 struct StagedMaterial {
     input: SdfMaterialFrameInput,
+    producer_preparation: Arc<()>,
     mapping: Option<MaterialMapping>,
     front: StagedFront,
     failure: Option<StagingFailure>,
@@ -587,6 +588,22 @@ impl SdfMaterialStaging {
         current: &[SdfMaterialFrameInput],
         selected: &[SdfMaterialKey],
     ) {
+        self.prepare_with_active_size_replacements(renderer, current, selected, &[]);
+    }
+
+    fn current_eligible_key(input: &SdfMaterialFrameInput, eligible: &[SdfMaterialKey]) -> bool {
+        eligible
+            .iter()
+            .any(|key| key == &input.key && key.metrics() == input.key.metrics())
+    }
+
+    pub(crate) fn prepare_with_active_size_replacements(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        current: &[SdfMaterialFrameInput],
+        selected: &[SdfMaterialKey],
+        eligible_keys: &[SdfMaterialKey],
+    ) {
         // A fresh bounded publication rejects replay even when K or App attempt
         // values repeat. It is resource evidence, never widget/paint state.
         self.preparation = Arc::new(());
@@ -594,6 +611,17 @@ impl SdfMaterialStaging {
             material.qualify_window_extent(renderer, current, &self.preparation);
         }
         self.materials.retain_mut(|material| {
+            // A prior attempt's unadmitted replacement cannot become this
+            // attempt's fresh admission merely because resource K repeats.
+            let obsolete_replacement = matches!(material.front, StagedFront::Unadmitted(_))
+                && current.iter().any(|input| {
+                    input.v3
+                        && Self::current_eligible_key(input, eligible_keys)
+                        && material.matches_input(input, &self.preparation)
+                });
+            if obsolete_replacement {
+                return !material.retire_if_ready(renderer);
+            }
             if !material.retirement_started
                 && (current
                     .iter()
@@ -639,6 +667,7 @@ impl SdfMaterialStaging {
             let preparation_started = std::time::Instant::now();
             let mut material = StagedMaterial {
                 input: input.clone(),
+                producer_preparation: self.preparation.clone(),
                 mapping: None,
                 front: StagedFront::Unadmitted(UnadmittedFront::default()),
                 failure: None,
@@ -818,6 +847,116 @@ impl SdfMaterialStaging {
             }
             self.materials.push(material);
         }
+    }
+
+    /// App supplies only already-active, first-output-qualified size replacements.
+    /// The initial optional Frame A/B admission below is deliberately unchanged.
+    pub(crate) fn admit_active_size_replacements_before_paint(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        current: &[SdfMaterialFrameInput],
+        eligible_keys: &[SdfMaterialKey],
+    ) -> bool {
+        let mut changed = false;
+        for material in &mut self.materials {
+            let Some(input) = current.iter().find(|input| {
+                input.v3
+                    && Self::current_eligible_key(input, eligible_keys)
+                    && material.input == **input
+                    && material.input.key.metrics() == input.key.metrics()
+                    && Arc::ptr_eq(&material.producer_preparation, &self.preparation)
+            }) else {
+                continue;
+            };
+            if material.failure.is_some()
+                || material.retirement_started
+                || material
+                    .mapping
+                    .as_ref()
+                    .is_none_or(|mapping| mapping.pressed_material.is_none())
+            {
+                continue;
+            }
+            let StagedFront::Unadmitted(front) = &mut material.front else {
+                continue;
+            };
+            if !front.prepared {
+                continue;
+            }
+            match renderer.register_reserved_sdf_replacement_front(
+                front.reservation.as_ref().expect("prepared reservation"),
+                &input.key,
+                &material.input.key,
+                &mut front.producer,
+            ) {
+                Ok(Some(admission)) => {
+                    material.front = StagedFront::Admitted(admission);
+                    changed = true;
+                }
+                Ok(None) => {}
+                Err(SdfReservationError::Preparation(error)) => {
+                    material.failure = Some(StagingFailure::Completion(error));
+                    changed = true;
+                }
+                Err(error) => {
+                    material.failure = Some(StagingFailure::Admission(error));
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Missing or unpublished failure evidence must not escape the scoped
+    /// dependent-output gate. Only authenticated current Ready/Unavailable ends it.
+    pub(crate) fn active_size_replacement_pending(
+        &self,
+        renderer: &mut WgpuRenderer,
+        current: &SdfMaterialFrameInput,
+        eligible_keys: &[SdfMaterialKey],
+    ) -> bool {
+        current.v3
+            && Self::current_eligible_key(current, eligible_keys)
+            && !self
+                .publications_before_paint(renderer, std::slice::from_ref(current))
+                .iter()
+                .any(|(publication, _)| {
+                    publication.key() == &current.key
+                        && publication.key().metrics() == current.key.metrics()
+                })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_writer_completion_observation_for_test(
+        &self,
+        key: &SdfMaterialKey,
+    ) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        let material = self
+            .materials
+            .iter()
+            .find(|material| material.matches_key(key, &self.preparation))?;
+        match &material.front {
+            StagedFront::Unadmitted(front) => front
+                .producer
+                .as_ref()?
+                .hold_preparation_observation_for_test(),
+            StagedFront::Admitted(admission) => admission.hold_writer_observation_for_test(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_sampling_completion_observation_for_test(
+        &self,
+        key: &SdfMaterialKey,
+    ) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        let material = self
+            .materials
+            .iter()
+            .find(|material| material.matches_key(key, &self.preparation))?;
+        let StagedFront::Admitted(admission) = &material.front else {
+            return None;
+        };
+        Some(admission.hold_sampling_observation_for_test())
     }
 
     /// Registrar work only: the frozen front was already rendered before Paint.
@@ -1051,5 +1190,349 @@ mod window_eligibility_tests {
             staging.is_empty(),
             "unused generations must retire by actual completion"
         );
+    }
+
+    #[test]
+    fn sdf_active_size_replacement_keeps_cold_gate_and_pending_writer_custody() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        let (_tree, a, _) = inputs();
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let metrics = a.key.metrics();
+        renderer
+            .register_headless_render_target(
+                metrics.surface_id,
+                (
+                    metrics.target_physical_extent.width,
+                    metrics.target_physical_extent.height,
+                ),
+                metrics.scale_factor,
+            )
+            .unwrap();
+        let mut staging = SdfMaterialStaging::default();
+        staging.prepare_before_paint(&mut renderer, std::slice::from_ref(&a), &[]);
+        let cold_hold = staging
+            .hold_writer_completion_observation_for_test(&a.key)
+            .unwrap();
+        assert!(!staging.admit_active_size_replacements_before_paint(
+            &mut renderer,
+            std::slice::from_ref(&a),
+            &[]
+        ));
+        assert!(
+            staging
+                .publications_before_paint(&mut renderer, std::slice::from_ref(&a))
+                .is_empty()
+        );
+        assert!(
+            !staging.admit_after_paint(&mut renderer, std::slice::from_ref(&a)),
+            "initial optional admission must still observe actual writer completion"
+        );
+        cold_hold.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !staging.admit_after_paint(&mut renderer, std::slice::from_ref(&a)) {
+            assert!(
+                Instant::now() < deadline,
+                "cold completion was not observed"
+            );
+            std::thread::yield_now();
+        }
+        let initial = staging.publications_before_paint(&mut renderer, std::slice::from_ref(&a));
+        let SdfMaterialStatus::Ready {
+            binding: old_binding,
+        } = initial[0].0.status()
+        else {
+            panic!("initial genuine admission must be Ready");
+        };
+        let old_binding = old_binding.clone();
+        let face = metrics.final_logical_rect;
+        let changed_metrics = CustomRenderTargetSnapshot::new(
+            metrics.surface_id,
+            metrics.target_physical_extent,
+            metrics.scale_factor,
+        )
+        .unwrap()
+        .metrics_for(
+            RectF::new(face.x, face.y, 76.0, face.height),
+            metrics.final_logical_viewport,
+        )
+        .unwrap();
+        let mut b = a.clone();
+        b.key = SdfMaterialKey::new(
+            a.key.tree_lifetime().clone(),
+            a.key.owner(),
+            metrics.surface_id,
+            a.key.revision(),
+            changed_metrics,
+        )
+        .unwrap();
+        staging.prepare_before_paint(
+            &mut renderer,
+            std::slice::from_ref(&b),
+            std::slice::from_ref(&a.key),
+        );
+        assert_eq!(staging.retained_generation_count(), 2);
+        let eligible = std::slice::from_ref(&b.key);
+        assert!(staging.active_size_replacement_pending(&mut renderer, &b, eligible));
+        assert!(
+            !staging.admit_active_size_replacements_before_paint(
+                &mut renderer,
+                std::slice::from_ref(&b),
+                std::slice::from_ref(&a.key)
+            ),
+            "an unrelated eligible key must not authorize admission"
+        );
+        let writer_hold = staging
+            .hold_writer_completion_observation_for_test(&b.key)
+            .unwrap();
+        let unsubmitted = {
+            let material = staging
+                .materials
+                .iter()
+                .find(|material| material.input == b)
+                .unwrap();
+            let StagedFront::Unadmitted(front) = &material.front else {
+                panic!("new pair must begin unadmitted");
+            };
+            front
+                .producer
+                .as_ref()
+                .unwrap()
+                .begin_frame(Some("outstanding replacement writer"))
+                .unwrap()
+        };
+        assert!(!staging.admit_active_size_replacements_before_paint(
+            &mut renderer,
+            std::slice::from_ref(&b),
+            eligible
+        ));
+        assert!(staging.active_size_replacement_pending(&mut renderer, &b, eligible));
+        drop(unsubmitted); // Exact terminal no-submit cancellation, not writer completion.
+        assert!(
+            staging.admit_active_size_replacements_before_paint(
+                &mut renderer,
+                std::slice::from_ref(&b),
+                eligible
+            ),
+            "submitted immutable pair may admit while writer observation remains held"
+        );
+        assert!(!staging.active_size_replacement_pending(&mut renderer, &b, eligible));
+        let replacement =
+            staging.publications_before_paint(&mut renderer, std::slice::from_ref(&b));
+        let SdfMaterialStatus::Ready {
+            binding: new_binding,
+        } = replacement[0].0.status()
+        else {
+            panic!("replacement needs genuine complete current admission");
+        };
+        let new_binding = new_binding.clone();
+        assert_ne!(new_binding.identity(), old_binding.identity());
+        assert_eq!(replacement[0].0.key(), &b.key);
+        // Neither pair has a sampling use. The replacement's actual pending writer
+        // obligation must nevertheless survive its authenticated admission.
+        staging.prepare_before_paint(&mut renderer, &[], &[]);
+        assert!(!staging.is_empty());
+        assert_eq!(new_binding.availability(), Ok(()));
+        writer_hold.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !staging.is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "writer-certified retirement did not finish"
+            );
+            staging.prepare_before_paint(&mut renderer, &[], &[]);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            new_binding.availability(),
+            Err(crate::renderer::image_binding::ImageBindingFailure::Unregistered)
+        );
+        assert_eq!(
+            old_binding.availability(),
+            Err(crate::renderer::image_binding::ImageBindingFailure::Unregistered)
+        );
+    }
+
+    #[test]
+    fn sdf_active_size_replacement_rejects_obsolete_attempt_and_preparation() {
+        use crate::core::frame_realization::AppFrameAttempts;
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        let (_tree, base, _) = inputs();
+        let metrics = base.key.metrics();
+        let mut attempts = AppFrameAttempts::new();
+        let mut with_attempt = || {
+            let target = CustomRenderTargetSnapshot::new(
+                metrics.surface_id,
+                metrics.target_physical_extent,
+                metrics.scale_factor,
+            )
+            .unwrap()
+            .with_app_frame_attempt(attempts.next())
+            .metrics_for(metrics.final_logical_rect, metrics.final_logical_viewport)
+            .unwrap();
+            let mut input = base.clone();
+            input.key = SdfMaterialKey::new(
+                base.key.tree_lifetime().clone(),
+                base.key.owner(),
+                metrics.surface_id,
+                base.key.revision(),
+                target,
+            )
+            .unwrap();
+            input
+        };
+        let a = with_attempt();
+        let b = with_attempt();
+        assert_eq!(
+            a.key, b.key,
+            "resource equality intentionally excludes attempt provenance"
+        );
+        assert_ne!(a.key.metrics(), b.key.metrics());
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        renderer
+            .register_headless_render_target(
+                metrics.surface_id,
+                (
+                    metrics.target_physical_extent.width,
+                    metrics.target_physical_extent.height,
+                ),
+                metrics.scale_factor,
+            )
+            .unwrap();
+        let mut staging = SdfMaterialStaging::default();
+        staging.prepare_with_active_size_replacements(
+            &mut renderer,
+            std::slice::from_ref(&a),
+            &[],
+            std::slice::from_ref(&a.key),
+        );
+        let old_nonce = staging.preparation.clone();
+        let old_id = match &staging.materials[0].front {
+            StagedFront::Unadmitted(front) => front.reservation.as_ref().unwrap().texture_id(),
+            _ => panic!("prepared pair has not been admitted"),
+        };
+        let hold = staging
+            .hold_writer_completion_observation_for_test(&a.key)
+            .unwrap();
+        // The cold entrypoint preserves an old unadmitted candidate, but its
+        // earlier preparation nonce cannot authorize the new scoped ingress.
+        staging.prepare_before_paint(&mut renderer, std::slice::from_ref(&a), &[]);
+        assert!(!staging.materials[0].retirement_started);
+        assert!(!Arc::ptr_eq(
+            &staging.materials[0].producer_preparation,
+            &staging.preparation
+        ));
+        assert!(
+            !staging.admit_active_size_replacements_before_paint(
+                &mut renderer,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&a.key)
+            ),
+            "an exact repeated attempt ID/resource K still needs this preparation's nonce"
+        );
+        assert!(
+            !staging.admit_active_size_replacements_before_paint(
+                &mut renderer,
+                std::slice::from_ref(&b),
+                std::slice::from_ref(&b.key)
+            ),
+            "same resource K from another attempt is not current preparation evidence"
+        );
+        assert!(
+            !staging.admit_active_size_replacements_before_paint(
+                &mut renderer,
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&b.key)
+            ),
+            "eligible observation provenance must also match"
+        );
+        assert!(staging.active_size_replacement_pending(
+            &mut renderer,
+            &b,
+            std::slice::from_ref(&b.key)
+        ));
+        // Resource equality cannot turn an obsolete attempt's finite failure
+        // publication into current-target permission to end the Pending gate.
+        staging.materials[0].failure = Some(StagingFailure::Completion(
+            UnadmittedPreparationError::Uncertified,
+        ));
+        let stale_failure =
+            staging.publications_before_paint(&mut renderer, std::slice::from_ref(&b));
+        assert_eq!(stale_failure.len(), 1);
+        assert!(matches!(
+            stale_failure[0].0.status(),
+            SdfMaterialStatus::Unavailable { .. }
+        ));
+        assert_eq!(stale_failure[0].0.key().metrics(), a.key.metrics());
+        assert!(staging.active_size_replacement_pending(
+            &mut renderer,
+            &b,
+            std::slice::from_ref(&b.key)
+        ));
+        staging.materials[0].failure = None;
+        {
+            let material = &mut staging.materials[0];
+            let StagedFront::Unadmitted(front) = &mut material.front else {
+                unreachable!()
+            };
+            assert!(matches!(
+                renderer.register_reserved_sdf_replacement_front(
+                    front.reservation.as_ref().unwrap(),
+                    &b.key,
+                    &material.input.key,
+                    &mut front.producer
+                ),
+                Err(SdfReservationError::KeyMismatch)
+            ));
+        }
+        // Even repeating the same observation ID/resource K starts a distinct
+        // preparation. The old unadmitted writer cannot be relabelled.
+        staging.prepare_with_active_size_replacements(
+            &mut renderer,
+            std::slice::from_ref(&a),
+            &[],
+            std::slice::from_ref(&a.key),
+        );
+        assert!(!Arc::ptr_eq(&old_nonce, &staging.preparation));
+        assert_eq!(staging.retained_generation_count(), 2);
+        assert!(staging.materials[0].retirement_started);
+        assert!(!Arc::ptr_eq(
+            &staging.materials[0].producer_preparation,
+            &staging.preparation
+        ));
+        assert!(Arc::ptr_eq(
+            &staging.materials[1].producer_preparation,
+            &staging.preparation
+        ));
+        assert!(staging.admit_active_size_replacements_before_paint(
+            &mut renderer,
+            std::slice::from_ref(&a),
+            std::slice::from_ref(&a.key)
+        ));
+        assert!(
+            !renderer.image_textures.contains_key(&old_id),
+            "obsolete front was never admitted"
+        );
+        let publications =
+            staging.publications_before_paint(&mut renderer, std::slice::from_ref(&a));
+        let SdfMaterialStatus::Ready { binding } = publications[0].0.status() else {
+            panic!("fresh exact preparation must genuinely admit");
+        };
+        let binding = binding.clone();
+        assert_ne!(binding.identity().texture_id(), old_id);
+        hold.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !staging.is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "freshness test certified retirement did not finish"
+            );
+            staging.prepare_before_paint(&mut renderer, &[], &[]);
+            std::thread::yield_now();
+        }
+        assert!(binding.availability().is_err());
     }
 }

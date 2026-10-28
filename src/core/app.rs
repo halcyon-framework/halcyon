@@ -1961,6 +1961,7 @@ struct SceneBuildOutcome {
     scene: Option<SceneGraph>,
     visual_changed: bool,
     needs_next_frame: bool,
+    material_pending: bool,
 }
 
 #[must_use]
@@ -2001,6 +2002,7 @@ fn prepare_canonical_sdf_materials(
     if current.is_empty() && cache.sdf_material_staging.is_none() {
         return;
     }
+    let eligible = cache.active_sdf_size_replacement_keys(&current);
     let selected = cache
         .selected_sdf_materials
         .iter()
@@ -2019,7 +2021,11 @@ fn prepare_canonical_sdf_materials(
     let staging = cache
         .sdf_material_staging
         .get_or_insert_with(Default::default);
-    staging.prepare_before_paint(renderer, &current, &selected);
+    if eligible.is_empty() {
+        staging.prepare_before_paint(renderer, &current, &selected);
+    } else {
+        staging.prepare_with_active_size_replacements(renderer, &current, &selected, &eligible);
+    }
     if current.is_empty() && staging.is_empty() {
         cache.sdf_material_staging = None;
     }
@@ -2734,7 +2740,24 @@ fn build_canonical_scene_reusing(
         SceneBuildContinuation::Paint(continuation) => {
             // Segment 1 returned owned data, so the text-engine borrow has ended.
             if let Some(prepare_resources) = pre_paint {
+                let current = retained_cache.current_sdf_frame_inputs(widget_tree);
+                let eligible = retained_cache.active_sdf_size_replacement_keys(&current);
+                retained_cache.cancel_obsolete_sdf_composition(widget_tree, &eligible);
                 prepare_resources(renderer, widget_tree, retained_cache);
+                if let Some(staging) = retained_cache.sdf_material_staging.as_mut() {
+                    staging
+                        .admit_active_size_replacements_before_paint(renderer, &current, &eligible);
+                    if current.iter().any(|input| {
+                        staging.active_size_replacement_pending(renderer, input, &eligible)
+                    }) {
+                        return SceneBuildOutcome {
+                            scene: None,
+                            visual_changed: false,
+                            needs_next_frame: false,
+                            material_pending: true,
+                        };
+                    }
+                }
                 retained_cache.commit_sdf_materials_before_paint(renderer, widget_tree);
                 retained_cache.prepare_sdf_paint_inputs(widget_tree);
             }
@@ -2784,6 +2807,7 @@ fn prepare_scene_paint(
             scene: None,
             visual_changed: false,
             needs_next_frame: true,
+            material_pending: false,
         });
     }
     widget_tree.observe_geometry_allocation(root, constraints, scale_factor);
@@ -2808,6 +2832,7 @@ fn prepare_scene_paint(
             scene: None,
             visual_changed: false,
             needs_next_frame: true,
+            material_pending: false,
         });
     }
     let mut appearance = gesture_source
@@ -2907,6 +2932,7 @@ fn prepare_scene_paint(
                     scene: None,
                     visual_changed: false,
                     needs_next_frame: true,
+                    material_pending: false,
                 });
             }
             appearance =
@@ -3041,6 +3067,7 @@ fn prepare_scene_paint(
             scene: None,
             visual_changed: false,
             needs_next_frame: true,
+            material_pending: false,
         });
     }
 
@@ -3262,6 +3289,7 @@ fn resume_scene_paint(
             || front_publication_changed
             || presentation_changed,
         needs_next_frame: false,
+        material_pending: false,
     }
 }
 
@@ -4387,6 +4415,11 @@ struct RetainedPaintContextKey {
     keyboard_mode: KeyboardAuthorityMode,
 }
 
+struct SdfOutputMaterialBasis {
+    input: crate::renderer::wgpu_renderer::SdfMaterialFrameInput,
+    pending: bool,
+}
+
 #[derive(Default)]
 struct RetainedSceneCache {
     entries: HashMap<TreeWidgetId, RetainedWidgetScene>,
@@ -4406,6 +4439,7 @@ struct RetainedSceneCache {
     sdf_scene_custody: SdfSceneCustody,
     sdf_paint_inputs: Option<Box<HashMap<TreeWidgetId, crate::core::widget::ButtonSdfPaintInput>>>,
     sdf_scene_images: Option<Box<HashSet<ImageBindingIdentity>>>,
+    sdf_output_bases: Option<Box<HashMap<TreeWidgetId, SdfOutputMaterialBasis>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -4417,6 +4451,148 @@ struct TargetQualifiedButtonSdfRequest {
 }
 
 impl RetainedSceneCache {
+    fn active_sdf_size_replacement_keys(
+        &mut self,
+        current: &[crate::renderer::wgpu_renderer::SdfMaterialFrameInput],
+    ) -> Vec<crate::renderer::sdf_material_status::SdfMaterialKey> {
+        use crate::renderer::custom_render_prepare::CustomRenderActivity;
+        use crate::renderer::sdf_material_status::SdfMaterialStatus;
+
+        let Some(bases) = self.sdf_output_bases.as_mut() else {
+            return Vec::new();
+        };
+        let by_owner: HashMap<_, _> = current
+            .iter()
+            .map(|input| (input.key.owner(), input))
+            .collect();
+        let mut eligible = Vec::new();
+        bases.retain(|owner, basis| {
+            let Some(input) = by_owner.get(owner).copied() else {
+                return false;
+            };
+            let old = &basis.input;
+            let metrics = input.key.metrics();
+            let same_request = input.v3
+                && old.v3
+                && input.dark == old.dark
+                && input.v2 == old.v2
+                && input.key.tree_lifetime() == old.key.tree_lifetime()
+                && input.key.metrics().surface_id == old.key.metrics().surface_id
+                && input.key.revision() == old.key.revision()
+                && metrics.scale_factor == old.key.metrics().scale_factor
+                && matches!(metrics.activity, CustomRenderActivity::Active { .. });
+            let failed = self
+                .selected_sdf_materials
+                .as_ref()
+                .and_then(|selected| selected.get(owner))
+                .and_then(Option::as_ref)
+                .is_some_and(|publication| {
+                    matches!(publication.status(), SdfMaterialStatus::Unavailable { .. })
+                });
+            if !same_request || failed {
+                return false;
+            }
+            if basis.pending
+                || metrics.final_logical_rect.size() != old.key.metrics().final_logical_rect.size()
+            {
+                basis.pending = true;
+                eligible.push(input.key.clone());
+            }
+            true
+        });
+        if bases.is_empty() {
+            self.sdf_output_bases = None;
+        }
+        eligible
+    }
+
+    fn cancel_obsolete_sdf_composition(
+        &mut self,
+        tree: &mut WidgetTree,
+        eligible: &[crate::renderer::sdf_material_status::SdfMaterialKey],
+    ) {
+        for key in eligible {
+            let owner = key.owner();
+            // The current attempt must rebuild this local output and its composed
+            // ancestors before it may submit; previous plan/output clones keep
+            // their independent CPU/sampling protection.
+            let mut node_id = tree.find_node_by_widget_id(owner);
+            while let Some(id) = node_id {
+                let Some(node) = tree.node(id) else { break };
+                let ancestor = node.id;
+                node_id = node.parent;
+                self.entries.remove(&ancestor);
+                self.replace_image_dependencies(ancestor, Vec::new());
+            }
+            tree.mark_paint_dirty_by_widget_id(owner);
+            for (old, identity) in self.sdf_scene_custody.references() {
+                if old.owner() == owner
+                    && old.tree_lifetime() == key.tree_lifetime()
+                    && old.metrics().surface_id == key.metrics().surface_id
+                {
+                    if let Some(images) = self.sdf_scene_images.as_mut() {
+                        images.remove(&identity);
+                    }
+                    self.sdf_scene_custody.release_after_removal(&old, identity);
+                }
+            }
+        }
+    }
+
+    fn note_sdf_target_output(&mut self, surface: SurfaceId) {
+        let mut output = Vec::new();
+        for qualified in self
+            .qualified_sdf_requests
+            .iter()
+            .flat_map(|requests| requests.iter())
+        {
+            if qualified.key.metrics().surface_id != surface {
+                continue;
+            }
+            let request = qualified.request.request();
+            let Some(input) = self
+                .sdf_paint_inputs
+                .as_ref()
+                .and_then(|inputs| inputs.get(&qualified.key.owner()))
+                .filter(|input| {
+                    input.key == qualified.key && input.requested_revision == request.revision
+                })
+            else {
+                continue;
+            };
+            let Some(_) = input.image.as_ref().filter(|image| {
+                image.binding.availability().is_ok()
+                    && self
+                        .sdf_scene_images
+                        .as_ref()
+                        .is_some_and(|images| images.contains(&image.binding.identity()))
+            }) else {
+                continue;
+            };
+            output.push(crate::renderer::wgpu_renderer::SdfMaterialFrameInput {
+                key: qualified.key.clone(),
+                request_revision: request.revision,
+                dark: request.profile.is_dark(),
+                v2: request.profile.is_v2(),
+                v3: request.profile.is_v3(),
+                pressed: request.pressed,
+            });
+        }
+        if output.is_empty() {
+            return;
+        }
+        let bases = self.sdf_output_bases.get_or_insert_with(Default::default);
+        for input in output {
+            bases.insert(
+                input.key.owner(),
+                SdfOutputMaterialBasis {
+                    input,
+                    pending: false,
+                },
+            );
+        }
+    }
+
     fn prepare_sdf_paint_inputs(&mut self, tree: &mut WidgetTree) {
         use crate::core::widget::{ButtonSdfPaintImage, ButtonSdfPaintInput};
         use crate::renderer::sdf_material_status::SdfMaterialStatus;
@@ -4669,11 +4845,16 @@ impl RetainedSceneCache {
             return false;
         }
         let current = self.current_sdf_frame_inputs(tree);
+        let eligible = self.active_sdf_size_replacement_keys(&current);
+        let cold: Vec<_> = current
+            .into_iter()
+            .filter(|input| !eligible.iter().any(|key| key == &input.key))
+            .collect();
         let staging = self
             .sdf_material_staging
             .as_mut()
             .expect("existing Frame A owner");
-        let changed = staging.admit_after_paint(renderer, &current);
+        let changed = staging.admit_after_paint(renderer, &cold);
         changed || staging.needs_followup()
     }
 
@@ -18042,6 +18223,7 @@ impl App {
                         );
                         resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
                         let primary_geometry_ready = !scene_outcome.needs_next_frame;
+                        let primary_output_ready = primary_geometry_ready && !scene_outcome.material_pending;
                         if !primary_geometry_ready {
                             pending_render = true;
                             if !primary_visible || primary_inactive {
@@ -18064,6 +18246,13 @@ impl App {
                                 return;
                             }
                         }
+                        if scene_outcome.material_pending {
+                            pending_render = true;
+                            window.request_redraw();
+                            ticker.notify_reason(FrameReason::Forced);
+                            app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Pending);
+                        }
+
 
                         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
                         if primary_geometry_ready {
@@ -18092,7 +18281,7 @@ impl App {
                             );
                         }
 
-                        if primary_geometry_ready {
+                        if primary_output_ready {
                             let tooltip_hover_pending = publish_tooltip_triggers(
                                 &mut tooltip_manager, tooltip_triggers, last_pointer_pos,
                             );
@@ -18112,7 +18301,7 @@ impl App {
                             animation_needed = true;
                         }
 
-                        if primary_geometry_ready {
+                        if primary_output_ready {
                             if retained_scene_cache.admit_sdf_materials_after_paint(
                                 &mut renderer,
                                 &widget_tree,
@@ -18124,13 +18313,14 @@ impl App {
                             }
                         }
 
-                        let should_present = (primary_geometry_ready && scene_outcome.visual_changed)
+                        let should_present = (primary_output_ready && scene_outcome.visual_changed)
                             || !runtime_child_windows.is_empty();
-                        if !should_present {
+                        let should_compile = should_present || scene_outcome.material_pending;
+                        if !should_compile {
                             drain_requested_images_for_reused_scene(&mut renderer);
                         }
-                        if should_present {
-                            if primary_geometry_ready && renderer.target_has_active_extent(base_surface_id) {
+                        if should_compile {
+                            if primary_output_ready && renderer.target_has_active_extent(base_surface_id) {
                                 app_root.context.ui_scale.set_output(base_surface_id,
                                     UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
                             }
@@ -18143,7 +18333,7 @@ impl App {
                                         UiScaleTargetOutput::Unavailable(UiScaleTargetFailure::OutputNotProduced));
                                 }
                             }
-                            let scene = if primary_geometry_ready { Some(scene_outcome
+                            let scene = if primary_output_ready { Some(scene_outcome
                                 .scene
                                 .expect("presented frame must produce a scene")) } else { None };
                         // ============================================================
@@ -18308,7 +18498,7 @@ impl App {
                             },
                             fc,
                         );
-                        if primary_geometry_ready {
+                        if primary_output_ready {
                         recycled_primary_scene = surface_scenes
                             .remove(&base_surface_id)
                             .map(SceneGraph::into_recycled_storage);
@@ -18322,7 +18512,7 @@ impl App {
                             draw_plan,
                             retained_scene_cache.sdf_scene_custody.clone(),
                         );
-                        let compiled = if primary_geometry_ready {
+                        let compiled = if primary_output_ready {
                             renderer.compile_sdf_frame(guarded_plan, None)
                         } else {
                             let surfaces = compositor.snapshot_multi().iter()
@@ -18365,6 +18555,7 @@ impl App {
                                         tracing::error!(?error, ?surface_id, "SDF submission rejected; target not presented");
                                         continue;
                                     }
+                                     retained_scene_cache.note_sdf_target_output(surface_id);
                                     app_root.context.ui_scale.set_output(surface_id, UiScaleTargetOutput::Submitted);
                                     if let Some(runtime) = &mut retained_scene_cache.presentation {
                                         runtime.submitted(attempt_id, surface_id, renderer.frame_epoch());
@@ -18408,7 +18599,7 @@ impl App {
                         }
 
                         drop(_frame_critical_section);
-                        if !primary_visible && startup_ready && primary_geometry_ready {
+                        if !primary_visible && startup_ready && primary_output_ready {
                             let output = startup_primary_output.expect(
                                 "SPEC-HAL-018 §16: ready startup frame produced no primary output",
                             );
@@ -18418,6 +18609,7 @@ impl App {
                                 .expect("SPEC-HAL-018 §16: startup Image custody validation failed");
                             crate::platform::window::finish_startup_visibility(window.as_ref());
                             primary_visible = true;
+                             retained_scene_cache.note_sdf_target_output(base_surface_id);
                             app_root.context.ui_scale.set_output(base_surface_id, UiScaleTargetOutput::Submitted);
                             if let Some(runtime) = &mut retained_scene_cache.presentation {
                                 runtime.submitted(attempt_id, base_surface_id, renderer.frame_epoch());

@@ -308,6 +308,15 @@ ordinary Button is a CustomRenderParticipant. This bridge is not supplied by
 the current preparation outcome or texture-ID table and requires explicit
 implementation admission. Stable inputs reuse their valid front, not re-register
 it each frame.
+**Already-admitted explicit-request F-size replacement.**
+Only after the existing applicable initial resource and first-target-output lifecycle has completed, when the attempt's single ordinary Update continues an already admitted explicit Button SDF request using its already-admitted Rest/Pressed pair, with unchanged owner/mount, SurfaceId, source/profile, theme/material basis and admitted effective ratio, changed final canonical face SIZE may receive a fresh complete currently admitted Rest/Pressed pair in this attempt's existing post-layout/pre-Paint resource boundary. Resulting current origin, window/viewport, clipping and physical metrics are authenticated as part of the complete current K and consuming attempt. HAL-018 section 16's initial-reveal admission/settlement remains unchanged; no visibility query or hidden-startup permission follows.
+The existing producer completes every writing Queue::submit call, swaps frozen immutable fronts, and the existing registrar authenticates/registers a genuinely NEW content generation for full current K/current attempt before the existing atomic commit projects the already Update-admitted request and current endpoint. Neither endpoint is Ready before genuine complete-pair admission. No second Update/layout, selection activation, semantic/Timeline mutation or Paint resource work follows. Initial activation and every change outside this narrow exception retain their existing staged A/B semantics. No new default, state, scale, source, API, caller topology, fallback or old-generation relabelling follows.
+Ordered producer writes may remain GPU-pending at that CPU publication under INV-295A-008. The same actual authenticated writer record survives its producer/reservation-to-original-G association without reset; submission return is not completion. Outstanding unsubmitted producer frames or uncertain writer submission/cancellation prevent Ready. Existing bounds and the independent writer/CPU/sampling retirement requirements below remain strict.
+
+**Pending active-size replacement output - same coupled exception.**
+Only while that already-admitted explicit request remains selected and its current target/coverage is active under the existing rules, if no complete authenticated current pair exists at the pre-Paint cutoff solely because lawful preparation/admission or certified retirement/capacity is pending, the engine SHALL defer that target's dependent retained Paint and fresh output rather than emit caption/other roles without the required replacement face. This is target-output Pending, not Ready, a third material outcome or fabricated resource failure/revocation. No stale retained scene/front or alternative material may be submitted as current.
+Ordinary input/Update, preparation, certified retirement observation and existing wakes/retry ownership continue; independently eligible targets are unaffected. There is no second Update/Paint in an attempt or blocking GPU wait. A newer target snapshot invalidates the pending attempt's evidence; any successor requires fresh full-K/attempt authentication and cannot replay an old reply or splice a result into an assembled scene.
+Resume dependent commitment/Paint/output only with a genuine complete fresh current pair, or end this scoped gate when the request is withdrawn/superseded, its owner is unmounted or target/coverage becomes inactive under existing rules, or an actual resource-owned failure invokes the unchanged Unavailable/late-failure law. Genuine Unavailable still exposes MATERIAL_UNAVAILABLE and its real cause and retains existing optional omission behavior. Existing inactive-target retirement, initial activation, prepared/product precedence and public API semantics remain unchanged. This is no universal required-resource API, new material default or all-surface readiness barrier.
 
 Failure known by the commit cutoff SHALL commit Unavailable, never stale Ready.
 Failure discovered after cutoff SHALL NOT rewrite the frozen snapshot, trigger
@@ -324,8 +333,7 @@ certificate governs eventual retirement. Compile, encoding, presentation and
 frame advancement are not substitutes for that certificate. The post-Paint
 registration drain SHALL NOT revoke a generation under either custody.
 
-The existing phase order and staged publication remain unchanged. No second
-Update, Paint-time resource poll or additional execution admission follows.
+Except for the coupled already-admitted explicit-request F-size replacement and temporary dependent-output gate above, existing phase order and staged publication remain unchanged. No second Update, Paint-time resource poll or additional execution admission follows.
 Uncertified old-front swap, failure transport, integration or bounded shutdown
 retirement cannot be reported complete.
 
@@ -334,8 +342,7 @@ The existing endpoint-pair mechanism uses atomic K with the stable material-basi
 revision independently of the current checked press request revision. Both
 complete endpoints are rendered in the same authorized preparation into one
 bounded two-cell target. Neither cell is Ready before the whole frozen front has
-genuine completed admission. Post-Paint draining and cold frame commitment remain
-unchanged.
+genuine completed admission. Initial optional post-Paint draining and cold frame commitment remain unchanged. Only the already-admitted explicit-request F-size replacement exception above may genuinely admit a fresh complete pair before retained Paint; its pending-output gate is inseparable.
 
 An unchanged current K/binding needs no producer, registration or GPU-completion
 cycle for a press transition. Pre-Paint consumes the current ordinary Update
@@ -456,14 +463,7 @@ global registry, cross-owner resource cache or all-widget traversal. One
 current eligibility publication suffices; retained uses remain protected by
 exact generation custody, not an unbounded history of eligibility records.
 
-A changed generated-content dependency, any target/geometry change outside the
-expressly scoped window-extent, face-translation and consuming-viewport changes
-above, a missing certificate, incompatible or inactive target, or genuine
-resource failure follows existing staged preparation/admission and
-rejection/failure rules. Absence or incompatibility of qualification is rejected
-current evidence, not a fabricated producer failure or binding revocation.
-No stale content, placement, clipping, last-good continuation or placeholder
-follows.
+A changed generated-content dependency requires fresh production/admission, never unchanged-C qualification. Only the already-admitted explicit-request F-size replacement above may perform that fresh production/admission in the same attempt; all other cases retain existing staged preparation/admission. Missing certificates, incompatible or inactive targets and genuine resource failure keep their existing rejection/failure rules, subject only to that exception's expressly scoped temporary pending-output gate. Qualification absence is rejected current evidence, not fabricated producer failure or binding revocation. No stale content, placement, clipping, last-good continuation or placeholder follows.
 
 A later target change cannot rewrite the frozen eligibility snapshot; it is
 handled in the next authorized attempt. Paint stays immutable Image emission.
@@ -591,6 +591,7 @@ per-surface `DrawPlan` materialization, the engine resolves a target-bound
 identity through the immutable preparation bindings for the same target
 snapshot; an absent binding omits that Image. Resolution performs no GPU or
 lifecycle mutation and lowers to the unchanged ordinary Image primitive.
+The ordinary absent-binding omission does not authorize successful dependent output for the scoped active-size replacement Pending case in section 4. That case defers only the affected target's dependent commitment/Paint/output. Genuine Unavailable and every contribution outside that exact gate retain their existing rules. No proposed SPEC-HAL-363/364 provision or new Image capability is activated.
 
 Paint performs no device query, DPR conversion, GPU allocation, resize, buffer
 write, encoding, submission, registration, or lifecycle mutation.
@@ -658,8 +659,7 @@ affected target-dependent resource or visibility decision. Rebuild and
 publication must complete before paint exposes a front for incompatible render
 metrics.
 
-If no valid front exists, paint must omit the Image or use a separately
-authorized non-GPU placeholder; it must not sample a mismatched front.
+If no valid front exists, ordinary optional paint omits the Image or uses a separately authorized non-GPU placeholder; it must not sample a mismatched front. Only section 4's coupled active-size replacement Pending gate instead defers dependent target commitment/Paint/output. Genuine Unavailable retains its actual failure/omission law; no new placeholder is authorized.
 
 Changed window extent, face origin or consuming viewport invalidates prior
 procedural Button target eligibility and every affected placement/visibility
@@ -872,6 +872,16 @@ Ready or fallback, unchanged frozen-snapshot rules and retention of uncertified
 resources without fabricated retirement or recovery. No device recreation or
 additional runtime/scale/state admission follows. Source equivalence or
 color/pixel goldens do not substitute for these invariants.
+**Scoped active-size replacement proof after contract adoption.**
+Contract adoption is not implementation admission or source conformance. The following new proofs gate post-adoption implementation acceptance/execution claims for this exact extension. Existing proof obligations and historical results keep their original status; no inactive universal-default packet is adopted.
+1. Establish the existing initial optional A/B pair and an actual initial target output before size changes; preserve initial request rejection/activation, public legacy selection/withdrawal, prepared/product precedence and HAL-018 initial reveal. Headless proof does not establish native reveal.
+2. For both themes and existing admitted ratios/profiles only, exercise actual rapid F-size changes and resulting current placement/viewport/clip at the real post-layout boundary. Each fresh pair has new C/G and genuine complete full-current-K/attempt admission before dependent Paint; no second Update/layout, partial pair, stale/stretch/fallback or unchanged-C size relabelling.
+3. Hold two owner/mount material records through real writer/CPU/sampling custody and request another size. Preserve the bound with no tail allocation. Every capacity-pending attempt reports target Pending and produces no new label-only dependent output. Release only certified obligations; the latest current F then produces a complete actual output, with independent target eligibility preserved.
+4. Authenticate same-queue submit-return/swap/admit/sample while writer completion remains unobserved: ordered Pending may Ready; an outstanding unsubmitted frame or unknown submit/cancel may not. Missing completion alone cannot fabricate failure/revocation. Actual failure uses its exact owner cause and unchanged genuine Unavailable/late-failure behavior.
+5. Withdraw/cancel a submitted-pending generation before any sampling, and separately cancel an unsubmitted writer frame and a consuming CPU plan. The same exact writer record survives admission; no cancellation settles another or already submitted obligation. Unregister/drop occurs once only after the independent complete retirement predicates.
+6. Independently hold writer completion, an actual CPU plan and a sampling completion. Each prevents retirement. After observing writer completion, submit a previously held later sampling plan and prove the earlier writer witness cannot settle that later use. Reject foreign/replayed/old-G witnesses, repeated-K replay, obsolete/cancelled attempt evidence and stale completion.
+7. Preserve press/release/cancel/capture/focus and exact callbacks while resizing; unchanged-C window/origin/viewport changes still retain G with zero extra producer work, registration or submit. Record actual preparation/pass/texture/registration/submission counts and CPU cost rather than infer performance.
+8. Prove finite real failure, genuine Unavailable versus temporary replacement Pending, device-loss retention, strict frozen/late Compile law, withdrawal/unmount/inactivity release of only this output gate, progress/wakes and bounded certified cleanup. Use real per-attempt GPU readbacks and source-bound receipts, not settled-only images or aesthetic goldens; native continuity requires fresh executable provenance and actual native observation.
 
 ---
 
@@ -1037,3 +1047,11 @@ baseline fixture evidence is not proof of implementation of this extension.
 source, shader, scale, state, runtime, consumer, public API, default material,
 fallback, shared-resource cache or inactive-target retention policy is adopted.
 Proposed SPEC-HAL-363/364 provisions remain inactive.
+
+## Active Button SDF size-replacement contract adoption - 2026-10-28
+
+**Status: Adopted / Binding, scoped owner amendment.** JC's explicit owner decision, adopts the coordinated literal changes in `Active explicit Button SDF size-replacement amendment`, exact proposal SHA-256 `f6bc9795425cdb8a92e1a1c7eebc88a3d78cbb08fa7a881b242db30b82781e5c`.
+
+This scope is only the existing canonical already-admitted Rest/Pressed pair's active F-size replacement after its initial resource and first-target-output lifecycle: fresh current-C/G/full-K admission before Paint, temporary target-local replacement Pending, and independently authenticated producer-write/CPU/sampling custody. Initial optional A/B activation, HAL-018 section 16 startup, existing source/profile/state/scale and public API/caller limits, genuine failure and every unrelated rule remain unchanged. Universal default replacement remains on hold; no inactive universal-default or HAL-363/364 provision is adopted.
+
+Contract adoption does not establish source conformance or native visual/performance acceptance. The new post-adoption obligations gate implementation acceptance and execution claims; prior proof/history retains its original status. Source-bound before/after hashes, exact literal preview and independent review belong to this adoption's receipt. Implementation requires separate governing-owner authorization.

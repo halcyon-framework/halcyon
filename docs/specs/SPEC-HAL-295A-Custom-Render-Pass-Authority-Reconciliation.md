@@ -219,6 +219,12 @@ proof. This selects lifetime requirements, not a new GPU lease/fence API or
 production implementation. Uncertified integration cannot proceed. Publication
 ordering under INV-295A-008 is unchanged and acquires no GPU-completion
 prerequisite.
+**Producer-write custody for the scoped active-size replacement.**
+Before admission, the existing resource owner retains authenticated writer-submission and pending/complete/uncertain evidence for the actual producer/reservation, written resources and baseline Device/Queue. Genuine admission associates that SAME record with its original actual ImageBinding generation. It survives cancellation, replacement, current-K certification and retirement without reset, duplication, relabelling or a custody gap, including registered generations never sampled. This is distinct from original admission, target eligibility, CPU-use custody and sampling-use custody, not a new public material status or API.
+Successful return of all relevant writer submits establishes submitted-pending/order evidence only. Immutable swapped fronts, complete genuine pair admission and no outstanding unsubmitted producer frame are required before Ready. Known ordered pending writes may publish and be sampled under INV-295A-008 without waiting for GPU completion. Unknown writer submission/cancellation cannot authenticate Ready or retirement.
+Writer Complete requires an authenticated resource-owner completion observation registered after the actual relevant writer submissions on the same baseline queue and covering all such writes to the resources being retired. Registering a callback is not observing completion. Submission return, swap, registration, current K/attempt, elapsed frames, an unrelated/replayed witness, terminal CPU cancellation or a sampling-use certificate cannot supply missing writer completion.
+Final unregister/destruction requires all submitted writes certified complete, no outstanding writer frame able to submit, terminal no-submit proof for cancelled unsubmitted work, no CPU use able to submit, and all actual sampling submissions settled under their existing exact post-submit certificates. These predicates are independent. Empty sampling custody cannot settle never-sampled writer work; earlier writer completion cannot settle a later sampling submission. Cancellation releases only the exact obligation whose future submission is terminally excluded, never submitted or submission-uncertain work.
+Missing/delayed completion alone remains unsettled and fabricates neither producer failure nor binding revocation. Actual errors keep their genuine owner-supplied causes; submission/cancellation or completion-observation uncertainty and device loss retain uncertified resources under existing failure rules. Late discovery preserves frozen-snapshot/strict Compile behavior. No timeout, forced drop or absent callback converts uncertainty into completion. The existing producer/resource owner carries this protection through the actual admission/retirement path; merely removing its staging wait is nonconformant. Existing initial optional behavior and all other custody protections remain unchanged.
 
 Fresh current-K eligibility evidence neither ends nor duplicates generation
 custody. Every current or retained use of the same exact generation participates
@@ -265,9 +271,7 @@ The engine commits current UV before retained Paint, preserving warm immediate
 press/release/cancel behavior. Any incompatible content or target change,
 withdrawal or revocation prevents stale projection and follows existing admission
 and certified whole-texture retirement, protecting old compiled uses and bounded
-overlap. Registrar protection, completion certificates, failure/late-Compile
-checks, phase order and resource ownership remain unchanged. No generic shader/
-cache API or native visual/latency claim follows.
+overlap. Registrar protection, exact writer/CPU/sampling settlement, failure/late-Compile checks and resource ownership remain unchanged. Only SPEC-HAL-266A section 4's already-admitted explicit-request F-size replacement and coupled temporary pending-output gate qualify phase order; initial optional A/B admission is unchanged. No generic shader/cache API, new default/state/scale/caller capability or native visual/latency claim follows.
 
 ### 3.4 Rebuildable GPU State
 
@@ -703,3 +707,11 @@ baseline fixture evidence is not proof of implementation of this extension.
 source, shader, scale, state, runtime, consumer, public API, default material,
 fallback, shared-resource cache or inactive-target retention policy is adopted.
 Proposed SPEC-HAL-363/364 provisions remain inactive.
+
+## Active Button SDF size-replacement contract adoption - 2026-10-28
+
+**Status: Adopted / Binding, scoped owner amendment.** JC's explicit owner decision, adopts the coordinated literal changes in `Active explicit Button SDF size-replacement amendment`, exact proposal SHA-256 `f6bc9795425cdb8a92e1a1c7eebc88a3d78cbb08fa7a881b242db30b82781e5c`.
+
+This scope is only the existing canonical already-admitted Rest/Pressed pair's active F-size replacement after its initial resource and first-target-output lifecycle: fresh current-C/G/full-K admission before Paint, temporary target-local replacement Pending, and independently authenticated producer-write/CPU/sampling custody. Initial optional A/B activation, HAL-018 section 16 startup, existing source/profile/state/scale and public API/caller limits, genuine failure and every unrelated rule remain unchanged. Universal default replacement remains on hold; no inactive universal-default or HAL-363/364 provision is adopted.
+
+Contract adoption does not establish source conformance or native visual/performance acceptance. The new post-adoption obligations gate implementation acceptance and execution claims; prior proof/history retains its original status. Source-bound before/after hashes, exact literal preview and independent review belong to this adoption's receipt. Implementation requires separate governing-owner authorization.

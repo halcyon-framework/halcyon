@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::custom_render_pass::CustomRenderPass;
+use super::custom_render_pass::{CustomRenderPass, UnadmittedPreparationError};
 use super::image_binding::{
     ImageAdmissionError, ImageBinding, ImageBindingFailure, ImageBindingIdentity,
 };
@@ -25,14 +25,23 @@ pub(super) enum SdfImageCustodyError {
     Uncertified,
     PollFailed,
     Reservation(SdfReservationError),
+    ProducerPreparation(UnadmittedPreparationError),
 }
 
 #[derive(Clone)]
-pub(super) struct SdfImageSamplingCompletion(Arc<AtomicBool>);
+pub(super) struct SdfImageSamplingCompletion {
+    completed: Arc<AtomicBool>,
+    #[cfg(test)]
+    observation_held: Arc<AtomicBool>,
+}
 
 impl SdfImageSamplingCompletion {
     pub(super) fn observed(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        #[cfg(test)]
+        if self.observation_held.load(Ordering::Acquire) {
+            return false;
+        }
+        self.completed.load(Ordering::Acquire)
     }
 }
 
@@ -41,6 +50,8 @@ struct SamplingUses {
     cpu: AtomicUsize,
     submitted: Mutex<Vec<SdfImageSamplingCompletion>>,
     uncertified: AtomicBool,
+    #[cfg(test)]
+    observation_hold: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 pub(super) struct SdfImageGenerationCustody {
@@ -149,6 +160,22 @@ impl SdfImageGenerationCustody {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn hold_writer_observation_for_test(&self) -> Option<Arc<AtomicBool>> {
+        self.producer
+            .as_ref()?
+            .hold_preparation_observation_for_test()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_sampling_observation_for_test(&self) -> Arc<AtomicBool> {
+        // Future submissions get a new hold; already-issued completion witnesses
+        // never become pending again when a later sampling use is held.
+        let hold = Arc::new(AtomicBool::new(true));
+        *self.uses.observation_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
     pub(super) fn retire_if_ready(
         &mut self,
         renderer: &mut WgpuRenderer,
@@ -158,6 +185,19 @@ impl SdfImageGenerationCustody {
             return Ok(true);
         }
         self.poll_nonblocking()?;
+        // Reserved Button generations retain the same writer record moved at
+        // admission. Sampling/CPU settlement cannot certify producer writes,
+        // including an admitted front that was never sampled.
+        if self.reservation.is_some()
+            && !self
+                .producer
+                .as_ref()
+                .expect("retained producer")
+                .unadmitted_preparation_complete()
+                .map_err(SdfImageCustodyError::ProducerPreparation)?
+        {
+            return Ok(false);
+        }
         if self.uses.cpu.load(Ordering::Acquire) != 0 {
             return Ok(false);
         }
@@ -195,7 +235,7 @@ impl SdfImageGenerationCustody {
     }
 }
 
-/// Constructed only after this module has certified zero CPU and pending GPU uses.
+/// Constructed only after writer, CPU and sampling custody have independently settled.
 pub(super) struct SdfImageRetirementCertificate {
     identity: ImageBindingIdentity,
 }
@@ -381,13 +421,23 @@ impl SdfImageCpuUse {
         if !Arc::ptr_eq(queue, &self.queue) {
             return Err(SdfImageCustodyError::QueueMismatch);
         }
-        let completion = SdfImageSamplingCompletion(Arc::new(AtomicBool::new(false)));
+        let completion = SdfImageSamplingCompletion {
+            completed: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            observation_held: self
+                .uses
+                .observation_hold
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
+        };
         self.uses
             .submitted
             .lock()
             .map_err(|_| SdfImageCustodyError::Uncertified)?
             .push(completion.clone());
-        let callback = completion.0.clone();
+        let callback = completion.completed.clone();
         queue.on_submitted_work_done(move || {
             callback.store(true, Ordering::Release);
         });
@@ -713,5 +763,237 @@ mod tests {
             Err(ImageBindingFailure::Unregistered)
         );
         assert!(second.producer.is_none());
+    }
+}
+
+#[cfg(test)]
+mod active_replacement_writer_tests {
+    use super::*;
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::math::RectF;
+    use crate::core::scene::{Color, SceneBuilder};
+    use crate::core::widget_tree::WidgetTree;
+    use crate::renderer::DrawPlanBuilder;
+    use crate::renderer::custom_render_pass::PhysicalRect;
+    use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+    use crate::renderer::mesh_cache::MeshCache;
+    use crate::renderer::sdf_frame_custody::{SdfFramePlan, SdfImageReference, SdfSceneCustody};
+    use crate::renderer::sdf_material_status::{SdfMaterialKey, SdfMaterialRevision};
+    use crate::widgets::label::Label;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn sdf_replacement_writer_cpu_and_late_sampling_retire_independently() {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("custody owner")), None, 0);
+        let rect = RectF::new(0.0, 0.0, 16.0, 16.0);
+        let mut compositor = Compositor::new(rect);
+        let surface = compositor.create_surface(0, rect, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (16, 16), 1.0)
+            .unwrap();
+        let metrics = CustomRenderTargetSnapshot::new(
+            surface,
+            crate::renderer::pixel_coverage::PhysicalExtent::new(16, 16),
+            1.0,
+        )
+        .unwrap()
+        .metrics_for(rect, rect)
+        .unwrap();
+        let key = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            tree.node(root).unwrap().id,
+            surface,
+            SdfMaterialRevision::initial(),
+            metrics,
+        )
+        .unwrap();
+        let reservation = renderer.reserve_sdf_texture(key.clone()).unwrap();
+        let mut producer = Some(
+            CustomRenderPass::new_unpublished(
+                reservation.texture_id(),
+                gpu.clone(),
+                PhysicalRect::new(0, 0, 16, 16),
+            )
+            .unwrap(),
+        );
+        let mut writer = producer
+            .as_ref()
+            .unwrap()
+            .begin_frame(Some("actual replacement write"))
+            .unwrap();
+        {
+            let (encoder, view) = writer.encoder_and_view();
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("actual replacement write"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+        }
+        producer
+            .as_mut()
+            .unwrap()
+            .submit_and_swap_deferred_registration(writer)
+            .unwrap();
+        let writer_hold = producer
+            .as_ref()
+            .unwrap()
+            .hold_preparation_observation_for_test()
+            .unwrap();
+        let writer_completion = producer
+            .as_ref()
+            .unwrap()
+            .unadmitted_completion_for_test()
+            .unwrap();
+        let admission = renderer
+            .register_reserved_sdf_replacement_front(&reservation, &key, &key, &mut producer)
+            .unwrap()
+            .expect("ordered submitted writer may genuinely admit without completion observation");
+        assert!(
+            producer.is_none(),
+            "the original producer and writer record transfer together"
+        );
+        let binding = admission.binding().clone();
+        let unregistrations =
+            crate::renderer::custom_render_pass::audit::snapshot().custom_unregistrations;
+        let mut record = match admission.into_material_record(&key) {
+            Ok(record) => record,
+            Err(_) => panic!("actual current admitted generation rejected"),
+        };
+        let first_cpu = record.acquire().unwrap();
+        let late_cpu = record.acquire().unwrap();
+        let mut scene = SceneBuilder::new();
+        scene.push_admitted_image(
+            rect,
+            &binding,
+            RectF::new(0.0, 0.0, 1.0, 1.0),
+            Color::WHITE,
+            0,
+            None,
+        );
+        let scenes = HashMap::from([(surface, scene.build())]);
+        let draw = DrawPlanBuilder::new().build_multi(
+            &scenes,
+            compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| 1.0,
+            0,
+        );
+        let mut first_custody = SdfSceneCustody::default();
+        first_custody.retain_reference(SdfImageReference::new(key.clone(), first_cpu));
+        let mut late_custody = SdfSceneCustody::default();
+        late_custody.retain_reference(SdfImageReference::new(key.clone(), late_cpu));
+        let first_plan = SdfFramePlan::new(draw.clone(), first_custody);
+        let late_plan = SdfFramePlan::new(draw, late_custody);
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("real replacement sampling output"),
+            size: wgpu::Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let first_sampling_hold = record.generation.hold_sampling_observation_for_test();
+        let first = renderer
+            .compile_sdf_frame(first_plan, None)
+            .unwrap()
+            .unwrap();
+        let first_done = first
+            .submit_headless_for_test(&renderer, surface, &output.create_view(&Default::default()))
+            .unwrap();
+        let first_witness = record.generation.uses.submitted.lock().unwrap()[0].clone();
+        assert!(!first_done());
+        assert!(!record.retire_if_ready(&mut renderer).unwrap());
+        assert_eq!(binding.availability(), Ok(()));
+        writer_hold.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !record
+            .generation
+            .producer
+            .as_ref()
+            .unwrap()
+            .unadmitted_preparation_complete()
+            .unwrap()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "actual writer completion was not observed"
+            );
+            std::thread::yield_now();
+        }
+        assert!(writer_completion.load(Ordering::Acquire));
+        assert!(
+            !record.retire_if_ready(&mut renderer).unwrap(),
+            "writer completion cannot release CPU or held sampling custody"
+        );
+        first_sampling_hold.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !first_witness.observed() {
+            assert!(
+                Instant::now() < deadline,
+                "actual first sampling completion was not observed"
+            );
+            record.generation.poll_nonblocking().unwrap();
+            std::thread::yield_now();
+        }
+        assert!(
+            !record.retire_if_ready(&mut renderer).unwrap(),
+            "an actual CPU plan still able to submit independently prevents retirement"
+        );
+        let late_sampling_hold = record.generation.hold_sampling_observation_for_test();
+        assert!(
+            first_witness.observed(),
+            "a later hold cannot replay or reset an old completion"
+        );
+        let late = renderer
+            .compile_sdf_frame(late_plan, None)
+            .unwrap()
+            .unwrap();
+        let late_done = late
+            .submit_headless_for_test(&renderer, surface, &output.create_view(&Default::default()))
+            .unwrap();
+        assert!(!late_done());
+        assert!(
+            !record.retire_if_ready(&mut renderer).unwrap(),
+            "earlier writer and sampling witnesses cannot settle a later sampling submission"
+        );
+        assert_eq!(binding.availability(), Ok(()));
+        late_sampling_hold.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !record.retire_if_ready(&mut renderer).unwrap() {
+            assert!(
+                Instant::now() < deadline,
+                "actual late sampling completion was not observed"
+            );
+            std::thread::yield_now();
+        }
+        assert!(late_done());
+        assert!(first_witness.observed());
+        assert_eq!(
+            binding.availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+        assert_eq!(
+            crate::renderer::custom_render_pass::audit::snapshot().custom_unregistrations,
+            unregistrations + 1
+        );
     }
 }

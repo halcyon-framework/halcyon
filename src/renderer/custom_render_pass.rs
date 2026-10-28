@@ -273,6 +273,8 @@ struct UnadmittedPreparation {
     queue: Arc<wgpu::Queue>,
     last_submission: Mutex<Option<Arc<AtomicBool>>>,
     uncertified: AtomicBool,
+    #[cfg(test)]
+    observation_held: Arc<AtomicBool>,
 }
 
 #[derive(Debug)]
@@ -391,6 +393,8 @@ impl CustomRenderPass {
                 queue: gpu.queue.clone(),
                 last_submission: Mutex::new(None),
                 uncertified: AtomicBool::new(false),
+                #[cfg(test)]
+                observation_held: Arc::new(AtomicBool::new(false)),
             })
         });
         let pass = Self {
@@ -674,7 +678,37 @@ impl CustomRenderPass {
             && std::sync::Arc::ptr_eq(&self.gpu.queue, &gpu.queue)
     }
 
-    /// Only for a never-admitted producer; registered sampling uses C1 custody.
+    /// Frozen submitted work may publish before completion, never before every
+    /// outstanding producer frame is terminal. This performs no device poll.
+    pub(super) fn submitted_preparation_ready(&self) -> Result<bool, UnadmittedPreparationError> {
+        let work = self
+            .unadmitted_preparation
+            .as_ref()
+            .ok_or(UnadmittedPreparationError::NotTracked)?;
+        if work.uncertified.load(Ordering::Acquire)
+            || self.destroyed
+            || !Arc::ptr_eq(&work.queue, &self.gpu.queue)
+        {
+            return Err(UnadmittedPreparationError::Uncertified);
+        }
+        if Arc::strong_count(work) != 1 {
+            return Ok(false);
+        }
+        let last = work.last_submission.lock().map_err(|_| {
+            work.uncertified.store(true, Ordering::Release);
+            UnadmittedPreparationError::Uncertified
+        })?;
+        Ok(self.swap_count > 0 && last.is_some())
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_preparation_observation_for_test(&self) -> Option<Arc<AtomicBool>> {
+        let hold = &self.unadmitted_preparation.as_ref()?.observation_held;
+        hold.store(true, Ordering::Release);
+        Some(hold.clone())
+    }
+
+    /// The same tracked writer completion survives admission; sampling custody is independent.
     pub(super) fn unadmitted_preparation_complete(
         &self,
     ) -> Result<bool, UnadmittedPreparationError> {
@@ -692,6 +726,10 @@ impl CustomRenderPass {
         if self.gpu.device.poll(wgpu::PollType::Poll).is_err() {
             work.uncertified.store(true, Ordering::Release);
             return Err(UnadmittedPreparationError::PollFailed);
+        }
+        #[cfg(test)]
+        if work.observation_held.load(Ordering::Acquire) {
+            return Ok(false);
         }
         let last = work.last_submission.lock().map_err(|_| {
             work.uncertified.store(true, Ordering::Release);
@@ -801,5 +839,47 @@ impl CustomRenderFrame {
             .take()
             .expect("CustomRenderFrame encoder already finished")
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod replacement_writer_tests {
+    use super::*;
+
+    #[test]
+    fn sdf_replacement_uncertified_writer_cannot_publish_or_complete() {
+        let renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let producer = CustomRenderPass::new_unpublished(
+            4_202_610_901,
+            renderer.gpu_resources(),
+            PhysicalRect::new(0, 0, 16, 16),
+        )
+        .unwrap();
+        let frame = producer
+            .begin_frame(Some("uncertified writer handoff"))
+            .unwrap();
+        // This is the same guard used across Queue::submit and certificate
+        // installation. Its nonterminal drop cannot claim no-submit cancellation.
+        let handoff = UnadmittedSubmission {
+            work: [
+                producer.unadmitted_preparation.clone(),
+                frame.unadmitted_preparation.clone(),
+            ],
+            registered: false,
+        };
+        drop(handoff);
+        assert!(matches!(
+            producer.submitted_preparation_ready(),
+            Err(UnadmittedPreparationError::Uncertified)
+        ));
+        drop(frame);
+        assert!(matches!(
+            producer.unadmitted_preparation_complete(),
+            Err(UnadmittedPreparationError::Uncertified)
+        ));
+        assert!(!producer.destroyed);
+        // There is deliberately no completion certificate for uncertain work.
+        // Preserve the actual owner/resources rather than invent safe destruction.
+        std::mem::forget(producer);
     }
 }

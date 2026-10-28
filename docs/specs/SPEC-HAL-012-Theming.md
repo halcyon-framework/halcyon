@@ -225,15 +225,8 @@ endpoint or a preparation/completion wait on the press transition.
 
 Withdrawal, revocation or a changed profile/theme, geometry, target or mount
 basis ceases stale Image projection and requires fresh evidence for the complete
-current K. Fresh staged resource production and admission remain required unless
-the expressly scoped unchanged-content qualification in SPEC-HAL-266A certifies
-current eligibility for an already admitted, still-valid immutable generation.
-That qualification does not alter the original admission or authorize cross-basis
-last-good fallback or reassigned credentials. Exact CPU/GPU custody and certified
-retirement apply to the whole pair, including old compiled and cancelled plans.
-Cold admission retains its staged frame order. Content, focus, canonical
-layout/hits, typography, on-release activation and strict late-failure checks
-remain with their existing owners.
+current K. Fresh resource production and admission remain required unless the expressly scoped unchanged-content qualification in SPEC-HAL-266A certifies current eligibility for an already admitted, still-valid immutable generation. That qualification does not alter original admission or authorize cross-basis last-good fallback or reassigned credentials. Exact writer, CPU and GPU sampling custody and certified retirement apply to the whole pair, including old compiled and cancelled plans.
+Initial optional activation and all out-of-scope replacements retain their staged frame order. Only SPEC-HAL-266A section 4's already-admitted explicit-request F-size replacement exception may prepare and genuinely admit a fresh complete pair in the same attempt before Paint; changed content still receives new C/G and complete current-K evidence. Content, focus, canonical layout/hits, typography, on-release activation and strict late-failure checks remain with their existing owners.
 
 These are requirements on the existing admitted mechanism, not a material
 selection, default-style decision, generalized shader/cache API or new consumer
@@ -325,6 +318,7 @@ Solid/default/NinePatch, reuse a last-good Image, hide the Button or report
 material success. Preserving an old requested selection does not authorize its
 stale projection. Missing or incompatible current eligibility is rejection of
 evidence; it SHALL NOT fabricate producer failure or binding revocation.
+Only the scoped active-size replacement Pending case in SPEC-HAL-266A section 4 defers dependent target commitment/Paint/output before a new material outcome is frozen. Pending output is not a third material status, producer failure or binding revocation. Genuine Unavailable continues to expose MATERIAL_UNAVAILABLE and its actual cause and retains the optional omission behavior above. Initial activation and intentional withdrawal are unchanged.
 Recovery from actual resource unavailability requires a new successful producer
 publication and newly admitted current generation matching K under existing
 failure rules. This does not grant recovery for any failure class whose owner
@@ -684,3 +678,11 @@ baseline fixture evidence is not proof of implementation of this extension.
 source, shader, scale, state, runtime, consumer, public API, default material,
 fallback, shared-resource cache or inactive-target retention policy is adopted.
 Proposed SPEC-HAL-363/364 provisions remain inactive.
+
+## Active Button SDF size-replacement contract adoption - 2026-10-28
+
+**Status: Adopted / Binding, scoped owner amendment.** JC's explicit owner decision, recorded through Daedalus chat the historical review, adopts the coordinated literal changes in [Active explicit Button SDF size-replacement amendment](../proposals/button-sdf-active-size-replacement-amendment-2026-10-28.md), exact proposal SHA-256 `f6bc9795425cdb8a92e1a1c7eebc88a3d78cbb08fa7a881b242db30b82781e5c`.
+
+This scope is only the existing canonical already-admitted Rest/Pressed pair's active F-size replacement after its initial resource and first-target-output lifecycle: fresh current-C/G/full-K admission before Paint, temporary target-local replacement Pending, and independently authenticated producer-write/CPU/sampling custody. Initial optional A/B activation, HAL-018 section 16 startup, existing source/profile/state/scale and public API/caller limits, genuine failure and every unrelated rule remain unchanged. Universal default replacement remains on hold; no inactive universal-default or HAL-363/364 provision is adopted.
+
+Contract adoption does not establish source conformance or native visual/performance acceptance. The new post-adoption obligations gate implementation acceptance and execution claims; prior proof/history retains its original status. Source-bound before/after hashes, exact literal preview and independent review belong to this adoption's receipt. Implementation requires separate governing-owner authorization.
