@@ -135,23 +135,34 @@ impl Fixture {
             settlement: PresentationSettlement::Canonical,
         };
         let ticket = self.tree.request_presentation(request).unwrap();
+        self.set_product_appearance(product);
+        ticket
+    }
+    fn set_product_appearance(&mut self, product: bool) {
         let contract = ButtonAppearanceContract::standard();
         let mut values = self.theme.button_appearance_values(&contract);
-        values.metrics = Some(ButtonAppearanceMetrics {
-            padding: Padding::symmetric(32.0, 24.0),
-        });
-        let resting = values.resting.as_mut().unwrap();
-        resting.surface = AppearanceSurface::Solid(PaintColor::from_srgb(0.08, 0.24, 0.65, 1.0));
-        resting.radius = 12.0;
-        resting.content_color = PaintColor::WHITE;
-        resting.border = Some(AppearanceStroke {
-            color: PaintColor::WHITE,
-            width: 2.0,
-        });
+        if self.cause == 0 {
+            // Exchange needs a supported historical face distinct from the replacement.
+            values.resting.as_mut().unwrap().surface =
+                AppearanceSurface::Solid(self.theme.colors.controls.background);
+        } else {
+            values.metrics = Some(ButtonAppearanceMetrics {
+                padding: Padding::symmetric(32.0, 24.0),
+            });
+            let resting = values.resting.as_mut().unwrap();
+            resting.surface =
+                AppearanceSurface::Solid(PaintColor::from_srgb(0.08, 0.24, 0.65, 1.0));
+            resting.radius = 12.0;
+            resting.content_color = PaintColor::WHITE;
+            resting.border = Some(AppearanceStroke {
+                color: PaintColor::WHITE,
+                width: 2.0,
+            });
+        }
         let style = ButtonAppearanceConfiguration::new(
             AppearanceConfigurationId {
                 owner: AppearanceConfigurationOwner::Product(ProductAppearanceOwner(1)),
-                generation: 1,
+                generation: u64::from(self.cause != 0),
             },
             contract,
             vec![ButtonAppearanceDefinition {
@@ -179,7 +190,6 @@ impl Fixture {
         } else {
             button.use_default_appearance();
         }
-        ticket
     }
     fn receipt(&self, ticket: PresentationTicket) -> PresentationOutcome {
         self.tree
@@ -321,11 +331,19 @@ fn transient_presentation_complete_button_stays_rigid_and_input_stays_canonical(
             counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         })),
     );
+    fixture.set_product_appearance(true);
     fixture.frame(0.0, true);
+    assert!(
+        fixture.harness.cache.presentation.as_ref().unwrap().sources
+            [&fixture.source(fixture.target)]
+            .is_ok(),
+        "authored initial product source must be certified"
+    );
     let id = fixture.tree.widget_id_for_node(fixture.target).unwrap();
     let count = fixture.tree.node_count();
-    fixture.replace(true, None);
+    let ticket = fixture.replace(true, None);
     fixture.frame(0.0, true);
+    assert_eq!(fixture.receipt(ticket), PresentationOutcome::Reserved);
     let canonical = fixture
         .tree
         .get_absolute_paint_rect(fixture.target)
@@ -346,6 +364,8 @@ fn transient_presentation_complete_button_stays_rigid_and_input_stays_canonical(
         .unwrap();
     for time in [0.25, 0.75] {
         let frame = fixture.frame(time, true);
+        assert_eq!(fixture.receipt(ticket), PresentationOutcome::Admitted);
+        assert!(frame.scene_built);
         let mut painted = Vec::new();
         leaves(&frame.scene_root, &mut painted);
         let surface = painted

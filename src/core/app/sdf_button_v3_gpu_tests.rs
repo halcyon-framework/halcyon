@@ -1589,3 +1589,272 @@ fn canonical_button_sdf_v3_press_release_publication_trace() {
         clicks.get()
     );
 }
+
+#[test]
+fn canonical_button_default_relief_comparison() {
+    use crate::core::appearance::ButtonPaintCase;
+    use crate::core::theme::DensityMode;
+    use std::io::Write;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/button-relief-evidence")
+        .join(format!("run-{stamp}"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut manifest = std::fs::File::create(directory.join("frames.tsv")).unwrap();
+    writeln!(
+        manifest,
+        "theme\tscale\tstate\tstage\tapply\trollback\tfile"
+    )
+    .unwrap();
+    println!(
+        "Button relief actual GPU comparison: {}",
+        directory.display()
+    );
+    let states = [
+        "rest",
+        "hover-apply",
+        "pressed-apply",
+        "pressed-rollback",
+        "pressed-stage",
+        "released",
+        "focus-apply",
+        "disabled-defaults",
+    ];
+    let write_ppm = |path: &std::path::Path, width: u32, height: u32, pixels: &[[u8; 4]]| {
+        assert_eq!(pixels.len(), (width * height) as usize);
+        let mut file = std::fs::File::create(path).unwrap();
+        write!(file, "P6\n{width} {height}\n255\n").unwrap();
+        for pixel in pixels {
+            file.write_all(&pixel[..3]).unwrap();
+        }
+    };
+    for dark in [false, true] {
+        for scale in [1.0, 2.0] {
+            let name = if dark { "dark" } else { "light" };
+            let (mut trial, stage_clicks, apply_id) = ReferenceETrial::new(dark, scale, 84.0, true);
+            trial.theme = if dark {
+                Theme::dark_with_density(DensityMode::Intermediate30)
+            } else {
+                Theme::light_with_density(DensityMode::Intermediate30)
+            };
+            crate::replace_widget!(
+                trial.tree,
+                trial.root,
+                Flex::row()
+                    .with_padding(EdgeInsets::all(8.0))
+                    .with_spacing(8.0)
+                    .with_wrap()
+                    .with_align_items(Alignment::Start)
+                    .with_background(Color::from_hex(if dark { 0x242424 } else { 0xF2F2F2 }))
+            );
+            let apply = trial.tree.find_node_by_widget_id(apply_id).unwrap();
+            let apply_label = trial
+                .tree
+                .add_child(apply, Box::new(Label::new("Apply")), None, 0);
+            let apply_clicks = Rc::new(Cell::new(0));
+            let observed = apply_clicks.clone();
+            crate::replace_widget!(
+                trial.tree,
+                apply,
+                Button::new(apply_label).on_click(move || observed.set(observed.get() + 1))
+            );
+            let rollback =
+                trial
+                    .tree
+                    .add_child(trial.root, Box::new(Button::new(NodeId(0))), None, 2);
+            let rollback_label =
+                trial
+                    .tree
+                    .add_child(rollback, Box::new(Label::new("Rollback")), None, 0);
+            let rollback_clicks = Rc::new(Cell::new(0));
+            let observed = rollback_clicks.clone();
+            crate::replace_widget!(
+                trial.tree,
+                rollback,
+                Button::new(rollback_label).on_click(move || observed.set(observed.get() + 1))
+            );
+            let rollback_id = trial.tree.widget_id_for_node(rollback).unwrap();
+            let binding = trial.settle(false);
+            trial.require_image = true;
+            let geometry = [trial.button, apply, rollback]
+                .map(|node| trial.tree.get_absolute_paint_rect(node).unwrap());
+            assert_eq!(geometry[0].size(), Size::new(84.0, 30.0));
+            for face in geometry {
+                assert!(face.width > 0.0 && face.height > 0.0);
+                assert!(face.x >= 0.0 && face.y >= 0.0);
+                assert!(face.x + face.width <= 240.0 && face.y + face.height <= 100.0);
+            }
+            let center =
+                |face: RectF| Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+            let stage_pos = center(geometry[0]);
+            let apply_pos = center(geometry[1]);
+            let rollback_pos = center(geometry[2]);
+            let (width, height) = ((240.0 * scale) as u32, (100.0 * scale) as u32);
+            let mut contact = vec![[0_u8; 4]; (width * height * states.len() as u32) as usize];
+            for (index, state) in states.into_iter().enumerate() {
+                match state {
+                    "hover-apply" => trial.hover_at(apply_pos),
+                    "pressed-apply" => trial.pointer_at(true, apply_pos),
+                    "pressed-rollback" => {
+                        trial.pointer_at(false, apply_pos);
+                        assert_eq!(apply_clicks.get(), 1);
+                        trial.hover_at(rollback_pos);
+                        trial.pointer_at(true, rollback_pos);
+                    }
+                    "pressed-stage" => {
+                        trial.pointer_at(false, rollback_pos);
+                        assert_eq!(rollback_clicks.get(), 1);
+                        trial.hover_at(stage_pos);
+                        trial.pointer_at(true, stage_pos);
+                    }
+                    "released" => {
+                        trial.pointer_at(false, stage_pos);
+                        assert_eq!(stage_clicks.get(), 1);
+                        trial.hover_at(Point::new(238.0, 98.0));
+                    }
+                    "focus-apply" => {
+                        trial.router.request_focus_for_widget(
+                            &mut trial.tree,
+                            apply_id,
+                            trial.domains.primary_state_mut(),
+                        );
+                    }
+                    "disabled-defaults" => {
+                        trial.tree.request_widget_enabled(apply, false).unwrap();
+                        trial.tree.request_widget_enabled(rollback, false).unwrap();
+                        let settled =
+                            crate::core::widget_availability::apply_pending_widget_availability(
+                                &mut trial.tree,
+                                &mut trial.router,
+                                &mut trial.fusion,
+                                trial.domains.primary_state_mut(),
+                                &mut trial.bindings,
+                                trial.renderer.text_engine_mut(),
+                            );
+                        assert!(settled.rejected.is_empty());
+                        assert_eq!(settled.changed.len(), 2);
+                    }
+                    _ => {}
+                }
+                trial.frame();
+                assert_eq!(
+                    [trial.button, apply, rollback]
+                        .map(|node| trial.tree.get_absolute_paint_rect(node).unwrap()),
+                    geometry,
+                    "visual state must preserve all three canonical allocations"
+                );
+                assert_eq!(
+                    trial.image().image.as_ref().unwrap().binding.identity(),
+                    binding.identity()
+                );
+                assert_eq!(
+                    trial.image().image.as_ref().unwrap().uv.x,
+                    if state == "pressed-stage" { 0.5 } else { 0.0 }
+                );
+                for (node, owner, pressed_state) in [
+                    (apply, apply_id, "pressed-apply"),
+                    (rollback, rollback_id, "pressed-rollback"),
+                ] {
+                    let button = trial
+                        .tree
+                        .node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<Button>()
+                        .unwrap();
+                    assert!(
+                        button.sdf_request_snapshot().is_none(),
+                        "ordinary controls use their default paint route"
+                    );
+                    let appearance = button.resolved_appearance().unwrap();
+                    let expected = if state == "disabled-defaults" {
+                        ButtonPaintCase::Disabled
+                    } else if state == pressed_state {
+                        ButtonPaintCase::Pressed
+                    } else if state == "hover-apply" && node == apply {
+                        ButtonPaintCase::Hovered
+                    } else {
+                        ButtonPaintCase::Resting
+                    };
+                    assert_eq!(appearance.paint_case(), expected);
+                    if state == "focus-apply" && node == apply {
+                        assert!(appearance.request().input.framework().focus_cue_visible());
+                    }
+                    assert!(
+                        !leaves(&trial.harness.local_fragment(owner).unwrap())
+                            .iter()
+                            .any(|node| matches!(node, SceneNode::Image(_)))
+                    );
+                }
+                assert_eq!(
+                    trial
+                        .domains
+                        .primary_state()
+                        .pointer_capture_manager
+                        .is_any_captured(),
+                    state.starts_with("pressed-")
+                );
+                let pixels = trial.pixels(&binding);
+                let filename = format!("{name}-{scale}x-{state}.ppm");
+                write_ppm(&directory.join(&filename), width, height, &pixels);
+                writeln!(
+                    manifest,
+                    "{name}\t{scale}\t{state}\t{:?}\t{:?}\t{:?}\t{filename}",
+                    geometry[0], geometry[1], geometry[2]
+                )
+                .unwrap();
+                let column = index % 4;
+                let row = index / 4;
+                for y in 0..height as usize {
+                    let destination =
+                        (row * height as usize + y) * width as usize * 4 + column * width as usize;
+                    contact[destination..destination + width as usize]
+                        .copy_from_slice(&pixels[y * width as usize..(y + 1) * width as usize]);
+                }
+            }
+            write_ppm(
+                &directory.join(format!("{name}-{scale}x-contact.ppm")),
+                width * 4,
+                height * 2,
+                &contact,
+            );
+            assert_eq!(stage_clicks.get(), 1);
+            assert_eq!(apply_clicks.get(), 1);
+            assert_eq!(rollback_clicks.get(), 1);
+            trial.require_image = false;
+            trial
+                .tree
+                .node_mut(trial.button)
+                .unwrap()
+                .widget
+                .as_any_mut()
+                .downcast_mut::<Button>()
+                .unwrap()
+                .request_sdf_material(None)
+                .unwrap();
+            trial.frame();
+            assert!(
+                trial
+                    .harness
+                    .cache
+                    .sdf_scene_custody
+                    .references()
+                    .is_empty()
+            );
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while trial.harness.cache.sdf_material_staging.is_some() {
+                assert!(Instant::now() < deadline);
+                trial.frame();
+            }
+            assert_eq!(
+                binding.availability(),
+                Err(ImageBindingFailure::Unregistered)
+            );
+        }
+    }
+}

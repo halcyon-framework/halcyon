@@ -4,6 +4,18 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TextArea frame visibility (0.227.9-beta)** — Keep the complete TextArea chrome above opaque section-container fills, with selection and glyphs strictly above the input surface. Restore the visible frame in composed layouts without changing colors, geometry, clipping, scrolling, overrides or input behavior.
+
+- **Refined default TextArea material (0.227.8-beta)** — Reuse the neutral input surface, restrained layered frame, caret and selection treatment in both themes and all densities while preserving public theme overrides, viewport, glyph metrics, clipping, scrollbars and input policy. Defer post-edit caret visibility until Layout publishes current scroll dimensions, fixing the final-line Enter panic. Correct the existing stretched TagInput test to verify actual glyph baselines and containment instead of equating different-sized text-box tops.
+
+- **Refined default TagInput material (0.227.7-beta)** — Use the shared neutral input material, layered edges, tonal chips and a flush affordance compartment in both themes and all densities. Preserve public theme overrides, current focus/Capture and validation cues, embedded editing, immediate commits, policies, chip hit areas and popup geometry; retain semantic creation/action colors and enforce strict paint order.
+
+- **Dimensional ordinary Button default (0.227.6-beta)** — Expose a lit bevel around an inset face through the existing Gradient and Border primitives in rest, hover, press and disabled states. Preserve all density/layout/hit/caption geometry, focus/input, prepared product precedence and explicit SDF materials; no Showcase exception or appearance flag.
+
+- **Refined default TimePicker material (0.227.5-beta)** — Use coherent neutral input surfaces, fine layered rectangular edges and a restrained Capture ring in both themes and every density. Project current framework focus/Capture and navigation-cue policy; preserve public theme overrides, intrinsic column geometry, text, editing, commit/revert and read-only behavior without flags or new renderer paths.
+
+- **Coherent default Button material (0.227.4-beta)** — Use a unified light/dark gradient family for ordinary rest, hover, press and disabled states, with a restrained edge, small corners, neutral focus and readable disabled captions. Preserve density metrics, activation/capture, prepared-product priority and existing explicit SDF appearances; no new appearance flags or renderer paths.
+
 - **V3 hover outline rounding (0.227.3-beta)** — Keep the Stage trial's existing hover/pressed border rounded to the same radius-3 face and focus cue. Colours, shadow, geometry, input and authenticated endpoint-pair custody are unchanged; other Button appearances retain their existing radii.
 
 - **Stage E finishing (0.227.2-beta)** — Shorten the Intermediate30 opt-in Stage trial to 84×30 with unchanged 13px caption metrics, round its existing V3 focus cue to the radius-3 face, and strengthen only LightV3's finite external contact shadow. Face tones, grain, material edge, DarkV3 material, V1/V2, other Buttons, endpoint-pair admission and input/custody behavior remain unchanged. Native visual acceptance stays open.

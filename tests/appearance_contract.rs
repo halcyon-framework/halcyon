@@ -4,9 +4,7 @@ use halcyon::core::focus_authority::FocusDomainId;
 use halcyon::core::layout::Padding;
 use halcyon::core::math::RectF;
 use halcyon::core::paint::Color;
-use halcyon::core::theme::{
-    ControlChromeCategory, ControlChromeState, ControlValidationState, Theme,
-};
+use halcyon::core::theme::Theme;
 
 const PRODUCT: ProductAppearanceOwner = ProductAppearanceOwner(42);
 const CONFIGURATION: AppearanceConfigurationId = AppearanceConfigurationId {
@@ -147,16 +145,16 @@ fn product_values(contract: &ButtonAppearanceContract) -> ButtonAppearanceValues
 
 #[test]
 fn appearance_contract_default_and_product_share_the_same_button_contract() {
-    use halcyon::core::paint::{ColorStop, GradientKind};
-
     let contract = ButtonAppearanceContract::standard();
     let theme = Theme::dark();
+    let default_values = theme.button_appearance_values(&contract);
+    let default_resting = default_values.resting.as_ref().unwrap().clone();
     let default = ButtonAppearanceConfiguration::new(
         FRAMEWORK_CONFIGURATION,
         contract.clone(),
         vec![ButtonAppearanceDefinition {
             selector: AppearanceSelector::button(),
-            values: theme.button_appearance_values(&contract),
+            values: default_values,
         }],
         vec![],
     )
@@ -189,13 +187,8 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
     assert_eq!(default_value.request().input, product_value.request().input);
     assert_ne!(default_value.metrics(), product_value.metrics());
     assert_ne!(default_value.composition(), product_value.composition());
-    assert_eq!(default_value.radius(), theme.radii.r0);
+    assert_eq!(default_value.radius(), default_resting.radius);
     assert_eq!(product_value.radius(), 6.0);
-    let chrome = theme.control_chrome(
-        ControlChromeCategory::RaisedClickable,
-        ControlChromeState::Idle,
-        ControlValidationState::Neutral,
-    );
     assert!(
         matches!(
             layer(&default_value, AppearanceRole::Surface),
@@ -203,8 +196,11 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
         ),
         "resting default Button must use the approved satin gradient"
     );
-    assert_eq!(layer(&default_value, AppearanceRole::Border), None);
-    assert_eq!(default_value.content_color(), chrome.content_color);
+    assert_eq!(
+        layer(&default_value, AppearanceRole::Border),
+        default_resting.border.map(AppearancePrimitive::Stroke)
+    );
+    assert_eq!(default_value.content_color(), default_resting.content_color);
     assert_eq!(
         *default_value.metrics(),
         ButtonAppearanceMetrics {
@@ -263,35 +259,15 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
             panic!("resting default Button must use the approved satin gradient");
         };
         let gradient = gradient.clone();
-        let definition = gradient.definition();
-        assert_eq!(definition.kind, GradientKind::Linear);
-        assert_eq!(definition.p0, (0.5, 0.0));
-        assert_eq!(definition.p1, (0.5, 1.0));
-        let colors = if theme.is_dark() {
-            [0x454545, 0x404040, 0x393939, 0x323232]
-        } else {
-            [0xF1F1F1, 0xEAEAEA, 0xE4E4E4, 0xD5D5D5]
-        };
-        assert_eq!(
-            definition.stops,
-            [0.0, 0.18, 0.74, 1.0]
-                .into_iter()
-                .zip(colors)
-                .map(|(offset, color)| ColorStop {
-                    offset,
-                    color: Color::from_hex(color),
-                })
-                .collect::<Vec<_>>()
+        assert!(
+            gradient
+                .definition()
+                .stops
+                .iter()
+                .all(|stop| stop.color.a == 1.0)
         );
-        assert!(definition.stops.iter().all(|stop| stop.color.a == 1.0));
-        let idle = theme.control_chrome(
-            ControlChromeCategory::RaisedClickable,
-            ControlChromeState::Idle,
-            ControlValidationState::Neutral,
-        );
-        assert_eq!(resting.radius, idle.radius);
-        assert_eq!(resting.content_color, idle.content_color);
-        assert!(resting.border.is_none());
+        let resting_radius = resting.radius;
+        let resting_border = resting.border;
         assert!(resting.underlay.is_none() && resting.overlay.is_none());
         assert_eq!(
             values.metrics,
@@ -302,54 +278,61 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
                 ),
             })
         );
-        for (state, paint) in [
+        let config = configuration(contract.clone(), values.clone());
+        for (facts, expected_case, paint) in [
             (
-                ControlChromeState::Hovered,
+                ButtonAppearanceFacts {
+                    hovered: true,
+                    ..ButtonAppearanceFacts::default()
+                },
+                ButtonPaintCase::Hovered,
                 values.hovered.as_ref().unwrap(),
             ),
             (
-                ControlChromeState::Pressed,
+                ButtonAppearanceFacts {
+                    pressed: true,
+                    ..ButtonAppearanceFacts::default()
+                },
+                ButtonPaintCase::Pressed,
                 values.pressed.as_ref().unwrap(),
             ),
             (
-                ControlChromeState::Disabled,
+                ButtonAppearanceFacts {
+                    enabled: false,
+                    ..ButtonAppearanceFacts::default()
+                },
+                ButtonPaintCase::Disabled,
                 values.disabled.as_ref().unwrap(),
             ),
         ] {
-            let chrome = theme.control_chrome(
-                ControlChromeCategory::RaisedClickable,
-                state,
-                ControlValidationState::Neutral,
+            assert!(matches!(&paint.surface, AppearanceSurface::Gradient(_)));
+            let state_request = AppearanceRequest {
+                input: AppearanceResolutionInput::new(
+                    resolution_input(false).framework(),
+                    facts,
+                    None,
+                ),
+                ..request.clone()
+            };
+            let state_value = resolved(&config, &state_request);
+            assert_eq!(state_value.paint_case(), expected_case);
+            assert_eq!(state_value.request().input, state_request.input);
+            assert_eq!(*state_value.metrics(), values.metrics.unwrap());
+            assert_eq!(state_value.radius(), paint.radius);
+            assert_eq!(state_value.content_color(), paint.content_color);
+            assert_eq!(
+                layer(&state_value, AppearanceRole::Surface),
+                Some(AppearancePrimitive::Surface(paint.surface.clone()))
             );
             assert_eq!(
-                paint.surface,
-                AppearanceSurface::Solid(chrome.fill.unwrap())
+                layer(&state_value, AppearanceRole::Border),
+                paint.border.map(AppearancePrimitive::Stroke)
             );
-            assert_eq!(
-                paint.border,
-                Some(AppearanceStroke {
-                    color: chrome.border_color,
-                    width: chrome.border_width,
-                })
-            );
-            assert_eq!(paint.content_color, chrome.content_color);
-            assert_eq!(paint.radius, chrome.radius);
             assert!(paint.underlay.is_none() && paint.overlay.is_none());
+            assert_eq!(layer(&state_value, AppearanceRole::FocusCue), None);
         }
-        let focused = theme.control_chrome(
-            ControlChromeCategory::RaisedClickable,
-            ControlChromeState::Focused,
-            ControlValidationState::Neutral,
-        );
-        assert_eq!(
-            values.focus,
-            Some(AppearanceStroke {
-                color: focused.focus_color,
-                width: focused.focus_width,
-            })
-        );
-        assert_eq!(focused.focus_width, theme.focus_ring.focused_width);
-        let config = configuration(contract.clone(), values);
+        let focused = values.focus.unwrap();
+        assert_eq!(focused.width, theme.focus_ring.focused_width);
         let unfocused_request = AppearanceRequest {
             input: resolution_input(false),
             ..request.clone()
@@ -361,20 +344,26 @@ fn appearance_contract_default_and_product_share_the_same_button_contract() {
                 gradient.clone()
             )))
         );
-        assert_eq!(layer(&unfocused, AppearanceRole::Border), None);
+        assert_eq!(unfocused.radius(), resting_radius);
+        assert_eq!(
+            layer(&unfocused, AppearanceRole::Border),
+            resting_border.map(AppearancePrimitive::Stroke)
+        );
         assert_eq!(layer(&unfocused, AppearanceRole::FocusCue), None);
         let focused_value = resolved(&config, &request);
         assert_eq!(
             layer(&focused_value, AppearanceRole::Surface),
             layer(&unfocused, AppearanceRole::Surface)
         );
-        assert_eq!(layer(&focused_value, AppearanceRole::Border), None);
+        assert_eq!(focused_value.metrics(), unfocused.metrics());
+        assert_eq!(focused_value.radius(), unfocused.radius());
+        assert_eq!(
+            layer(&focused_value, AppearanceRole::Border),
+            layer(&unfocused, AppearanceRole::Border)
+        );
         assert_eq!(
             layer(&focused_value, AppearanceRole::FocusCue),
-            Some(AppearancePrimitive::Stroke(AppearanceStroke {
-                color: focused.focus_color,
-                width: focused.focus_width,
-            }))
+            Some(AppearancePrimitive::Stroke(focused))
         );
     }
 }

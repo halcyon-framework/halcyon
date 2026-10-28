@@ -4128,7 +4128,10 @@ mod tests {
             .unwrap();
         assert!(tree.snapshot_button_sdf_requests().is_empty());
         let first_frame = frame(&mut tree, &mut harness, root);
-        assert!(!first_frame.scene_built && !first_frame.visual_changed);
+        // Publishing an explicit request restores its existing companion chrome.
+        assert!(first_frame.scene_built && first_frame.visual_changed);
+        let material_owner_local = harness.local_fragment(owner).unwrap();
+        assert!(!Arc::ptr_eq(&owner_local, &material_owner_local));
         let captured = tree.snapshot_button_sdf_requests();
         assert_eq!(captured.len(), 1);
         let first = captured[0].clone();
@@ -4171,7 +4174,7 @@ mod tests {
         );
         for (id, previous) in [
             (root_owner, &root_local),
-            (owner, &owner_local),
+            (owner, &material_owner_local),
             (peer_owner, &peer_local),
         ] {
             assert!(Arc::ptr_eq(previous, &harness.local_fragment(id).unwrap()));
@@ -4182,10 +4185,24 @@ mod tests {
             .unwrap();
         assert!(tree.is_current_button_sdf_request(&dark));
         let withdrawn_frame = frame(&mut tree, &mut harness, root);
-        assert!(!withdrawn_frame.scene_built && !withdrawn_frame.visual_changed);
+        assert!(withdrawn_frame.scene_built && withdrawn_frame.visual_changed);
+        assert!(!Arc::ptr_eq(
+            &material_owner_local,
+            &harness.local_fragment(owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &root_local,
+            &harness.local_fragment(root_owner).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &peer_local,
+            &harness.local_fragment(peer_owner).unwrap()
+        ));
         assert!(tree.snapshot_button_sdf_requests().is_empty());
         assert!(tree.pending_sdf_requests.is_none());
         assert!(!tree.is_current_button_sdf_request(&dark));
+        let stable_withdrawn = frame(&mut tree, &mut harness, root);
+        assert!(!stable_withdrawn.scene_built && !stable_withdrawn.visual_changed);
 
         button(&mut tree, owner_node)
             .request_sdf_material(Some(ButtonSdfRestingProfile::Light))

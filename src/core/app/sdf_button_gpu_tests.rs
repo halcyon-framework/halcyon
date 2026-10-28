@@ -122,8 +122,15 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
     use crate::renderer::sdf_frame_custody::SdfFramePlan;
     use std::io::Write;
 
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/4e-button-p14");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/4e-button-p14")
+        .join(format!("run-{stamp}"));
     std::fs::create_dir_all(&directory).unwrap();
+    println!("legacy Button actual GPU evidence: {}", directory.display());
 
     for (dark, scale) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
         let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
@@ -576,5 +583,322 @@ fn canonical_button_sdf_gpu_frames_preserve_generation_custody() {
             cleared,
             pending_at_observation
         );
+    }
+}
+
+#[test]
+fn canonical_button_default_gpu_evidence() {
+    use crate::core::appearance::ButtonPaintCase;
+    use crate::core::event::{FusedInputEvent, PointerButton, PointerButtonsState, PointerDevice};
+    use crate::core::theme::DensityMode;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use std::io::Write;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/button-default-evidence")
+        .join(format!("run-{stamp}"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut manifest = std::fs::File::create(directory.join("frames.tsv")).unwrap();
+    writeln!(manifest, "theme\tdensity\tscale\tstate\tface\tfile").unwrap();
+    println!(
+        "ordinary Button actual GPU evidence: {}",
+        directory.display()
+    );
+    let write_ppm = |path: &std::path::Path, width: u32, height: u32, pixels: &[[u8; 4]]| {
+        assert_eq!(pixels.len(), (width * height) as usize);
+        let mut file = std::fs::File::create(path).unwrap();
+        write!(file, "P6\n{width} {height}\n255\n").unwrap();
+        for pixel in pixels {
+            file.write_all(&pixel[..3]).unwrap();
+        }
+    };
+    let states = [
+        ("rest", ButtonPaintCase::Resting),
+        ("hover", ButtonPaintCase::Hovered),
+        ("pressed", ButtonPaintCase::Pressed),
+        ("focus", ButtonPaintCase::Resting),
+        ("disabled", ButtonPaintCase::Disabled),
+    ];
+    for dark in [false, true] {
+        for scale in [1.0_f32, 1.5, 2.0] {
+            let theme_name = if dark { "dark" } else { "light" };
+            let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+                .expect("actual Button GPU required");
+            let gpu = renderer.gpu_resources();
+            assert_eq!(gpu.format, wgpu::TextureFormat::Bgra8UnormSrgb);
+            let bounds = RectF::new(0.0, 0.0, 160.0, 80.0);
+            let mut compositor = Compositor::new(bounds);
+            let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+            let (width, height) = ((160.0 * scale) as u32, (80.0 * scale) as u32);
+            renderer
+                .register_headless_render_target(surface, (width, height), scale)
+                .unwrap();
+            let target = renderer.custom_render_target_snapshot(surface).unwrap();
+            let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ordinary default Button evidence"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: gpu.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let mut contact = vec![[0_u8; 4]; (width * height * states.len() as u32 * 4) as usize];
+            for (row, (density, density_name)) in [
+                (DensityMode::Compact, "compact24"),
+                (DensityMode::Regular, "regular28"),
+                (DensityMode::Intermediate30, "intermediate30"),
+                (DensityMode::Comfortable, "comfortable32"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let theme = if dark {
+                    Theme::dark_with_density(density)
+                } else {
+                    Theme::light_with_density(density)
+                };
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(
+                    Box::new(
+                        Flex::column()
+                            .with_padding(EdgeInsets::all(20.0))
+                            .with_align_items(Alignment::Start)
+                            .with_background(Color::from_hex(if dark {
+                                0x242424
+                            } else {
+                                0xF2F2F2
+                            })),
+                    ),
+                    None,
+                    0,
+                );
+                let clicks = Rc::new(Cell::new(0));
+                let observed = clicks.clone();
+                let node = tree.add_child(
+                    root,
+                    Box::new(
+                        Button::with_text("Apply")
+                            .on_click(move || observed.set(observed.get() + 1)),
+                    ),
+                    None,
+                    0,
+                );
+                let owner = tree.widget_id_for_node(node).unwrap();
+                let mut domains = InteractionDomains::new();
+                let mut router = EventRouter::new();
+                let mut bindings = BindingRegistry::new();
+                let mut fusion = InputFusion::new();
+                let mut harness = RetainedSceneTestHarness::new();
+                let mut geometry = None;
+                let mut caption = None;
+                for (column, &(state, expected)) in states.iter().enumerate() {
+                    let rect = tree
+                        .get_absolute_paint_rect(node)
+                        .unwrap_or(RectF::new(20.0, 20.0, 80.0, 30.0));
+                    let pos = Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+                    macro_rules! route {
+                        ($event:expr) => {
+                            router.route_input_event(
+                                &mut tree,
+                                $event,
+                                Some(root),
+                                renderer.text_engine_mut(),
+                                None,
+                                domains.primary_state_mut(),
+                                &mut bindings,
+                            )
+                        };
+                    }
+                    match state {
+                        "hover" => {
+                            route!(FusedInputEvent::PointerMove {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                pos,
+                                delta: (0.0, 0.0),
+                                device: PointerDevice::Mouse,
+                                buttons: PointerButtonsState::default()
+                            });
+                        }
+                        "pressed" => {
+                            route!(FusedInputEvent::PointerDown {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                pos,
+                                device: PointerDevice::Mouse,
+                                button: PointerButton::Primary,
+                                click_count: 1
+                            });
+                        }
+                        "focus" => {
+                            route!(FusedInputEvent::PointerUp {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                pos,
+                                device: PointerDevice::Mouse,
+                                button: PointerButton::Primary
+                            });
+                            route!(FusedInputEvent::PointerMove {
+                                window_id: WindowId::PRIMARY,
+                                time: Instant::now(),
+                                pos: Point::new(2.0, 2.0),
+                                delta: (0.0, 0.0),
+                                device: PointerDevice::Mouse,
+                                buttons: PointerButtonsState::default()
+                            });
+                            router.request_focus_for_widget(
+                                &mut tree,
+                                owner,
+                                domains.primary_state_mut(),
+                            );
+                            assert_eq!(clicks.get(), 1, "routed release activates once");
+                        }
+                        "disabled" => {
+                            tree.request_widget_enabled(node, false).unwrap();
+                            let settled =
+                                crate::core::widget_availability::apply_pending_widget_availability(
+                                    &mut tree,
+                                    &mut router,
+                                    &mut fusion,
+                                    domains.primary_state_mut(),
+                                    &mut bindings,
+                                    renderer.text_engine_mut(),
+                                );
+                            assert!(settled.rejected.is_empty());
+                            assert_eq!(settled.changed, vec![owner]);
+                        }
+                        _ => {}
+                    }
+                    harness.advance_transition_time((column + 1) as f64);
+                    let frame = harness.frame_with_scene_inputs(
+                        &mut tree,
+                        root,
+                        Constraints::tight(bounds.size()),
+                        &theme,
+                        renderer.text_engine_mut(),
+                        &crate::core::icons::builtin_registry(),
+                        Some(target),
+                        Some((&domains, WindowId::PRIMARY)),
+                        TooltipSceneInput::Explicit(None),
+                    );
+                    assert!(
+                        frame.scene_built,
+                        "state transition must produce a current scene"
+                    );
+                    let face = tree.get_absolute_paint_rect(node).unwrap();
+                    assert!(face.width > 0.0 && face.height > 0.0);
+                    if let Some(before) = geometry {
+                        assert_eq!(face, before, "paint state preserves allocation");
+                    } else {
+                        geometry = Some(face);
+                    }
+                    let button = tree
+                        .node(node)
+                        .unwrap()
+                        .widget
+                        .as_any()
+                        .downcast_ref::<Button>()
+                        .unwrap();
+                    assert!(button.sdf_request_snapshot().is_none());
+                    let resolved = button.resolved_appearance().unwrap();
+                    assert_eq!(resolved.paint_case(), expected);
+                    let facts = resolved.request().input.button();
+                    assert_eq!(facts.enabled, state != "disabled");
+                    assert_eq!(facts.pressed, state == "pressed");
+                    assert!(resolved.request().input.selection().is_none());
+                    if state == "focus" {
+                        assert!(resolved.request().input.framework().focus_cue_visible());
+                    }
+                    assert_eq!(
+                        domains.primary_state().keyboard_mode,
+                        KeyboardAuthorityMode::Navigation
+                    );
+                    assert_eq!(
+                        domains
+                            .primary_state()
+                            .pointer_capture_manager
+                            .is_any_captured(),
+                        state == "pressed"
+                    );
+                    assert!(harness.cache.sdf_scene_custody.references().is_empty());
+                    let local = leaves(&harness.local_fragment(owner).unwrap());
+                    assert!(!local.iter().any(|node| matches!(node, SceneNode::Image(_))));
+                    let texts = local
+                        .iter()
+                        .filter_map(|node| match node {
+                            SceneNode::Text(text) => {
+                                Some((text.text.clone(), text.position, text.font_size))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert!(texts.iter().any(|text| text.0 == "Apply"));
+                    if let Some(before) = &caption {
+                        assert_eq!(&texts, before, "state preserves caption geometry");
+                    } else {
+                        caption = Some(texts);
+                    }
+                    let mut scene = SceneGraph::new();
+                    scene.root = frame.scene_root;
+                    let plan = DrawPlanBuilder::new().build_multi(
+                        &HashMap::from([(surface, scene)]),
+                        compositor.snapshot_multi(),
+                        &mut MeshCache::new(),
+                        |_| scale,
+                        0,
+                    );
+                    let compiled = renderer
+                        .compile_multi(&plan)
+                        .unwrap()
+                        .expect("ordinary Button compiled target");
+                    assert!(
+                        compiled
+                            .text_realization(surface)
+                            .unwrap()
+                            .outcome()
+                            .is_complete()
+                    );
+                    let command = renderer
+                        .encode_compiled_target_for_test(
+                            &compiled,
+                            surface,
+                            &output.create_view(&Default::default()),
+                        )
+                        .expect("actual ordinary Button output");
+                    gpu.queue.submit([command]);
+                    let pixels = read_pixels(&gpu, &output, width, height);
+                    let filename = format!("{theme_name}-{density_name}-{scale}x-{state}.ppm");
+                    write_ppm(&directory.join(&filename), width, height, &pixels);
+                    writeln!(
+                        manifest,
+                        "{theme_name}\t{density_name}\t{scale}\t{state}\t{face:?}\t{filename}"
+                    )
+                    .unwrap();
+                    for y in 0..height as usize {
+                        let destination =
+                            (row * height as usize + y) * width as usize * states.len()
+                                + column * width as usize;
+                        contact[destination..destination + width as usize]
+                            .copy_from_slice(&pixels[y * width as usize..(y + 1) * width as usize]);
+                    }
+                }
+            }
+            write_ppm(
+                &directory.join(format!("{theme_name}-{scale}x-contact.ppm")),
+                width * states.len() as u32,
+                height * 4,
+                &contact,
+            );
+        }
     }
 }

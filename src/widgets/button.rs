@@ -360,6 +360,8 @@ pub struct Button {
     appearance_metrics: Option<ButtonAppearanceMetrics>,
     /// Immutable last update result; paint cannot publish or mutate it.
     resolved_appearance: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+    /// Geometry qualification published with the resolved values.
+    default_relief_published: bool,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
     binding: Option<(BindingKey, ChangeWriter)>,
 }
@@ -470,6 +472,7 @@ impl Button {
             appearance_pending: true,
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
+            default_relief_published: false,
             binding: None,
         }
     }
@@ -504,6 +507,7 @@ impl Button {
             appearance_pending: true,
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
+            default_relief_published: false,
             binding: None,
         }
     }
@@ -787,7 +791,11 @@ impl Button {
             contract.clone(),
             vec![ButtonAppearanceDefinition {
                 selector: selector.clone(),
-                values: theme.button_appearance_values(&contract),
+                values: if self.sdf_request.published.is_some() {
+                    theme.button_material_appearance_values(&contract)
+                } else {
+                    theme.button_appearance_values(&contract)
+                },
             }],
             Vec::new(),
         )
@@ -914,16 +922,20 @@ impl Widget for Button {
                 }
             }
         });
-        let paint_changed = match (&self.resolved_appearance, &next) {
-            (Ok(before), Ok(after)) => {
-                before.radius() != after.radius()
-                    || before.content_color() != after.content_color()
-                    || before.composition() != after.composition()
-            }
-            (Err(before), Err(after)) => before != after,
-            _ => true,
-        };
+        let next_default_relief =
+            self.requested_appearance.is_none() && self.sdf_request_snapshot().is_none();
+        let paint_changed = self.default_relief_published != next_default_relief
+            || match (&self.resolved_appearance, &next) {
+                (Ok(before), Ok(after)) => {
+                    before.radius() != after.radius()
+                        || before.content_color() != after.content_color()
+                        || before.composition() != after.composition()
+                }
+                (Err(before), Err(after)) => before != after,
+                _ => true,
+            };
         self.resolved_appearance = next;
+        self.default_relief_published = next_default_relief;
         self.appearance_pending = false;
         if paint_changed {
             cx.invalidate_paint();
@@ -1047,6 +1059,31 @@ impl Widget for Button {
             Some(appearance.request().input.framework()),
             "Button paint must consume its update's framework publication"
         );
+        let default_relief = self.default_relief_published;
+        let radius = if default_relief {
+            appearance
+                .radius()
+                .min(rect.width.max(0.0) * 0.5)
+                .min(rect.height.max(0.0) * 0.5)
+        } else {
+            appearance.radius()
+        };
+        let bevel = if default_relief {
+            appearance
+                .composition()
+                .iter()
+                .find_map(|layer| match (&layer.role, &layer.primitive) {
+                    (AppearanceRole::Border, AppearancePrimitive::Stroke(stroke)) => {
+                        Some(stroke.width * 3.0)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(0.0)
+                .min(rect.width.max(0.0) * 0.25)
+                .min(rect.height.max(0.0) * 0.25)
+        } else {
+            0.0
+        };
         let key = SceneNodeKey::from(self.id.0);
         let outline_radius = if self
             .sdf_request_snapshot()
@@ -1054,7 +1091,7 @@ impl Widget for Button {
         {
             3.0
         } else {
-            appearance.radius()
+            radius
         };
         let sdf = self
             .sdf_request_snapshot()
@@ -1085,20 +1122,36 @@ impl Widget for Button {
                         continue;
                     }
                 }
+                // Only the framework default exposes its underlay as a bevel.
+                // Prepared product surfaces and material images retain their full face.
+                let (surface_rect, surface_radius) =
+                    if layer.role == AppearanceRole::Surface && default_relief {
+                        (
+                            RectF::new(
+                                rect.x + bevel,
+                                rect.y + bevel,
+                                rect.width - bevel * 2.0,
+                                rect.height - bevel * 2.0,
+                            ),
+                            (radius - bevel).max(0.0),
+                        )
+                    } else {
+                        (rect, radius)
+                    };
                 match &layer.primitive {
                     AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) => {
                         cx.scene.push_rounded_rect(
-                            rect,
+                            surface_rect,
                             *color,
-                            RoundedCorners::uniform(appearance.radius()),
+                            RoundedCorners::uniform(surface_radius),
                             z,
                             (layer.role == AppearanceRole::Surface).then_some(key),
                         );
                     }
                     AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) => {
                         cx.scene.push_gradient_rect(
-                            rect,
-                            appearance.radius(),
+                            surface_rect,
+                            surface_radius,
                             gradient.definition(),
                             z,
                             (layer.role == AppearanceRole::Surface).then_some(key),
@@ -1636,6 +1689,7 @@ mod sdf_request_tests {
         assert_eq!(button.sdf_request.revision, None);
         button.update(0.0, &mut cx);
         let first = button.sdf_request_snapshot().unwrap();
+        let material_style = button.appearance_style(&theme).unwrap();
         assert_eq!(first.profile, ButtonSdfRestingProfile::Light);
         assert_eq!(
             first.revision,
@@ -1716,11 +1770,12 @@ mod sdf_request_tests {
         let light = button.sdf_request_snapshot().unwrap();
         assert_eq!(light.profile, ButtonSdfRestingProfile::Light);
         assert_eq!(light.revision, dark.revision.checked_increment().unwrap());
-        assert_eq!(button.appearance_style(&theme).unwrap(), default_style);
+        assert_eq!(button.appearance_style(&theme).unwrap(), material_style);
         button.request_sdf_material(None).unwrap();
         assert_eq!(button.sdf_request_snapshot(), Some(light));
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), None);
+        assert_eq!(button.appearance_style(&theme).unwrap(), default_style);
         let withdrawn_revision = button.sdf_request.revision.unwrap();
         assert_eq!(
             withdrawn_revision,

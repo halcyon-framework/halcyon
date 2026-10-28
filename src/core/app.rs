@@ -3524,7 +3524,7 @@ impl RetainedSceneTestHarness {
         (frame, pending || manager.needs_tick())
     }
 
-    fn frame_with_optional_custom_render_target(
+    pub(crate) fn frame_with_optional_custom_render_target(
         &mut self,
         widget_tree: &mut WidgetTree,
         root: NodeId,
@@ -19867,13 +19867,13 @@ mod cursor_application_tests {
     #[test]
     fn cursor_tag_stretched_inline_preserves_allocated_text_baseline() {
         use crate::core::layout::Alignment;
-        use crate::core::scene::SceneNode;
+        use crate::core::scene::{SceneNode, TextNode};
         use crate::widgets::flex::Flex;
-        fn collect(nodes: &[SceneNode], glyphs: &mut Vec<(String, f32)>) {
+        fn collect(nodes: &[SceneNode], glyphs: &mut Vec<TextNode>) {
             for node in nodes {
                 match node {
                     SceneNode::Text(text) if text.text == "A" || text.text == "query" => {
-                        glyphs.push((text.text.clone(), text.position.y))
+                        glyphs.push(text.clone())
                     }
                     SceneNode::RetainedFragment(fragment) => collect(&fragment.children, glyphs),
                     SceneNode::Clip(clip) => collect(&clip.children, glyphs),
@@ -19949,16 +19949,36 @@ mod cursor_application_tests {
         let owner = f.tree.widget_id_for_node(tag).unwrap();
         let mut glyphs = Vec::new();
         collect(&f.retained.local_fragment(owner).unwrap(), &mut glyphs);
-        let chip_y = glyphs.iter().find(|(s, _)| s == "A").expect("chip glyph").1;
-        let inline_y = glyphs
-            .iter()
-            .find(|(s, _)| s == "query")
-            .expect("inline glyph")
-            .1;
-        assert!(
-            (chip_y - inline_y).abs() <= 0.001,
-            "chip={chip_y}, editor={inline_y}"
-        );
+        assert_eq!(glyphs.len(), 2, "one chip and one inline editor text run");
+        let theme = &f.app.context.theme;
+        for (label, font_size) in [
+            ("A", theme.typography.font_size),
+            ("query", theme.typography.input_font_size),
+        ] {
+            let glyph = glyphs
+                .iter()
+                .find(|glyph| glyph.text == label)
+                .expect("allocated control text");
+            assert_eq!(glyph.font_size, font_size);
+            let metrics = f.text.font_metrics(glyph.font_size);
+            let actual_baseline = glyph.position.y + metrics.ascent;
+            let expected_baseline = rect.y
+                + crate::core::text_engine::compute_control_text_baseline_y(
+                    rect.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    theme.typography.baseline_offset,
+                );
+            assert!(
+                (actual_baseline - expected_baseline).abs() <= 0.001,
+                "{label}: baseline={actual_baseline}, expected={expected_baseline}, rect={rect:?}"
+            );
+            assert!(
+                glyph.position.y >= rect.y - 0.001
+                    && actual_baseline + metrics.descent <= rect.bottom() + 0.001,
+                "{label}: glyph metrics must fit the allocated control rect {rect:?}"
+            );
+        }
     }
 
     struct HideOnCapture {

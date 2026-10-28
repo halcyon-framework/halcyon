@@ -10,6 +10,7 @@ use crate::core::paint::{
     Color, LAYER_CONTENT, LAYER_FOCUS, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan,
 };
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::ControlChromeState;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 pub use crate::model::time_value::TimeValue;
@@ -219,68 +220,81 @@ impl TimePicker {
         cols
     }
 
-    /// Paint when used standalone (not in popup). Uses push_rect for backgrounds.
     fn paint_standalone(&self, cx: &mut PaintContext, rect: RectF) {
         let rect = RectF::new(rect.x, rect.y, self.cached_width.get(), rect.height);
         let t = cx.theme;
         let geom = &t.geometry.time_picker;
-
-        // 1. Background
-        cx.scene
-            .push_rect(rect, t.colors.surfaces.content, LAYER_CONTENT, None);
-
-        // 2. Focused column highlight (capture mode only)
-        if self.in_capture {
-            let highlight_rect = self.highlight_rect(rect, geom);
-            cx.scene.push_rect(
-                highlight_rect,
-                t.colors.surfaces.level2,
-                LAYER_CONTENT + 1,
-                None,
-            );
-        }
-
-        // 3-6. Text content
-        self.paint_text_content(cx, rect, LAYER_CONTENT + 2);
-
-        // 7. Three-state border: unfocused → focused (navigation) → captured (editing)
-        let (border_color, border_width) = if self.focused {
-            (t.colors.borders.focus, 2.0)
+        let captured = cx.has_capture();
+        let state = if captured {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
         } else {
-            (t.colors.borders.default, 1.0)
+            ControlChromeState::Idle
         };
+        let style = t.time_picker_chrome(state);
+        let chrome = style.chrome;
+        let radius = geom
+            .radius
+            .min(rect.width * 0.5)
+            .min(rect.height * 0.5)
+            .max(0.0);
+        let edge = chrome.border_width;
+        let inner = RectF::new(
+            rect.x + edge,
+            rect.y + edge,
+            (rect.width - edge * 2.0).max(0.0),
+            (rect.height - edge * 2.0).max(0.0),
+        );
+        let inset = edge + t.borders.b1;
+        let face = RectF::new(
+            rect.x + inset,
+            rect.y + inset,
+            (rect.width - inset * 2.0).max(0.0),
+            (rect.height - inset * 2.0).max(0.0),
+        );
         cx.scene
-            .push_border_rect(rect, border_color, border_width, LAYER_CONTENT + 3, None);
-
-        // 8. Capture ring (Editing mode only)
-        if self.in_capture {
-            let fr = &t.focus_ring;
+            .push_rect(rect, chrome.border_color, LAYER_CONTENT, None);
+        cx.scene
+            .push_rect(inner, style.inner_edge, LAYER_CONTENT + 1, None);
+        cx.scene.push_rect(
+            face,
+            chrome.fill.unwrap_or(t.colors.surfaces.content),
+            LAYER_CONTENT + 2,
+            None,
+        );
+        if captured {
+            if let Some(highlight) = self.highlight_rect(rect, geom).intersection(&face) {
+                cx.scene
+                    .push_rect(highlight, style.affordance, LAYER_CONTENT + 3, None);
+            }
+        }
+        self.paint_text_content(cx, rect, LAYER_CONTENT + 4);
+        if captured {
             cx.scene.push_shadow(
                 rect,
-                t.geometry.time_picker.radius,
+                radius,
                 ShadowMode::Ring,
                 (0.0, 0.0),
-                fr.spread + 0.5,
+                t.focus_ring.spread,
                 0.4,
-                fr.capture_color.with_alpha(0.85),
+                chrome.focus_color.with_alpha(t.focus_ring.alpha),
                 LAYER_FOCUS,
                 None,
             );
         }
     }
 
-    /// Paint when embedded in a popup overlay. ALL content goes through text pipeline
-    /// because the overlay pass has no text rendering section.
     fn paint_embedded(&self, cx: &mut PaintContext, rect: RectF) {
         let t = cx.theme;
         let geom = &t.geometry.time_picker;
         let base = self.base_layer();
         let font_size = t.typography.font_size;
 
-        // 1. Column highlight via TextBackgroundSpan (capture mode only)
-        if self.in_capture {
+        if cx.has_capture() {
             let hr = self.highlight_rect(rect, geom);
             let dummy_run = cx.text_engine.shape(" ", font_size);
+            let style = t.time_picker_chrome(ControlChromeState::Captured);
             cx.scene.push_text_with_backgrounds(
                 &dummy_run,
                 hr.x,
@@ -291,17 +305,14 @@ impl TimePicker {
                     y_offset: 0.0,
                     width: hr.width,
                     height: hr.height,
-                    color: t.colors.surfaces.level2,
+                    color: style.affordance,
                 }],
                 base + 1,
                 None,
             );
         }
 
-        // 2-5. Text content (already uses push_text_with_backgrounds)
         self.paint_text_content(cx, rect, base + 2);
-
-        // No border when embedded — popup frame provides it
     }
 
     fn highlight_rect(&self, rect: RectF, geom: &crate::core::theme::TimePickerGeometry) -> RectF {
@@ -429,7 +440,9 @@ impl TimePicker {
             let ampm_text = self.display_ampm();
             let ampm_run = cx.text_engine.shape(ampm_text, font_size);
             let ampm_x = after_minute_x + (geom.ampm_width - ampm_run.width) * 0.5;
-            let ampm_color = if self.focused && self.focused_column == TimeColumn::AmPm {
+            let ampm_color = if (cx.has_focus_cue() || cx.has_capture())
+                && self.focused_column == TimeColumn::AmPm
+            {
                 t.colors.typography.primary
             } else {
                 t.colors.typography.secondary
@@ -1123,5 +1136,86 @@ mod tests {
         assert_eq!(picker.working.hour, 12);
         assert_eq!(picker.focused_column, TimeColumn::Minute);
         assert_eq!(picker.digit_buffer, None);
+    }
+
+    #[test]
+    fn time_picker_theme_overrides_remain_resolved_inputs() {
+        use crate::core::theme::{DensityMode, Theme};
+
+        for dark in [false, true] {
+            for density in [
+                DensityMode::Compact,
+                DensityMode::Regular,
+                DensityMode::Intermediate30,
+                DensityMode::Comfortable,
+            ] {
+                let mut theme = if dark {
+                    Theme::dark_with_density(density)
+                } else {
+                    Theme::light_with_density(density)
+                };
+                assert_eq!(
+                    theme
+                        .time_picker_chrome(ControlChromeState::Captured)
+                        .chrome
+                        .focus_color,
+                    theme
+                        .input_chrome(ControlChromeState::Captured)
+                        .chrome
+                        .focus_color,
+                );
+                let other_default = if dark {
+                    Theme::light_with_density(density)
+                } else {
+                    Theme::dark_with_density(density)
+                };
+                theme.focus_ring.capture_color = other_default.focus_ring.capture_color;
+                assert_eq!(
+                    theme
+                        .time_picker_chrome(ControlChromeState::Captured)
+                        .chrome
+                        .focus_color,
+                    theme.focus_ring.capture_color,
+                );
+                let geometry = theme.geometry.time_picker;
+                theme.colors.surfaces.content = theme.colors.semantic.info;
+                theme.colors.surfaces.level2 = theme.colors.semantic.warning;
+                theme.colors.borders.default = theme.colors.semantic.error;
+                theme.colors.borders.focus = theme.colors.semantic.success;
+                theme.focus_ring.capture_color = theme.colors.icons.folder;
+
+                for state in [
+                    ControlChromeState::Idle,
+                    ControlChromeState::Focused,
+                    ControlChromeState::Captured,
+                ] {
+                    let style = theme.time_picker_chrome(state);
+                    assert_eq!(style.chrome.fill, Some(theme.colors.surfaces.content));
+                    assert_eq!(style.affordance, theme.colors.surfaces.level2);
+                    let expected_border = if state == ControlChromeState::Idle {
+                        theme.colors.borders.default
+                    } else {
+                        theme.colors.borders.focus
+                    };
+                    assert_eq!(style.chrome.border_color, expected_border);
+                    if state == ControlChromeState::Captured {
+                        assert_eq!(style.chrome.focus_color, theme.focus_ring.capture_color);
+                    }
+                }
+                assert_eq!(
+                    theme.geometry.time_picker.column_width,
+                    geometry.column_width
+                );
+                assert_eq!(
+                    theme.geometry.time_picker.column_height,
+                    geometry.column_height
+                );
+                assert_eq!(
+                    theme.geometry.time_picker.separator_width,
+                    geometry.separator_width
+                );
+                assert_eq!(theme.geometry.time_picker.radius, geometry.radius);
+            }
+        }
     }
 }

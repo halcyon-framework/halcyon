@@ -87,7 +87,7 @@ use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -579,6 +579,7 @@ impl TextArea {
         let cache = &mut self.state.layout_cache;
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
         self.layout_dirty.set(false);
+        self.request_focus_visibility_update();
     }
 
     /// Get text viewport rect from widget rect (includes padding, excludes scrollbar gutters)
@@ -733,15 +734,12 @@ impl TextArea {
         self.needs_focus_visibility_update.set(true);
     }
 
-    /// K.INV1: Smart focus visibility handler.
-    /// If layout is dirty (after mutation), defers update to after layout rebuild.
-    /// If layout is fresh (after navigation), updates immediately.
+    /// Defer visibility until Layout has published current text and scroll geometry.
     fn update_focus_visibility(&self) {
-        if self.layout_dirty.get() {
-            // K.INV1: Cache is stale, defer until layout rebuild
+        if self.layout_dirty.get() || self.needs_focus_visibility_update.get() {
+            // Layout publishes scroll dimensions before consuming this request.
             self.request_focus_visibility_update();
         } else {
-            // Cache is fresh, safe to update immediately
             self.ensure_focus_visible();
         }
     }
@@ -1769,42 +1767,54 @@ impl Widget for TextArea {
         } else {
             ControlChromeState::Idle
         };
-        let chrome = t.control_chrome(
-            ControlChromeCategory::RecessedEditable,
-            chrome_state,
-            ControlValidationState::Neutral,
-        );
-        let border_w = chrome.border_width;
-        let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false);
-
-        // SPEC-HAL-332 ControlChrome: TextArea is a recessed/editable surface
-        // with a flat border-shift shell. No inner shadow/glow decoration.
+        let style = t.text_area_chrome(chrome_state);
+        let radius = t
+            .chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false)
+            .max(0.0)
+            .min(rect.width.max(0.0) * 0.5)
+            .min(rect.height.max(0.0) * 0.5);
+        let border_w = style
+            .chrome
+            .border_width
+            .max(0.0)
+            .min(rect.width.max(0.0) * 0.5)
+            .min(rect.height.max(0.0) * 0.5);
+        let inset = (border_w + cx.one_px())
+            .min(rect.width.max(0.0) * 0.5)
+            .min(rect.height.max(0.0) * 0.5);
+        // Keep every chrome band above section-container fills.
         cx.scene.push_rounded_rect(
             rect,
-            chrome.border_color,
+            style.chrome.border_color,
             RoundedCorners::uniform(radius),
-            2,
+            LAYER_CONTENT,
             None,
         );
-        emit_rect_count += 1; // Border
-
-        // Background (inset by border width; z=3 so it paints ON TOP of the
-        // border, leaving only the `border_w`-thick frame visible at the edges).
-        let bg_color = t.colors.surfaces.content;
-        let inset_rect = RectF::new(
-            rect.x + border_w,
-            rect.y + border_w,
-            rect.width - border_w * 2.0,
-            rect.height - border_w * 2.0,
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                rect.x + border_w,
+                rect.y + border_w,
+                (rect.width - border_w * 2.0).max(0.0),
+                (rect.height - border_w * 2.0).max(0.0),
+            ),
+            style.inner_edge,
+            RoundedCorners::uniform((radius - border_w).max(0.0)),
+            LAYER_CONTENT + 1,
+            None,
         );
         cx.scene.push_rounded_rect(
-            inset_rect,
-            chrome.fill.unwrap_or(bg_color),
-            RoundedCorners::uniform((radius - border_w).max(0.0)),
-            3,
+            RectF::new(
+                rect.x + inset,
+                rect.y + inset,
+                (rect.width - inset * 2.0).max(0.0),
+                (rect.height - inset * 2.0).max(0.0),
+            ),
+            style.chrome.fill.unwrap_or(t.colors.surfaces.content),
+            RoundedCorners::uniform((radius - inset).max(0.0)),
+            LAYER_CONTENT + 2,
             cx.scene_key,
         );
-        emit_rect_count += 1; // Background
+        emit_rect_count += 3;
 
         let font_size = t.typography.input_font_size;
         // SPEC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
@@ -1843,7 +1853,7 @@ impl Widget for TextArea {
         let sel_end = self.state.selection.anchor.max(self.state.selection.head);
 
         // Selection color (semi-transparent to show text through)
-        let mut sel_color = t.colors.accents.muted;
+        let mut sel_color = style.selection;
         sel_color.a = t.typography.selection_alpha;
 
         // SPEC-EXIT-A1: Text-native selection and caret rendering
@@ -1926,7 +1936,7 @@ impl Widget for TextArea {
                             // layout cache is not rebuilt on a theme-only repaint).
                             t.colors.typography.primary,
                             backgrounds,
-                            LAYER_CONTENT + 2,
+                            LAYER_CONTENT + 4,
                             cx.scene,
                         );
                         emit_text_count += 1;
@@ -1957,7 +1967,8 @@ impl Widget for TextArea {
                             self.empty_line_selection_width,
                             line.height,
                         );
-                        cx.scene.push_rect(marker_rect, sel_color, 3, cx.scene_key);
+                        cx.scene
+                            .push_rect(marker_rect, sel_color, LAYER_CONTENT + 3, cx.scene_key);
                         emit_rect_count += 1;
                     }
                 }
@@ -1975,7 +1986,7 @@ impl Widget for TextArea {
                     text_viewport.x - scroll_x,
                     text_top_y,
                     color,
-                    LAYER_CONTENT + 2,
+                    LAYER_CONTENT + 4,
                     cx.scene,
                 );
                 emit_text_count += 1;
@@ -2001,7 +2012,7 @@ impl Widget for TextArea {
             // Caret must be above glyphs - use LAYER_OVERLAY to render after text
             cx.scene.push_rect(
                 caret_rect,
-                t.colors.accents.primary,
+                style.caret,
                 crate::core::paint::LAYER_OVERLAY,
                 cx.scene_key,
             );
@@ -3886,7 +3897,7 @@ mod tests {
                 assert_eq!(carets.len(), expected_carets);
                 assert!(!texts.is_empty());
                 for text in &texts {
-                    assert_eq!(text.font_size, theme.typography.font_size);
+                    assert_eq!(text.font_size, theme.typography.input_font_size);
                     assert_eq!(text.color, theme.colors.typography.primary.into());
                     assert_eq!(text.z_index, LAYER_CONTENT + 2);
                     assert!(text.backgrounds.is_empty());

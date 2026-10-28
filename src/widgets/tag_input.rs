@@ -13,7 +13,7 @@ use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
-use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::TreeWidgetId;
@@ -847,12 +847,18 @@ impl Widget for TagInput {
         let font_size = t.typography.font_size;
         let text_padding = t.geometry.text_field.padding_x;
 
-        // ── Control background + border ──
-        // SPEC-HAL-328: capture indicator lives on the embedded inline_input
-        // (drawn by TextField::paint), not on the full TagInput rect. The
-        // outer border only reflects focus + validation state.
-        let (border_color, border_width) =
-            t.control_border(self.focused, false, self.validation_error);
+        let state = if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let style = t.tag_input_chrome(state, self.validation_error);
+        let text_layer = LAYER_CONTENT + 5;
+        let chip_layer = LAYER_CONTENT + 2;
+        let detail_layer = LAYER_CONTENT + 3;
+
         let no_match_creating = self.in_capture
             && self.tag_creation_mode == TagCreationMode::Hybrid
             && !self.inline_input.text().is_empty()
@@ -860,25 +866,73 @@ impl Widget for TagInput {
         let bg_color = if no_match_creating {
             t.colors.accents.background
         } else {
-            t.colors.surfaces.content
+            style.chrome.fill.unwrap_or(t.colors.surfaces.content)
         };
-        let radius = ms.radius;
-
+        let radius = ms
+            .radius
+            .min(rect.width.max(0.0) * 0.5)
+            .min(rect.height.max(0.0) * 0.5);
+        let edge = style
+            .chrome
+            .border_width
+            .min(rect.width.max(0.0) * 0.5)
+            .min(rect.height.max(0.0) * 0.5);
+        let inset = (edge + cx.one_px())
+            .min(rect.width.max(0.0) * 0.5)
+            .min(rect.height.max(0.0) * 0.5);
+        let body = RectF::new(
+            rect.x + inset,
+            rect.y + inset,
+            (rect.width - inset * 2.0).max(0.0),
+            (rect.height - inset * 2.0).max(0.0),
+        );
         cx.scene.push_rounded_rect(
             rect,
-            bg_color,
+            style.chrome.border_color,
             RoundedCorners::uniform(radius),
+            LAYER_CONTENT - 2,
+            None,
+        );
+        cx.scene.push_rounded_rect(
+            RectF::new(
+                rect.x + edge,
+                rect.y + edge,
+                (rect.width - edge * 2.0).max(0.0),
+                (rect.height - edge * 2.0).max(0.0),
+            ),
+            style.inner_edge,
+            RoundedCorners::uniform((radius - edge).max(0.0)),
+            LAYER_CONTENT - 1,
+            None,
+        );
+        cx.scene.push_rounded_rect(
+            body,
+            bg_color,
+            RoundedCorners::uniform((radius - inset).max(0.0)),
             LAYER_CONTENT,
             None,
         );
-        cx.scene.push_border_rounded_rect(
-            rect,
-            border_color,
-            border_width,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 1,
-            None,
-        );
+        if aw > 0.0 {
+            let left = (rect.right() - aw).max(body.x);
+            let affordance = RectF::new(left, body.y, (body.right() - left).max(0.0), body.height);
+            if affordance.width > 0.0 && affordance.height > 0.0 {
+                let inner_radius = (radius - inset).max(0.0);
+                cx.scene.begin_clip(affordance, None);
+                cx.scene.push_rounded_rect(
+                    RectF::new(
+                        left - inner_radius,
+                        body.y,
+                        affordance.width + inner_radius,
+                        body.height,
+                    ),
+                    style.affordance,
+                    RoundedCorners::uniform(inner_radius),
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+                cx.scene.end_clip();
+            }
+        }
 
         // ── Content area (left of affordance) ──
         let content_width = (rect.width - aw).max(0.0);
@@ -911,7 +965,7 @@ impl Widget for TagInput {
                     text_y,
                     t.colors.typography.muted,
                     vec![],
-                    LAYER_CONTENT,
+                    text_layer,
                     None,
                 );
             }
@@ -940,11 +994,6 @@ impl Widget for TagInput {
                         let flash_active = self.chip_flash.as_ref().map_or(false, |(fe, start)| {
                             *fe == *entry && cx.frame_time_ms() - start < 200
                         });
-                        let chip_chrome = t.control_chrome(
-                            ControlChromeCategory::RaisedClickable,
-                            ControlChromeState::Idle,
-                            ControlValidationState::Neutral,
-                        );
                         let chip_radius = t.chrome_radius(
                             ControlChromeCategory::RaisedClickable,
                             ms.chip_radius,
@@ -953,13 +1002,13 @@ impl Widget for TagInput {
                         let chip_bg = if flash_active {
                             t.colors.semantic.error
                         } else {
-                            chip_chrome.fill.unwrap_or(t.colors.controls.background)
+                            style.affordance
                         };
                         cx.scene.push_rounded_rect(
                             chip_rect,
                             chip_bg,
                             RoundedCorners::uniform(chip_radius),
-                            LAYER_CONTENT,
+                            chip_layer,
                             None,
                         );
                         cx.scene.push_border_rounded_rect(
@@ -967,7 +1016,7 @@ impl Widget for TagInput {
                             t.colors.borders.subtle,
                             t.borders.b1,
                             RoundedCorners::uniform(chip_radius),
-                            LAYER_CONTENT + 1,
+                            detail_layer,
                             None,
                         );
 
@@ -985,7 +1034,7 @@ impl Widget for TagInput {
                             label_y,
                             t.colors.typography.primary,
                             vec![],
-                            LAYER_CONTENT,
+                            text_layer,
                             None,
                         );
 
@@ -1003,7 +1052,7 @@ impl Widget for TagInput {
                                 RectF::new(bg_x, bg_y, bg_size, bg_size),
                                 t.colors.controls.background_hover,
                                 RoundedCorners::uniform(bg_size / 2.0),
-                                LAYER_CONTENT + 1,
+                                detail_layer + 1,
                                 None,
                             );
                         }
@@ -1030,7 +1079,7 @@ impl Widget for TagInput {
                             x_text_y,
                             x_color,
                             vec![],
-                            LAYER_CONTENT,
+                            text_layer,
                             None,
                         );
 
@@ -1065,7 +1114,7 @@ impl Widget for TagInput {
                             badge_y,
                             t.colors.typography.muted,
                             vec![],
-                            LAYER_CONTENT,
+                            text_layer,
                             None,
                         );
                     }
@@ -1084,7 +1133,12 @@ impl Widget for TagInput {
                             .expect("inline editor geometry requires Layout");
                         let tf_start = rect.x + start;
                         let input_rect = RectF::new(tf_start, rect.y, width, rect.height);
-                        self.inline_input.paint(cx, input_rect, &[]);
+                        self.inline_input.paint_with_value_colors(
+                            cx,
+                            input_rect,
+                            style.caret,
+                            style.selection,
+                        );
 
                         // Ghost completion (muted suffix after typed text)
                         if let Some(ref ghost) = self.ghost_completion {
@@ -1113,7 +1167,7 @@ impl Widget for TagInput {
                                 ghost_y,
                                 t.colors.typography.muted,
                                 vec![],
-                                LAYER_CONTENT,
+                                text_layer,
                                 None,
                             );
                         }
@@ -1136,7 +1190,7 @@ impl Widget for TagInput {
                         text_y,
                         t.colors.typography.primary,
                         vec![],
-                        LAYER_CONTENT,
+                        text_layer,
                         None,
                     );
                 }
@@ -1168,7 +1222,7 @@ impl Widget for TagInput {
                         text_y,
                         t.colors.typography.primary,
                         vec![],
-                        LAYER_CONTENT,
+                        text_layer,
                         None,
                     );
                 }
@@ -1176,6 +1230,17 @@ impl Widget for TagInput {
         }
 
         self.chip_rects.set(chip_rects_out);
+        // Keep the same frame visible over an oversized first chip.
+        if edge > 0.0 {
+            cx.scene.push_border_rounded_rect(
+                rect,
+                style.chrome.border_color,
+                edge,
+                RoundedCorners::uniform(radius),
+                text_layer + 1,
+                None,
+            );
+        }
 
         // ── Affordance area ── (hidden in FreeFormOnly)
         if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
@@ -1210,7 +1275,7 @@ impl Widget for TagInput {
                     sel_rect,
                     t.colors.controls.background_pressed,
                     RoundedCorners::uniform(2.0),
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 1,
                     None,
                 );
             } else if self.hovered_icon == Some(AffordanceIcon::SelectAll) {
@@ -1218,7 +1283,7 @@ impl Widget for TagInput {
                     sel_rect,
                     t.colors.controls.background_hover,
                     RoundedCorners::uniform(2.0),
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 1,
                     None,
                 );
             }
@@ -1234,7 +1299,7 @@ impl Widget for TagInput {
                     clr_rect,
                     t.colors.controls.background_pressed,
                     RoundedCorners::uniform(2.0),
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 1,
                     None,
                 );
             } else if self.hovered_icon == Some(AffordanceIcon::ClearAll) {
@@ -1242,7 +1307,7 @@ impl Widget for TagInput {
                     clr_rect,
                     t.colors.controls.background_hover,
                     RoundedCorners::uniform(2.0),
-                    LAYER_CONTENT,
+                    LAYER_CONTENT + 1,
                     None,
                 );
             }
@@ -1259,7 +1324,7 @@ impl Widget for TagInput {
                 dd_rect,
                 t.colors.controls.background_pressed,
                 RoundedCorners::uniform(2.0),
-                LAYER_CONTENT,
+                LAYER_CONTENT + 1,
                 None,
             );
         } else if self.hovered_icon == Some(AffordanceIcon::Dropdown) {
@@ -1267,7 +1332,7 @@ impl Widget for TagInput {
                 dd_rect,
                 t.colors.controls.background_hover,
                 RoundedCorners::uniform(2.0),
-                LAYER_CONTENT,
+                LAYER_CONTENT + 1,
                 None,
             );
         }
@@ -1305,7 +1370,7 @@ impl Widget for TagInput {
                 RectF::new(bar_x, bar_y, bar_width, bar_height),
                 dd_color,
                 bar_radius,
-                LAYER_CONTENT,
+                text_layer,
                 None,
             );
         } else {
@@ -1316,14 +1381,14 @@ impl Widget for TagInput {
                 RectF::new(bar_x, start_y, bar_width, bar_height),
                 dd_color,
                 bar_radius,
-                LAYER_CONTENT,
+                text_layer,
                 None,
             );
             cx.scene.push_rounded_rect(
                 RectF::new(bar_x, start_y + bar_height + gap, bar_width, bar_height),
                 dd_color,
                 bar_radius,
-                LAYER_CONTENT,
+                text_layer,
                 None,
             );
         }
@@ -1368,21 +1433,21 @@ impl Widget for TagInput {
             let clr_y = rect.y + (rect.height - icon_size) / 2.0;
             if let Some(def) = cx.icon_registry.get(IconId::CLEAR_ALL) {
                 cx.scene
-                    .push_icon(def, clr_x, clr_y, icon_size, clr_color, LAYER_CONTENT);
+                    .push_icon(def, clr_x, clr_y, icon_size, clr_color, text_layer);
             }
 
             let sel_x = aff_right - combo_aw - icon_slot * 2.0 + (icon_slot - icon_size) / 2.0;
             let sel_y = rect.y + (rect.height - icon_size) / 2.0;
             if let Some(def) = cx.icon_registry.get(IconId::SELECT_ALL) {
                 cx.scene
-                    .push_icon(def, sel_x, sel_y, icon_size, sel_color, LAYER_CONTENT);
+                    .push_icon(def, sel_x, sel_y, icon_size, sel_color, text_layer);
             }
 
             let sep_x = aff_right - combo_aw - icon_slot * 2.0 - 1.0;
             cx.scene.push_rect(
                 RectF::new(sep_x, rect.y + 4.0, 1.0, rect.height - 8.0),
                 t.colors.borders.subtle,
-                LAYER_CONTENT,
+                text_layer,
                 None,
             );
         }
@@ -1427,32 +1492,18 @@ impl Widget for TagInput {
             widget_id: tree_widget_id,
         });
 
-        // Popup border
+        cx.scene
+            .push_rect(popup_rect, list_colors.row_background, LAYER_OVERLAY, None);
         cx.scene.push_border_rect(
             popup_rect,
-            t.colors.borders.default,
+            t.tag_input_chrome(ControlChromeState::Idle, false)
+                .chrome
+                .border_color,
             1.0,
-            LAYER_OVERLAY,
+            LAYER_OVERLAY + 5,
             None,
         );
-
-        // Popup background
         let bg_run = cx.text_engine.shape(" ", font_size);
-        cx.scene.push_text_with_backgrounds(
-            &bg_run,
-            popup_rect.x,
-            popup_rect.y,
-            list_colors.row_background,
-            vec![TextBackgroundSpan {
-                x_offset: 0.0,
-                y_offset: 0.0,
-                width: popup_rect.width,
-                height: popup_height,
-                color: list_colors.row_background,
-            }],
-            POPUP_TEXT_LAYER - 1,
-            None,
-        );
 
         // Item rows
         let row_base_y = popup_rect.y;
@@ -1588,7 +1639,7 @@ impl Widget for TagInput {
                                     check_rect.y,
                                     check_size,
                                     check_color,
-                                    POPUP_TEXT_LAYER + 1,
+                                    POPUP_TEXT_LAYER + 2,
                                 );
                             }
                         }
@@ -1619,7 +1670,7 @@ impl Widget for TagInput {
                     sb_layout.track.height,
                 ),
                 t.colors.scrollbars.track,
-                LAYER_OVERLAY + 1,
+                LAYER_OVERLAY + 3,
                 None,
             );
             cx.scene.push_rect(
@@ -1630,7 +1681,7 @@ impl Widget for TagInput {
                     sb_layout.thumb.height,
                 ),
                 self.scrollbar_v.thumb_color(&t.colors),
-                LAYER_OVERLAY + 1,
+                LAYER_OVERLAY + 4,
                 None,
             );
         }

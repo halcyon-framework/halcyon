@@ -2060,6 +2060,19 @@ impl Default for FocusRingSpec {
     }
 }
 
+impl FocusRingSpec {
+    fn for_theme(is_dark: bool) -> Self {
+        if is_dark {
+            Self::default()
+        } else {
+            Self {
+                capture_color: Color::from_hex(0xE8700A),
+                ..Self::default()
+            }
+        }
+    }
+}
+
 // ============================================================================
 // ControlChrome: SPEC-HAL-332 shared control chrome contract (scaffolding)
 // ============================================================================
@@ -2225,10 +2238,229 @@ impl Theme {
         }
     }
 
-    /// Default padding and paint inputs for the pure Button appearance contract.
-    /// This adapter does not publish a skin, change existing chrome, or admit a
-    /// paint consumer.
+    pub(crate) fn time_picker_chrome(&self, state: ControlChromeState) -> InputChrome {
+        let mut style = self.input_chrome(state);
+        let defaults = if self.is_dark {
+            ColorSpec::dark()
+        } else {
+            ColorSpec::light()
+        };
+
+        // Preserve the public theme inputs used by the existing TimePicker.
+        if self.colors.surfaces.content != defaults.surfaces.content {
+            style.chrome.fill = Some(self.colors.surfaces.content);
+        }
+        if self.colors.surfaces.level2 != defaults.surfaces.level2 {
+            style.affordance = self.colors.surfaces.level2;
+        }
+        let border = match state {
+            ControlChromeState::Focused | ControlChromeState::Captured => {
+                (self.colors.borders.focus != defaults.borders.focus)
+                    .then_some(self.colors.borders.focus)
+            }
+            _ => (self.colors.borders.default != defaults.borders.default)
+                .then_some(self.colors.borders.default),
+        };
+        if let Some(border) = border {
+            style.chrome.border_color = border;
+        }
+        if state == ControlChromeState::Captured
+            && self.focus_ring.capture_color != FocusRingSpec::for_theme(self.is_dark).capture_color
+        {
+            style.chrome.focus_color = self.focus_ring.capture_color;
+        }
+        style
+    }
+    pub(crate) fn tag_input_chrome(
+        &self,
+        state: ControlChromeState,
+        validation_error: bool,
+    ) -> InputChrome {
+        let mut style = self.input_chrome(state);
+        let defaults = if self.is_dark {
+            ColorSpec::dark()
+        } else {
+            ColorSpec::light()
+        };
+        if self.colors.surfaces.content != defaults.surfaces.content {
+            style.chrome.fill = Some(self.colors.surfaces.content);
+        }
+        if self.colors.controls.background != defaults.controls.background {
+            style.affordance = self.colors.controls.background;
+        }
+        let focused = matches!(
+            state,
+            ControlChromeState::Focused | ControlChromeState::Captured
+        );
+        let border = if focused {
+            (self.colors.borders.focus != defaults.borders.focus)
+                .then_some(self.colors.borders.focus)
+        } else {
+            (self.colors.borders.default != defaults.borders.default)
+                .then_some(self.colors.borders.default)
+        };
+        if let Some(border) = border {
+            style.chrome.border_color = border;
+        }
+        if state == ControlChromeState::Captured
+            && self.focus_ring.capture_color != FocusRingSpec::for_theme(self.is_dark).capture_color
+        {
+            style.chrome.border_color = self.focus_ring.capture_color;
+        }
+        style.chrome.focus_color = style.chrome.border_color;
+        style.chrome.border_width = self.control_border(focused, false, validation_error).1;
+        if validation_error {
+            if focused {
+                style.inner_edge = style.chrome.border_color;
+            }
+            style.chrome.border_color = self.colors.semantic.error;
+        }
+        if self.colors.accents.primary != defaults.accents.primary {
+            style.caret = self.colors.accents.primary;
+        }
+        if self.colors.accents.muted != defaults.accents.muted {
+            style.selection = self.colors.accents.muted;
+        }
+        style
+    }
+
+    pub(crate) fn text_area_chrome(&self, state: ControlChromeState) -> InputChrome {
+        let mut style = self.input_chrome(state);
+        let defaults = if self.is_dark {
+            ColorSpec::dark()
+        } else {
+            ColorSpec::light()
+        };
+        if self.colors.surfaces.content != defaults.surfaces.content {
+            style.chrome.fill = Some(self.colors.surfaces.content);
+        }
+        let border = match state {
+            ControlChromeState::Captured => (self.focus_ring.capture_color
+                != FocusRingSpec::for_theme(self.is_dark).capture_color)
+                .then_some(self.focus_ring.capture_color),
+            ControlChromeState::Focused => (self.colors.borders.focus != defaults.borders.focus)
+                .then_some(self.colors.borders.focus),
+            ControlChromeState::Disabled => (self.colors.borders.subtle != defaults.borders.subtle)
+                .then_some(self.colors.borders.subtle),
+            _ => (self.colors.borders.default != defaults.borders.default)
+                .then_some(self.colors.borders.default),
+        };
+        if let Some(border) = border {
+            style.chrome.border_color = border;
+        }
+        style.chrome.focus_color = style.chrome.border_color;
+        if self.colors.accents.primary != defaults.accents.primary {
+            style.caret = self.colors.accents.primary;
+        }
+        if self.colors.accents.muted != defaults.accents.muted {
+            style.selection = self.colors.accents.muted;
+        }
+        style
+    }
+
+    /// Default Button paint recipe; density and semantic owners stay unchanged.
     pub fn button_appearance_values(
+        &self,
+        contract: &crate::core::appearance::ButtonAppearanceContract,
+    ) -> crate::core::appearance::ButtonAppearanceValues {
+        use crate::core::appearance::{AppearanceStroke, AppearanceSurface};
+        use crate::core::paint::{ColorStop, GradientDef, GradientKind, SurfaceGradient};
+
+        let mut values = self.button_material_appearance_values(contract);
+        let states = if self.is_dark {
+            [
+                (
+                    [0x505050, 0x494949, 0x424242, 0x3C3C3C],
+                    [0x626262, 0x555555, 0x3D3D3D, 0x292929],
+                    0x202020,
+                ),
+                (
+                    [0x595959, 0x525252, 0x4A4A4A, 0x434343],
+                    [0x707070, 0x606060, 0x454545, 0x2E2E2E],
+                    0x242424,
+                ),
+                (
+                    [0x343434, 0x383838, 0x3E3E3E, 0x434343],
+                    [0x262626, 0x323232, 0x4C4C4C, 0x626262],
+                    0x202020,
+                ),
+                (
+                    [0x3C3C3C, 0x393939, 0x363636, 0x343434],
+                    [0x505050, 0x454545, 0x353535, 0x2D2D2D],
+                    0x292929,
+                ),
+            ]
+        } else {
+            [
+                (
+                    [0xECECEC, 0xE5E5E5, 0xDDDDDD, 0xD6D6D6],
+                    [0xFFFFFF, 0xF4F4F4, 0xCCCCCC, 0xBDBDBD],
+                    0x868686,
+                ),
+                (
+                    [0xF4F4F4, 0xEDEDED, 0xE5E5E5, 0xDEDEDE],
+                    [0xFFFFFF, 0xFAFAFA, 0xD4D4D4, 0xC3C3C3],
+                    0x7E7E7E,
+                ),
+                (
+                    [0xC8C8C8, 0xCFCFCF, 0xD7D7D7, 0xDEDEDE],
+                    [0xB0B0B0, 0xC1C1C1, 0xE2E2E2, 0xF3F3F3],
+                    0x858585,
+                ),
+                (
+                    [0xE6E6E6, 0xE3E3E3, 0xDFDFDF, 0xDCDCDC],
+                    [0xEFEFEF, 0xE9E9E9, 0xD3D3D3, 0xC6C6C6],
+                    0xB7B7B7,
+                ),
+            ]
+        };
+        let gradient = |colors: [u32; 4]| {
+            AppearanceSurface::Gradient(
+                SurfaceGradient::new(GradientDef {
+                    kind: GradientKind::Linear,
+                    stops: [0.0, 0.18, 0.74, 1.0]
+                        .into_iter()
+                        .zip(colors)
+                        .map(|(offset, color)| ColorStop {
+                            offset,
+                            color: Color::from_hex(color),
+                        })
+                        .collect(),
+                    p0: (0.5, 0.0),
+                    p1: (0.5, 1.0),
+                })
+                .expect("default Button gradient is valid"),
+            )
+        };
+        for (paint, (face, bevel, edge)) in [
+            &mut values.resting,
+            &mut values.hovered,
+            &mut values.pressed,
+            &mut values.disabled,
+        ]
+        .into_iter()
+        .zip(states)
+        {
+            if let Some(paint) = paint {
+                paint.underlay = Some(gradient(bevel));
+                paint.surface = gradient(face);
+                paint.radius = self.radii.s.min(3.0);
+                paint.border = Some(AppearanceStroke {
+                    color: Color::from_hex(edge),
+                    width: self.borders.b1 * 0.65,
+                });
+            }
+        }
+        if let Some(paint) = &mut values.disabled {
+            paint.content_color = Color::from_hex(if self.is_dark { 0x858587 } else { 0x949496 });
+        }
+        if let Some(focus) = &mut values.focus {
+            focus.color = Color::from_hex(if self.is_dark { 0xA8AAAC } else { 0x6C6E70 });
+        }
+        values
+    }
+    // Explicit material requests retain their existing companion chrome.
+    pub(crate) fn button_material_appearance_values(
         &self,
         contract: &crate::core::appearance::ButtonAppearanceContract,
     ) -> crate::core::appearance::ButtonAppearanceValues {
@@ -2330,7 +2562,7 @@ impl Theme {
             scrollbar_geom: ScrollbarGeometrySpec::default(),
             list_geom: ListGeometrySpec::for_density(density),
             shadows: ShadowSpec::default(),
-            focus_ring: FocusRingSpec::default(),
+            focus_ring: FocusRingSpec::for_theme(true),
             tooltip: TooltipSpec::default(),
             is_dark: true,
         }
@@ -2358,10 +2590,7 @@ impl Theme {
             scrollbar_geom: ScrollbarGeometrySpec::default(),
             list_geom: ListGeometrySpec::for_density(density),
             shadows: ShadowSpec::default(),
-            focus_ring: FocusRingSpec {
-                capture_color: Color::from_hex(0xE8700A),
-                ..FocusRingSpec::default()
-            },
+            focus_ring: FocusRingSpec::for_theme(false),
             tooltip: TooltipSpec::default(),
             is_dark: false,
         }

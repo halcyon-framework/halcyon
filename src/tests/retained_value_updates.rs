@@ -8145,7 +8145,8 @@ fn button_appearance_inspection_describes_the_published_result_without_changing_
             .map(|layer| layer.profile)
             .collect::<Vec<_>>(),
         vec![
-            ButtonAppearancePrimitiveProfile::SolidRoundedRect,
+            ButtonAppearancePrimitiveProfile::GradientRoundedRect,
+            ButtonAppearancePrimitiveProfile::GradientRoundedRect,
             ButtonAppearancePrimitiveProfile::BorderRoundedRect,
         ]
     );
@@ -8153,7 +8154,22 @@ fn button_appearance_inspection_describes_the_published_result_without_changing_
     let surface = nodes
         .iter()
         .find_map(|node| match node {
-            SceneNode::RoundedRect(value) => Some(value),
+            SceneNode::GradientRect(value)
+                if value.z_index == crate::core::paint::LAYER_CONTENT =>
+            {
+                Some(value)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let underlay = nodes
+        .iter()
+        .find_map(|node| match node {
+            SceneNode::GradientRect(value)
+                if value.z_index == crate::core::paint::LAYER_CONTENT - 1 =>
+            {
+                Some(value)
+            }
             _ => None,
         })
         .unwrap();
@@ -8164,8 +8180,44 @@ fn button_appearance_inspection_describes_the_published_result_without_changing_
             _ => None,
         })
         .unwrap();
-    assert_eq!(first.layers[0].z_index, surface.z_index);
-    assert_eq!(first.layers[1].z_index, border.z_index);
+    let resolved = first.resolution.as_ref().unwrap();
+    let resolved_surface = resolved
+        .composition()
+        .iter()
+        .find(|layer| layer.role == AppearanceRole::Surface)
+        .unwrap();
+    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) =
+        &resolved_surface.primitive
+    else {
+        panic!("default Button must publish its Gradient surface")
+    };
+    let resolved_underlay = resolved
+        .composition()
+        .iter()
+        .find(|layer| layer.role == AppearanceRole::Underlay)
+        .unwrap();
+    let AppearancePrimitive::Surface(AppearanceSurface::Gradient(rim)) =
+        &resolved_underlay.primitive
+    else {
+        panic!("default Button must publish its Gradient underlay")
+    };
+    assert_eq!(&underlay.gradient, rim.definition());
+    assert_eq!(&surface.gradient, gradient.definition());
+    assert_eq!(underlay.radius, resolved.radius());
+    assert!(surface.radius.is_finite() && surface.radius >= 0.0);
+    assert!(surface.radius <= underlay.radius);
+    assert_eq!(underlay.rect, f.tree.get_rect(f.nodes[1]).unwrap());
+    assert_eq!(underlay.rect, border.rect);
+    assert!(surface.rect.x > underlay.rect.x && surface.rect.y > underlay.rect.y);
+    assert!(surface.rect.right() < underlay.rect.right());
+    assert!(surface.rect.bottom() < underlay.rect.bottom());
+    assert_eq!(first.layers[0].role, AppearanceRole::Underlay);
+    assert_eq!(first.layers[0].z_index, underlay.z_index);
+    assert_eq!(first.layers[1].role, AppearanceRole::Surface);
+    assert_eq!(first.layers[1].z_index, surface.z_index);
+    assert_eq!(first.layers[2].role, AppearanceRole::Border);
+    assert_eq!(first.layers[2].z_index, border.z_index);
+    assert!(underlay.z_index < surface.z_index && surface.z_index < border.z_index);
     let content = nodes
         .iter()
         .find_map(|node| match node {
@@ -8319,7 +8371,14 @@ fn button_appearance_inspection_preserves_fallback_absence_and_unpublished_outco
             .optional_absences()
             .contains(&AppearanceRole::Border)
     );
-    assert_eq!(inspected.layers.len(), 1);
+    assert_eq!(
+        inspected
+            .layers
+            .iter()
+            .map(|layer| layer.role)
+            .collect::<Vec<_>>(),
+        vec![AppearanceRole::Underlay, AppearanceRole::Surface]
+    );
     assert!(
         !button_scene_nodes(&frame)
             .iter()
@@ -8477,6 +8536,7 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
             f.theme.typography.line_height + resolved.metrics().padding.vertical(),
         )
     );
+    let allocation = f.tree.get_rect(f.nodes[1]).unwrap();
     let nodes = button_scene_nodes(&frame);
     let fills: Vec<_> = nodes
         .iter()
@@ -8485,19 +8545,47 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
             _ => None,
         })
         .collect();
-    let AppearanceSurface::Gradient(fill) = expected.surface else {
+    let AppearanceSurface::Gradient(face) = expected.surface else {
         unreachable!()
     };
-    assert_eq!(fills.len(), 1);
-    assert_eq!(&fills[0].gradient, fill.definition());
-    assert_eq!(fills[0].radius, expected.radius);
-    assert_eq!(fills[0].z_index, crate::core::paint::LAYER_CONTENT);
-    assert!(expected.border.is_none());
-    assert!(
-        nodes
-            .iter()
-            .all(|node| !matches!(node, SceneNode::BorderRect(_)))
-    );
+    let Some(AppearanceSurface::Gradient(rim)) = expected.underlay else {
+        panic!("default Button must resolve its raised rim")
+    };
+    assert_eq!(fills.len(), 2);
+    let outer = fills
+        .iter()
+        .find(|fill| fill.z_index == crate::core::paint::LAYER_CONTENT - 1)
+        .unwrap();
+    let inner = fills
+        .iter()
+        .find(|fill| fill.z_index == crate::core::paint::LAYER_CONTENT)
+        .unwrap();
+    assert_eq!(&outer.gradient, rim.definition());
+    assert_eq!(&inner.gradient, face.definition());
+    assert_eq!(outer.rect, allocation);
+    assert!(inner.rect.x > outer.rect.x && inner.rect.y > outer.rect.y);
+    assert!(inner.rect.right() < outer.rect.right());
+    assert!(inner.rect.bottom() < outer.rect.bottom());
+    for fill in [outer, inner] {
+        assert!(fill.radius.is_finite() && fill.radius >= 0.0);
+        assert!(fill.radius <= fill.rect.width.min(fill.rect.height) * 0.5);
+    }
+    assert!(inner.radius <= outer.radius);
+    assert!(outer.z_index < inner.z_index);
+    let stroke = expected.border.expect("default Button has a frame");
+    let borders: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::BorderRect(value) => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(borders.len(), 1);
+    assert_eq!(borders[0].rect, allocation);
+    assert_eq!(borders[0].border_color, stroke.color.into());
+    assert_eq!(borders[0].border_width, stroke.width);
+    assert_eq!(borders[0].radius, outer.radius);
+    assert!(borders[0].z_index > inner.z_index);
     let text = nodes
         .iter()
         .find_map(|node| match node {
@@ -8508,8 +8596,248 @@ fn button_appearance_default_consumes_theme_values_and_existing_measurement() {
     assert_eq!(text.text, "Run");
     assert_eq!(text.color, expected.content_color.into());
     assert_eq!(text.font_size, f.theme.typography.font_size);
+    assert!(text.z_index > borders[0].z_index);
     assert_eq!(f.layouts.get(), 1);
     assert!(!f.frame().scene_built);
+}
+#[test]
+fn button_appearance_relief_small_geometry_preserves_prepared_surface_coverage() {
+    use crate::core::appearance::*;
+    use crate::core::scene::SceneNode;
+
+    fn frame(
+        f: &mut ButtonAppearanceFixture,
+        size: Size,
+    ) -> crate::core::app::RetainedSceneTestFrame {
+        f.harness.frame_with_appearance(
+            &mut f.tree,
+            f.nodes[0],
+            Constraints::tight(size),
+            &f.theme,
+            &mut f.text,
+            &IconRegistry::new(&[]),
+            &f.domains,
+            crate::core::event::WindowId::PRIMARY,
+        )
+    }
+
+    for dark in [false, true] {
+        for size in [
+            Size::new(1.0, 1.0),
+            Size::new(3.0, 2.0),
+            Size::new(14.0, 7.0),
+        ] {
+            let mut f = ButtonAppearanceFixture::new();
+            f.theme = if dark { Theme::dark() } else { Theme::light() };
+            let before = frame(&mut f, size);
+            let allocation = f.tree.get_rect(f.nodes[1]).unwrap();
+            let owner = f.owner(1);
+            let metrics = *f.button().resolved_appearance().unwrap().metrics();
+            assert_eq!(allocation.size(), size);
+            assert_eq!(f.button().layout_bounds, size);
+            let nodes = button_scene_nodes(&before);
+            let fills: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::GradientRect(value) => Some(value),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(fills.len(), 2);
+            for fill in &fills {
+                let rect = fill.rect;
+                assert!(
+                    [rect.x, rect.y, rect.width, rect.height]
+                        .into_iter()
+                        .all(f32::is_finite)
+                );
+                assert!(rect.width > 0.0 && rect.height > 0.0);
+                assert!(rect.x >= allocation.x && rect.y >= allocation.y);
+                assert!(rect.right() <= allocation.right());
+                assert!(rect.bottom() <= allocation.bottom());
+                assert!(fill.radius.is_finite() && fill.radius >= 0.0);
+                assert!(fill.radius <= rect.width.min(rect.height) * 0.5);
+            }
+            let outer = fills.iter().find(|fill| fill.rect == allocation).unwrap();
+            let inner = fills.iter().find(|fill| fill.rect != allocation).unwrap();
+            assert!(outer.z_index < inner.z_index);
+            assert!(inner.rect.x > allocation.x && inner.rect.y > allocation.y);
+            assert!(inner.rect.right() < allocation.right());
+            assert!(inner.rect.bottom() < allocation.bottom());
+            assert!(!frame(&mut f, size).scene_built);
+
+            let contract = ButtonAppearanceContract::standard();
+            let values = f.theme.button_appearance_values(&contract);
+            let radius = values.resting.as_ref().unwrap().radius;
+            f.button_mut()
+                .set_appearance(button_product_style(contract, values, 1).unwrap(), None)
+                .unwrap();
+            let prepared = frame(&mut f, size);
+            let prepared_nodes = button_scene_nodes(&prepared);
+            let prepared_fills: Vec<_> = prepared_nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::GradientRect(value) => Some(value),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(prepared_fills.len(), 2);
+            assert!(prepared_fills.iter().all(|fill| fill.rect == allocation));
+            assert!(prepared_fills.iter().all(|fill| fill.radius == radius));
+            assert_eq!(
+                *f.button().resolved_appearance().unwrap().metrics(),
+                metrics
+            );
+            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
+            assert_eq!(f.button().layout_bounds, size);
+            assert_eq!(f.owner(1), owner);
+            assert_eq!(f.layouts.get(), 1);
+            assert_eq!(f.clicks.get(), 0);
+            assert!(!frame(&mut f, size).scene_built);
+
+            f.button_mut().use_default_appearance();
+            let restored = frame(&mut f, size);
+            let restored_nodes = button_scene_nodes(&restored);
+            let restored_geometry: Vec<_> = restored_nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::GradientRect(value) => {
+                        Some((value.rect, value.radius, value.z_index))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let default_geometry: Vec<_> = fills
+                .iter()
+                .map(|fill| (fill.rect, fill.radius, fill.z_index))
+                .collect();
+            assert_eq!(restored_geometry, default_geometry);
+            assert_eq!(
+                *f.button().resolved_appearance().unwrap().metrics(),
+                metrics
+            );
+            assert_eq!(f.tree.get_rect(f.nodes[1]).unwrap(), allocation);
+            assert_eq!(f.button().layout_bounds, size);
+            assert_eq!(f.owner(1), owner);
+            assert_eq!(f.layouts.get(), 1);
+            assert_eq!(f.clicks.get(), 0);
+            assert!(!frame(&mut f, size).scene_built);
+        }
+    }
+}
+
+#[test]
+fn button_appearance_default_states_preserve_density_metrics_and_shape() {
+    use crate::core::appearance::*;
+    use crate::core::theme::DensityMode;
+
+    for dark in [false, true] {
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Comfortable,
+            DensityMode::Intermediate30,
+        ] {
+            let mut f = ButtonAppearanceFixture::new();
+            f.theme = if dark {
+                Theme::dark_with_density(density)
+            } else {
+                Theme::light_with_density(density)
+            };
+            f.frame();
+            let initial = f.button().resolved_appearance().unwrap();
+            let framework = initial.request().input.framework();
+            let metrics = *initial.metrics();
+            let radius = initial.radius();
+            let bounds = f.button().layout_bounds;
+            let selector = AppearanceSelector::button();
+            let contract = ButtonAppearanceContract::standard();
+            let configuration = ButtonAppearanceConfiguration::new(
+                AppearanceConfigurationId {
+                    owner: AppearanceConfigurationOwner::Framework,
+                    generation: 0,
+                },
+                contract.clone(),
+                vec![ButtonAppearanceDefinition {
+                    selector: selector.clone(),
+                    values: f.theme.button_appearance_values(&contract),
+                }],
+                Vec::new(),
+            )
+            .unwrap();
+            let style = configuration
+                .prepare_style(selector, AppearanceFallbackPolicy::Reject)
+                .unwrap();
+
+            for (enabled, hovered, pressed, expected) in [
+                (true, false, false, ButtonPaintCase::Resting),
+                (true, true, false, ButtonPaintCase::Hovered),
+                (true, true, true, ButtonPaintCase::Pressed),
+                (false, true, false, ButtonPaintCase::Disabled),
+            ] {
+                let facts = ButtonAppearanceFacts {
+                    enabled,
+                    hovered,
+                    pressed,
+                };
+                let value =
+                    match style.resolve(AppearanceResolutionInput::new(framework, facts, None)) {
+                        AppearanceValueResolution::Resolved(value) => value,
+                        AppearanceValueResolution::Unresolved(failure) => {
+                            panic!("default Button state is unresolved: {failure:?}")
+                        }
+                    };
+                assert_eq!(value.paint_case(), expected);
+                assert_eq!(value.request().input.button(), facts);
+                assert_eq!(*value.metrics(), metrics);
+                assert_eq!(value.radius(), radius);
+                assert!(value.radius().is_finite() && value.radius() >= 0.0);
+                let surface = value
+                    .composition()
+                    .iter()
+                    .find(|layer| layer.role == AppearanceRole::Surface)
+                    .unwrap();
+                let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) =
+                    &surface.primitive
+                else {
+                    panic!("default Button state must use the admitted Gradient path")
+                };
+                let definition = gradient.definition();
+                assert!(
+                    [
+                        definition.p0.0,
+                        definition.p0.1,
+                        definition.p1.0,
+                        definition.p1.1,
+                    ]
+                    .into_iter()
+                    .chain(definition.stops.iter().flat_map(|stop| {
+                        [
+                            stop.offset,
+                            stop.color.r,
+                            stop.color.g,
+                            stop.color.b,
+                            stop.color.a,
+                        ]
+                    }))
+                    .all(f32::is_finite)
+                );
+                let border = value
+                    .composition()
+                    .iter()
+                    .find(|layer| layer.role == AppearanceRole::Border)
+                    .unwrap();
+                let AppearancePrimitive::Stroke(stroke) = &border.primitive else {
+                    panic!("default Button frame must use the admitted stroke path")
+                };
+                assert!(stroke.width.is_finite() && stroke.width >= 0.0);
+            }
+            assert_eq!(f.button().layout_bounds, bounds);
+            assert_eq!(f.layouts.get(), 1);
+            assert_eq!(f.clicks.get(), 0);
+            assert!(!f.frame().scene_built);
+        }
+    }
 }
 
 #[test]
@@ -9196,9 +9524,20 @@ fn button_appearance_public_frame_begin_supports_successive_layouts() {
             .iter()
             .find(|layer| layer.role == AppearanceRole::Surface)
             .unwrap();
-        let AppearancePrimitive::Surface(AppearanceSurface::Solid(color)) = &surface.primitive
+        let AppearancePrimitive::Surface(AppearanceSurface::Gradient(gradient)) =
+            &surface.primitive
         else {
-            panic!("default Button must publish its Solid surface");
+            panic!("default Button must publish its Gradient surface");
+        };
+
+        let underlay = appearance
+            .composition()
+            .iter()
+            .find(|layer| layer.role == AppearanceRole::Underlay)
+            .unwrap();
+        let AppearancePrimitive::Surface(AppearanceSurface::Gradient(rim)) = &underlay.primitive
+        else {
+            panic!("default Button must publish its Gradient underlay");
         };
 
         let mut nodes = Vec::new();
@@ -9206,14 +9545,33 @@ fn button_appearance_public_frame_begin_supports_successive_layouts() {
         let fill = nodes
             .iter()
             .find_map(|node| match node {
-                SceneNode::RoundedRect(value) if value.key == Some(button_key.into()) => {
+                SceneNode::GradientRect(value) if value.key == Some(button_key.into()) => {
                     Some(value)
                 }
                 _ => None,
             })
             .unwrap();
-        assert_eq!(fill.rect, button_slot);
-        assert_eq!(fill.color, (*color).into());
+        let outer = nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::GradientRect(value)
+                    if value.z_index == crate::core::paint::LAYER_CONTENT - 1 =>
+                {
+                    Some(value)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(outer.rect, button_slot);
+        assert_eq!(&outer.gradient, rim.definition());
+        assert_eq!(outer.radius, appearance.radius());
+        assert_eq!(&fill.gradient, gradient.definition());
+        assert!(fill.rect.x > outer.rect.x && fill.rect.y > outer.rect.y);
+        assert!(fill.rect.right() < outer.rect.right());
+        assert!(fill.rect.bottom() < outer.rect.bottom());
+        assert!(fill.radius.is_finite() && fill.radius >= 0.0);
+        assert!(fill.radius <= outer.radius);
+        assert!(outer.z_index < fill.z_index);
         let text = nodes
             .iter()
             .find_map(|node| match node {
@@ -9238,10 +9596,10 @@ fn button_appearance_public_frame_begin_supports_successive_layouts() {
                 .any(|node| matches!(node, SceneNode::Clip(value) if value.rect == viewport_rect))
         );
         let presented = RectF::new(
-            fill.rect.x,
-            fill.rect.y - scroll.offset.1,
-            fill.rect.width,
-            fill.rect.height,
+            outer.rect.x,
+            outer.rect.y - scroll.offset.1,
+            outer.rect.width,
+            outer.rect.height,
         );
         assert_eq!(presented, RectF::new(24.0, 48.0 - scroll_y, 160.0, 48.0));
         assert!(presented.x >= viewport_rect.x && presented.right() <= viewport_rect.right());
@@ -9677,4 +10035,821 @@ fn button_default_row_preserves_equivalent_style_and_explicit_padding() {
         f.button().resolved_appearance().unwrap().metrics().padding,
         explicit
     );
+}
+
+struct TimePickerRetainedFixture {
+    tree: WidgetTree,
+    nodes: [NodeId; 4],
+    theme: Theme,
+    commits: Rc<Cell<u32>>,
+    domains: crate::core::event::InteractionDomains,
+    router: crate::core::event_router::EventRouter,
+    bindings: crate::runtime::binding_registry::BindingRegistry,
+    text: FontManagerTextEngine,
+    harness: RetainedSceneTestHarness,
+}
+
+impl TimePickerRetainedFixture {
+    fn new(
+        theme: Theme,
+        policy: crate::core::event::UiInteractionPolicy,
+        seconds: bool,
+        mode: crate::widgets::time_picker::TimeDisplayMode,
+    ) -> Self {
+        use crate::widgets::time_picker::{TimeEditPolicy, TimePicker, TimeValue};
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(TypographyLayout {
+                id: WidgetInternalId::new(),
+            }),
+            None,
+            0,
+        );
+        let commits = Rc::new(Cell::new(0));
+        let committed = commits.clone();
+        let value = TimeValue::new(14, 30, seconds.then_some(45));
+        let picker = TimePicker::new(value)
+            .with_display_mode(mode)
+            .with_seconds(seconds)
+            .on_commit(move |_| committed.set(committed.get() + 1));
+        let nodes = [
+            root,
+            tree.add_child(root, Box::new(picker), None, 0),
+            tree.add_child(
+                root,
+                Box::new(TimePicker::new(value).with_edit_policy(TimeEditPolicy::ReadOnly)),
+                None,
+                1,
+            ),
+            tree.add_child(
+                root,
+                Box::new(crate::widgets::label::Label::new("Unchanged peer")),
+                None,
+                2,
+            ),
+        ];
+        Self {
+            tree,
+            nodes,
+            theme,
+            commits,
+            domains: crate::core::event::InteractionDomains::with_ui_interaction_policy(policy),
+            router: crate::core::event_router::EventRouter::new(),
+            bindings: crate::runtime::binding_registry::BindingRegistry::new(),
+            text: FontManagerTextEngine::new(),
+            harness: RetainedSceneTestHarness::new(),
+        }
+    }
+
+    fn owner(&self, index: usize) -> crate::utils::id::TreeWidgetId {
+        self.tree.widget_id_for_node(self.nodes[index]).unwrap()
+    }
+
+    fn picker(&self, index: usize) -> &crate::widgets::time_picker::TimePicker {
+        self.tree
+            .node(self.nodes[index])
+            .unwrap()
+            .widget
+            .as_any()
+            .downcast_ref()
+            .unwrap()
+    }
+
+    fn local(&self, index: usize) -> Arc<[crate::core::scene::SceneNode]> {
+        self.harness.local_fragment(self.owner(index)).unwrap()
+    }
+
+    fn frame(&mut self) -> crate::core::app::RetainedSceneTestFrame {
+        self.harness.frame_with_appearance(
+            &mut self.tree,
+            self.nodes[0],
+            Constraints::tight(Size::new(360.0, 320.0)),
+            &self.theme,
+            &mut self.text,
+            &IconRegistry::new(&[]),
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+        )
+    }
+
+    fn focus(&mut self, index: usize) {
+        let owner = self.owner(index);
+        self.router.request_focus_for_widget(
+            &mut self.tree,
+            owner,
+            self.domains.primary_state_mut(),
+        );
+    }
+
+    fn enter_capture(&mut self) -> bool {
+        self.router.handle_engine_action(
+            &mut self.tree,
+            crate::runtime::actions::ActionId::ENTER_WIDGET,
+            Some(self.nodes[0]),
+            self.domains.primary_state_mut(),
+            &mut self.text,
+            None,
+        )
+    }
+
+    fn route(&mut self, event: crate::core::event::FusedInputEvent) {
+        assert!(self.domains.should_route_event(&event));
+        let state =
+            if let crate::core::event::FusedInputEvent::FocusChanged {
+                window_id, focused, ..
+            } = &event
+            {
+                crate::core::app::handle_window_focus_changed(
+                    &mut self.domains,
+                    &mut self.router,
+                    &mut self.tree,
+                    *window_id,
+                    *focused,
+                    &mut self.text,
+                )
+                .unwrap()
+            } else {
+                self.domains.resolve_window_mut(event.window_id()).unwrap()
+            };
+        self.router.route_input_event(
+            &mut self.tree,
+            event,
+            Some(self.nodes[0]),
+            &mut self.text,
+            None,
+            state,
+            &mut self.bindings,
+        );
+    }
+
+    fn key(&mut self, key_code: crate::core::event::KeyCode) {
+        use crate::core::event::{FusedInputEvent, Modifiers, PhysicalKeyCode, WindowId};
+        self.route(FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+            repeat: false,
+        });
+        self.route(FusedInputEvent::KeyUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code,
+            physical_key: PhysicalKeyCode::Unknown,
+            reservation: None,
+            modifiers: Modifiers::default(),
+        });
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.route(crate::core::event::FusedInputEvent::TextInput {
+            window_id: crate::core::event::WindowId::PRIMARY,
+            time: Instant::now(),
+            text: text.into(),
+            modifiers: crate::core::event::Modifiers::default(),
+        });
+    }
+
+    fn click_column(&mut self) {
+        use crate::core::event::{FusedInputEvent, PointerButton, PointerDevice, WindowId};
+        let rect = self.tree.get_absolute_paint_rect(self.nodes[1]).unwrap();
+        let pos = crate::core::math::Point::new(rect.x + 2.0, rect.y + rect.height * 0.5);
+        self.route(FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        });
+        self.route(FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos,
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        });
+    }
+
+    fn facts(&self) -> crate::core::appearance::FrameworkAppearanceFacts {
+        crate::core::appearance::FrameworkAppearanceSnapshot::capture(
+            &self.domains,
+            crate::core::event::WindowId::PRIMARY,
+            &self.tree,
+        )
+        .unwrap()
+        .for_owner(self.owner(1))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum TimePickerFrameProjection {
+    Rect(RectF, crate::core::scene::Color, u32),
+    RoundedRect(RectF, crate::core::scene::Color, f32, u32),
+    BorderRect(
+        RectF,
+        crate::core::scene::Color,
+        crate::core::scene::Color,
+        f32,
+        f32,
+        u32,
+    ),
+}
+
+fn time_picker_frame_projection(
+    nodes: &[crate::core::scene::SceneNode],
+) -> Vec<TimePickerFrameProjection> {
+    use crate::core::scene::SceneNode;
+    nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::Rect(shape) => Some(TimePickerFrameProjection::Rect(
+                shape.rect,
+                shape.color,
+                shape.z_index,
+            )),
+            SceneNode::RoundedRect(shape) => Some(TimePickerFrameProjection::RoundedRect(
+                shape.rect,
+                shape.color,
+                shape.radius,
+                shape.z_index,
+            )),
+            SceneNode::BorderRect(border) => Some(TimePickerFrameProjection::BorderRect(
+                border.rect,
+                border.fill_color,
+                border.border_color,
+                border.border_width,
+                border.radius,
+                border.z_index,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn time_picker_emitted_frame_rect(nodes: &[crate::core::scene::SceneNode]) -> RectF {
+    use crate::core::scene::SceneNode;
+    nodes
+        .iter()
+        .filter_map(|node| match node {
+            SceneNode::Rect(shape) => Some((shape.z_index, shape.rect)),
+            SceneNode::RoundedRect(shape) => Some((shape.z_index, shape.rect)),
+            _ => None,
+        })
+        .min_by_key(|(z, _)| *z)
+        .expect("the standalone TimePicker emits its base surface")
+        .1
+}
+
+fn time_picker_has_hour_projection(
+    nodes: &[crate::core::scene::SceneNode],
+    rect: RectF,
+    column_width: f32,
+) -> bool {
+    nodes.iter().any(|node| {
+        let shape = match node {
+            crate::core::scene::SceneNode::Rect(shape) => shape.rect,
+            crate::core::scene::SceneNode::RoundedRect(shape) => shape.rect,
+            _ => return false,
+        };
+        let center_x = rect.x + column_width * 0.5;
+        let center_y = rect.y + rect.height * 0.5;
+        shape.width > 0.0
+            && shape.height > 0.0
+            && shape.x >= rect.x
+            && shape.y >= rect.y
+            && shape.right() <= rect.x + column_width
+            && shape.bottom() <= rect.bottom()
+            && shape.x <= center_x
+            && shape.right() >= center_x
+            && shape.y <= center_y
+            && shape.bottom() >= center_y
+    })
+}
+
+#[test]
+fn time_picker_retained_input_preserves_density_geometry_and_commit_lifecycle() {
+    use crate::core::event::{KeyCode, KeyboardAuthorityMode, UiInteractionPolicy};
+    use crate::core::theme::DensityMode;
+    use crate::widgets::time_picker::{TimeDisplayMode, TimeValue};
+
+    for dark in [false, true] {
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Comfortable,
+            DensityMode::Intermediate30,
+        ] {
+            let theme = if dark {
+                Theme::dark_with_density(density)
+            } else {
+                Theme::light_with_density(density)
+            };
+            let mut f = TimePickerRetainedFixture::new(
+                theme,
+                UiInteractionPolicy::NavigationAndCapture,
+                true,
+                TimeDisplayMode::H12,
+            );
+            assert!(f.frame().scene_built);
+            let geometry = |f: &TimePickerRetainedFixture| {
+                f.nodes.map(|id| {
+                    let node = f.tree.node(id).unwrap();
+                    (
+                        node.id,
+                        node.widget.id(),
+                        f.tree.get_absolute_paint_rect(id).unwrap(),
+                        node.layout_epoch,
+                    )
+                })
+            };
+            let canonical_before = geometry(&f);
+            let geom = &f.theme.geometry.time_picker;
+            let canonical_rect = f.tree.get_absolute_paint_rect(f.nodes[1]).unwrap();
+            let emitted_frame = time_picker_emitted_frame_rect(&f.local(1));
+            assert_eq!(
+                emitted_frame.width,
+                geom.column_width * 3.0 + geom.separator_width * 2.0 + geom.ampm_width
+            );
+            assert_eq!(emitted_frame.x, canonical_rect.x);
+            assert_eq!(emitted_frame.y, canonical_rect.y);
+            assert_eq!(emitted_frame.height, canonical_rect.height);
+            let labels: Vec<_> = ui_typography_texts(&f.local(1))
+                .into_iter()
+                .map(|label| label.text)
+                .collect();
+            assert_eq!(labels, [" 2", ":", "30", ":", "45", "PM"]);
+            let root_local = f.local(0);
+            let peer_local = f.local(3);
+            let readonly_local = f.local(2);
+
+            f.focus(1);
+            assert!(f.enter_capture());
+            assert!(f.facts().keyboard_captured());
+            f.key(KeyCode::Up);
+            assert_eq!(f.picker(1).working(), TimeValue::new(15, 30, Some(45)));
+            assert_eq!(f.picker(1).value(), TimeValue::new(14, 30, Some(45)));
+            f.type_text("0");
+            f.type_text("4");
+            assert_eq!(f.picker(1).working(), TimeValue::new(16, 30, Some(45)));
+            assert_eq!(f.commits.get(), 0);
+            f.frame();
+            assert_eq!(geometry(&f), canonical_before);
+            assert_eq!(time_picker_emitted_frame_rect(&f.local(1)), emitted_frame);
+            assert!(Arc::ptr_eq(&readonly_local, &f.local(2)));
+
+            f.key(KeyCode::Enter);
+            assert_eq!(f.commits.get(), 1);
+            assert_eq!(f.picker(1).value(), TimeValue::new(16, 30, Some(45)));
+            assert_eq!(f.picker(1).working(), f.picker(1).value());
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            f.frame();
+            assert!(f.enter_capture());
+            f.type_text("0");
+            f.type_text("9");
+            assert_ne!(f.picker(1).working(), f.picker(1).value());
+            f.key(KeyCode::Escape);
+            assert_eq!(f.picker(1).working(), f.picker(1).value());
+            assert_eq!(f.picker(1).value(), TimeValue::new(16, 30, Some(45)));
+            assert_eq!(f.commits.get(), 1);
+            f.frame();
+            assert_eq!(geometry(&f), canonical_before);
+            assert_eq!(time_picker_emitted_frame_rect(&f.local(1)), emitted_frame);
+            assert!(Arc::ptr_eq(&root_local, &f.local(0)));
+            assert!(Arc::ptr_eq(&peer_local, &f.local(3)));
+
+            f.focus(2);
+            assert!(!f.picker(2).capture_eligible());
+            assert!(!f.enter_capture());
+            f.type_text("7");
+            f.key(KeyCode::Enter);
+            assert_eq!(f.picker(2).value(), TimeValue::new(14, 30, Some(45)));
+            assert_eq!(f.picker(2).working(), f.picker(2).value());
+            assert_eq!(
+                f.domains.primary_state().keyboard_mode,
+                KeyboardAuthorityMode::Navigation
+            );
+            assert_eq!(f.commits.get(), 1);
+            f.frame();
+            let settled_local = f.local(1);
+            let settled = f.frame();
+            assert!(!settled.scene_built && !settled.needs_next_frame);
+            assert!(Arc::ptr_eq(&settled_local, &f.local(1)));
+            assert!(Arc::ptr_eq(&peer_local, &f.local(3)));
+            assert_eq!(geometry(&f), canonical_before);
+            assert_eq!(time_picker_emitted_frame_rect(&f.local(1)), emitted_frame);
+        }
+    }
+}
+
+#[test]
+fn time_picker_focus_projection_consumes_framework_policy_and_domain_facts() {
+    use crate::core::event::{FusedInputEvent, UiInteractionPolicy, WindowId};
+    use crate::widgets::time_picker::TimeDisplayMode;
+
+    for dark in [false, true] {
+        for policy in [
+            UiInteractionPolicy::NavigationAndCapture,
+            UiInteractionPolicy::PointerDriven,
+        ] {
+            let mut f = TimePickerRetainedFixture::new(
+                if dark { Theme::dark() } else { Theme::light() },
+                policy,
+                false,
+                TimeDisplayMode::H24,
+            );
+            f.frame();
+            let rect = f.tree.get_absolute_paint_rect(f.nodes[1]).unwrap();
+            let column_width = f.theme.geometry.time_picker.column_width;
+            let resting_frame = time_picker_frame_projection(&f.local(1));
+            assert!(!resting_frame.is_empty());
+            assert!(!time_picker_has_hour_projection(
+                &f.local(1),
+                rect,
+                column_width
+            ));
+            let peer = f.local(3);
+
+            f.focus(1);
+            f.frame();
+            assert!(f.facts().focused());
+            assert!(!f.facts().keyboard_captured());
+            assert_eq!(
+                f.facts().focus_cue_visible(),
+                policy == UiInteractionPolicy::NavigationAndCapture
+            );
+            let focused_frame = time_picker_frame_projection(&f.local(1));
+            if policy == UiInteractionPolicy::PointerDriven {
+                assert_eq!(focused_frame, resting_frame);
+            } else {
+                assert_ne!(focused_frame, resting_frame);
+            }
+            assert!(!time_picker_has_hour_projection(
+                &f.local(1),
+                rect,
+                column_width
+            ));
+
+            f.click_column();
+            f.frame();
+            assert!(f.facts().keyboard_captured());
+            assert!(time_picker_has_hour_projection(
+                &f.local(1),
+                rect,
+                column_width
+            ));
+
+            f.domains.set_active_window(None);
+            f.frame();
+            assert!(!f.facts().focused() && !f.facts().keyboard_captured());
+            assert!(!time_picker_has_hour_projection(
+                &f.local(1),
+                rect,
+                column_width
+            ));
+            assert_eq!(time_picker_frame_projection(&f.local(1)), resting_frame);
+
+            f.domains.set_active_window(Some(WindowId::PRIMARY));
+            f.frame();
+            assert!(f.facts().keyboard_captured());
+            assert!(time_picker_has_hour_projection(
+                &f.local(1),
+                rect,
+                column_width
+            ));
+            f.route(FusedInputEvent::FocusChanged {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                focused: false,
+            });
+            f.frame();
+            assert!(!f.facts().focused() && !f.facts().keyboard_captured());
+            assert!(!time_picker_has_hour_projection(
+                &f.local(1),
+                rect,
+                column_width
+            ));
+            assert_eq!(f.picker(1).working(), f.picker(1).value());
+            assert_eq!(f.commits.get(), 0);
+            assert_eq!(f.tree.get_absolute_paint_rect(f.nodes[1]).unwrap(), rect);
+            assert!(Arc::ptr_eq(&peer, &f.local(3)));
+            let settled = f.local(1);
+            assert!(!f.frame().scene_built);
+            assert!(Arc::ptr_eq(&settled, &f.local(1)));
+        }
+    }
+}
+
+#[test]
+fn tag_input_default_chrome_preserves_input_material_and_validation_focus() {
+    use crate::core::theme::{ControlChromeState, DensityMode};
+
+    for dark in [false, true] {
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Comfortable,
+            DensityMode::Intermediate30,
+        ] {
+            let theme = if dark {
+                Theme::dark_with_density(density)
+            } else {
+                Theme::light_with_density(density)
+            };
+            for state in [
+                ControlChromeState::Idle,
+                ControlChromeState::Focused,
+                ControlChromeState::Captured,
+            ] {
+                let baseline = theme.input_chrome(state);
+                let resolved = theme.tag_input_chrome(state, false);
+                let focused = matches!(
+                    state,
+                    ControlChromeState::Focused | ControlChromeState::Captured
+                );
+                assert_eq!(resolved.chrome.fill, baseline.chrome.fill);
+                assert_eq!(resolved.chrome.border_color, baseline.chrome.border_color);
+                assert_eq!(resolved.chrome.focus_color, baseline.chrome.focus_color);
+                assert_eq!(
+                    resolved.chrome.border_width,
+                    theme.control_border(focused, false, false).1
+                );
+                assert_eq!(resolved.chrome.radius, baseline.chrome.radius);
+                assert_eq!(resolved.chrome.content_color, baseline.chrome.content_color);
+                assert_eq!(resolved.inner_edge, baseline.inner_edge);
+                assert_eq!(resolved.affordance, baseline.affordance);
+                assert_eq!(resolved.caret, baseline.caret);
+                assert_eq!(resolved.selection, baseline.selection);
+
+                let invalid = theme.tag_input_chrome(state, true);
+                assert_eq!(invalid.chrome.border_color, theme.colors.semantic.error);
+                assert_eq!(invalid.chrome.focus_color, resolved.chrome.focus_color);
+                assert_eq!(
+                    invalid.chrome.border_width,
+                    theme.control_border(focused, false, true).1
+                );
+                assert_eq!(
+                    invalid.inner_edge,
+                    if focused {
+                        resolved.chrome.border_color
+                    } else {
+                        baseline.inner_edge
+                    }
+                );
+                assert_eq!(invalid.chrome.fill, resolved.chrome.fill);
+                assert_eq!(invalid.chrome.radius, resolved.chrome.radius);
+                assert_eq!(invalid.affordance, resolved.affordance);
+                assert_eq!(invalid.caret, resolved.caret);
+                assert_eq!(invalid.selection, resolved.selection);
+            }
+        }
+    }
+}
+
+#[test]
+fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
+    use crate::core::theme::ControlChromeState;
+
+    for dark in [false, true] {
+        let mut theme = if dark { Theme::dark() } else { Theme::light() };
+        let opposite = if dark { Theme::light() } else { Theme::dark() };
+        assert_ne!(
+            theme.colors.surfaces.content,
+            opposite.colors.surfaces.content
+        );
+        assert_ne!(
+            theme.colors.borders.default,
+            opposite.colors.borders.default
+        );
+        assert_ne!(theme.colors.borders.focus, opposite.colors.borders.focus);
+        assert_ne!(
+            theme.colors.controls.background,
+            opposite.colors.controls.background
+        );
+        assert_ne!(
+            theme.colors.accents.primary,
+            opposite.colors.accents.primary
+        );
+        assert_ne!(theme.colors.accents.muted, opposite.colors.accents.muted);
+        assert_ne!(
+            theme.focus_ring.capture_color,
+            opposite.focus_ring.capture_color
+        );
+
+        theme.colors.surfaces.content = opposite.colors.surfaces.content;
+        theme.colors.borders.default = opposite.colors.borders.default;
+        theme.colors.borders.focus = opposite.colors.borders.focus;
+        theme.colors.controls.background = opposite.colors.controls.background;
+        theme.colors.accents.primary = opposite.colors.accents.primary;
+        theme.colors.accents.muted = opposite.colors.accents.muted;
+        theme.colors.semantic.error = opposite.colors.semantic.error;
+        theme.focus_ring.focused_width += 1.0;
+        theme.focus_ring.captured_width = theme.focus_ring.focused_width + 3.0;
+
+        for state in [
+            ControlChromeState::Idle,
+            ControlChromeState::Focused,
+            ControlChromeState::Captured,
+        ] {
+            let focused = matches!(
+                state,
+                ControlChromeState::Focused | ControlChromeState::Captured
+            );
+            let resolved = theme.tag_input_chrome(state, false);
+            let expected_edge = if focused {
+                theme.colors.borders.focus
+            } else {
+                theme.colors.borders.default
+            };
+            assert_eq!(resolved.chrome.fill, Some(theme.colors.surfaces.content));
+            assert_eq!(resolved.chrome.border_color, expected_edge);
+            assert_eq!(resolved.chrome.focus_color, expected_edge);
+            assert_eq!(
+                resolved.chrome.border_width,
+                theme.control_border(focused, false, false).1
+            );
+            assert_eq!(resolved.affordance, theme.colors.controls.background);
+            assert_eq!(resolved.caret, theme.colors.accents.primary);
+            assert_eq!(resolved.selection, theme.colors.accents.muted);
+
+            let invalid = theme.tag_input_chrome(state, true);
+            assert_eq!(invalid.chrome.border_color, theme.colors.semantic.error);
+            assert_eq!(invalid.chrome.focus_color, expected_edge);
+            assert_eq!(
+                invalid.chrome.border_width,
+                theme.control_border(focused, false, true).1
+            );
+            assert_eq!(
+                invalid.inner_edge,
+                if focused {
+                    expected_edge
+                } else {
+                    theme.input_chrome(state).inner_edge
+                }
+            );
+            assert_eq!(invalid.chrome.fill, resolved.chrome.fill);
+            assert_eq!(invalid.affordance, resolved.affordance);
+            assert_eq!(invalid.caret, resolved.caret);
+            assert_eq!(invalid.selection, resolved.selection);
+        }
+
+        theme.focus_ring.capture_color = opposite.focus_ring.capture_color;
+        let captured = theme.tag_input_chrome(ControlChromeState::Captured, false);
+        assert_eq!(captured.chrome.border_color, theme.focus_ring.capture_color);
+        assert_eq!(captured.chrome.focus_color, theme.focus_ring.capture_color);
+        assert_eq!(captured.chrome.border_width, theme.focus_ring.focused_width);
+        assert_ne!(
+            captured.chrome.border_width,
+            theme.focus_ring.captured_width
+        );
+        let invalid_capture = theme.tag_input_chrome(ControlChromeState::Captured, true);
+        assert_eq!(
+            invalid_capture.chrome.border_color,
+            theme.colors.semantic.error
+        );
+        assert_eq!(invalid_capture.inner_edge, theme.focus_ring.capture_color);
+        assert_eq!(
+            invalid_capture.chrome.focus_color,
+            theme.focus_ring.capture_color
+        );
+        let focused = theme.tag_input_chrome(ControlChromeState::Focused, false);
+        assert_eq!(focused.chrome.border_color, theme.colors.borders.focus);
+    }
+}
+
+#[test]
+fn text_area_default_chrome_reuses_input_material_and_legacy_widths() {
+    use crate::core::theme::{
+        ControlChromeCategory, ControlChromeState, ControlValidationState, DensityMode,
+    };
+
+    for dark in [false, true] {
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Comfortable,
+            DensityMode::Intermediate30,
+        ] {
+            let theme = if dark {
+                Theme::dark_with_density(density)
+            } else {
+                Theme::light_with_density(density)
+            };
+            for state in [
+                ControlChromeState::Idle,
+                ControlChromeState::Focused,
+                ControlChromeState::Captured,
+                ControlChromeState::Disabled,
+            ] {
+                let baseline = theme.input_chrome(state);
+                let legacy = theme.control_chrome(
+                    ControlChromeCategory::RecessedEditable,
+                    state,
+                    ControlValidationState::Neutral,
+                );
+                let resolved = theme.text_area_chrome(state);
+                assert_eq!(resolved.chrome.fill, baseline.chrome.fill);
+                assert_eq!(resolved.chrome.border_color, baseline.chrome.border_color);
+                assert_eq!(resolved.chrome.focus_color, baseline.chrome.focus_color);
+                assert_eq!(resolved.chrome.border_width, legacy.border_width);
+                assert_eq!(resolved.chrome.focus_width, legacy.focus_width);
+                assert_eq!(resolved.chrome.radius, legacy.radius);
+                assert_eq!(resolved.inner_edge, baseline.inner_edge);
+                assert_eq!(resolved.caret, baseline.caret);
+                assert_eq!(resolved.selection, baseline.selection);
+            }
+        }
+    }
+}
+
+#[test]
+fn text_area_default_chrome_preserves_public_overrides_and_capture_owner() {
+    use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
+
+    for dark in [false, true] {
+        let mut theme = if dark { Theme::dark() } else { Theme::light() };
+        let opposite = if dark { Theme::light() } else { Theme::dark() };
+        assert_ne!(
+            theme.colors.surfaces.content,
+            opposite.colors.surfaces.content
+        );
+        assert_ne!(
+            theme.colors.borders.default,
+            opposite.colors.borders.default
+        );
+        assert_ne!(theme.colors.borders.focus, opposite.colors.borders.focus);
+        assert_ne!(theme.colors.borders.subtle, opposite.colors.borders.subtle);
+        assert_ne!(
+            theme.colors.accents.primary,
+            opposite.colors.accents.primary
+        );
+        assert_ne!(theme.colors.accents.muted, opposite.colors.accents.muted);
+        assert_ne!(
+            theme.focus_ring.capture_color,
+            opposite.focus_ring.capture_color
+        );
+        let capture_edge = theme
+            .input_chrome(ControlChromeState::Captured)
+            .chrome
+            .border_color;
+
+        theme.colors.surfaces.content = opposite.colors.surfaces.content;
+        theme.colors.borders.default = opposite.colors.borders.default;
+        theme.colors.borders.focus = opposite.colors.borders.focus;
+        theme.colors.borders.subtle = opposite.colors.borders.subtle;
+        theme.colors.accents.primary = opposite.colors.accents.primary;
+        theme.colors.accents.muted = opposite.colors.accents.muted;
+        theme.borders.b1 += 0.25;
+        theme.focus_ring.focused_width = theme.borders.b1 + 0.5;
+        theme.focus_ring.captured_width = theme.focus_ring.focused_width + 0.5;
+        theme.radii.r0 += 0.5;
+
+        for state in [
+            ControlChromeState::Idle,
+            ControlChromeState::Focused,
+            ControlChromeState::Captured,
+            ControlChromeState::Disabled,
+        ] {
+            let legacy = theme.control_chrome(
+                ControlChromeCategory::RecessedEditable,
+                state,
+                ControlValidationState::Neutral,
+            );
+            let expected_edge = match state {
+                ControlChromeState::Focused => theme.colors.borders.focus,
+                ControlChromeState::Captured => capture_edge,
+                ControlChromeState::Disabled => theme.colors.borders.subtle,
+                _ => theme.colors.borders.default,
+            };
+            let resolved = theme.text_area_chrome(state);
+            assert_eq!(resolved.chrome.fill, Some(theme.colors.surfaces.content));
+            assert_eq!(resolved.chrome.border_color, expected_edge);
+            assert_eq!(resolved.chrome.focus_color, expected_edge);
+            assert_eq!(resolved.chrome.border_width, legacy.border_width);
+            assert_eq!(resolved.chrome.focus_width, legacy.focus_width);
+            assert_eq!(resolved.chrome.radius, legacy.radius);
+            assert_eq!(resolved.inner_edge, theme.input_chrome(state).inner_edge);
+            assert_eq!(resolved.caret, theme.colors.accents.primary);
+            assert_eq!(resolved.selection, theme.colors.accents.muted);
+        }
+
+        theme.focus_ring.capture_color = opposite.focus_ring.capture_color;
+        let captured = theme.text_area_chrome(ControlChromeState::Captured);
+        assert_eq!(captured.chrome.border_color, theme.focus_ring.capture_color);
+        assert_eq!(captured.chrome.focus_color, theme.focus_ring.capture_color);
+        assert_eq!(
+            captured.chrome.border_width,
+            theme.focus_ring.captured_width
+        );
+        assert_ne!(captured.chrome.border_width, theme.focus_ring.focused_width);
+        let focused = theme.text_area_chrome(ControlChromeState::Focused);
+        assert_eq!(focused.chrome.border_color, theme.colors.borders.focus);
+        let disabled = theme.text_area_chrome(ControlChromeState::Disabled);
+        assert_eq!(disabled.chrome.border_color, theme.colors.borders.subtle);
+    }
 }
