@@ -294,7 +294,10 @@ as Ready. The existing post-Paint drain registers, admits the actual generation
 and notifies completion, without splicing it into that assembled scene. Frame B's
 single ordinary Update consumes and validates completed evidence before requested
 selection admission. Final layout and per-target preparation then verify the
-same K/front; changed target/revision or re-registration requires fresh evidence.
+complete current K/front. Changed target/revision or re-registration requires
+fresh evidence. Only the scoped procedural-content qualification below may
+establish fresh current-K eligibility for an already admitted unchanged generation
+without producing or registering another front.
 
 A NEW scoped engine-owned commit boundary SHALL follow that preparation and
 precede retained Paint, atomically freezing K plus Ready/Unavailable into the
@@ -340,9 +343,133 @@ snapshot and freezes its exact endpoint UV plus checked request revision into
 owner-local paint input. Changed UV/request projection invalidates only that
 owner and necessary ancestor composition. An interaction revision alone does
 not change the resource basis. Changed profile/theme, mount, surface or actual
-target/geometry basis requires fresh admission with no stale continuation.
-Late-failure/strict Compile rules, one Update, participant absence, Paint purity
-and whole-generation custody remain.
+target/geometry basis requires fresh current eligibility with no stale
+continuation. Resource production and admission remain required unless the
+scoped unchanged-content qualification below establishes fresh evidence for the
+complete current K. Late-failure/strict Compile rules, one Update, participant
+absence, Paint purity and whole-generation custody remain unchanged.
+
+**Procedural Button content and current-target eligibility.**
+
+These provisions apply only to the already-admitted renderer-owned procedural
+Button producer and its existing supported source, ABI, material, target and
+runtime paths. They admit no new producer, participant, consumer, scale, material
+family, public API or generic cache.
+
+K remains the complete current eligibility key defined by SPEC-HAL-012. All
+existing members retain their meaning and equality requirements. No target
+extent may be normalized, omitted or treated as equal when constructing,
+comparing or committing K.
+
+The existing resource owner records immutable content basis C with the exact
+originally admitted generation and its production provenance. C identifies all
+actual inputs to the finite prepared endpoint contents: admitted source/ABI,
+authored material revision and resolved values, canonical face size, effective
+ratio, finite effect domain and source-cell mapping, endpoint storage/format
+and other actual pixel-generation dependencies. The record also retains exact
+owner/mount, SurfaceId and baseline device/queue identity. C proves what was
+produced; it supplies no current target eligibility.
+
+Equality of C means exact equality of its declared pixel-generating inputs and
+admitted source identity. A hash match or visually equal output alone is not
+sufficient. C is neither an ImageBinding identity/generation nor K, and cannot
+serve as an admission or target-eligibility credential.
+
+Only changes confined to logical and physical window extent, translation of the
+canonical face F without changing its size, and the consuming final logical
+viewport may qualify under this extension. These are current placement and
+visibility changes, never equality of old and current K. At the existing
+authorized post-layout, pre-Paint preparation boundary, the engine/resource owner
+obtains and validates the consuming attempt's fresh complete renderer-owned
+target snapshot.
+
+The owner must prove unchanged owner/mount, SurfaceId, admitted source/ABI,
+material basis and resolved values, canonical face size, effective ratio,
+physical render extent, finite LOCAL effect support, endpoint storage/format,
+source-cell/UV mapping and baseline device/queue validity. All exact inputs that
+actually generate the immutable texture, including complete endpoint uniform
+values and source-cell alignment, must match its original C record. Absolute
+face origin, consuming viewport and resulting composition coverage may be
+excluded from C only where the existing admitted producer does not consume them
+to generate pixels. An actual source dependency on any such value cannot be
+excluded or normalized by this exception.
+
+The current F INCLUDING ORIGIN, final viewport, target extents, activity and
+physical composition coverage must instead be freshly derived and authenticated
+as part of complete current-K eligibility. Current target metrics independently
+pass existing finite, positive, supported-size and resource-limit checks.
+Inactive targets do not qualify; their existing rejection, omission and
+retirement rules remain unchanged.
+
+The same certification must authenticate the CURRENT finite destination effect
+domain derived from current F and the unchanged admitted local effect support,
+together with the exact existing source-cell mapping and Update-published
+endpoint selection. That destination and the current canonical scene clipping
+must be used by the consuming Paint/Compile/Execute attempt. Original production
+placement, a prior destination rectangle, prior viewport or prior composition
+coverage cannot be reused as current placement evidence. Fractional translation
+retains the renderer's current raster-phase and physical-coverage conversion;
+it neither changes layout/hits nor normalizes physical edges. Existing scene
+traversal remains the sole owner of canonical ancestor clipping under
+SPEC-HAL-024; this qualification cannot bypass, replace or retain an old clip.
+
+The owner must additionally authenticate the exact original admitted
+ImageBinding identity/generation, current registration and availability,
+immutable-front protection, and generation custody. Known or queued generation withdrawal or resource retirement
+prevents qualification. Expiry of old target eligibility alone is not generation
+withdrawal and cannot by itself revoke compatible immutable content. Qualification
+cannot cancel a genuine resource withdrawal or retirement already in progress. Queued/unadmitted, revoked, replaced, writable or
+uncertified generations cannot qualify. Pixel resemblance or a texture ID is
+not a certificate.
+
+Successful certification SHALL originate from the existing resource owner,
+using the exact original authenticated generation admission and independently
+current renderer/registration state. It binds the complete current K, consuming
+target-snapshot provenance, immutable C, original admission and exact ImageBinding
+identity/generation with its existing sampling semantics. Availability, copied
+metadata, a matching texture ID or matching pixels alone do not supply authority.
+
+At the existing pre-Paint commit cutoff, the owner SHALL authenticate that
+evidence against the current live mount, SurfaceId, material basis, complete
+target snapshot and protected generation. It retains original production
+provenance and admission unchanged. It cannot relabel a reservation, re-register
+the texture, overwrite content, manufacture a generation or treat old K as
+current evidence. Only this freshly verified evidence supports current Ready.
+
+Certification is restricted to the consuming attempt's current immutable
+preparation publication. Superseded or cancelled evidence cannot be replayed,
+including after resize A-to-B-to-A when K values repeat. Existing snapshot/
+attempt provenance is used; no new global clock is implied. Ordinary unchanged-K
+retained reuse remains unchanged. Interaction request revision remains separately
+checked for current endpoint projection and does not enter material K.
+
+A producer completion for obsolete K is not current Ready evidence and cannot
+admit a generation for current K. Only a genuinely already-admitted, still-valid
+immutable generation may be considered for fresh certification. Queued or
+unadmitted completion cannot be retroactively authenticated by equal C. Late
+producer results, eligibility evidence or failures SHALL NOT replace a newer
+commitment, revive an unmounted owner or splice evidence into an assembled scene.
+
+Qualification performs no producer GPU work, submission or GPU-completion wait.
+It uses the existing bounded owner record and current publication path, not a
+global registry, cross-owner resource cache or all-widget traversal. One
+current eligibility publication suffices; retained uses remain protected by
+exact generation custody, not an unbounded history of eligibility records.
+
+A changed generated-content dependency, any target/geometry change outside the
+expressly scoped window-extent, face-translation and consuming-viewport changes
+above, a missing certificate, incompatible or inactive target, or genuine
+resource failure follows existing staged preparation/admission and
+rejection/failure rules. Absence or incompatibility of qualification is rejected
+current evidence, not a fabricated producer failure or binding revocation.
+No stale content, placement, clipping, last-good continuation or placeholder
+follows.
+
+A later target change cannot rewrite the frozen eligibility snapshot; it is
+handled in the next authorized attempt. Paint stays immutable Image emission.
+Strict late Compile generation/availability checks remain. Qualification cannot
+activate selection, perform a second Update, sample Timeline or mutate semantic,
+input, layout or other-widget state.
 
 ## 5. Renderer-Owned Pixel-Coverage Conversion
 
@@ -416,6 +543,12 @@ Preparation, SceneBuilder/PaintSink, compile, and execute for a target use one
 coherent target-metrics snapshot. DPR, physical render extent, and composition
 coverage cannot change midway through those operations.
 
+For the procedural Button placement/viewport changes covered by section 4, an
+earlier-produced immutable generation requires fresh eligibility evidence for
+this exact current snapshot AND its current destination/visibility projection.
+Ordinary unchanged-K reuse remains unchanged. Original production provenance
+never replaces current frame authority.
+
 ### INV-266A-004 — Layout Remains Logical
 
 Layout receives and produces logical coordinates only. It cannot allocate,
@@ -477,6 +610,10 @@ target metrics.
 Device-compatible immutable assets may be shared only when they contain no
 target-dependent extent, transform, clip, or presentation state.
 
+The scoped procedural-content qualification is confined to the same owner/mount
+and SurfaceId. It admits neither cross-surface sharing nor one target's evidence
+satisfying another target.
+
 ### INV-266A-007A — Target-Bound Presentation Isolation
 
 A preparation outcome may publish at most one binding from its node's
@@ -506,6 +643,12 @@ buffers, bind groups, pipelines, or registrations merely because another
 application frame began. A changed immutable owner revision is an explicit input
 change; a new frame with an equal revision/value is not.
 
+Window extent, face translation and consuming-viewport changes are not identical
+target metrics. For the expressly scoped unchanged procedural-content case,
+complete current-K eligibility and current placement/visibility are freshly
+qualified while the immutable generation is retained without recreation,
+re-registration, producer GPU work or producer-completion wait.
+
 ### INV-266A-010 — Explicit Invalidation
 
 A change in `SurfaceId`, DPR, final logical rect, final logical viewport,
@@ -517,6 +660,15 @@ metrics.
 
 If no valid front exists, paint must omit the Image or use a separately
 authorized non-GPU placeholder; it must not sample a mismatched front.
+
+Changed window extent, face origin or consuming viewport invalidates prior
+procedural Button target eligibility and every affected placement/visibility
+decision even when immutable content remains compatible. Only fresh
+qualification under section 4 may establish current eligibility and current
+placement without rebuilding that content. Changed generated-content
+dependencies still require fresh production/admission. Generic Image and other
+participant paths, existing omission and separately authorized placeholder rules
+are unchanged; this scoped qualification does not expand them.
 
 **363/364 scoped amendment:** The ordinary omission/authorized-placeholder alternative above
 does not admit partial occurrence success. Required SPEC-HAL-363/364 content
@@ -576,7 +728,10 @@ The following are non-conformant:
 9. sharing one target-sized mutable front across surfaces with different target
    metrics;
 10. painting a front whose recorded target metrics do not match the current
-    snapshot;
+    snapshot, other than an unchanged admitted procedural Button generation with
+    fresh complete-current-K eligibility under section 4 scoped qualification.
+    This exception leaves existing target-independent registered Image and other
+    participant paths unchanged;
 11. treating preparation as permission to access renderer-private targets;
 12. claiming this boundary for a non-`App::run` runtime without separate
     topology authority;
@@ -685,6 +840,39 @@ The proof consumer must be generic. Plot migration may validate the contract,
 but Plot is an implementation consequence, not the owner of this phase or its
 acceptance law.
 
+Proof of this scoped extension after contract adoption. Contract adoption does not grant implementation admission or establish source conformance. The following new transition proofs gate implementation acceptance and execution claims for this scoped extension. Previously binding adoption and proof conditions remain unchanged. Implementation work remains subject to explicit governing-owner authorization.
+
+The scoped procedural-content extension must prove window-only resize and real
+ScrollArea viewport resize, including a fixed-size face translated by ordinary
+reflow, fractional face translation within existing admitted ratios, current
+partial clipping and repeated K values after A-to-B-to-A. Every qualified
+attempt must carry the fresh complete K and renderer snapshot, current F/origin,
+viewport, physical composition coverage and destination effect domain.
+
+With exact unchanged generated contents, it must show the identical originally
+admitted ImageBinding identity/generation, continuous actual rendered face within
+the current visible clip, and zero new producer preparation, texture/pass
+allocation, registration, producer encoding or submission. Current placement
+must be compared with a freshly produced equivalent at the SAME current
+position, scale, viewport and raster phase; comparing different screen positions
+or relying only on source equivalence is not sufficient. No material output may
+bypass the current canonical clip or remain at the old position.
+
+Existing changed-material, scale, face-size, incompatible mapping, mount/surface,
+revocation, late-failure and target-isolation proofs remain mandatory. Actual
+generated-content changes and changes outside this scope must not reuse a
+generation. Inactive targets retain their existing rejection/omission behavior.
+
+The proof must preserve exact CPU/GPU custody through held, cancelled and
+submitted plans, reject obsolete producer completions and stale or cancelled
+eligibility/placement evidence, including repeated K, and preserve the existing
+terminal no-submit cancellation, submission handoff and completion requirements.
+Device loss before and after commit cutoff must show truthful failure, no revived
+Ready or fallback, unchanged frozen-snapshot rules and retention of uncertified
+resources without fabricated retirement or recovery. No device recreation or
+additional runtime/scale/state admission follows. Source equivalence or
+color/pixel goldens do not substitute for these invariants.
+
 ---
 
 ## 10. Consistency and Reduction Audit
@@ -763,3 +951,89 @@ remain implementation work under SPEC-HAL-021 and §9.16.
 - supporting draft split UI/render-thread topology;
 - generalizing submission batching;
 - making Plot the architectural owner of target metrics.
+
+## Scoped contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding scoped amendment.
+**Owner decision:** JC approved exact coordinated proposal SHA-256
+`1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+(38,130 bytes). The literal amendments incorporated in SPEC-HAL-012,
+SPEC-HAL-266A and SPEC-HAL-295A are adopted together for the same-owner,
+same-SurfaceId, window-extent-only immutable-content C/current-full-K
+eligibility extension.
+
+**Implementation status:** Contract adoption only. This records no source
+conformance, implementation admission or runtime acceptance. Implementation
+requires separate explicit governing-owner authorization and the scoped proof
+obligations before implementation acceptance or execution claims.
+
+**Preserved history and status:** Existing adoption dates, historical records
+and all unrelated rules retain their status. Proposed SPEC-HAL-363/364 clauses
+remain inactive. Later proposal revisions and the proposal's narrative or
+experimental evidence are not adopted by this record.
+
+## Final scoped contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding final scoped amendment.
+**Final owner decision:** JC approved exact current coordinated proposal SHA-256
+`76c044622fe37d7c9e6222e177342907268ddf5947bb77a35201357b31921248`
+(38,084 bytes). Its literal SPEC-HAL-012, SPEC-HAL-266A and SPEC-HAL-295A
+amendments define the current adopted same-owner, same-SurfaceId,
+window-extent-only immutable-content C/current-full-K eligibility extension.
+
+**Supersession and history:** This final adoption supersedes all earlier
+proposal-hash instructions and the earlier
+`1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+scoped selection and wording. The earlier record and historical proof remain
+preserved as history; they are not alternate current authority for this scoped
+extension. No other proposal revision or experimental narrative is adopted.
+
+**Implementation status:** Normative contract adoption only. This does not grant
+implementation admission or establish source conformance, runtime acceptance
+or a resize-fix claim. Implementation remains subject to separate explicit
+governing-owner authorization and all applicable proof obligations.
+
+**Unaffected authority:** Original dates and unrelated binding requirements,
+existing proof conditions and historical records retain their status. Proposed
+SPEC-HAL-363/364 provisions remain inactive.
+
+
+## Current-placement eligibility contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding scoped coordinated owner amendment.
+**Owner decision:** JC's owner direction on 2026-10-28, authorizes adoption
+after independent consistency validation of the exact proposal
+[Button SDF current-placement eligibility amendment](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
+SHA-256 `5d92d6d33288f0e4e01414076dc6803d21f7aef5fe50cdbaffc6ccdea3749878`
+(15,585 bytes). That validation passed against the current Constitution and
+SPEC-HAL-012, SPEC-HAL-024, SPEC-HAL-266A and SPEC-HAL-295A.
+Only the packet's eight literal coordinated replacement blocks are adopted
+into SPEC-HAL-012, SPEC-HAL-266A and SPEC-HAL-295A. Its narrative, pre-flight,
+measurements and draft status do not become independent framework authority.
+
+**Scope:** The existing same-owner, same-SurfaceId, active-target procedural
+Button generation may receive fresh complete-current-K eligibility across
+window-extent changes, fixed-size F translation and consuming-viewport changes
+only under the unchanged-content and current-placement qualification above.
+Current destination, viewport, physical coverage, clipping and attempt
+freshness remain distinct from immutable C, original admission and exact G.
+Original generation custody, failure, cancellation and retirement remain strict.
+
+**Historical qualification:** The earlier `76c044622fe37d7c9e6222e177342907268ddf5947bb77a35201357b31921248`
+and `1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+adoption records remain verbatim as history. This later coordinated adoption
+extends their window-extent-only limitation only through the eight literal
+replacements named above. All unrelated binding clauses, existing proof
+conditions, original dates and historical evidence retain their status.
+
+**Implementation status:** Normative contract adoption only. This record
+grants no Rust implementation admission and establishes no source conformance,
+native executable provenance, rendered-continuity acceptance or resize-fix
+claim. Production implementation requires separate explicit governing-owner
+authorization and the scoped post-adoption implementation proofs. Existing
+baseline fixture evidence is not proof of implementation of this extension.
+
+**Unaffected authority:** SPEC-HAL-002 and SPEC-HAL-024 are unchanged. No new
+source, shader, scale, state, runtime, consumer, public API, default material,
+fallback, shared-resource cache or inactive-target retention policy is adopted.
+Proposed SPEC-HAL-363/364 provisions remain inactive.

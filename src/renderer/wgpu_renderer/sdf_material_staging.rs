@@ -1,6 +1,8 @@
 //! App-owned staged resources and authenticated Frame B CPU publication evidence.
 
-use super::sdf_image_reservation::{SdfAuthenticatedAdmission, SdfTextureReservation};
+use super::sdf_image_reservation::{
+    SdfAuthenticatedAdmission, SdfTargetEligibility, SdfTargetFailure, SdfTextureReservation,
+};
 use super::{SdfReservationError, WgpuRenderer};
 use crate::core::math::{RectF, Size};
 use crate::renderer::custom_render_pass::{
@@ -16,6 +18,7 @@ use crate::renderer::sdf_material_status::{
 use crate::renderer::sdf_static_material::{
     OUTSETS_1X, OUTSETS_2X, StaticSdfMaterial, StaticSdfPipelines,
 };
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 #[derive(Clone)]
@@ -163,6 +166,22 @@ impl MaterialMapping {
             cell_width: width,
         })
     }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.coverage.size() == other.coverage.size()
+            && self.uv == other.uv
+            && self.extent == other.extent
+            && self.cell_width == other.cell_width
+            && self.material.as_bytes() == other.material.as_bytes()
+            && self
+                .pressed_material
+                .as_ref()
+                .map(StaticSdfMaterial::as_bytes)
+                == other
+                    .pressed_material
+                    .as_ref()
+                    .map(StaticSdfMaterial::as_bytes)
+    }
 }
 
 #[derive(Default)]
@@ -226,10 +245,102 @@ struct StagedMaterial {
     front: StagedFront,
     failure: Option<StagingFailure>,
     retirement_pending: bool,
+    // Publish the current destination atomically with its exact eligibility.
+    // The original mapping/input/admission remain immutable production evidence.
+    eligibility: Option<(SdfTargetEligibility, MaterialMapping)>,
+    window_failure: Option<SdfTargetFailure>,
+    requires_eligibility: bool,
+    retirement_started: bool,
 }
 
 impl StagedMaterial {
+    fn matches_input(&self, input: &SdfMaterialFrameInput, preparation: &Arc<()>) -> bool {
+        !self.retirement_started
+            && ((!self.requires_eligibility && self.input == *input)
+                || self
+                    .eligibility
+                    .as_ref()
+                    .is_some_and(|(e, _)| e.matches(&input.key, preparation))
+                || self
+                    .window_failure
+                    .as_ref()
+                    .is_some_and(|f| f.matches(&input.key, preparation)))
+    }
+
+    fn matches_key(&self, key: &SdfMaterialKey, preparation: &Arc<()>) -> bool {
+        !self.retirement_started
+            && ((!self.requires_eligibility && self.input.key == *key)
+                || self
+                    .eligibility
+                    .as_ref()
+                    .is_some_and(|(e, _)| e.matches(key, preparation)))
+    }
+
+    fn qualify_window_extent(
+        &mut self,
+        renderer: &mut WgpuRenderer,
+        current: &[SdfMaterialFrameInput],
+        preparation: &Arc<()>,
+    ) {
+        // A new publication expires BOTH eligibility and its destination mapping.
+        self.eligibility = None;
+        self.window_failure = None;
+        if self.failure.is_some() || self.retirement_started {
+            return;
+        }
+        let StagedFront::Admitted(admission) = &self.front else {
+            return;
+        };
+        let Some(mapping) = &self.mapping else { return };
+        let Some(input) = current.iter().find(|input| {
+            self.input.key.same_content_geometry_basis(&input.key)
+                && self.input.dark == input.dark
+                && self.input.v2 == input.v2
+                && self.input.v3 == input.v3
+                && (input.v3
+                    || (self.input.pressed == input.pressed
+                        && self.input.request_revision == input.request_revision))
+        }) else {
+            return;
+        };
+        if !self.requires_eligibility && self.input.key == input.key {
+            return;
+        }
+        self.requires_eligibility = true;
+        let metrics = input.key.metrics();
+        let limit = renderer
+            .gpu_resources()
+            .device
+            .limits()
+            .max_texture_dimension_2d;
+        if metrics.target_physical_extent.width > limit
+            || metrics.target_physical_extent.height > limit
+        {
+            return;
+        }
+        let Ok(current_mapping) = MaterialMapping::new(input) else {
+            return;
+        };
+        if !mapping.same_content(&current_mapping) {
+            return;
+        }
+        match admission.certify_window_extent(renderer, &input.key, preparation) {
+            Ok(eligibility) => self.eligibility = Some((eligibility, current_mapping)),
+            Err(
+                crate::renderer::sdf_material_status::SdfMaterialRejection::BindingUnavailable(_),
+            ) => {
+                self.window_failure = admission
+                    .window_failure(renderer, &input.key, preparation)
+                    .ok();
+            }
+            Err(_) => {}
+        }
+    }
+
     fn retire_if_ready(&mut self, renderer: &mut WgpuRenderer) -> bool {
+        self.retirement_started = true;
+        self.eligibility = None;
+        self.window_failure = None;
         self.retirement_pending = false;
         match &mut self.front {
             StagedFront::Unadmitted(front) => {
@@ -273,6 +384,9 @@ pub(crate) struct SdfMaterialStaging {
     v2_pipelines: Option<StaticSdfPipelines>,
     v3_pipelines: Option<StaticSdfPipelines>,
     materials: Vec<StagedMaterial>,
+    preparation: Arc<()>,
+    #[cfg(test)]
+    preparation_totals: (u64, u128),
 }
 
 impl SdfMaterialStaging {
@@ -283,7 +397,9 @@ impl SdfMaterialStaging {
         selected: &SdfMaterialKey,
     ) -> bool {
         self.materials.iter().any(|material| {
-            &material.input.key == selected
+            !material.retirement_started
+                && !material.requires_eligibility
+                && &material.input.key == selected
                 && (prospective.v2 || prospective.v3)
                 && prospective.v2 == material.input.v2
                 && prospective.v3 == material.input.v3
@@ -319,6 +435,11 @@ impl SdfMaterialStaging {
         self.materials.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn preparation_totals_for_test(&self) -> (u64, u128) {
+        self.preparation_totals
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.materials.is_empty()
     }
@@ -337,7 +458,7 @@ impl SdfMaterialStaging {
         let material = self
             .materials
             .iter()
-            .find(|material| &material.input.key == current)
+            .find(|material| material.matches_key(current, &self.preparation))
             .ok_or(SdfImageCustodyError::IdentityMismatch)?;
         let StagedFront::Admitted(admission) = &material.front else {
             return Err(SdfImageCustodyError::Retired.into());
@@ -345,9 +466,19 @@ impl SdfMaterialStaging {
         if admission.binding().identity() != identity {
             return Err(SdfImageCustodyError::IdentityMismatch.into());
         }
-        admission
-            .retain_scene_reference(current)
-            .map_err(Into::into)
+        if !material.requires_eligibility && &material.input.key == current {
+            admission
+                .retain_scene_reference(current)
+                .map_err(Into::into)
+        } else {
+            let (eligibility, _) = material
+                .eligibility
+                .as_ref()
+                .ok_or(SdfImageCustodyError::IdentityMismatch)?;
+            admission
+                .retain_eligible_reference(current, eligibility, &self.preparation)
+                .map_err(Into::into)
+        }
     }
 
     pub(crate) fn paint_mapping(
@@ -359,14 +490,20 @@ impl SdfMaterialStaging {
         let material = self
             .materials
             .iter()
-            .find(|material| &material.input.key == current)?;
+            .find(|material| material.matches_key(current, &self.preparation))?;
         let StagedFront::Admitted(admission) = &material.front else {
             return None;
         };
         if admission.binding().identity() != identity {
             return None;
         }
-        let mapping = material.mapping.as_ref()?;
+        let mapping = if !material.requires_eligibility && &material.input.key == current {
+            material.mapping.as_ref()?
+        } else {
+            // The matching certificate and this finite current mapping were
+            // published together. Never translate/reuse the original coverage.
+            &material.eligibility.as_ref()?.1
+        };
         let mut uv = mapping.uv;
         if pressed && mapping.pressed_material.is_some() {
             uv.x = 0.5;
@@ -391,11 +528,33 @@ impl SdfMaterialStaging {
     ) -> Vec<(SdfMaterialPublication, Option<ImageBindingIdentity>)> {
         let mut publications = Vec::new();
         for material in &self.materials {
-            let Some(input) = current.iter().find(|input| **input == material.input) else {
+            let Some(input) = current
+                .iter()
+                .find(|input| material.matches_input(input, &self.preparation))
+            else {
                 continue;
             };
             let publication = if let StagedFront::Admitted(admission) = &material.front {
-                admission.publication_for_current(renderer, &input.key)
+                if !material.requires_eligibility && material.input == *input {
+                    admission.publication_for_current(renderer, &input.key)
+                } else if let Some(failure) = material
+                    .window_failure
+                    .as_ref()
+                    .filter(|failure| failure.matches(&input.key, &self.preparation))
+                {
+                    Ok((failure.publication(), Some(admission.binding().identity())))
+                } else {
+                    admission.publication_for_eligibility(
+                        renderer,
+                        &input.key,
+                        material
+                            .eligibility
+                            .as_ref()
+                            .map(|(eligibility, _)| eligibility)
+                            .expect("matched current eligibility"),
+                        &self.preparation,
+                    )
+                }
             } else if let Some(cause) = material
                 .failure
                 .as_ref()
@@ -428,23 +587,35 @@ impl SdfMaterialStaging {
         current: &[SdfMaterialFrameInput],
         selected: &[SdfMaterialKey],
     ) {
+        // A fresh bounded publication rejects replay even when K or App attempt
+        // values repeat. It is resource evidence, never widget/paint state.
+        self.preparation = Arc::new(());
+        for material in &mut self.materials {
+            material.qualify_window_extent(renderer, current, &self.preparation);
+        }
         self.materials.retain_mut(|material| {
-            if current.contains(&material.input) || selected.contains(&material.input.key) {
+            if !material.retirement_started
+                && (current
+                    .iter()
+                    .any(|input| material.matches_input(input, &self.preparation))
+                    || selected.contains(&material.input.key))
+            {
                 material.retirement_pending = false;
                 true
             } else {
                 !material.retire_if_ready(renderer)
             }
         });
-        let obsolete = self
-            .materials
-            .iter()
-            .any(|material| !current.contains(&material.input));
+        let obsolete = self.materials.iter().any(|material| {
+            !current
+                .iter()
+                .any(|input| material.matches_input(input, &self.preparation))
+        });
         for input in current {
             if self
                 .materials
                 .iter()
-                .any(|material| &material.input == input)
+                .any(|material| material.matches_input(input, &self.preparation))
             {
                 continue;
             }
@@ -464,12 +635,18 @@ impl SdfMaterialStaging {
             if retained >= 2 {
                 continue;
             }
+            #[cfg(test)]
+            let preparation_started = std::time::Instant::now();
             let mut material = StagedMaterial {
                 input: input.clone(),
                 mapping: None,
                 front: StagedFront::Unadmitted(UnadmittedFront::default()),
                 failure: None,
+                window_failure: None,
                 retirement_pending: false,
+                eligibility: None,
+                requires_eligibility: false,
+                retirement_started: false,
             };
             let preparation = (|| {
                 let mapping = MaterialMapping::new(input)?;
@@ -634,6 +811,11 @@ impl SdfMaterialStaging {
                     }
                 }
             }
+            #[cfg(test)]
+            if matches!(&material.front, StagedFront::Unadmitted(front) if front.prepared) {
+                self.preparation_totals.0 += 1;
+                self.preparation_totals.1 += preparation_started.elapsed().as_nanos();
+            }
             self.materials.push(material);
         }
     }
@@ -647,7 +829,10 @@ impl SdfMaterialStaging {
     ) -> bool {
         let mut changed = false;
         for material in &mut self.materials {
-            if material.failure.is_some() || !current.contains(&material.input) {
+            if material.failure.is_some()
+                || material.retirement_started
+                || !current.contains(&material.input)
+            {
                 continue;
             }
             let StagedFront::Unadmitted(front) = &mut material.front else {
@@ -692,5 +877,179 @@ impl SdfMaterialStaging {
             }
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod window_eligibility_tests {
+    use super::*;
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::widget_tree::WidgetTree;
+    use crate::renderer::custom_render_prepare::CustomRenderTargetSnapshot;
+    use crate::renderer::pixel_coverage::PhysicalExtent;
+    use crate::renderer::sdf_material_status::SdfMaterialRevision;
+    use crate::widgets::label::Label;
+
+    fn inputs() -> (WidgetTree, SdfMaterialFrameInput, SdfMaterialFrameInput) {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("material")), None, 0);
+        let owner = tree.node(root).unwrap().id;
+        let viewport = RectF::new(0.0, 0.0, 200.0, 120.0);
+        let face = RectF::new(30.0, 30.0, 84.0, 30.0);
+        let mut compositor = Compositor::new(viewport);
+        let surface = compositor.create_surface(0, viewport, SceneKey::BASE);
+        let input = |width| {
+            let metrics =
+                CustomRenderTargetSnapshot::new(surface, PhysicalExtent::new(width, 180), 1.0)
+                    .unwrap()
+                    .metrics_for(face, viewport)
+                    .unwrap();
+            SdfMaterialFrameInput {
+                key: SdfMaterialKey::new(
+                    tree.snapshot_tree_lifetime(),
+                    owner,
+                    surface,
+                    SdfMaterialRevision::initial(),
+                    metrics,
+                )
+                .unwrap(),
+                request_revision: SdfMaterialRevision::initial(),
+                dark: false,
+                v2: false,
+                v3: true,
+                pressed: false,
+            }
+        };
+        let a = input(320);
+        let b = input(360);
+        (tree, a, b)
+    }
+
+    #[test]
+    fn sdf_window_eligibility_keeps_full_key_and_content_boundaries() {
+        let (_tree, a, b) = inputs();
+        assert_ne!(a.key, b.key);
+        assert!(a.key.same_content_geometry_basis(&b.key));
+        let mapping = MaterialMapping::new(&a).unwrap();
+        assert!(mapping.same_content(&MaterialMapping::new(&b).unwrap()));
+        let mut changed_material = b.clone();
+        changed_material.dark = true;
+        assert!(!mapping.same_content(&MaterialMapping::new(&changed_material).unwrap()));
+        let metrics = b.key.metrics();
+        for (face, viewport) in [
+            (
+                RectF::new(30.25, 31.5, 84.0, 30.0),
+                metrics.final_logical_viewport,
+            ),
+            (
+                metrics.final_logical_rect,
+                RectF::new(0.0, 0.0, 200.0, 44.0),
+            ),
+        ] {
+            let target = CustomRenderTargetSnapshot::new(
+                metrics.surface_id,
+                metrics.target_physical_extent,
+                metrics.scale_factor,
+            )
+            .unwrap()
+            .metrics_for(face, viewport)
+            .unwrap();
+            let changed = SdfMaterialKey::new(
+                b.key.tree_lifetime().clone(),
+                b.key.owner(),
+                target.surface_id,
+                b.key.revision(),
+                target,
+            )
+            .unwrap();
+            assert_ne!(a.key, changed, "placement and clip remain part of full K");
+            assert!(a.key.same_content_geometry_basis(&changed));
+            let mut input = b.clone();
+            input.key = changed;
+            let current_mapping = MaterialMapping::new(&input).unwrap();
+            assert!(mapping.same_content(&current_mapping));
+            assert_eq!(
+                current_mapping.coverage.x - mapping.coverage.x,
+                face.x - 30.0
+            );
+            assert_eq!(
+                current_mapping.coverage.y - mapping.coverage.y,
+                face.y - 30.0
+            );
+        }
+        for (face, scale) in [
+            (RectF::new(30.0, 30.0, 85.0, 30.0), 1.0),
+            (metrics.final_logical_rect, 2.0),
+        ] {
+            let target = CustomRenderTargetSnapshot::new(
+                metrics.surface_id,
+                metrics.target_physical_extent,
+                scale,
+            )
+            .unwrap()
+            .metrics_for(face, metrics.final_logical_viewport)
+            .unwrap();
+            let changed = SdfMaterialKey::new(
+                b.key.tree_lifetime().clone(),
+                b.key.owner(),
+                target.surface_id,
+                b.key.revision(),
+                target,
+            )
+            .unwrap();
+            assert!(!a.key.same_content_geometry_basis(&changed));
+            let mut input = b.clone();
+            input.key = changed;
+            assert!(!mapping.same_content(&MaterialMapping::new(&input).unwrap()));
+        }
+    }
+
+    #[test]
+    fn sdf_window_eligibility_never_admits_cancelled_cold_aba() {
+        let (_tree, a, b) = inputs();
+        let mut renderer =
+            pollster::block_on(WgpuRenderer::new_headless()).expect("real renderer required");
+        let mut staging = SdfMaterialStaging::default();
+        staging.prepare_before_paint(&mut renderer, std::slice::from_ref(&a), &[]);
+        let StagedFront::Unadmitted(front) = &staging.materials[0].front else {
+            panic!("cold preparation must remain unadmitted");
+        };
+        let obsolete_id = front.reservation.as_ref().unwrap().texture_id();
+        assert!(
+            staging
+                .publications_before_paint(&mut renderer, std::slice::from_ref(&a))
+                .is_empty()
+        );
+        staging.prepare_before_paint(&mut renderer, std::slice::from_ref(&b), &[]);
+        for _ in 0..4 {
+            renderer
+                .gpu_resources()
+                .device
+                .poll(wgpu::PollType::Wait)
+                .unwrap();
+            staging.prepare_before_paint(&mut renderer, std::slice::from_ref(&a), &[]);
+            staging.admit_after_paint(&mut renderer, std::slice::from_ref(&a));
+            assert!(!renderer.image_textures.contains_key(&obsolete_id));
+            if !staging
+                .publications_before_paint(&mut renderer, std::slice::from_ref(&a))
+                .is_empty()
+            {
+                break;
+            }
+        }
+        let publications =
+            staging.publications_before_paint(&mut renderer, std::slice::from_ref(&a));
+        let Some((publication, _)) = publications.first() else {
+            panic!("a fresh cold generation must eventually complete");
+        };
+        let SdfMaterialStatus::Ready { binding } = publication.status() else {
+            panic!("fresh generation must be Ready");
+        };
+        assert_ne!(binding.identity().texture_id(), obsolete_id);
+        staging.prepare_before_paint(&mut renderer, &[], &[]);
+        assert!(
+            staging.is_empty(),
+            "unused generations must retire by actual completion"
+        );
     }
 }

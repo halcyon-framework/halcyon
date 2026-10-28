@@ -4128,10 +4128,10 @@ mod tests {
             .unwrap();
         assert!(tree.snapshot_button_sdf_requests().is_empty());
         let first_frame = frame(&mut tree, &mut harness, root);
-        // Publishing an explicit request restores its existing companion chrome.
-        assert!(first_frame.scene_built && first_frame.visual_changed);
+        // A prospective request alone cannot replace ordinary chrome.
+        assert!(!first_frame.scene_built && !first_frame.visual_changed);
         let material_owner_local = harness.local_fragment(owner).unwrap();
-        assert!(!Arc::ptr_eq(&owner_local, &material_owner_local));
+        assert!(Arc::ptr_eq(&owner_local, &material_owner_local));
         let captured = tree.snapshot_button_sdf_requests();
         assert_eq!(captured.len(), 1);
         let first = captured[0].clone();
@@ -4185,8 +4185,8 @@ mod tests {
             .unwrap();
         assert!(tree.is_current_button_sdf_request(&dark));
         let withdrawn_frame = frame(&mut tree, &mut harness, root);
-        assert!(withdrawn_frame.scene_built && withdrawn_frame.visual_changed);
-        assert!(!Arc::ptr_eq(
+        assert!(!withdrawn_frame.scene_built && !withdrawn_frame.visual_changed);
+        assert!(Arc::ptr_eq(
             &material_owner_local,
             &harness.local_fragment(owner).unwrap()
         ));

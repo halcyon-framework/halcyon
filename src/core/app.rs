@@ -4545,7 +4545,18 @@ impl RetainedSceneCache {
                 .sdf_scene_images
                 .as_ref()
                 .is_some_and(|identities| identities.contains(&identity));
-            if !retained && !in_scene {
+            let replaced_eligibility = self
+                .sdf_paint_inputs
+                .as_ref()
+                .and_then(|inputs| inputs.get(&owner))
+                .is_some_and(|input| {
+                    input.key != key
+                        && input.image.as_ref().is_some_and(|image| {
+                            image.binding.identity() == identity
+                                && self.sdf_scene_custody.has_reference(&input.key, identity)
+                        })
+                });
+            if (!retained && !in_scene) || replaced_eligibility {
                 // Both replacement and composition have finished before this
                 // release. Prior frame/plan/output clones retain their own use.
                 self.sdf_scene_custody.release_after_removal(&key, identity);
@@ -18101,6 +18112,18 @@ impl App {
                             animation_needed = true;
                         }
 
+                        if primary_geometry_ready {
+                            if retained_scene_cache.admit_sdf_materials_after_paint(
+                                &mut renderer,
+                                &widget_tree,
+                            ) {
+                                // Actual staged registration/retirement work needs
+                                // another ordinary frame, not animation or dirty Paint.
+                                pending_render = true;
+                                window.request_redraw();
+                            }
+                        }
+
                         let should_present = (primary_geometry_ready && scene_outcome.visual_changed)
                             || !runtime_child_windows.is_empty();
                         if !should_present {
@@ -18263,17 +18286,6 @@ impl App {
                         // Admitted producers queue them through their declared publication
                         // lifecycle. Drain before compile so the renderer knows about new textures.
                         renderer.drain_pending_image_registrations();
-                        if primary_geometry_ready {
-                            if retained_scene_cache.admit_sdf_materials_after_paint(
-                                &mut renderer,
-                                &widget_tree,
-                            ) {
-                                // Actual staged registration/retirement work needs
-                                // another ordinary frame, not animation or dirty Paint.
-                                pending_render = true;
-                                window.request_redraw();
-                            }
-                        }
 
                         let draw_plan_start = Instant::now();
                         let fc = renderer.frame_counter();

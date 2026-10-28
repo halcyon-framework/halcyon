@@ -162,19 +162,30 @@ true. The concrete producer identity/protection policy requires owner admission;
 no new identity allocator, registry or lease is inferred.
 
 **Button material producer ownership.**
-The existing producer capability is explicit and belongs to the canonical
-App-runtime/renderer-resource authority, not a Widget, WidgetTree
-CustomRenderParticipant or global singleton. One owner-managed material record
-is keyed by the existing stable Button material-owner identity bound to its
-TreeWidgetId mount lifetime, SurfaceId, material revision and immutable target
-basis K, never a stable raw pointer.
 
-That record owns its CustomRenderPass front/back lifetime and immutable inputs
-using baseline GpuResources and the existing queue. It publishes only current
-ImageBinding identity/generation or an explicit Unavailable cause under K.
-WgpuRenderer remains registrar; Button consumes only the admitted immutable CPU
-snapshot. No universal material registry, shader graph or Button-owned GPU is
-admitted.
+The existing producer capability belongs to the canonical App-runtime/renderer-
+resource authority, not a Widget, WidgetTree CustomRenderParticipant or global
+singleton. Its immutable generation record retains the original authenticated
+admission, content basis C, exact ImageBinding identity/generation and owner/mount,
+SurfaceId and baseline resource ownership.
+
+Current Ready/Unavailable publications remain keyed by the complete current K.
+The existing resource owner may issue fresh eligibility evidence referring to
+an unchanged admitted generation only under SPEC-HAL-266A's scoped qualification.
+For its admitted placement/viewport changes, that evidence also authenticates
+the consuming attempt's current finite destination and visibility projection;
+Paint and scene traversal retain the current canonical clip. Original placement
+is not current evidence. Eligibility remains distinct from original generation
+admission and exact generation custody. It cannot rekey or relabel a reservation
+or producer admission, authenticate different content, revive a revoked
+generation or substitute C for K.
+
+The record owns its existing front/back lifetime and immutable inputs using
+baseline GpuResources and the existing queue. WgpuRenderer remains registrar;
+Button consumes only admitted immutable CPU publication. No universal material
+registry, shader graph, shared-resource architecture or Button-owned GPU follows.
+Eligibility publication is not a new front swap or registration; original
+producer enqueue/publication ordering under INV-295A-008 remains unchanged.
 
 Replacement SHALL NOT overwrite or re-register a sampled texture ID with live
 emitted Image uses. The owner retains the prior front and generation until all
@@ -187,9 +198,9 @@ SHALL NOT proceed. This ownership contract admits no invented transport,
 failure mapping, producer, runtime or consumer integration.
 
 **Dual generation custody.**
-For each exact
-ImageBinding identity/generation under one admitted resource owner K, the frame
-owner SHALL acquire CPU custody when a scene/draw plan containing that Image is
+For each exact ImageBinding identity/generation under its exact admitted resource
+owner and immutable content generation, the frame owner SHALL acquire CPU custody
+when a scene/draw plan containing that Image is
 assembled. Each CPU token ends only on terminal cancellation with no future
 submission, or actual successful Queue::submit of the command buffer containing
 that generation's sampling commands. The submit handoff SHALL establish GPU
@@ -209,22 +220,54 @@ production implementation. Uncertified integration cannot proceed. Publication
 ordering under INV-295A-008 is unchanged and acquires no GPU-completion
 prerequisite.
 
-**Prepared endpoint resource.**
-The existing material producer may own one immutable two-cell Rest/Pressed
-texture under its exact owner/mount, SurfaceId, stable material-basis revision
-and target metrics K. Both complete endpoints are prepared on the baseline queue
-before authenticated admission certifies the pair. One current ImageBinding
-identity/generation and its CPU/GPU custody cover both cells.
+Fresh current-K eligibility evidence neither ends nor duplicates generation
+custody. Every current or retained use of the same exact generation participates
+in that generation's existing lifetime protection. Withdrawal of one current
+eligibility record does not permit retirement while any CPU or GPU use remains.
+Terminal cancellation, submission handoff without a gap, completion observation,
+unregister-before-drop and failure requirements remain unchanged.
 
-Selecting UV from the current separately checked interaction request revision
-neither registers nor overwrites the texture and cannot manufacture a generation
-or Ready fact. The engine commits that current UV before retained Paint without
-new GPU work on a warm press/release/cancel. Basis withdrawal/change or revocation
-prevents stale projection and follows fresh admission and certified whole-texture
-retirement, protecting old compiled uses and bounded overlap. Registrar
-protection, completion certificates, failure/late-Compile checks, phase order and
-resource ownership remain unchanged. No generic shader/cache API or native
-visual/latency claim follows.
+Certification is CPU eligibility metadata, never a generation-custody token or
+GPU-completion certificate. Cancellation releases an exact CPU-use token only
+after terminal proof that its plan cannot submit. It neither settles an already
+submitted or submission-uncertain GPU use nor cancels another plan's custody.
+Eligibility expiry, encoding completion and elapsed frames cannot certify retirement.
+
+Known baseline device/queue invalidity or device loss before commit cutoff
+prevents certification and Ready. Settlement uses the genuine failure cause
+supplied by the existing resource owner; no cause is invented from missing
+eligibility alone. Loss discovered after cutoff does not rewrite the frozen
+snapshot. Existing strict Compile/execution failure handling applies, with
+owner-visible settlement in the next authorized publication cycle. No late
+Update, Paint polling, fallback or successful-output claim follows.
+
+Device loss or unobserved completion SHALL retain uncertified generation
+resources under existing failure custody. Cancellation, eligibility expiry,
+failed polling and elapsed frames are not retirement evidence. This extension
+authorizes no device recreation, registration replay, cross-device certification,
+generation revival or recovery. INV-295A-009 and its separate SPEC-HAL-040
+amendment requirement remain unchanged; no automatic epoch mechanism is inferred.
+
+**Prepared endpoint resource.**
+
+The existing material producer may own one immutable two-cell Rest/Pressed
+texture under its authenticated content basis and original generation admission.
+Both complete endpoints must be produced on the baseline queue before genuine
+admission certifies the pair. One exact ImageBinding identity/generation and
+existing CPU/GPU custody cover both cells. Current consumption requires evidence
+for the complete current K. Only SPEC-HAL-266A's scoped unchanged-content
+qualification may supply that evidence without another production or registration
+cycle; it cannot alter original admission.
+
+Endpoint selection from the separately checked interaction request revision
+remains distinct from target qualification and cannot create Ready evidence.
+The engine commits current UV before retained Paint, preserving warm immediate
+press/release/cancel behavior. Any incompatible content or target change,
+withdrawal or revocation prevents stale projection and follows existing admission
+and certified whole-texture retirement, protecting old compiled uses and bounded
+overlap. Registrar protection, completion certificates, failure/late-Compile
+checks, phase order and resource ownership remain unchanged. No generic shader/
+cache API or native visual/latency claim follows.
 
 ### 3.4 Rebuildable GPU State
 
@@ -574,3 +617,89 @@ At adoption:
 - defining image alpha conversion;
 - modifying ordinary Widget or SceneNode ownership beyond the exact exception
   above.
+
+## Scoped contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding scoped amendment.
+**Owner decision:** JC approved exact coordinated proposal SHA-256
+`1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+(38,130 bytes). The literal amendments incorporated in SPEC-HAL-012,
+SPEC-HAL-266A and SPEC-HAL-295A are adopted together for the same-owner,
+same-SurfaceId, window-extent-only immutable-content C/current-full-K
+eligibility extension.
+
+**Implementation status:** Contract adoption only. This records no source
+conformance, implementation admission or runtime acceptance. Implementation
+requires separate explicit governing-owner authorization and the scoped proof
+obligations before implementation acceptance or execution claims.
+
+**Preserved history and status:** Existing adoption dates, historical records
+and all unrelated rules retain their status. Proposed SPEC-HAL-363/364 clauses
+remain inactive. Later proposal revisions and the proposal's narrative or
+experimental evidence are not adopted by this record.
+
+## Final scoped contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding final scoped amendment.
+**Final owner decision:** JC approved exact current coordinated proposal SHA-256
+`76c044622fe37d7c9e6222e177342907268ddf5947bb77a35201357b31921248`
+(38,084 bytes). Its literal SPEC-HAL-012, SPEC-HAL-266A and SPEC-HAL-295A
+amendments define the current adopted same-owner, same-SurfaceId,
+window-extent-only immutable-content C/current-full-K eligibility extension.
+
+**Supersession and history:** This final adoption supersedes all earlier
+proposal-hash instructions and the earlier
+`1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+scoped selection and wording. The earlier record and historical proof remain
+preserved as history; they are not alternate current authority for this scoped
+extension. No other proposal revision or experimental narrative is adopted.
+
+**Implementation status:** Normative contract adoption only. This does not grant
+implementation admission or establish source conformance, runtime acceptance
+or a resize-fix claim. Implementation remains subject to separate explicit
+governing-owner authorization and all applicable proof obligations.
+
+**Unaffected authority:** Original dates and unrelated binding requirements,
+existing proof conditions and historical records retain their status. Proposed
+SPEC-HAL-363/364 provisions remain inactive.
+
+
+## Current-placement eligibility contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding scoped coordinated owner amendment.
+**Owner decision:** JC's owner direction on 2026-10-28, authorizes adoption
+after independent consistency validation of the exact proposal
+[Button SDF current-placement eligibility amendment](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
+SHA-256 `5d92d6d33288f0e4e01414076dc6803d21f7aef5fe50cdbaffc6ccdea3749878`
+(15,585 bytes). That validation passed against the current Constitution and
+SPEC-HAL-012, SPEC-HAL-024, SPEC-HAL-266A and SPEC-HAL-295A.
+Only the packet's eight literal coordinated replacement blocks are adopted
+into SPEC-HAL-012, SPEC-HAL-266A and SPEC-HAL-295A. Its narrative, pre-flight,
+measurements and draft status do not become independent framework authority.
+
+**Scope:** The existing same-owner, same-SurfaceId, active-target procedural
+Button generation may receive fresh complete-current-K eligibility across
+window-extent changes, fixed-size F translation and consuming-viewport changes
+only under the unchanged-content and current-placement qualification above.
+Current destination, viewport, physical coverage, clipping and attempt
+freshness remain distinct from immutable C, original admission and exact G.
+Original generation custody, failure, cancellation and retirement remain strict.
+
+**Historical qualification:** The earlier `76c044622fe37d7c9e6222e177342907268ddf5947bb77a35201357b31921248`
+and `1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+adoption records remain verbatim as history. This later coordinated adoption
+extends their window-extent-only limitation only through the eight literal
+replacements named above. All unrelated binding clauses, existing proof
+conditions, original dates and historical evidence retain their status.
+
+**Implementation status:** Normative contract adoption only. This record
+grants no Rust implementation admission and establishes no source conformance,
+native executable provenance, rendered-continuity acceptance or resize-fix
+claim. Production implementation requires separate explicit governing-owner
+authorization and the scoped post-adoption implementation proofs. Existing
+baseline fixture evidence is not proof of implementation of this extension.
+
+**Unaffected authority:** SPEC-HAL-002 and SPEC-HAL-024 are unchanged. No new
+source, shader, scale, state, runtime, consumer, public API, default material,
+fallback, shared-resource cache or inactive-target retention policy is adopted.
+Proposed SPEC-HAL-363/364 provisions remain inactive.

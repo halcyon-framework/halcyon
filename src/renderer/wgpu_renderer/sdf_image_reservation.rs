@@ -47,6 +47,51 @@ pub(super) struct SdfReservationState {
     registered: Option<ImageBindingIdentity>,
 }
 
+/// One preparation publication, never a replacement producer admission.
+pub(in crate::renderer) struct SdfTargetEligibility {
+    current: SdfMaterialKey,
+    original: SdfMaterialKey,
+    identity: ImageBindingIdentity,
+    preparation: Arc<()>,
+}
+
+impl SdfTargetEligibility {
+    pub(in crate::renderer) fn matches(
+        &self,
+        current: &SdfMaterialKey,
+        preparation: &Arc<()>,
+    ) -> bool {
+        self.current == *current
+            && self.current.metrics() == current.metrics()
+            && Arc::ptr_eq(&self.preparation, preparation)
+    }
+}
+
+/// Resource failure settlement carries no Ready or sampling credential.
+pub(in crate::renderer) struct SdfTargetFailure {
+    current: SdfMaterialKey,
+    preparation: Arc<()>,
+    publication: crate::renderer::sdf_material_status::SdfMaterialPublication,
+}
+
+impl SdfTargetFailure {
+    pub(in crate::renderer) fn matches(
+        &self,
+        current: &SdfMaterialKey,
+        preparation: &Arc<()>,
+    ) -> bool {
+        self.current == *current
+            && self.current.metrics() == current.metrics()
+            && Arc::ptr_eq(&self.preparation, preparation)
+    }
+
+    pub(in crate::renderer) fn publication(
+        &self,
+    ) -> crate::renderer::sdf_material_status::SdfMaterialPublication {
+        self.publication.clone()
+    }
+}
+
 /// Constructible only by actual checked registration, not an ordinary mailbox.
 pub(in crate::renderer) struct SdfAuthenticatedAdmission {
     key: SdfMaterialKey,
@@ -145,6 +190,192 @@ impl SdfAuthenticatedAdmission {
         Ok((publication, Some(identity)))
     }
 
+    fn authenticate_eligibility(
+        &self,
+        renderer: &mut WgpuRenderer,
+    ) -> Result<(), crate::renderer::sdf_material_status::SdfMaterialRejection> {
+        use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+        use crate::renderer::sdf_material_status::SdfMaterialRejection;
+        let identity = self.binding.identity();
+        let state = renderer
+            .sdf_texture_reservations
+            .get(&identity.texture_id())
+            .ok_or(SdfMaterialRejection::MissingEvidence)?;
+        if state.key != self.key
+            || state.registered != Some(identity)
+            || !renderer
+                .protected_sdf_texture_ids
+                .contains(&identity.texture_id())
+            || renderer.sdf_front_has_queued_mutation(identity.texture_id())
+        {
+            return Err(SdfMaterialRejection::MissingEvidence);
+        }
+        match self
+            .generation
+            .validate_qualification(&renderer.gpu_resources())
+        {
+            Ok(()) => {
+                let registered = renderer
+                    .admit_image(identity.texture_id())
+                    .map_err(|_| SdfMaterialRejection::MissingEvidence)?;
+                if registered.identity() != identity {
+                    return Err(SdfMaterialRejection::BindingIdentityMismatch);
+                }
+                Ok(())
+            }
+            // This is genuine resource-owned failure evidence, not Ready.
+            Err(SdfImageCustodyError::Unavailable(cause)) => {
+                Err(SdfMaterialRejection::BindingUnavailable(cause))
+            }
+            Err(_) => Err(SdfMaterialRejection::MissingEvidence),
+        }
+    }
+
+    pub(in crate::renderer) fn certify_window_extent(
+        &self,
+        renderer: &mut WgpuRenderer,
+        current: &SdfMaterialKey,
+        preparation: &Arc<()>,
+    ) -> Result<SdfTargetEligibility, crate::renderer::sdf_material_status::SdfMaterialRejection>
+    {
+        use crate::renderer::sdf_material_status::SdfMaterialRejection;
+        if !self.key.same_content_geometry_basis(current) {
+            return Err(SdfMaterialRejection::KeyMismatch);
+        }
+        self.authenticate_eligibility(renderer)?;
+        Ok(SdfTargetEligibility {
+            current: current.clone(),
+            original: self.key.clone(),
+            identity: self.binding.identity(),
+            preparation: preparation.clone(),
+        })
+    }
+
+    pub(in crate::renderer) fn window_failure(
+        &self,
+        renderer: &mut WgpuRenderer,
+        current: &SdfMaterialKey,
+        preparation: &Arc<()>,
+    ) -> Result<SdfTargetFailure, crate::renderer::sdf_material_status::SdfMaterialRejection> {
+        use crate::renderer::sdf_material_status::{
+            SdfMaterialPublication, SdfMaterialRejection, SdfMaterialStatus,
+            SdfMaterialUnavailableCause,
+        };
+        if !self.key.same_content_geometry_basis(current) {
+            return Err(SdfMaterialRejection::KeyMismatch);
+        }
+        let Err(SdfMaterialRejection::BindingUnavailable(cause)) =
+            self.authenticate_eligibility(renderer)
+        else {
+            return Err(SdfMaterialRejection::MissingEvidence);
+        };
+        let identity = self.binding.identity();
+        let publication = SdfMaterialPublication::new(
+            current,
+            current.clone(),
+            Some(identity),
+            SdfMaterialStatus::Unavailable {
+                cause: SdfMaterialUnavailableCause::BindingRevoked {
+                    withdrawn: identity,
+                    cause,
+                },
+            },
+        )?;
+        Ok(SdfTargetFailure {
+            current: current.clone(),
+            preparation: preparation.clone(),
+            publication,
+        })
+    }
+
+    fn validate_eligibility(
+        &self,
+        current: &SdfMaterialKey,
+        eligibility: &SdfTargetEligibility,
+        preparation: &Arc<()>,
+    ) -> Result<(), crate::renderer::sdf_material_status::SdfMaterialRejection> {
+        use crate::renderer::sdf_material_status::SdfMaterialRejection;
+        if !eligibility.matches(current, preparation)
+            || eligibility.original != self.key
+            || eligibility.identity != self.binding.identity()
+            || !self.key.same_content_geometry_basis(current)
+        {
+            return Err(SdfMaterialRejection::KeyMismatch);
+        }
+        Ok(())
+    }
+
+    pub(in crate::renderer) fn retain_eligible_reference(
+        &self,
+        current: &SdfMaterialKey,
+        eligibility: &SdfTargetEligibility,
+        preparation: &Arc<()>,
+    ) -> Result<
+        crate::renderer::sdf_frame_custody::SdfImageReference,
+        crate::renderer::sdf_image_generation_custody::SdfImageCustodyError,
+    > {
+        use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+        self.validate_eligibility(current, eligibility, preparation)
+            .map_err(|_| SdfImageCustodyError::IdentityMismatch)?;
+        Ok(crate::renderer::sdf_frame_custody::SdfImageReference::new(
+            current.clone(),
+            self.generation.acquire()?,
+        ))
+    }
+
+    pub(in crate::renderer) fn publication_for_eligibility(
+        &self,
+        renderer: &mut WgpuRenderer,
+        current: &SdfMaterialKey,
+        eligibility: &SdfTargetEligibility,
+        preparation: &Arc<()>,
+    ) -> Result<
+        (
+            crate::renderer::sdf_material_status::SdfMaterialPublication,
+            Option<ImageBindingIdentity>,
+        ),
+        crate::renderer::sdf_material_status::SdfMaterialRejection,
+    > {
+        use crate::renderer::sdf_material_status::{
+            SdfMaterialPublication, SdfMaterialRejection, SdfMaterialStatus,
+            SdfMaterialUnavailableCause,
+        };
+        self.validate_eligibility(current, eligibility, preparation)?;
+        let identity = self.binding.identity();
+        let status = match self.authenticate_eligibility(renderer) {
+            Ok(()) => SdfMaterialStatus::Ready {
+                binding: self.binding.clone(),
+            },
+            Err(SdfMaterialRejection::BindingUnavailable(cause)) => {
+                SdfMaterialStatus::Unavailable {
+                    cause: SdfMaterialUnavailableCause::BindingRevoked {
+                        withdrawn: identity,
+                        cause,
+                    },
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        let publication =
+            match SdfMaterialPublication::new(current, current.clone(), Some(identity), status) {
+                Err(SdfMaterialRejection::BindingUnavailable(cause)) => {
+                    SdfMaterialPublication::new(
+                        current,
+                        current.clone(),
+                        Some(identity),
+                        SdfMaterialStatus::Unavailable {
+                            cause: SdfMaterialUnavailableCause::BindingRevoked {
+                                withdrawn: identity,
+                                cause,
+                            },
+                        },
+                    )?
+                }
+                other => other?,
+            };
+        Ok((publication, Some(identity)))
+    }
+
     pub(in crate::renderer) fn retire_if_ready(
         &mut self,
         renderer: &mut WgpuRenderer,
@@ -164,6 +395,31 @@ impl SdfAuthenticatedAdmission {
 }
 
 impl WgpuRenderer {
+    fn sdf_front_has_queued_mutation(&self, texture_id: u64) -> bool {
+        let removals = self
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entries = self
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let rgba8 = self
+            .pending_rgba8_registrations
+            .get()
+            .map(|queue| queue.pending.lock().unwrap_or_else(|e| e.into_inner()));
+        removals.iter().any(|entry| entry.texture_id == texture_id)
+            || entries.iter().any(|entry| entry.texture_id == texture_id)
+            || rgba8
+                .as_ref()
+                .and_then(|pending| pending.items.as_ref())
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|entry| entry.admission.texture_id == texture_id)
+                })
+    }
+
     /// Reserve K before producer construction; bind its frozen front once at
     /// checked registration. Pending reservation alone is never Ready.
     pub(in crate::renderer) fn reserve_sdf_texture(
@@ -270,38 +526,8 @@ impl WgpuRenderer {
         if source.texture_id() != reservation.texture_id || !source.uses_baseline_resources(&gpu) {
             return Err(SdfReservationError::ProducerMismatch);
         }
-        {
-            let removals = self
-                .pending_unregistrations
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            let entries = self
-                .pending_registrations
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            let rgba8 = self.pending_rgba8_registrations.get().map(|queue| {
-                queue
-                    .pending
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-            });
-            if removals
-                .iter()
-                .any(|entry| entry.texture_id == reservation.texture_id)
-                || entries
-                    .iter()
-                    .any(|entry| entry.texture_id == reservation.texture_id)
-                || rgba8
-                    .as_ref()
-                    .and_then(|pending| pending.items.as_ref())
-                    .is_some_and(|items| {
-                        items
-                            .iter()
-                            .any(|entry| entry.admission.texture_id == reservation.texture_id)
-                    })
-            {
-                return Err(SdfReservationError::QueuedMutation);
-            }
+        if self.sdf_front_has_queued_mutation(reservation.texture_id) {
+            return Err(SdfReservationError::QueuedMutation);
         }
         let front = source
             .front_registration()
@@ -340,6 +566,8 @@ impl WgpuRenderer {
                 return Err(SdfReservationError::AlreadyRegistered);
             }
         }
+        #[cfg(test)]
+        crate::renderer::custom_render_pass::audit::record_registration();
         self.sdf_texture_reservations
             .get_mut(&reservation.texture_id)
             .expect("validated exclusive reservation")
@@ -984,5 +1212,403 @@ mod tests {
             renderer.reserve_sdf_texture(key),
             Err(SdfReservationError::Exhausted)
         ));
+    }
+
+    fn window_eligibility_fixture() -> (WgpuRenderer, SdfMaterialKey, SdfAuthenticatedAdmission) {
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        let gpu = renderer.gpu_resources();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("eligibility owner")), None, 0);
+        let rect = RectF::new(0.0, 0.0, 120.0, 30.0);
+        let viewport = RectF::new(0.0, 0.0, 128.0, 64.0);
+        let mut compositor = Compositor::new(viewport);
+        let surface = compositor.create_surface(0, viewport, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(surface, (320, 120), 1.0)
+            .unwrap();
+        let metrics = renderer
+            .custom_render_target_snapshot(surface)
+            .unwrap()
+            .metrics_for(rect, viewport)
+            .unwrap();
+        let key = SdfMaterialKey::new(
+            tree.snapshot_tree_lifetime(),
+            tree.node(root).unwrap().id,
+            surface,
+            SdfMaterialRevision::initial(),
+            metrics,
+        )
+        .unwrap();
+        let reservation = renderer.reserve_sdf_texture(key.clone()).unwrap();
+        let mut producer = Some(
+            CustomRenderPass::new_unpublished(
+                reservation.texture_id(),
+                gpu,
+                PhysicalRect::new(0, 0, 120, 30),
+            )
+            .unwrap(),
+        );
+        let mut frame = producer
+            .as_ref()
+            .unwrap()
+            .begin_frame(Some("eligibility immutable front"))
+            .unwrap();
+        {
+            let (encoder, view) = frame.encoder_and_view();
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("initialize eligibility front"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+        }
+        producer
+            .as_mut()
+            .unwrap()
+            .submit_and_swap_deferred_registration(frame)
+            .unwrap();
+        let admission = renderer
+            .register_reserved_sdf_front(&reservation, &key, &key, &mut producer)
+            .unwrap();
+        assert!(producer.is_none());
+        (renderer, key, admission)
+    }
+
+    #[test]
+    fn sdf_window_eligibility_requires_fresh_publication_and_original_admission() {
+        use crate::core::frame_realization::AppFrameAttempts;
+        use crate::renderer::sdf_image_generation_custody::SdfImageCustodyError;
+        use crate::renderer::sdf_material_status::SdfMaterialRejection;
+
+        let (mut renderer, original, mut admission) = window_eligibility_fixture();
+        let identity = admission.binding().identity();
+        let surface = original.metrics().surface_id;
+        let original_metrics = original.metrics();
+        let mut attempts = AppFrameAttempts::new();
+        renderer.resize_render_target(surface, (400, 120)).unwrap();
+        let snapshot = renderer.custom_render_target_snapshot(surface).unwrap();
+        let resized_metrics = snapshot
+            .with_app_frame_attempt(attempts.next())
+            .metrics_for(
+                original_metrics.final_logical_rect,
+                original_metrics.final_logical_viewport,
+            )
+            .unwrap();
+        let resized = SdfMaterialKey::new(
+            original.tree_lifetime().clone(),
+            original.owner(),
+            surface,
+            original.revision(),
+            resized_metrics,
+        )
+        .unwrap();
+        assert_ne!(original, resized);
+        let first_publication = Arc::new(());
+        let first = admission
+            .certify_window_extent(&mut renderer, &resized, &first_publication)
+            .unwrap();
+        let (ready, registered) = admission
+            .publication_for_eligibility(&mut renderer, &resized, &first, &first_publication)
+            .unwrap();
+        assert_eq!(ready.key().metrics(), resized_metrics);
+        assert_eq!(registered, Some(identity));
+        assert!(
+            matches!(ready.status(), SdfMaterialStatus::Ready { binding }
+            if binding.identity() == identity)
+        );
+        assert!(matches!(
+            admission.publication_for_current(&mut renderer, &resized),
+            Err(SdfMaterialRejection::KeyMismatch)
+        ));
+        assert!(admission.retain_scene_reference(&resized).is_err());
+
+        let next_publication = Arc::new(());
+        assert!(!first.matches(&resized, &next_publication));
+        assert!(matches!(
+            admission.publication_for_eligibility(
+                &mut renderer,
+                &resized,
+                &first,
+                &next_publication
+            ),
+            Err(SdfMaterialRejection::KeyMismatch)
+        ));
+        assert!(
+            admission
+                .retain_eligible_reference(&resized, &first, &next_publication)
+                .is_err()
+        );
+        let renewed = admission
+            .certify_window_extent(&mut renderer, &resized, &next_publication)
+            .unwrap();
+        assert!(renewed.matches(&resized, &next_publication));
+
+        let next_metrics = snapshot
+            .with_app_frame_attempt(attempts.next())
+            .metrics_for(
+                original_metrics.final_logical_rect,
+                original_metrics.final_logical_viewport,
+            )
+            .unwrap();
+        let same_k_new_attempt = SdfMaterialKey::new(
+            original.tree_lifetime().clone(),
+            original.owner(),
+            surface,
+            original.revision(),
+            next_metrics,
+        )
+        .unwrap();
+        assert_eq!(resized, same_k_new_attempt);
+        assert_ne!(resized.metrics(), same_k_new_attempt.metrics());
+        assert!(!renewed.matches(&same_k_new_attempt, &next_publication));
+        assert!(matches!(
+            admission.publication_for_eligibility(
+                &mut renderer,
+                &same_k_new_attempt,
+                &renewed,
+                &next_publication,
+            ),
+            Err(SdfMaterialRejection::KeyMismatch)
+        ));
+
+        // Translation and a smaller active clip get NEW current eligibility,
+        // while the original immutable generation/admission remain unchanged.
+        let placement_metrics = snapshot
+            .with_app_frame_attempt(attempts.next())
+            .metrics_for(
+                RectF::new(0.25, 1.5, 120.0, 30.0),
+                RectF::new(0.0, 0.0, 126.0, 20.0),
+            )
+            .unwrap();
+        let placement = SdfMaterialKey::new(
+            original.tree_lifetime().clone(),
+            original.owner(),
+            surface,
+            original.revision(),
+            placement_metrics,
+        )
+        .unwrap();
+        assert_ne!(placement, original);
+        let placement_publication = Arc::new(());
+        let placement_certificate = admission
+            .certify_window_extent(&mut renderer, &placement, &placement_publication)
+            .unwrap();
+        let (placement_ready, placed_identity) = admission
+            .publication_for_eligibility(
+                &mut renderer,
+                &placement,
+                &placement_certificate,
+                &placement_publication,
+            )
+            .unwrap();
+        assert_eq!(placed_identity, Some(identity));
+        assert_eq!(placement_ready.key().metrics(), placement_metrics);
+        assert!(
+            matches!(placement_ready.status(), SdfMaterialStatus::Ready { binding }
+            if binding.identity() == identity)
+        );
+        assert!(!placement_certificate.matches(&resized, &placement_publication));
+        assert!(!placement_certificate.matches(&placement, &Arc::new(())));
+
+        // A genuine face-size/content change still cannot qualify.
+        let changed_rect = RectF::new(1.0, 0.0, 121.0, 30.0);
+        let changed_geometry = SdfMaterialKey::new(
+            original.tree_lifetime().clone(),
+            original.owner(),
+            surface,
+            original.revision(),
+            snapshot
+                .metrics_for(changed_rect, original_metrics.final_logical_viewport)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            admission.certify_window_extent(&mut renderer, &changed_geometry, &next_publication),
+            Err(SdfMaterialRejection::KeyMismatch)
+        ));
+
+        renderer.resize_render_target(surface, (320, 120)).unwrap();
+        let returned_metrics = renderer
+            .custom_render_target_snapshot(surface)
+            .unwrap()
+            .with_app_frame_attempt(attempts.next())
+            .metrics_for(
+                original_metrics.final_logical_rect,
+                original_metrics.final_logical_viewport,
+            )
+            .unwrap();
+        let returned = SdfMaterialKey::new(
+            original.tree_lifetime().clone(),
+            original.owner(),
+            surface,
+            original.revision(),
+            returned_metrics,
+        )
+        .unwrap();
+        assert_eq!(returned, original);
+        let returned_publication = Arc::new(());
+        assert!(!first.matches(&returned, &returned_publication));
+        let returned_certificate = admission
+            .certify_window_extent(&mut renderer, &returned, &returned_publication)
+            .unwrap();
+        assert_eq!(admission.key.metrics(), original_metrics);
+        assert_eq!(
+            renderer
+                .sdf_texture_reservations
+                .get(&identity.texture_id())
+                .unwrap()
+                .key
+                .metrics(),
+            original_metrics,
+        );
+        assert_eq!(
+            renderer
+                .admit_image(identity.texture_id())
+                .unwrap()
+                .identity(),
+            identity
+        );
+
+        let foreign = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+        assert!(matches!(
+            admission
+                .generation
+                .validate_qualification(&foreign.gpu_resources()),
+            Err(SdfImageCustodyError::QueueMismatch)
+        ));
+        let reference = admission
+            .retain_eligible_reference(&returned, &returned_certificate, &returned_publication)
+            .unwrap();
+        renderer
+            .pending_unregistrations
+            .lock()
+            .unwrap()
+            .push(PendingImageUnregistration {
+                texture_id: identity.texture_id(),
+                retained_textures: Vec::new(),
+            });
+        assert!(matches!(
+            admission.certify_window_extent(&mut renderer, &returned, &returned_publication),
+            Err(SdfMaterialRejection::MissingEvidence)
+        ));
+        assert!(matches!(
+            admission.publication_for_eligibility(
+                &mut renderer,
+                &returned,
+                &returned_certificate,
+                &returned_publication,
+            ),
+            Err(SdfMaterialRejection::MissingEvidence)
+        ));
+        // Remove only the injected entry for certified teardown; never requalify it.
+        renderer.pending_unregistrations.lock().unwrap().clear();
+        assert!(!admission.retire_if_ready(&mut renderer).unwrap());
+        assert!(matches!(
+            admission.certify_window_extent(&mut renderer, &returned, &returned_publication),
+            Err(SdfMaterialRejection::MissingEvidence)
+        ));
+        assert_eq!(admission.binding().availability(), Ok(()));
+        drop(reference);
+        assert!(admission.retire_if_ready(&mut renderer).unwrap());
+        assert_eq!(
+            admission.binding().availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+    }
+
+    #[test]
+    fn sdf_window_eligibility_device_loss_settles_without_false_ready_or_retirement() {
+        use crate::renderer::sdf_material_status::{
+            SdfMaterialRejection, SdfMaterialUnavailableCause,
+        };
+
+        let (mut renderer, original, mut admission) = window_eligibility_fixture();
+        let identity = admission.binding().identity();
+        let surface = original.metrics().surface_id;
+        renderer.resize_render_target(surface, (400, 120)).unwrap();
+        let metrics = renderer
+            .custom_render_target_snapshot(surface)
+            .unwrap()
+            .metrics_for(
+                original.metrics().final_logical_rect,
+                original.metrics().final_logical_viewport,
+            )
+            .unwrap();
+        let current = SdfMaterialKey::new(
+            original.tree_lifetime().clone(),
+            original.owner(),
+            surface,
+            original.revision(),
+            metrics,
+        )
+        .unwrap();
+        let publication = Arc::new(());
+        let certificate = admission
+            .certify_window_extent(&mut renderer, &current, &publication)
+            .unwrap();
+        let (frozen, _) = admission
+            .publication_for_eligibility(&mut renderer, &current, &certificate, &publication)
+            .unwrap();
+        let reference = admission
+            .retain_eligible_reference(&current, &certificate, &publication)
+            .unwrap();
+        let gpu = renderer.gpu_resources();
+        DeviceLifetimeObservation::for_device(&gpu.device)
+            .state
+            .record(
+                wgpu::DeviceLostReason::Unknown,
+                "qualification test failure".into(),
+            );
+        assert!(matches!(frozen.status(), SdfMaterialStatus::Ready { .. }));
+        let mut rejected = None;
+        assert!(matches!(
+            crate::renderer::sdf_material_status::SdfMaterialPublication::replace_if_current(
+                &mut rejected,
+                &current,
+                Some(identity),
+                Some(frozen.clone()),
+            ),
+            Err(SdfMaterialRejection::BindingUnavailable(
+                ImageBindingFailure::DeviceLost
+            ))
+        ));
+        assert!(rejected.is_none());
+        let (settled, _) = admission
+            .publication_for_eligibility(&mut renderer, &current, &certificate, &publication)
+            .unwrap();
+        assert!(matches!(settled.status(), SdfMaterialStatus::Unavailable {
+            cause: SdfMaterialUnavailableCause::BindingRevoked { withdrawn, cause }
+        } if *withdrawn == identity && cause == &ImageBindingFailure::DeviceLost));
+        assert!(matches!(
+            admission.certify_window_extent(&mut renderer, &current, &Arc::new(())),
+            Err(SdfMaterialRejection::BindingUnavailable(
+                ImageBindingFailure::DeviceLost
+            ))
+        ));
+        assert!(
+            admission
+                .retain_eligible_reference(&current, &certificate, &publication)
+                .is_err()
+        );
+        assert!(admission.retire_if_ready(&mut renderer).is_err());
+        drop(reference);
+        assert!(admission.retire_if_ready(&mut renderer).is_err());
+        assert!(
+            renderer
+                .protected_sdf_texture_ids
+                .contains(&identity.texture_id())
+        );
+        assert_eq!(
+            admission.binding().availability(),
+            Err(ImageBindingFailure::DeviceLost)
+        );
     }
 }

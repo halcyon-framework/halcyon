@@ -76,7 +76,7 @@ impl SdfSceneCustody {
             .or_default();
         if !references
             .iter()
-            .any(|old| old.identity() == reference.identity())
+            .any(|old| old.0.key == reference.0.key && old.identity() == reference.identity())
         {
             references.push(reference);
         }

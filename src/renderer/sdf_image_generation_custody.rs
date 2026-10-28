@@ -103,6 +103,19 @@ impl SdfImageGenerationCustody {
             .map_err(SdfImageCustodyError::Unavailable)
     }
 
+    pub(super) fn validate_qualification(
+        &self,
+        gpu: &GpuResources,
+    ) -> Result<(), SdfImageCustodyError> {
+        if self.retirement_requested {
+            return Err(SdfImageCustodyError::Retiring);
+        }
+        if !Arc::ptr_eq(&self.device, &gpu.device) || !Arc::ptr_eq(&self.queue, &gpu.queue) {
+            return Err(SdfImageCustodyError::QueueMismatch);
+        }
+        self.validate()
+    }
+
     pub(super) fn acquire(&self) -> Result<SdfImageCpuUse, SdfImageCustodyError> {
         self.validate()?;
         if self.retirement_requested {

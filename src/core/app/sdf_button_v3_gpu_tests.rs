@@ -146,7 +146,14 @@ impl ReferenceETrial {
         let outcome = build_canonical_scene_reusing(
             &mut self.tree,
             self.root,
-            Constraints::tight(Size::new(240.0, 100.0)),
+            Constraints::tight(
+                self.compositor
+                    .snapshot_multi()
+                    .get(self.surface)
+                    .unwrap()
+                    .bounds
+                    .size(),
+            ),
             &self.theme,
             &mut self.renderer,
             &crate::core::icons::builtin_registry(),
@@ -1857,4 +1864,1708 @@ fn canonical_button_default_relief_comparison() {
             );
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn canonical_button_sdf_v3_resize_resource_trace() {
+    use crate::renderer::custom_render_pass::audit::{self, CustomRenderAuditSnapshot};
+    use crate::renderer::custom_render_prepare::CustomRenderTargetMetrics;
+    use crate::renderer::image_binding::{ImageBindingFailure, ImageBindingIdentity};
+    use crate::renderer::sdf_material_status::{SdfMaterialKey, SdfMaterialRevision};
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct WarmResource {
+        basis: SdfMaterialRevision,
+        key: SdfMaterialKey,
+        identity: ImageBindingIdentity,
+        metrics: CustomRenderTargetMetrics,
+        preparations: (u64, u128),
+        producer_work: [u64; 5],
+    }
+
+    fn producer_work(snapshot: CustomRenderAuditSnapshot) -> [u64; 5] {
+        [
+            snapshot.custom_render_passes,
+            snapshot.custom_textures,
+            snapshot.custom_command_encoders,
+            snapshot.custom_submissions,
+            snapshot.custom_registrations,
+        ]
+    }
+
+    fn warm_resource(trial: &ReferenceETrial, binding: &ImageBinding) -> WarmResource {
+        let key = trial.image().key;
+        WarmResource {
+            basis: trial.request().basis_revision,
+            identity: binding.identity(),
+            metrics: key.metrics(),
+            key,
+            preparations: totals(trial),
+            producer_work: producer_work(audit::snapshot()),
+        }
+    }
+
+    fn totals(trial: &ReferenceETrial) -> (u64, u128) {
+        trial
+            .harness
+            .cache
+            .sdf_material_staging
+            .as_ref()
+            .map_or((0, 0), |staging| staging.preparation_totals_for_test())
+    }
+
+    fn observe(
+        trial: &mut ReferenceETrial,
+        directory: &std::path::Path,
+        sequence: usize,
+        transition: &str,
+        expected_face: RectF,
+        resource: Option<&WarmResource>,
+        pressed: bool,
+        rows: &mut Vec<serde_json::Value>,
+    ) -> bool {
+        let before = totals(trial);
+        let audit_before = audit::snapshot();
+        let frame_start = Instant::now();
+        trial.frame();
+        let frame_cpu_ns = frame_start.elapsed().as_nanos();
+        let after = totals(trial);
+        let audit_after = audit::snapshot();
+        let request = trial.request();
+        assert_eq!(request.pressed, pressed);
+        if let Some(resource) = resource {
+            assert_eq!(request.basis_revision, resource.basis);
+            assert_eq!(before, resource.preparations);
+            assert_eq!(
+                after, resource.preparations,
+                "compatible resize must not prepare a material generation"
+            );
+            assert_eq!(producer_work(audit_before), resource.producer_work);
+            assert_eq!(
+                producer_work(audit_after),
+                resource.producer_work,
+                "compatible resize must not allocate, encode, submit or register a material"
+            );
+        }
+        assert_eq!(trial.tree.node(trial.button).unwrap().id, trial.owner);
+        let face = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
+        assert_eq!(face, expected_face);
+        let viewport = trial.tree.get_viewport(trial.button).unwrap();
+        let metrics = trial
+            .renderer
+            .custom_render_target_snapshot(trial.surface)
+            .unwrap()
+            .metrics_for(face, viewport)
+            .unwrap();
+        assert_eq!(metrics.scale_factor, trial.scale);
+        let current = trial.harness.cache.current_sdf_frame_inputs(&trial.tree);
+        let current = current
+            .iter()
+            .find(|input| input.key.owner() == trial.owner)
+            .unwrap();
+        assert_eq!(current.key.metrics(), metrics);
+        if let Some(resource) = resource {
+            assert_eq!(metrics.surface_id, resource.metrics.surface_id);
+            assert_eq!(
+                metrics.final_logical_rect,
+                resource.metrics.final_logical_rect
+            );
+            assert_eq!(
+                metrics.final_logical_viewport,
+                resource.metrics.final_logical_viewport
+            );
+            assert_eq!(metrics.scale_factor, resource.metrics.scale_factor);
+            assert_eq!(metrics.activity, resource.metrics.activity);
+            if metrics.target_logical_extent != resource.metrics.target_logical_extent
+                || metrics.target_physical_extent != resource.metrics.target_physical_extent
+            {
+                assert_ne!(
+                    current.key, resource.key,
+                    "window extent remains part of the complete current K"
+                );
+            }
+        }
+        let frozen = trial
+            .harness
+            .cache
+            .sdf_paint_inputs
+            .as_ref()
+            .and_then(|inputs| inputs.get(&trial.owner))
+            .cloned();
+        let image = frozen.as_ref().and_then(|input| input.image.as_ref());
+        if let Some(resource) = resource {
+            assert_eq!(
+                image
+                    .expect("compatible resize must retain the admitted face")
+                    .binding
+                    .identity(),
+                resource.identity,
+                "compatible resize retains the exact original generation"
+            );
+        }
+        if let Some(image) = image {
+            let frozen = frozen.as_ref().unwrap();
+            assert_eq!(frozen.key, current.key);
+            assert_eq!(
+                frozen.key.metrics(),
+                metrics,
+                "paint eligibility must carry the fresh complete target metrics"
+            );
+            assert_eq!(frozen.requested_revision, request.revision);
+            assert_eq!(image.binding.availability(), Ok(()));
+            assert_eq!(image.uv.x, if pressed { 0.5 } else { 0.0 });
+            assert!(
+                trial
+                    .harness
+                    .cache
+                    .sdf_scene_custody
+                    .has_reference(&frozen.key, image.binding.identity())
+            );
+        } else {
+            assert!(
+                trial
+                    .harness
+                    .cache
+                    .sdf_scene_custody
+                    .references()
+                    .is_empty()
+            );
+        }
+        let local = trial.harness.local_fragment(trial.owner).unwrap();
+        let local_leaves = leaves(&local);
+        assert!(
+            local_leaves
+                .iter()
+                .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Stage" && text.font_size == 13.0))
+        );
+        let retained_generations = trial
+            .harness
+            .cache
+            .sdf_material_staging
+            .as_ref()
+            .map_or(0, |staging| staging.retained_generation_count());
+        assert!(retained_generations <= 2);
+        let plan = DrawPlanBuilder::new().build_multi(
+            &trial.scenes,
+            trial.compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| trial.scale,
+            0,
+        );
+        let compiled = trial
+            .renderer
+            .compile_sdf_frame(
+                SdfFramePlan::new(plan, trial.harness.cache.sdf_scene_custody.clone()),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        let data = compiled
+            .plan()
+            .surface_compiled_data(trial.surface)
+            .unwrap();
+        let image_batches: Vec<_> = data
+            .frame_batches
+            .batches
+            .iter()
+            .filter(|batch| batch.key.pipeline == PipelineId::Image)
+            .collect();
+        if let Some(image) = image {
+            assert!(image_batches.iter().any(|batch| {
+                batch.key.texture_id == Some(image.binding.identity().texture_id())
+                    && batch.key.image_generation == Some(image.binding.identity().generation())
+            }));
+        } else {
+            assert!(image_batches.is_empty());
+        }
+        let image_identity = image.map(|image| format!("{:?}", image.binding.identity()));
+        let image_uv = image.map(|image| format!("{:?}", image.uv));
+        let selected = trial
+            .harness
+            .cache
+            .selected_sdf_materials
+            .as_ref()
+            .and_then(|selected| selected.get(&trial.owner))
+            .and_then(Option::as_ref)
+            .map(|publication| format!("{:?}", publication.status()));
+        let visible = image.is_some();
+        let gpu = trial.renderer.gpu_resources();
+        let extent = metrics.target_physical_extent;
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("SDF resize current target pixels"),
+            size: wgpu::Extent3d {
+                width: extent.width,
+                height: extent.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        if visible {
+            let completed = compiled
+                .submit_headless_for_test(&trial.renderer, trial.surface, &view)
+                .unwrap();
+            poll_until(&gpu.device, &completed);
+        } else {
+            // No SDF use exists in this compiled attempt; submit its actual remaining content.
+            assert!(
+                trial
+                    .harness
+                    .cache
+                    .sdf_scene_custody
+                    .references()
+                    .is_empty()
+            );
+            let command = trial
+                .renderer
+                .encode_compiled_target_for_test(compiled.plan(), trial.surface, &view)
+                .unwrap();
+            gpu.queue.submit([command]);
+            let done = Arc::new(AtomicBool::new(false));
+            let signal = done.clone();
+            gpu.queue
+                .on_submitted_work_done(move || signal.store(true, Ordering::Release));
+            poll_until(&gpu.device, &|| done.load(Ordering::Acquire));
+        }
+        let pixels = read_pixels(&gpu, &output, extent.width, extent.height);
+        let theme_name = if trial.theme.is_dark() {
+            "dark"
+        } else {
+            "light"
+        };
+        let filename = format!(
+            "{theme_name}-{}x-{sequence:02}-{transition}.ppm",
+            trial.scale as u32
+        );
+        let mut file = std::fs::File::create(directory.join(&filename)).unwrap();
+        write!(file, "P6\n{} {}\n255\n", extent.width, extent.height).unwrap();
+        let rgb: Vec<u8> = pixels
+            .iter()
+            .flat_map(|pixel| pixel[..3].iter().copied())
+            .collect();
+        file.write_all(&rgb).unwrap();
+        rows.push(json!({
+            "theme": theme_name,
+            "scale": trial.scale,
+            "sequence": sequence,
+            "transition": transition,
+            "owner": format!("{:?}", trial.owner),
+            "surface": format!("{:?}", trial.surface),
+            "face": format!("{face:?}"),
+            "viewport": format!("{viewport:?}"),
+            "metrics": format!("{metrics:?}"),
+            "current_key": format!("{:?}", current.key),
+            "basis_revision": format!("{:?}", request.basis_revision),
+            "request_revision": format!("{:?}", request.revision),
+            "pressed": pressed,
+            "selected_status": selected,
+            "image_visible": visible,
+            "image_identity": image_identity,
+            "image_uv": image_uv,
+            "retained_generations": retained_generations,
+            "preparations_before": before.0,
+            "preparations_after": after.0,
+            "new_preparations": after.0 - before.0,
+            "preparation_cpu_ns_before": before.1.to_string(),
+            "preparation_cpu_ns_after": after.1.to_string(),
+            "new_preparation_cpu_ns": (after.1 - before.1).to_string(),
+            "original_generation_key": resource.map(|resource| format!("{:?}", resource.key)),
+            "new_material_passes": audit_after.custom_render_passes - audit_before.custom_render_passes,
+            "new_material_textures": audit_after.custom_textures - audit_before.custom_textures,
+            "new_material_encoders": audit_after.custom_command_encoders - audit_before.custom_command_encoders,
+            "new_producer_submissions": audit_after.custom_submissions - audit_before.custom_submissions,
+            "new_material_registrations": audit_after.custom_registrations - audit_before.custom_registrations,
+            "frame_cpu_ns": frame_cpu_ns.to_string(),
+            "file": filename
+        }));
+        visible
+    }
+
+    fn resize(trial: &mut ReferenceETrial, size: Size) {
+        let before = trial
+            .renderer
+            .custom_render_target_snapshot(trial.surface)
+            .unwrap();
+        trial
+            .renderer
+            .resize_render_target(
+                trial.surface,
+                (
+                    (size.width * trial.scale) as u32,
+                    (size.height * trial.scale) as u32,
+                ),
+            )
+            .unwrap();
+        trial
+            .compositor
+            .set_surface_bounds(trial.surface, RectF::new(0.0, 0.0, size.width, size.height));
+        trial.tree.mark_layout_dirty(trial.root);
+        let after = trial
+            .renderer
+            .custom_render_target_snapshot(trial.surface)
+            .unwrap();
+        let face = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
+        let viewport = trial.tree.get_viewport(trial.button).unwrap();
+        let before = before.metrics_for(face, viewport).unwrap();
+        let after = after.metrics_for(face, viewport).unwrap();
+        assert_ne!(after.target_logical_extent, before.target_logical_extent);
+        assert_ne!(after.target_physical_extent, before.target_physical_extent);
+    }
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/sdf-resize-evidence")
+        .join(format!("run-{stamp}"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut rows = Vec::new();
+    let mut settlements = Vec::new();
+    for (dark, scale) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
+        let (mut trial, clicks, _) = ReferenceETrial::new(dark, scale, 84.0, false);
+        let mut sequence = 0;
+        let face = RectF::new(20.0, 20.0, 84.0, 30.0);
+        assert!(!observe(
+            &mut trial, &directory, sequence, "cold-a", face, None, false, &mut rows,
+        ));
+        let start = Instant::now();
+        let before_settle = trial.harness.frame_time_ms;
+        let first_binding = trial.settle(false);
+        let resource = warm_resource(&trial, &first_binding);
+        assert_eq!(resource.preparations.0, 1);
+        settlements.push(json!({
+            "theme_dark": dark, "scale": scale, "phase": "initial",
+            "cpu_ns": start.elapsed().as_nanos().to_string(),
+            "ordinary_frames": (trial.harness.frame_time_ms - before_settle) / 16,
+            "preparation_totals": format!("{:?}", totals(&trial))
+        }));
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "warm-rest",
+            face,
+            Some(&resource),
+            false,
+            &mut rows
+        ));
+        let held_plan = DrawPlanBuilder::new().build_multi(
+            &trial.scenes,
+            trial.compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| scale,
+            0,
+        );
+        let mut held = Some(
+            trial
+                .renderer
+                .compile_sdf_frame(
+                    SdfFramePlan::new(held_plan, trial.harness.cache.sdf_scene_custody.clone()),
+                    None,
+                )
+                .unwrap()
+                .unwrap(),
+        );
+        for (index, size) in [
+            Size::new(248.0, 108.0),
+            Size::new(256.0, 116.0),
+            Size::new(264.0, 124.0),
+            Size::new(272.0, 132.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            resize(&mut trial, size);
+            sequence += 1;
+            observe(
+                &mut trial,
+                &directory,
+                sequence,
+                &format!("resize-rest-{index}"),
+                face,
+                Some(&resource),
+                false,
+                &mut rows,
+            );
+            if held.is_some() {
+                assert_eq!(first_binding.availability(), Ok(()));
+            }
+            if index == 1 {
+                drop(held.take());
+            }
+        }
+        sequence += 1;
+        observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "same-size-rest",
+            face,
+            Some(&resource),
+            false,
+            &mut rows,
+        );
+        trial.settle(false);
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "settled-rest",
+            face,
+            Some(&resource),
+            false,
+            &mut rows
+        ));
+        let stable = totals(&trial);
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "stable-rest",
+            face,
+            Some(&resource),
+            false,
+            &mut rows
+        ));
+        assert_eq!(totals(&trial), stable);
+        trial.pointer(true);
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "warm-pressed",
+            face,
+            Some(&resource),
+            true,
+            &mut rows
+        ));
+        assert_eq!(totals(&trial), stable);
+        for (index, size) in [Size::new(280.0, 140.0), Size::new(288.0, 148.0)]
+            .into_iter()
+            .enumerate()
+        {
+            resize(&mut trial, size);
+            sequence += 1;
+            observe(
+                &mut trial,
+                &directory,
+                sequence,
+                &format!("resize-pressed-{index}"),
+                face,
+                Some(&resource),
+                true,
+                &mut rows,
+            );
+        }
+        sequence += 1;
+        observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "same-size-pressed",
+            face,
+            Some(&resource),
+            true,
+            &mut rows,
+        );
+        trial.settle(true);
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "settled-pressed",
+            face,
+            Some(&resource),
+            true,
+            &mut rows
+        ));
+        let stable = totals(&trial);
+        trial.pointer(false);
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "warm-released",
+            face,
+            Some(&resource),
+            false,
+            &mut rows
+        ));
+        assert_eq!(totals(&trial), stable);
+        assert_eq!(clicks.get(), 1);
+        for (index, size) in [Size::new(296.0, 156.0), Size::new(240.0, 100.0)]
+            .into_iter()
+            .enumerate()
+        {
+            resize(&mut trial, size);
+            sequence += 1;
+            observe(
+                &mut trial,
+                &directory,
+                sequence,
+                &format!("resize-final-{index}"),
+                face,
+                Some(&resource),
+                false,
+                &mut rows,
+            );
+            sequence += 1;
+            observe(
+                &mut trial,
+                &directory,
+                sequence,
+                "same-size-final",
+                face,
+                Some(&resource),
+                false,
+                &mut rows,
+            );
+            let start = Instant::now();
+            let before_settle = trial.harness.frame_time_ms;
+            trial.settle(false);
+            settlements.push(json!({
+                "theme_dark": dark, "scale": scale, "phase": format!("final-{index}"),
+                "cpu_ns": start.elapsed().as_nanos().to_string(),
+                "ordinary_frames": (trial.harness.frame_time_ms - before_settle) / 16,
+                "preparation_totals": format!("{:?}", totals(&trial))
+            }));
+            sequence += 1;
+            assert!(observe(
+                &mut trial,
+                &directory,
+                sequence,
+                "settled-final",
+                face,
+                Some(&resource),
+                false,
+                &mut rows
+            ));
+        }
+        drop(held);
+        let old_plan = DrawPlanBuilder::new().build_multi(
+            &trial.scenes,
+            trial.compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| scale,
+            0,
+        );
+        let old_compiled = trial
+            .renderer
+            .compile_sdf_frame(
+                SdfFramePlan::new(old_plan, trial.harness.cache.sdf_scene_custody.clone()),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        let holder = trial.tree.parent(trial.button).unwrap();
+        trial
+            .tree
+            .node_mut(holder)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Container>()
+            .unwrap()
+            .fixed_width = Some(100.0);
+        trial.tree.mark_layout_dirty(holder);
+        let changed_face = RectF::new(20.0, 20.0, 100.0, 30.0);
+        let before_change = totals(&trial);
+        let before_work = producer_work(audit::snapshot());
+        sequence += 1;
+        assert!(!observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "changed-face-cold",
+            changed_face,
+            None,
+            false,
+            &mut rows,
+        ));
+        let changed_binding = trial.settle(false);
+        assert_ne!(changed_binding.identity(), first_binding.identity());
+        assert_eq!(totals(&trial).0, before_change.0 + 1);
+        assert_eq!(
+            producer_work(audit::snapshot()),
+            [
+                before_work[0] + 1,
+                before_work[1] + 2,
+                before_work[2] + 1,
+                before_work[3] + 1,
+                before_work[4] + 1,
+            ],
+            "genuine face change uses one fresh producer pair and registration"
+        );
+        assert_eq!(
+            first_binding.availability(),
+            Ok(()),
+            "old compiled plan still owns its original generation"
+        );
+        let changed_resource = warm_resource(&trial, &changed_binding);
+        sequence += 1;
+        assert!(observe(
+            &mut trial,
+            &directory,
+            sequence,
+            "changed-face-settled",
+            changed_face,
+            Some(&changed_resource),
+            false,
+            &mut rows,
+        ));
+        drop(old_compiled);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while first_binding.availability().is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "superseded face generation did not retire after terminal cancellation"
+            );
+            trial.frame();
+        }
+        assert_eq!(
+            first_binding.availability(),
+            Err(ImageBindingFailure::Unregistered)
+        );
+        assert_eq!(changed_binding.availability(), Ok(()));
+        assert_eq!(clicks.get(), 1);
+        trial
+            .tree
+            .node_mut(trial.button)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Button>()
+            .unwrap()
+            .request_sdf_material(None)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while trial.harness.cache.sdf_material_staging.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "resize fixture resource retirement timed out"
+            );
+            trial.frame();
+        }
+    }
+    let trace = json!({
+        "scope": "Actual canonical renderer compatible window-resize regression plus genuine face-change admission; no native window or visual acceptance",
+        "timing": "CPU Instant; successful preparation bracket excludes GPU execution; thread-local producer audit measures passes/textures/encoders/submissions and actual reserved registrations, not frame composition submissions",
+        "rows": rows,
+        "settlements": settlements
+    });
+    std::fs::write(
+        directory.join("trace.json"),
+        serde_json::to_vec_pretty(&trace).unwrap(),
+    )
+    .unwrap();
+    println!("SDF resize actual GPU trace: {}", directory.display());
+}
+
+#[test]
+fn canonical_button_sdf_cold_request_preserves_default_until_ready() {
+    fn assert_same_ordinary_scene(expected: &[SceneNode], actual: &[SceneNode]) {
+        let expected = leaves(expected);
+        let actual = leaves(actual);
+        assert_eq!(expected.len(), actual.len());
+        for (expected, actual) in expected.iter().zip(&actual) {
+            match (expected, actual) {
+                (SceneNode::Rect(expected), SceneNode::Rect(actual)) => assert_eq!(
+                    (
+                        expected.rect,
+                        expected.color,
+                        expected.z_index,
+                        expected.key
+                    ),
+                    (actual.rect, actual.color, actual.z_index, actual.key)
+                ),
+                (SceneNode::RoundedRect(expected), SceneNode::RoundedRect(actual)) => assert_eq!(
+                    (
+                        expected.rect,
+                        expected.color,
+                        expected.radius,
+                        expected.z_index,
+                        expected.key
+                    ),
+                    (
+                        actual.rect,
+                        actual.color,
+                        actual.radius,
+                        actual.z_index,
+                        actual.key
+                    )
+                ),
+                (SceneNode::BorderRect(expected), SceneNode::BorderRect(actual)) => assert_eq!(
+                    (
+                        expected.rect,
+                        expected.fill_color,
+                        expected.border_color,
+                        expected.border_width,
+                        expected.radius,
+                        expected.z_index,
+                        expected.key
+                    ),
+                    (
+                        actual.rect,
+                        actual.fill_color,
+                        actual.border_color,
+                        actual.border_width,
+                        actual.radius,
+                        actual.z_index,
+                        actual.key
+                    )
+                ),
+                (SceneNode::GradientRect(expected), SceneNode::GradientRect(actual)) => assert_eq!(
+                    (
+                        expected.rect,
+                        expected.radius,
+                        &expected.gradient,
+                        expected.z_index,
+                        expected.key
+                    ),
+                    (
+                        actual.rect,
+                        actual.radius,
+                        &actual.gradient,
+                        actual.z_index,
+                        actual.key
+                    )
+                ),
+                (SceneNode::Text(expected), SceneNode::Text(actual)) => {
+                    assert_eq!(
+                        (
+                            &expected.binding,
+                            expected.position,
+                            &expected.text,
+                            expected.font_size,
+                            expected.color,
+                            expected.z_index,
+                            expected.key
+                        ),
+                        (
+                            &actual.binding,
+                            actual.position,
+                            &actual.text,
+                            actual.font_size,
+                            actual.color,
+                            actual.z_index,
+                            actual.key
+                        )
+                    );
+                    assert_eq!(expected.backgrounds.len(), actual.backgrounds.len());
+                    for (expected, actual) in expected.backgrounds.iter().zip(&actual.backgrounds) {
+                        assert_eq!(
+                            (
+                                expected.x_offset,
+                                expected.y_offset,
+                                expected.width,
+                                expected.height,
+                                expected.color
+                            ),
+                            (
+                                actual.x_offset,
+                                actual.y_offset,
+                                actual.width,
+                                actual.height,
+                                actual.color
+                            )
+                        );
+                    }
+                }
+                _ => panic!("cold request changed an ordinary Button scene primitive"),
+            }
+        }
+    }
+
+    for (dark, scale, paired) in [
+        (false, 1.0, false),
+        (false, 2.0, false),
+        (true, 1.0, false),
+        (true, 2.0, false),
+        (false, 1.0, true),
+        (false, 2.0, true),
+        (true, 1.0, true),
+        (true, 2.0, true),
+    ] {
+        let (mut trial, clicks, peer_id) = ReferenceETrial::new(dark, scale, 84.0, false);
+        trial
+            .tree
+            .node_mut(trial.button)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Button>()
+            .unwrap()
+            .request_sdf_material(None)
+            .unwrap();
+        trial.frame();
+        let face = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
+        let ordinary = trial.harness.local_fragment(trial.owner).unwrap();
+        let peer = trial.harness.local_fragment(peer_id).unwrap();
+        assert!(leaves(&ordinary).iter().any(|node| matches!(
+            node,
+            SceneNode::GradientRect(_) | SceneNode::RoundedRect(_) | SceneNode::Rect(_)
+        )));
+        assert!(
+            leaves(&ordinary)
+                .iter()
+                .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Stage"))
+        );
+        assert!(trial.harness.cache.sdf_material_staging.is_none());
+
+        trial
+            .tree
+            .node_mut(trial.button)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Button>()
+            .unwrap()
+            .request_sdf_material(Some(match (dark, paired) {
+                (false, false) => ButtonSdfRestingProfile::Light,
+                (true, false) => ButtonSdfRestingProfile::Dark,
+                (false, true) => ButtonSdfRestingProfile::LightV3,
+                (true, true) => ButtonSdfRestingProfile::DarkV3,
+            }))
+            .unwrap();
+        let ordinary_scene = trial.scenes.remove(&trial.surface).unwrap();
+        #[cfg(debug_assertions)]
+        let layout_epoch = current_layout_epoch();
+        trial.frame();
+        if !paired {
+            assert!(
+                !trial.scenes.contains_key(&trial.surface),
+                "an unchanged ordinary projection must complete Frame A without a new scene"
+            );
+            assert!(Arc::ptr_eq(
+                &ordinary,
+                &trial.harness.local_fragment(trial.owner).unwrap()
+            ));
+        }
+        trial.scenes.entry(trial.surface).or_insert(ordinary_scene);
+        #[cfg(debug_assertions)]
+        assert_eq!(current_layout_epoch(), layout_epoch);
+        assert!(
+            trial
+                .harness
+                .cache
+                .sdf_paint_inputs
+                .as_ref()
+                .and_then(|inputs| inputs.get(&trial.owner))
+                .is_none(),
+            "Frame A cannot consume its queued material evidence"
+        );
+        // Compare the actual ordinary projection, including current theme values.
+        assert_same_ordinary_scene(
+            &ordinary,
+            &trial.harness.local_fragment(trial.owner).unwrap(),
+        );
+        assert_eq!(trial.tree.get_absolute_paint_rect(trial.button), Some(face));
+        assert!(Arc::ptr_eq(
+            &peer,
+            &trial.harness.local_fragment(peer_id).unwrap()
+        ));
+        assert_eq!(clicks.get(), 0);
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let binding = loop {
+            assert!(
+                Instant::now() < deadline,
+                "cold material did not become Ready"
+            );
+            let before_commit = trial.harness.local_fragment(trial.owner).unwrap();
+            #[cfg(debug_assertions)]
+            let layout_epoch = current_layout_epoch();
+            trial.frame();
+            #[cfg(debug_assertions)]
+            assert_eq!(
+                current_layout_epoch(),
+                layout_epoch,
+                "material commitment must invalidate Paint without Layout"
+            );
+            assert_eq!(trial.tree.get_absolute_paint_rect(trial.button), Some(face));
+            assert!(Arc::ptr_eq(
+                &peer,
+                &trial.harness.local_fragment(peer_id).unwrap()
+            ));
+            let committed = trial
+                .harness
+                .cache
+                .sdf_paint_inputs
+                .as_ref()
+                .and_then(|inputs| inputs.get(&trial.owner));
+            if let Some(input) = committed {
+                let image = input
+                    .image
+                    .as_ref()
+                    .expect("real cold producer must become Ready");
+                let current = trial.harness.cache.current_sdf_frame_inputs(&trial.tree);
+                let current = current
+                    .iter()
+                    .find(|input| input.key.owner() == trial.owner)
+                    .unwrap();
+                assert_eq!(input.key, current.key);
+                assert_eq!(input.requested_revision, trial.request().revision);
+                assert_eq!(image.binding.availability(), Ok(()));
+                assert_eq!(image.uv.x, 0.0);
+                assert!(
+                    trial
+                        .harness
+                        .cache
+                        .sdf_scene_custody
+                        .has_reference(&input.key, image.binding.identity())
+                );
+                let committed_local = trial.harness.local_fragment(trial.owner).unwrap();
+                assert!(
+                    !Arc::ptr_eq(&before_commit, &committed_local),
+                    "the first resource commitment must repaint its owner"
+                );
+                let committed_leaves = leaves(&committed_local);
+                assert_eq!(
+                    committed_leaves
+                        .iter()
+                        .filter(|node| matches!(
+                            node,
+                            SceneNode::Image(image_node)
+                                if image_node.texture_source
+                                    == ImageTextureSource::Admitted(image.binding.identity())
+                        ))
+                        .count(),
+                    1
+                );
+                assert!(
+                    committed_leaves
+                        .iter()
+                        .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Stage"))
+                );
+                break image.binding.clone();
+            }
+            assert_same_ordinary_scene(
+                &ordinary,
+                &trial.harness.local_fragment(trial.owner).unwrap(),
+            );
+            std::thread::yield_now();
+        };
+
+        trial.require_image = true;
+        let ready_local = trial.harness.local_fragment(trial.owner).unwrap();
+        let ready_request = trial.request();
+        let ready_key = trial.image().key;
+        for _ in 0..3 {
+            #[cfg(debug_assertions)]
+            let layout_epoch = current_layout_epoch();
+            trial.frame();
+            #[cfg(debug_assertions)]
+            assert_eq!(current_layout_epoch(), layout_epoch);
+            assert_eq!(trial.request(), ready_request);
+            assert_eq!(trial.image().key, ready_key);
+            assert_eq!(
+                trial.image().image.as_ref().unwrap().binding.identity(),
+                binding.identity()
+            );
+            assert!(Arc::ptr_eq(
+                &ready_local,
+                &trial.harness.local_fragment(trial.owner).unwrap()
+            ));
+        }
+        for (down, count) in [(true, 0), (false, 1)] {
+            trial.pointer(down);
+            #[cfg(debug_assertions)]
+            let layout_epoch = current_layout_epoch();
+            trial.frame();
+            #[cfg(debug_assertions)]
+            assert_eq!(current_layout_epoch(), layout_epoch);
+            let input = trial.image();
+            let image = input.image.unwrap();
+            assert_eq!(input.key, ready_key);
+            assert_eq!(input.requested_revision, trial.request().revision);
+            assert_eq!(image.binding.identity(), binding.identity());
+            assert_eq!(image.uv.x, if paired && down { 0.5 } else { 0.0 });
+            assert_eq!(trial.request().pressed, paired && down);
+            assert_eq!(trial.tree.get_absolute_paint_rect(trial.button), Some(face));
+            assert!(Arc::ptr_eq(
+                &peer,
+                &trial.harness.local_fragment(peer_id).unwrap()
+            ));
+            assert_eq!(clicks.get(), count);
+        }
+
+        trial.require_image = false;
+        trial
+            .tree
+            .node_mut(trial.button)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Button>()
+            .unwrap()
+            .request_sdf_material(None)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while trial.harness.cache.sdf_material_staging.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "cold fixture retirement timed out"
+            );
+            trial.frame();
+        }
+    }
+}
+
+#[test]
+fn canonical_button_sdf_scrollport_resize_trace() {
+    use crate::core::layout::FlexParams;
+    use crate::renderer::custom_render_pass::audit;
+    use crate::widgets::groupbox::GroupBox;
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn make_trial(dark: bool, scale: f32) -> (ReferenceETrial, NodeId, Rc<Cell<usize>>) {
+        let mut renderer =
+            pollster::block_on(WgpuRenderer::new_headless()).expect("real Button GPU required");
+        let bounds = RectF::new(0.0, 0.0, 508.0, 300.0);
+        let mut compositor = Compositor::new(bounds);
+        let surface = compositor.create_surface(0, bounds, SceneKey::BASE);
+        renderer
+            .register_headless_render_target(
+                surface,
+                (
+                    (bounds.width * scale) as u32,
+                    (bounds.height * scale) as u32,
+                ),
+                scale,
+            )
+            .unwrap();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(
+                Flex::column()
+                    .with_align_items(Alignment::Stretch)
+                    .with_background(Color::from_hex(if dark { 0x242424 } else { 0xF2F2F2 })),
+            ),
+            None,
+            0,
+        );
+        let scroll = tree.add_child(root, Box::new(ScrollArea::new(NodeId(0))), None, 0);
+        tree.set_flex(scroll, FlexParams::flexible(1.0));
+        let content = tree.add_child(
+            scroll,
+            Box::new(
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_padding(EdgeInsets::all(10.0)),
+            ),
+            None,
+            0,
+        );
+        crate::replace_widget!(tree, scroll, ScrollArea::new(content));
+        let columns = tree.add_child(
+            content,
+            Box::new(
+                Flex::row()
+                    .with_spacing(10.0)
+                    .with_align_items(Alignment::Start),
+            ),
+            None,
+            0,
+        );
+        let left = tree.add_child(
+            columns,
+            Box::new(
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
+            None,
+            0,
+        );
+        let right = tree.add_child(
+            columns,
+            Box::new(Flex::column().with_align_items(Alignment::Stretch)),
+            None,
+            1,
+        );
+        for column in [left, right] {
+            tree.set_flex(
+                column,
+                FlexParams {
+                    grow: 1.0,
+                    shrink: 1.0,
+                    basis: 0.0,
+                },
+            );
+        }
+        tree.add_child(right, Box::new(Label::new("Peer column")), None, 0);
+        // A real wrapping predecessor translates the later control during reflow.
+        let preceding = tree.add_child(
+            left,
+            Box::new(Flex::row().with_spacing(6.0).with_wrap()),
+            None,
+            0,
+        );
+        for index in 0..3 {
+            tree.add_child(
+                preceding,
+                Box::new(Container::empty().with_width(64.0).with_height(30.0)),
+                None,
+                index,
+            );
+        }
+        let group = tree.add_child(left, Box::new(GroupBox::new(NodeId(0), "Actions")), None, 1);
+        let group_content =
+            tree.add_child(group, Box::new(Flex::column().with_spacing(5.0)), None, 0);
+        crate::replace_widget!(
+            tree,
+            group,
+            GroupBox::new(group_content, "Actions")
+                .with_padding(6.0)
+                .with_label_size(13.0)
+        );
+        let row = tree.add_child(
+            group_content,
+            Box::new(Flex::row().with_spacing(6.0).with_wrap()),
+            None,
+            0,
+        );
+        let holder = tree.add_child(
+            row,
+            Box::new(Container::empty().with_width(84.0).with_height(30.0)),
+            None,
+            0,
+        );
+        let button = tree.add_child(holder, Box::new(Button::new(NodeId(0))), None, 0);
+        let label = tree.add_child(button, Box::new(Label::new("Run")), None, 0);
+        let clicks = Rc::new(Cell::new(0));
+        let count = clicks.clone();
+        let mut control = Button::new(label).on_click(move || count.set(count.get() + 1));
+        control
+            .request_sdf_material(Some(if dark {
+                ButtonSdfRestingProfile::DarkV3
+            } else {
+                ButtonSdfRestingProfile::LightV3
+            }))
+            .unwrap();
+        crate::replace_widget!(tree, button, control);
+        crate::replace_widget!(
+            tree,
+            holder,
+            Container::new(button, 0.0)
+                .with_width(84.0)
+                .with_height(30.0)
+        );
+        let owner = tree.node(button).unwrap().id;
+        (
+            ReferenceETrial {
+                renderer,
+                compositor,
+                surface,
+                tree,
+                root,
+                button,
+                owner,
+                domains: InteractionDomains::new(),
+                router: EventRouter::new(),
+                fusion: InputFusion::new(),
+                bindings: BindingRegistry::new(),
+                harness: RetainedSceneTestHarness::new(),
+                scenes: HashMap::new(),
+                theme: if dark { Theme::dark() } else { Theme::light() },
+                scale,
+                require_image: false,
+            },
+            content,
+            clicks,
+        )
+    }
+
+    fn work(trial: &ReferenceETrial) -> ((u64, u128), [u64; 5]) {
+        let preparation = trial
+            .harness
+            .cache
+            .sdf_material_staging
+            .as_ref()
+            .map_or((0, 0), |staging| staging.preparation_totals_for_test());
+        let audit = audit::snapshot();
+        (
+            preparation,
+            [
+                audit.custom_render_passes,
+                audit.custom_textures,
+                audit.custom_command_encoders,
+                audit.custom_submissions,
+                audit.custom_registrations,
+            ],
+        )
+    }
+
+    fn observe(
+        trial: &mut ReferenceETrial,
+        directory: &std::path::Path,
+        phase: &str,
+        index: usize,
+        rows: &mut Vec<serde_json::Value>,
+    ) -> (bool, Vec<[u8; 4]>) {
+        let before = work(trial);
+        let start = Instant::now();
+        trial.frame();
+        let frame_cpu_ns = start.elapsed().as_nanos();
+        let after = work(trial);
+        let face = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
+        assert_eq!(face.size(), Size::new(84.0, 30.0));
+        let viewport = trial.tree.get_viewport(trial.button).unwrap();
+        let current = trial.harness.cache.current_sdf_frame_inputs(&trial.tree);
+        let current = current
+            .iter()
+            .find(|input| input.key.owner() == trial.owner)
+            .unwrap();
+        let expected_metrics = trial
+            .renderer
+            .custom_render_target_snapshot(trial.surface)
+            .unwrap()
+            .metrics_for(face, viewport)
+            .unwrap();
+        assert_eq!(current.key.metrics(), expected_metrics);
+        let frozen = trial
+            .harness
+            .cache
+            .sdf_paint_inputs
+            .as_ref()
+            .and_then(|inputs| inputs.get(&trial.owner))
+            .cloned();
+        let image = frozen.as_ref().and_then(|input| input.image.as_ref());
+        if let Some(image) = image {
+            let frozen = frozen.as_ref().unwrap();
+            assert_eq!(
+                frozen.key, current.key,
+                "never paint an obsolete target key"
+            );
+            assert_eq!(frozen.key.metrics().final_logical_rect, face);
+            assert_eq!(frozen.key.metrics().final_logical_viewport, viewport);
+            assert_eq!(frozen.requested_revision, trial.request().revision);
+            assert_eq!(image.uv.x, if trial.request().pressed { 0.5 } else { 0.0 });
+            assert_eq!(image.binding.availability(), Ok(()));
+            assert!(
+                trial
+                    .harness
+                    .cache
+                    .sdf_scene_custody
+                    .has_reference(&frozen.key, image.binding.identity())
+            );
+        }
+        let plan = DrawPlanBuilder::new().build_multi(
+            &trial.scenes,
+            trial.compositor.snapshot_multi(),
+            &mut MeshCache::new(),
+            |_| trial.scale,
+            0,
+        );
+        let compiled = trial
+            .renderer
+            .compile_sdf_frame(
+                SdfFramePlan::new(plan, trial.harness.cache.sdf_scene_custody.clone()),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        let data = compiled
+            .plan()
+            .surface_compiled_data(trial.surface)
+            .unwrap();
+        let batches: Vec<_> = data
+            .frame_batches
+            .batches
+            .iter()
+            .filter(|batch| batch.key.pipeline == PipelineId::Image)
+            .collect();
+        if let Some(image) = image {
+            assert!(batches.iter().any(|batch| {
+                batch.key.texture_id == Some(image.binding.identity().texture_id())
+                    && batch.key.image_generation == Some(image.binding.identity().generation())
+            }));
+        } else {
+            assert!(
+                batches.is_empty(),
+                "no stale SDF batch when current evidence is absent"
+            );
+        }
+        let gpu = trial.renderer.gpu_resources();
+        let extent = current.key.metrics().target_physical_extent;
+        let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Button scrollport resize actual output"),
+            size: wgpu::Extent3d {
+                width: extent.width,
+                height: extent.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: gpu.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        if image.is_some() {
+            let done = compiled
+                .submit_headless_for_test(&trial.renderer, trial.surface, &view)
+                .unwrap();
+            poll_until(&gpu.device, &done);
+        } else {
+            let command = trial
+                .renderer
+                .encode_compiled_target_for_test(compiled.plan(), trial.surface, &view)
+                .unwrap();
+            gpu.queue.submit([command]);
+            let done = Arc::new(AtomicBool::new(false));
+            let signal = done.clone();
+            gpu.queue
+                .on_submitted_work_done(move || signal.store(true, Ordering::Release));
+            poll_until(&gpu.device, &|| done.load(Ordering::Acquire));
+        }
+        let pixels = read_pixels(&gpu, &output, extent.width, extent.height);
+        let file = format!(
+            "{}-{}x-{:03}-{phase}.ppm",
+            if trial.theme.is_dark() {
+                "dark"
+            } else {
+                "light"
+            },
+            trial.scale as u32,
+            rows.len(),
+        );
+        let mut proof = std::fs::File::create(directory.join(&file)).unwrap();
+        write!(proof, "P6\n{} {}\n255\n", extent.width, extent.height).unwrap();
+        for pixel in &pixels {
+            proof.write_all(&pixel[..3]).unwrap();
+        }
+        rows.push(json!({
+            "theme_dark": trial.theme.is_dark(),
+            "scale": trial.scale,
+            "phase": phase,
+            "path": if phase.starts_with("fresh-") {
+                "fresh-production-reference"
+            } else {
+                "retained-generation"
+            },
+            "frame_within_phase": index,
+            "owner": format!("{:?}", trial.owner),
+            "face": [face.x, face.y, face.width, face.height],
+            "viewport": [viewport.x, viewport.y, viewport.width, viewport.height],
+            "current_key": format!("{:?}", current.key),
+            "metrics": format!("{:?}", current.key.metrics()),
+            "image_visible": image.is_some(),
+            "image_identity": image.map(|image| format!("{:?}", image.binding.identity())),
+            "destination": image.map(|image| format!("{:?}", image.coverage)),
+            "uv": image.map(|image| format!("{:?}", image.uv)),
+            "new_preparations": after.0.0 - before.0.0,
+            "new_preparation_cpu_ns": (after.0.1 - before.0.1).to_string(),
+            "preparations_total": after.0.0,
+            "producer_work_total": after.1,
+            "new_passes": after.1[0] - before.1[0],
+            "new_textures": after.1[1] - before.1[1],
+            "new_encoders": after.1[2] - before.1[2],
+            "new_submissions": after.1[3] - before.1[3],
+            "new_registrations": after.1[4] - before.1[4],
+            "frame_cpu_ns": frame_cpu_ns.to_string(),
+            "file": file,
+        }));
+        (image.is_some(), pixels)
+    }
+
+    fn retire(trial: &mut ReferenceETrial) {
+        trial
+            .tree
+            .node_mut(trial.button)
+            .unwrap()
+            .widget
+            .as_any_mut()
+            .downcast_mut::<Button>()
+            .unwrap()
+            .request_sdf_material(None)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while trial.harness.cache.sdf_material_staging.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "scrollport fixture retirement timed out"
+            );
+            trial.frame();
+        }
+    }
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/sdf-scrollport-evidence")
+        .join(format!("run-{stamp}"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut rows = Vec::new();
+    for (dark, scale) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
+        let (mut trial, content, clicks) = make_trial(dark, scale);
+        let mut previous_geometry: Option<(RectF, RectF)> = None;
+        let mut original_identity = None;
+        let mut original_key = None;
+        for (phase, width, height, pressed) in [
+            ("initial", 508.0, 300.0, false),
+            ("viewport-grow-a", 516.0, 308.0, false),
+            ("viewport-grow-b", 524.0, 316.0, false),
+            ("return-a", 508.0, 300.0, false),
+            ("reflow-translation", 400.0, 300.0, false),
+            ("fractional-translation", 400.0, 300.0, false),
+            ("warm-press", 400.0, 300.0, true),
+            ("viewport-pressed", 408.0, 308.0, true),
+            ("release", 408.0, 308.0, false),
+            ("partial-clip", 408.0, 122.0, false),
+        ] {
+            if phase != "initial" {
+                trial
+                    .renderer
+                    .resize_render_target(
+                        trial.surface,
+                        ((width * scale) as u32, (height * scale) as u32),
+                    )
+                    .unwrap();
+                trial
+                    .compositor
+                    .set_surface_bounds(trial.surface, RectF::new(0.0, 0.0, width, height));
+                if phase == "fractional-translation" {
+                    crate::replace_widget!(
+                        trial.tree,
+                        content,
+                        Flex::column()
+                            .with_spacing(6.0)
+                            .with_padding(EdgeInsets::all(10.25))
+                    );
+                }
+                if pressed != trial.request().pressed {
+                    let face = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
+                    trial.pointer_at(
+                        pressed,
+                        Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5),
+                    );
+                }
+                trial.tree.mark_layout_dirty(trial.root);
+            }
+            let phase_work = work(&trial);
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut frame = 0;
+            let pixels = loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "scrollport material did not settle"
+                );
+                let (visible, pixels) = observe(&mut trial, &directory, phase, frame, &mut rows);
+                frame += 1;
+                if phase != "initial" {
+                    assert!(
+                        visible,
+                        "compatible current placement must retain its face in the first frame"
+                    );
+                    assert_eq!(
+                        work(&trial),
+                        phase_work,
+                        "compatible current placement must perform no producer work"
+                    );
+                }
+                if visible {
+                    break pixels;
+                }
+            };
+            let current_input = trial.image();
+            let identity = current_input.image.as_ref().unwrap().binding.identity();
+            if let Some(original) = original_identity.as_ref() {
+                assert_eq!(
+                    &identity, original,
+                    "compatible placement must retain exact G"
+                );
+            } else {
+                original_identity = Some(identity);
+                original_key = Some(current_input.key.clone());
+            }
+            if phase == "return-a" {
+                assert_eq!(Some(&current_input.key), original_key.as_ref());
+            }
+            let stable_work = work(&trial);
+            let (visible, settled_pixels) =
+                observe(&mut trial, &directory, phase, frame, &mut rows);
+            assert!(visible, "settled successor cannot lose the material face");
+            assert_eq!(work(&trial), stable_work);
+            assert_eq!(
+                &trial.image().image.as_ref().unwrap().binding.identity(),
+                original_identity.as_ref().unwrap()
+            );
+            assert_eq!(
+                settled_pixels, pixels,
+                "unchanged successor must render identically"
+            );
+            let request = trial.request();
+            assert_eq!(request.pressed, pressed);
+            let face = trial.tree.get_absolute_paint_rect(trial.button).unwrap();
+            let viewport = trial.tree.get_viewport(trial.button).unwrap();
+            assert_ne!(
+                viewport, face,
+                "fixture must exercise a real inherited scroll viewport"
+            );
+            if let Some((previous_face, previous_viewport)) = previous_geometry {
+                match phase {
+                    "viewport-grow-a" | "viewport-grow-b" | "return-a" | "viewport-pressed" => {
+                        assert_eq!(
+                            face, previous_face,
+                            "viewport-only phase cannot translate F"
+                        );
+                        assert_ne!(viewport, previous_viewport);
+                    }
+                    "reflow-translation" => {
+                        assert_ne!(
+                            (face.x, face.y),
+                            (previous_face.x, previous_face.y),
+                            "actual wrapping must translate F"
+                        );
+                        assert_eq!(face.size(), previous_face.size());
+                    }
+                    "fractional-translation" => {
+                        assert_eq!(face.x, previous_face.x + 0.25);
+                        assert_eq!(face.y, previous_face.y + 0.25);
+                        assert_eq!(viewport, previous_viewport);
+                    }
+                    "warm-press" | "release" => {
+                        assert_eq!((face, viewport), (previous_face, previous_viewport));
+                        assert_eq!(
+                            work(&trial),
+                            phase_work,
+                            "warm endpoints cannot produce another texture"
+                        );
+                    }
+                    "partial-clip" => {
+                        let visible = face
+                            .intersection(&viewport)
+                            .expect("partially visible face");
+                        assert!(visible.height > 0.0 && visible.height < face.height);
+                        assert_eq!(face, previous_face);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            previous_geometry = Some((face, viewport));
+
+            if matches!(
+                phase,
+                "reflow-translation" | "fractional-translation" | "partial-clip"
+            ) {
+                // Produce independently at the SAME current geometry and clip.
+                // This is a live equivalence check, never a fixed aesthetic golden.
+                let (mut reference, reference_content, reference_clicks) = make_trial(dark, scale);
+                reference
+                    .renderer
+                    .resize_render_target(
+                        reference.surface,
+                        ((width * scale) as u32, (height * scale) as u32),
+                    )
+                    .unwrap();
+                reference
+                    .compositor
+                    .set_surface_bounds(reference.surface, RectF::new(0.0, 0.0, width, height));
+                if phase != "reflow-translation" {
+                    crate::replace_widget!(
+                        reference.tree,
+                        reference_content,
+                        Flex::column()
+                            .with_spacing(6.0)
+                            .with_padding(EdgeInsets::all(10.25))
+                    );
+                }
+                reference.tree.mark_layout_dirty(reference.root);
+                let reference_phase = format!("fresh-{phase}");
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let mut reference_frame = 0;
+                let mut reference_pixels = loop {
+                    assert!(Instant::now() < deadline, "fresh material did not settle");
+                    let (visible, pixels) = observe(
+                        &mut reference,
+                        &directory,
+                        &reference_phase,
+                        reference_frame,
+                        &mut rows,
+                    );
+                    reference_frame += 1;
+                    if visible {
+                        break pixels;
+                    }
+                };
+                assert_eq!(
+                    reference.tree.get_absolute_paint_rect(reference.button),
+                    Some(face)
+                );
+                assert_eq!(
+                    reference.tree.get_viewport(reference.button),
+                    Some(viewport)
+                );
+                assert_ne!(
+                    reference.image().image.as_ref().unwrap().binding.identity(),
+                    identity,
+                    "reference must be a separately admitted production"
+                );
+                if phase == "partial-clip" {
+                    // Match the original Button's real released-pointer focus facts.
+                    let point = Point::new(face.x + face.width * 0.5, face.y + face.height * 0.5);
+                    reference.pointer_at(true, point);
+                    reference.pointer_at(false, point);
+                    let before_focus = work(&reference);
+                    let (visible, pixels) = observe(
+                        &mut reference,
+                        &directory,
+                        &reference_phase,
+                        reference_frame,
+                        &mut rows,
+                    );
+                    assert!(visible);
+                    assert_eq!(work(&reference), before_focus);
+                    assert_eq!(reference_clicks.get(), 1);
+                    reference_pixels = pixels;
+                }
+                assert_eq!(
+                    pixels, reference_pixels,
+                    "reused content must match fresh production at identical current placement/clip"
+                );
+                retire(&mut reference);
+            }
+        }
+        assert_eq!(
+            clicks.get(),
+            1,
+            "one original release callback after resize and held press"
+        );
+        retire(&mut trial);
+    }
+    let trace = json!({
+        "scope": "Actual renderer-backed Button current-placement continuity in ScrollArea, two Flex columns, wrapping predecessor, GroupBox/row/fixed host and child caption. Retained-generation rows require same G and zero producer work after cold admission. Fresh-production-reference rows intentionally create independent material at the identical current placement and clip for dynamic GPU equivalence. Not native scheduling, recorded executable provenance or JC visual acceptance.",
+        "timing": "CPU Instant around ordinary frame; producer preparation CPU bracket excludes GPU execution. Producer counters exclude composition submissions.",
+        "rows": rows,
+    });
+    std::fs::write(
+        directory.join("trace.json"),
+        serde_json::to_vec_pretty(&trace).unwrap(),
+    )
+    .unwrap();
+    println!(
+        "Button ScrollArea resize GPU trace: {}",
+        directory.display()
+    );
 }

@@ -62,6 +62,24 @@ impl SdfMaterialKey {
         same_revision.revision = self.revision;
         self == &same_revision
     }
+    /// A coarse owner/geometry guard, never full-K equality or texture evidence.
+    /// Staging separately verifies exact local mapping and endpoint uniform bytes.
+    pub(crate) fn same_content_geometry_basis(&self, other: &Self) -> bool {
+        self.tree_lifetime == other.tree_lifetime
+            && self.owner == other.owner
+            && self.surface == other.surface
+            && self.revision == other.revision
+            && self.metrics.surface_id == other.metrics.surface_id
+            && self.metrics.final_logical_rect.size() == other.metrics.final_logical_rect.size()
+            && self.metrics.scale_factor == other.metrics.scale_factor
+            && matches!(
+                (self.metrics.activity, other.metrics.activity),
+                (
+                    CustomRenderActivity::Active { physical_render_extent: left, .. },
+                    CustomRenderActivity::Active { physical_render_extent: right, .. }
+                ) if left == right
+            )
+    }
 
     pub(crate) fn new(
         tree_lifetime: WidgetTreeLifetimeToken,

@@ -204,9 +204,12 @@ already admitted. They neither require nor admit endpoint pairs on other
 material paths.
 
 For the existing preadmitted endpoint mechanism, the stable resource-material
-basis revision is distinct from the checked interaction request revision. Both
-are immutable and qualified by the same current mount/owner, SurfaceId and target
-basis. Ordinary Update still publishes each actual press/release/cancel change.
+basis revision is distinct from the checked interaction request revision.
+Ordinary Update publishes each actual press/release/cancel change. Each revision
+retains its existing independent validation and purpose; the interaction revision
+alone changes neither resource basis nor K. The resource owner separately records immutable content basis C and original generation
+admission as defined by SPEC-HAL-266A's scoped procedural-content qualification.
+C cannot replace K or establish target eligibility.
 
 The resource owner prepares complete Rest and Pressed endpoints in two fixed,
 non-overlapping cells of one finite offscreen texture. Each cell preserves the
@@ -221,12 +224,16 @@ that endpoint in the first affected retained Paint without an intermediate old
 endpoint or a preparation/completion wait on the press transition.
 
 Withdrawal, revocation or a changed profile/theme, geometry, target or mount
-basis ceases stale Image projection and requires the existing fresh staged
-admission. No cross-basis last-good fallback or reassigned credential is allowed.
-Exact CPU/GPU custody and certified retirement apply to the whole pair, including
-old compiled and cancelled plans. Cold admission retains its staged frame order.
-Content, focus, canonical layout/hits, typography, on-release activation and
-strict late-failure checks remain with their existing owners.
+basis ceases stale Image projection and requires fresh evidence for the complete
+current K. Fresh staged resource production and admission remain required unless
+the expressly scoped unchanged-content qualification in SPEC-HAL-266A certifies
+current eligibility for an already admitted, still-valid immutable generation.
+That qualification does not alter the original admission or authorize cross-basis
+last-good fallback or reassigned credentials. Exact CPU/GPU custody and certified
+retirement apply to the whole pair, including old compiled and cancelled plans.
+Cold admission retains its staged frame order. Content, focus, canonical
+layout/hits, typography, on-release activation and strict late-failure checks
+remain with their existing owners.
 
 These are requirements on the existing admitted mechanism, not a material
 selection, default-style decision, generalized shader/cache API or new consumer
@@ -283,15 +290,18 @@ Button profile are implemented without generalized consumer admission.
 
 The procedural Button material is a typed Button-owned paint projection,
 separate from its canonical allocation and explicit prepared product appearance,
-whose precedence remains unchanged. Let K be the atomic request key consisting
-of material-owner identity, SurfaceId, material revision and the same immutable
-SPEC-HAL-266A target-metrics basis used by its producer. The engine commits K
-together with exactly one outcome: Ready or Unavailable. These are contract
-meanings, not declarations of a Rust API.
+whose precedence remains unchanged. Let K be the complete current eligibility
+key consisting of material-owner/mount identity, SurfaceId, material revision
+and the immutable current SPEC-HAL-266A target-metrics basis. Every existing
+field retains its meaning and equality requirements. A changed target extent
+changes K; no field may be omitted or normalized to equate it with an earlier K.
+The engine commits K atomically with exactly one outcome: Ready or Unavailable.
+Immutable content basis C and original generation admission remain distinct
+from K. These are contract meanings, not declarations of a Rust API.
 
 Ready carries the actual current ImageBinding identity/generation, verified
 availability and a resource-owner guarantee that its published front remains
-valid and unmodified for sampling. A queued texture ID or previous generation
+valid and unmodified for sampling. A queued texture ID or superseded generation
 is not Ready. Unavailable carries an explicit resource-owned cause for K and,
 for revocation, the identical withdrawn image identity/generation. Existing
 Unregistered, Replaced, RendererDestroyed and DeviceLost meanings are preserved;
@@ -299,16 +309,30 @@ a failure before binding issuance is not mislabeled as a binding revocation.
 Intentional optional absence lies outside this requested-material status and
 is not a third outcome.
 
+Ready for a changed K requires fresh current eligibility evidence. Only
+SPEC-HAL-266A's scoped unchanged-content qualification may make a still-admitted
+immutable generation current for that K without another resource generation.
+The original producer admission remains unchanged and is never itself evidence
+for the new K. A superseded, replaced or revoked generation cannot be revived this way.
+
 Initial activation without required current evidence SHALL reject atomically
 without replacing the previous valid requested selection. A current request
 committed as Unavailable SHALL omit its stale material Image and expose
-MATERIAL_UNAVAILABLE and its cause separately from intentional absence, while
-retaining Button content, independent FocusCue, input semantics and canonical
-layout/hit geometry. It SHALL NOT synthesize Solid/default/NinePatch, reuse a
-last-good Image, hide the Button or report material success. Preserving an old
-requested selection does not authorize its stale projection. Recovery requires
-a new successful producer publication and newly admitted current generation
-matching K; obsolete results/failures SHALL NOT replace a newer commitment.
+MATERIAL_UNAVAILABLE and its genuine resource-owned cause separately from
+intentional absence, while retaining Button content, independent FocusCue,
+input semantics and canonical layout/hit geometry. It SHALL NOT synthesize
+Solid/default/NinePatch, reuse a last-good Image, hide the Button or report
+material success. Preserving an old requested selection does not authorize its
+stale projection. Missing or incompatible current eligibility is rejection of
+evidence; it SHALL NOT fabricate producer failure or binding revocation.
+Recovery from actual resource unavailability requires a new successful producer
+publication and newly admitted current generation matching K under existing
+failure rules. This does not grant recovery for any failure class whose owner
+does not admit it; baseline device/queue loss remains subject to
+SPEC-HAL-295A INV-295A-009. A change covered by SPEC-HAL-266A's scoped
+unchanged-content qualification with a still-valid generation instead establishes
+fresh current eligibility; it is not resource recovery.
+Obsolete results, certificates and failures SHALL NOT replace newer commitment.
 
 ## 8. Layout-affecting configured values
 
@@ -573,3 +597,90 @@ This revision does not authorize a new SPEC number, generic semantic runtime, se
 It does not redesign RadioGroup, choose internal navigation targets, add mobile/touch/gamepad support, implement accessibility, alter product data models, turn display-only widgets into controls, or adopt lower-status specification families.
 
 The contract provides coherent appearance values to existing owners. Any capability beyond their accepted and implemented boundaries requires its exact owning authority and proof before it can be advertised.
+
+## Scoped contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding scoped amendment.
+**Owner decision:** JC approved exact coordinated proposal SHA-256
+`1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+(38,130 bytes). The literal amendments incorporated in SPEC-HAL-012,
+SPEC-HAL-266A and SPEC-HAL-295A are adopted together for the same-owner,
+same-SurfaceId, window-extent-only immutable-content C/current-full-K
+eligibility extension.
+
+**Implementation status:** Contract adoption only. This records no source
+conformance, implementation admission or runtime acceptance. Implementation
+requires separate explicit governing-owner authorization and the scoped proof
+obligations before implementation acceptance or execution claims.
+
+**Preserved history and status:** Existing adoption dates, historical records
+and all unrelated rules retain their status. Proposed SPEC-HAL-363/364 clauses
+remain inactive. Later proposal revisions and the proposal's narrative or
+experimental evidence are not adopted by this record.
+
+## Final scoped contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding final scoped amendment.
+**Final owner decision:** JC approved exact current coordinated proposal SHA-256
+`76c044622fe37d7c9e6222e177342907268ddf5947bb77a35201357b31921248`
+(38,084 bytes). Its literal SPEC-HAL-012, SPEC-HAL-266A and SPEC-HAL-295A
+amendments define the current adopted same-owner, same-SurfaceId,
+window-extent-only immutable-content C/current-full-K eligibility extension.
+
+**Supersession and history:** This final adoption supersedes all earlier
+proposal-hash instructions and the earlier
+`1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+scoped selection and wording. The earlier record and historical proof remain
+preserved as history; they are not alternate current authority for this scoped
+extension. No other proposal revision or experimental narrative is adopted.
+
+**Implementation status:** Normative contract adoption only. This does not grant
+implementation admission or establish source conformance, runtime acceptance
+or a resize-fix claim. Implementation remains subject to separate explicit
+governing-owner authorization and all applicable proof obligations.
+
+**Unaffected authority:** Original dates and unrelated binding requirements,
+existing proof conditions and historical records retain their status. Proposed
+SPEC-HAL-363/364 provisions remain inactive.
+
+
+## Current-placement eligibility contract adoption - 2026-10-28
+
+**Authority status:** Adopted / Binding scoped coordinated owner amendment.
+**Owner decision:** JC's owner direction, conveyed through Daedalus chat
+on 2026-10-28, authorizes adoption
+after independent consistency validation of the exact proposal
+[Button SDF current-placement eligibility amendment](../proposals/button-sdf-current-placement-eligibility-amendment-2026-10-28.md),
+SHA-256 `5d92d6d33288f0e4e01414076dc6803d21f7aef5fe50cdbaffc6ccdea3749878`
+(15,585 bytes). That validation passed against the current Constitution and
+SPEC-HAL-012, SPEC-HAL-024, SPEC-HAL-266A and SPEC-HAL-295A.
+Only the packet's eight literal coordinated replacement blocks are adopted
+into SPEC-HAL-012, SPEC-HAL-266A and SPEC-HAL-295A. Its narrative, pre-flight,
+measurements and draft status do not become independent framework authority.
+
+**Scope:** The existing same-owner, same-SurfaceId, active-target procedural
+Button generation may receive fresh complete-current-K eligibility across
+window-extent changes, fixed-size F translation and consuming-viewport changes
+only under the unchanged-content and current-placement qualification above.
+Current destination, viewport, physical coverage, clipping and attempt
+freshness remain distinct from immutable C, original admission and exact G.
+Original generation custody, failure, cancellation and retirement remain strict.
+
+**Historical qualification:** The earlier `76c044622fe37d7c9e6222e177342907268ddf5947bb77a35201357b31921248`
+and `1e06d45b3ae2f21c576acf2fea8557287ae58e1d2ef6ff5727cba452d72ed169`
+adoption records remain verbatim as history. This later coordinated adoption
+extends their window-extent-only limitation only through the eight literal
+replacements named above. All unrelated binding clauses, existing proof
+conditions, original dates and historical evidence retain their status.
+
+**Implementation status:** Normative contract adoption only. This record
+grants no Rust implementation admission and establishes no source conformance,
+native executable provenance, rendered-continuity acceptance or resize-fix
+claim. Production implementation requires separate explicit governing-owner
+authorization and the scoped post-adoption implementation proofs. Existing
+baseline fixture evidence is not proof of implementation of this extension.
+
+**Unaffected authority:** SPEC-HAL-002 and SPEC-HAL-024 are unchanged. No new
+source, shader, scale, state, runtime, consumer, public API, default material,
+fallback, shared-resource cache or inactive-target retention policy is adopted.
+Proposed SPEC-HAL-363/364 provisions remain inactive.

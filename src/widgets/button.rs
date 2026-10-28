@@ -360,6 +360,9 @@ pub struct Button {
     appearance_metrics: Option<ButtonAppearanceMetrics>,
     /// Immutable last update result; paint cannot publish or mutate it.
     resolved_appearance: Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+    /// Ordinary chrome retained while a prospective material has no commitment.
+    pending_ordinary_appearance:
+        Option<Box<Result<ResolvedButtonAppearance, ButtonAppearanceError>>>,
     /// Geometry qualification published with the resolved values.
     default_relief_published: bool,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
@@ -472,6 +475,7 @@ impl Button {
             appearance_pending: true,
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
+            pending_ordinary_appearance: None,
             default_relief_published: false,
             binding: None,
         }
@@ -507,6 +511,7 @@ impl Button {
             appearance_pending: true,
             appearance_metrics: None,
             resolved_appearance: Err(ButtonAppearanceError::MissingFrameworkPublication),
+            pending_ordinary_appearance: None,
             default_relief_published: false,
             binding: None,
         }
@@ -772,6 +777,14 @@ impl Button {
         &self,
         theme: &Theme,
     ) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
+        self.appearance_style_for_material(theme, self.sdf_request.published.is_some())
+    }
+
+    fn appearance_style_for_material(
+        &self,
+        theme: &Theme,
+        material: bool,
+    ) -> Result<PreparedButtonStyle, ButtonAppearanceError> {
         let instance = ButtonInstanceAppearance {
             padding: self.padding,
         };
@@ -791,7 +804,7 @@ impl Button {
             contract.clone(),
             vec![ButtonAppearanceDefinition {
                 selector: selector.clone(),
-                values: if self.sdf_request.published.is_some() {
+                values: if material {
                     theme.button_material_appearance_values(&contract)
                 } else {
                     theme.button_appearance_values(&contract)
@@ -898,6 +911,7 @@ impl Widget for Button {
         self.sample_presentation(cx);
         let Some(theme) = cx.theme() else { return };
         let style = self.appearance_style(theme);
+        let ordinary_style = next_sdf.map(|_| self.appearance_style_for_material(theme, false));
         if let Ok(style) = &style {
             let metrics = style.metrics();
             if self.appearance_metrics != Some(metrics) {
@@ -905,36 +919,60 @@ impl Widget for Button {
                 cx.invalidate_layout();
             }
         }
-        let next = style.and_then(|style| {
-            let framework = cx
-                .appearance_facts()
-                .ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
-            let selection = self
-                .requested_appearance
-                .as_ref()
-                .and_then(|(_, selection)| *selection);
-            let input =
-                AppearanceResolutionInput::new(framework, self.appearance_facts(), selection);
-            match style.resolve(input) {
-                AppearanceValueResolution::Resolved(value) => Ok(value),
-                AppearanceValueResolution::Unresolved(failure) => {
-                    Err(ButtonAppearanceError::UnresolvedRequest(failure))
+        let resolve = |style: Result<PreparedButtonStyle, ButtonAppearanceError>| {
+            style.and_then(|style| {
+                let framework = cx
+                    .appearance_facts()
+                    .ok_or(ButtonAppearanceError::MissingFrameworkPublication)?;
+                let selection = self
+                    .requested_appearance
+                    .as_ref()
+                    .and_then(|(_, selection)| *selection);
+                let input =
+                    AppearanceResolutionInput::new(framework, self.appearance_facts(), selection);
+                match style.resolve(input) {
+                    AppearanceValueResolution::Resolved(value) => Ok(value),
+                    AppearanceValueResolution::Unresolved(failure) => {
+                        Err(ButtonAppearanceError::UnresolvedRequest(failure))
+                    }
                 }
-            }
-        });
+            })
+        };
+        let next = resolve(style);
+        let next_ordinary = ordinary_style.map(resolve);
+        let projection_changed =
+            |before: &Result<ResolvedButtonAppearance, ButtonAppearanceError>,
+             after: &Result<ResolvedButtonAppearance, ButtonAppearanceError>| {
+                match (before, after) {
+                    (Ok(before), Ok(after)) => {
+                        before.radius() != after.radius()
+                            || before.content_color() != after.content_color()
+                            || before.composition() != after.composition()
+                    }
+                    (Err(before), Err(after)) => before != after,
+                    _ => true,
+                }
+            };
         let next_default_relief =
             self.requested_appearance.is_none() && self.sdf_request_snapshot().is_none();
-        let paint_changed = self.default_relief_published != next_default_relief
-            || match (&self.resolved_appearance, &next) {
-                (Ok(before), Ok(after)) => {
-                    before.radius() != after.radius()
-                        || before.content_color() != after.content_color()
-                        || before.composition() != after.composition()
-                }
-                (Err(before), Err(after)) => before != after,
-                _ => true,
-            };
+        let ordinary_before = self
+            .pending_ordinary_appearance
+            .as_deref()
+            .unwrap_or(&self.resolved_appearance);
+        let ordinary_after = next_ordinary.as_ref().unwrap_or(&next);
+        let paint_changed = (self.default_relief_published
+            || self.pending_ordinary_appearance.is_some())
+            != (next_default_relief || next_ordinary.is_some())
+            || projection_changed(ordinary_before, ordinary_after)
+            || (self.pending_ordinary_appearance.is_some()
+                && next_ordinary.is_some()
+                && projection_changed(&self.resolved_appearance, &next));
         self.resolved_appearance = next;
+        match (&mut self.pending_ordinary_appearance, next_ordinary) {
+            (Some(slot), Some(next)) => **slot = next,
+            (slot, Some(next)) => *slot = Some(Box::new(next)),
+            (slot, None) => *slot = None,
+        }
         self.default_relief_published = next_default_relief;
         self.appearance_pending = false;
         if paint_changed {
@@ -1050,8 +1088,19 @@ impl Widget for Button {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let Ok(appearance) = &self.resolved_appearance else {
-            tracing::error!(error = ?self.resolved_appearance.as_ref().err(), "Button appearance is unresolved");
+        let sdf = self
+            .sdf_request_snapshot()
+            .and_then(|request| cx.button_sdf_material(request.revision))
+            .cloned();
+        let projection = if sdf.is_none() {
+            self.pending_ordinary_appearance
+                .as_deref()
+                .unwrap_or(&self.resolved_appearance)
+        } else {
+            &self.resolved_appearance
+        };
+        let Ok(appearance) = projection else {
+            tracing::error!(error = ?projection.as_ref().err(), "Button appearance is unresolved");
             return;
         };
         assert_eq!(
@@ -1059,7 +1108,8 @@ impl Widget for Button {
             Some(appearance.request().input.framework()),
             "Button paint must consume its update's framework publication"
         );
-        let default_relief = self.default_relief_published;
+        let default_relief = sdf.is_none()
+            && (self.default_relief_published || self.pending_ordinary_appearance.is_some());
         let radius = if default_relief {
             appearance
                 .radius()
@@ -1085,18 +1135,15 @@ impl Widget for Button {
             0.0
         };
         let key = SceneNodeKey::from(self.id.0);
-        let outline_radius = if self
-            .sdf_request_snapshot()
-            .is_some_and(|request| request.profile.is_v3())
+        let outline_radius = if sdf.is_some()
+            && self
+                .sdf_request_snapshot()
+                .is_some_and(|request| request.profile.is_v3())
         {
             3.0
         } else {
             radius
         };
-        let sdf = self
-            .sdf_request_snapshot()
-            .and_then(|request| cx.button_sdf_material(request.revision))
-            .cloned();
         cx.with_scene_key(key, |cx| {
             // All five roles occupy distinct ordinary-paint Z values. Text stays
             // at its existing layer; decoration cannot enter overlay scope.
@@ -1679,6 +1726,7 @@ mod sdf_request_tests {
         let default_style = button.appearance_style(&theme).unwrap();
         assert_eq!(button.sdf_request_snapshot(), None);
         assert_eq!(button.sdf_request.revision, None);
+        assert!(button.pending_ordinary_appearance.is_none());
         assert!(!button.needs_update());
 
         button
@@ -1697,6 +1745,7 @@ mod sdf_request_tests {
         );
         assert_eq!(cx.take_widget_invalidations(), (false, false, false));
         assert!(!button.needs_update());
+        assert!(button.pending_ordinary_appearance.is_some());
         assert_eq!(button.resolved_appearance, original_projection);
 
         button
@@ -1705,6 +1754,7 @@ mod sdf_request_tests {
         assert!(!button.needs_update());
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), Some(first));
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
         button
             .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
             .unwrap();
@@ -1713,6 +1763,7 @@ mod sdf_request_tests {
             .unwrap();
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), Some(first));
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
         button
             .request_sdf_material(Some(ButtonSdfRestingProfile::Dark))
             .unwrap();
@@ -1752,6 +1803,7 @@ mod sdf_request_tests {
         button.update(0.0, &mut cx);
         cx.take_widget_invalidations();
         assert_eq!(button.sdf_request_snapshot(), None);
+        assert!(button.pending_ordinary_appearance.is_none());
         assert_eq!(button.appearance_style(&theme).unwrap(), style);
         assert_eq!(button.requested_appearance.as_ref().unwrap().1, selection);
         button
@@ -1775,6 +1827,8 @@ mod sdf_request_tests {
         assert_eq!(button.sdf_request_snapshot(), Some(light));
         button.update(0.0, &mut cx);
         assert_eq!(button.sdf_request_snapshot(), None);
+        assert!(button.pending_ordinary_appearance.is_none());
+        assert_eq!(cx.take_widget_invalidations(), (false, false, false));
         assert_eq!(button.appearance_style(&theme).unwrap(), default_style);
         let withdrawn_revision = button.sdf_request.revision.unwrap();
         assert_eq!(
