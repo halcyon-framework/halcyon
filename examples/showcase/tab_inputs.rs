@@ -113,6 +113,8 @@ mod stage_e_tests {
                         &selected,
                     );
                     assert_eq!(selected.get(), Some(stage));
+                    let tip = tree.node(stage).unwrap().parent.unwrap();
+                    assert_eq!(tree.node(tip).unwrap().parent, Some(root));
                     let apply = tree.add_child(root, Box::new(Button::with_text("Apply")), None, 1);
                     let rollback =
                         tree.add_child(root, Box::new(Button::with_text("Rollback")), None, 2);
@@ -154,7 +156,7 @@ mod stage_e_tests {
                         };
                     let before = draw(&mut tree, &domains, &mut renderer);
                     let face = tree.get_absolute_paint_rect(stage).unwrap();
-                    assert_eq!(face, RectF::new(20.0, 20.0, 84.0, 30.0));
+                    assert_eq!((face.x, face.y, face.height), (20.0, 20.0, 30.0));
                     let peers = [
                         tree.get_absolute_paint_rect(apply),
                         tree.get_absolute_paint_rect(rollback),
@@ -163,7 +165,10 @@ mod stage_e_tests {
                         .text_engine_mut()
                         .shape_styled("Stage", None, 13.0)
                         .unwrap();
-                    assert!(run.width + 2.0 * theme.geometry.button.padding_x <= face.width);
+                    assert!(
+                        (face.width - run.width - 2.0 * theme.geometry.button.padding_x).abs()
+                            < 0.001
+                    );
                     let caption = before
                         .iter()
                         .find_map(|node| match node {
@@ -289,15 +294,9 @@ impl ShowcaseScreen {
         stage_sdf_button: &Cell<Option<NodeId>>,
     ) -> NodeId {
         let sdf_trial = cx.app.theme.density == halcyon::core::theme::DensityMode::Intermediate30;
-        let stage_host = if sdf_trial {
-            cx.tree
-                .add_child(parent, Box::new(Container::empty()), None, 0)
-        } else {
-            parent
-        };
         let button = Self::add_tipped(
             cx,
-            stage_host,
+            parent,
             0,
             "Stage the pending configuration without applying",
             Box::new(Button::new(NodeId(0))),
@@ -309,12 +308,6 @@ impl ShowcaseScreen {
             println!("Stage clicked");
         });
         if sdf_trial {
-            let tip = cx.tree.node(button).unwrap().parent.unwrap();
-            halcyon::replace_widget!(
-                cx.tree,
-                stage_host,
-                Container::new(tip, 0.0).with_width(84.0).with_height(30.0)
-            );
             let profile = if cx.app.theme.is_dark() {
                 halcyon::widgets::button::ButtonSdfRestingProfile::DarkV3
             } else {
